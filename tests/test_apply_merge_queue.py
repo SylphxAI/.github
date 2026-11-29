@@ -530,7 +530,7 @@ class RequiredCheckTests(unittest.TestCase):
         self.assertEqual(amq.expected_gate(SHIPPED_POLICY, repo, ruleset_name), "ci-ok")
         self.assertEqual(SHIPPED_POLICY["fast_gate"]["integration_id"], 15368)
 
-    def test_anyagents_merges_without_waiting_for_a_batch_at_higher_capacity(self):
+    def test_anyagents_preserves_queue_capacity_with_a_longer_check_deadline(self):
         repo = "SylphxAI/anyagents"
         ruleset_name = "anyagents-merge-queue"
         self.assertEqual(amq.desired_settings(SHIPPED_POLICY, repo, ruleset_name), {
@@ -540,7 +540,7 @@ class RequiredCheckTests(unittest.TestCase):
             "min_entries_to_merge": 1,
             "max_entries_to_merge": 12,
             "min_entries_to_merge_wait_minutes": 0,
-            "check_response_timeout_minutes": 20,
+            "check_response_timeout_minutes": 35,
         })
         self.assertEqual(amq.expected_gate(SHIPPED_POLICY, repo, ruleset_name), "ci-ok")
 
