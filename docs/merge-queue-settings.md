@@ -58,9 +58,11 @@ concurrent merge-group and PR runs. At 28 jobs per group, 16 groups could demand
 448 slots before PR workloads.
 
 `SylphxAI/anyagents` allows 12 concurrent HEADGREEN builds and up to 12 entries
-per merge, with a one-entry minimum, no collection wait, and the default
-20-minute deadline. [anyagents#457](https://github.com/SylphxAI/anyagents/pull/457)
-split Linux into parallel shards and selects checks based on the changed files.
+per merge, with a one-entry minimum and no collection wait.
+[anyagents#457](https://github.com/SylphxAI/anyagents/pull/457) split Linux into
+parallel shards and selects checks based on the changed files. The policy
+sets a repository-specific deadline to accommodate runner wait and cold
+compilation.
 
 Slow native/game repositories carry explicit overrides:
 

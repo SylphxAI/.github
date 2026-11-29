@@ -154,9 +154,10 @@
         "max_entries_to_build": 12,
         "min_entries_to_merge": 1,
         "max_entries_to_merge": 12,
-        "min_entries_to_merge_wait_minutes": 0
+        "min_entries_to_merge_wait_minutes": 0,
+        "check_response_timeout_minutes": 35
       },
-      "reason": "SylphxAI/anyagents#457 replaced the old 743s macOS and 440s Linux merge-group lanes with change-based checks and parallel Linux shards. Its passing main run measured 15s for console and 81–225s per Linux shard. Allow 12 concurrent builds and up to 12 entries per merge, with no wait for a second green entry."
+      "reason": "Keep the existing build concurrency and batching. Use a 35-minute deadline to account for runner allocation and cold-build time in merge-group CI."
     }
   ],
   "required_checks": [
