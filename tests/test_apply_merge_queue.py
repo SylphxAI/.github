@@ -518,9 +518,18 @@ class RequiredCheckTests(unittest.TestCase):
             "min_entries_to_merge_wait_minutes": 2,
             "check_response_timeout_minutes": 60,
         }
-        for repo, rs_name in (("SylphxAI/sylphx", "sylphx-merge-queue"),
-                              ("SylphxAI/keel", "sylphx-merge-queue")):
-            self.assertEqual(amq.desired_settings(SHIPPED_POLICY, repo, rs_name), tier1)
+        self.assertEqual(amq.desired_settings(SHIPPED_POLICY, "SylphxAI/sylphx", "sylphx-merge-queue"), tier1)
+
+    def test_keel_caps_concurrent_builds_and_merges_without_waiting_for_a_batch(self):
+        self.assertEqual(amq.desired_settings(SHIPPED_POLICY, "SylphxAI/keel", "sylphx-merge-queue"), {
+            "merge_method": "SQUASH",
+            "grouping_strategy": "HEADGREEN",
+            "max_entries_to_build": 2,
+            "min_entries_to_merge": 1,
+            "max_entries_to_merge": 2,
+            "min_entries_to_merge_wait_minutes": 0,
+            "check_response_timeout_minutes": 120,
+        })
 
     def test_infra_merges_without_waiting_for_a_batch_at_existing_capacity(self):
         repo = "SylphxAI/infra"
