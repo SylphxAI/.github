@@ -113,11 +113,11 @@
     "ffc4f19f76fc5ab1ed34f97707321cd698be8019": "2c4da75821fe6685d540bb8800db9156b765fa8c2acc2a4c5b63547bd9e5e3df"
   },
   "profiles": {
-    "2c1be62693f6db9cc0c831a981d49926e0ab9860ae23b7ec9d7a7b7afcab42f1": {
+    "e2b05730f47ac2e5f5bd50cd3c037cfdd3400be2e8beb141c3973496f6a9786a": {
       "sources": {
         ".github/actions/stack-conformance/action.yml": "81f169d04128f96b733bea43dfe06ffcbedb220e716766fc1d7517d616a8c48b",
         ".github/actions/stack-conformance/stack_conformance.py": "34fafc9d207e08905250dd50c183d692b9c89d6d11226b8d46d83d85860e09de",
-        ".github/actions/stack-conformance/architecture.py": "00062dcb62ca7d5dd8f6fee8a445791bbbd824cbd38cd375a50c06f8d79a7116",
+        ".github/actions/stack-conformance/architecture.py": "e252a6ca9a2aae45ba4b3d4328adc9427700953d8df5c5b1fb684721a3528d12",
         ".github/actions/stack-conformance/model_pins.py": "8eaca1dce9af3aec3dc81f44035f0496c97c4cbc027e01c367a95ec287ac4493",
         ".github/actions/stack-conformance/tenant_reads.py": "2276499ffa7d3d628abc72d67143231932bbaf6dd5100e237b83131294511b48",
         ".github/actions/stack-conformance/no_force_push.py": "cb06f639f56b2b6423704ca4ecfdb33223a45f3b500957dd7bf7f096c747eca5",
