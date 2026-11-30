@@ -20,7 +20,8 @@ import tokenize
 import tomllib
 from urllib.parse import quote
 
-CONTRACT = "https://github.com/SylphxAI/skills/blob/main/skills/self-challenge/references/architecture.md"
+CONTRACT = "org:standards/universal-application-engineering-standard"
+GAME_CONTRACT = "org:standards/game-standard"
 _scope_spec = importlib.util.spec_from_file_location("source_scope", pathlib.Path(__file__).with_name("source_scope.py"))
 source_scope = importlib.util.module_from_spec(_scope_spec)
 _scope_spec.loader.exec_module(source_scope)
@@ -723,7 +724,7 @@ def scan_file(path, text, repository, declared, retired_routes, *, tree=None, _v
         add(at, "C1", "deal-randomness", why, end)
         scope_reason = scope_reason or deal_randomness.scope_reason(repository, path, text, tree)
         out[-1]["scope_warning"] = scope_reason
-        out[-1]["contract"] = "https://github.com/SylphxAI/skills/blob/main/skills/self-challenge/references/games.md#hard-lines"
+        out[-1]["contract"] = GAME_CONTRACT
     if excluded(path) or suffix in {".lua", ".cs"}:
         return with_occurrences(out)
     if suffix == ".toml":
@@ -772,7 +773,7 @@ def scan_file(path, text, repository, declared, retired_routes, *, tree=None, _v
     if cache_economy_applicability(repository, path):
         for at, end in economy_cache_reads(clean, code, suffix):
             add(at, "C1", "cache-economy", "Player economy handler reads cached authority; validate balance, grant, reward, purchase or entitlement against authority in the granting transaction", end)
-            out[-1]["contract"] = "https://github.com/SylphxAI/skills/blob/main/skills/self-challenge/references/games.md#hard-lines"
+            out[-1]["contract"] = GAME_CONTRACT
     if suffix == ".java":
         return with_occurrences(out)
     clean_lower = clean.lower()

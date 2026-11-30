@@ -38,40 +38,40 @@ dockerfile = "{dockerfile}"
 
 
 class DeparturesTest(unittest.TestCase):
-    def test_rust_and_atlas_is_clean(self):
+    def test_rust_and_sylphx_migrate_are_clean(self):
         t = sc.DictTree({
-            "sylphx.toml": TOML.format(engine="atlas", dockerfile="crates/api/Dockerfile"),
+            "sylphx.toml": TOML.format(engine="sylphx", dockerfile="crates/api/Dockerfile"),
             "crates/api/Dockerfile": RUST,
         })
         self.assertEqual(sc.departures(t), [])
 
-    def test_default_migration_engines_are_clean_case_insensitively(self):
-        for engine in ("sylphx", "SYLPHX", "Sylphx", "atlas", "ATLAS"):
+    def test_sylphx_migration_engine_is_clean_case_insensitively(self):
+        for engine in ("sylphx", "SYLPHX", "Sylphx"):
             with self.subTest(engine=engine):
                 t = sc.DictTree({"services/api/sylphx.toml": f'[database.migrations]\nengine = "{engine}"\n'})
                 self.assertEqual(sc.departures(t), [])
 
     def test_non_default_migration_engines_are_departures(self):
-        for engine in ("drizzle", "prisma", "typeorm"):
+        for engine in ("atlas", "ATLAS", "drizzle", "prisma", "typeorm"):
             with self.subTest(engine=engine):
                 t = sc.DictTree({"services/api/sylphx.toml": f'[database.migrations]\nengine = "{engine}"\n'})
                 self.assertEqual(sc.departures(t), [f"migrations services/api/sylphx.toml {engine}"])
 
     def test_bun_service_without_a_web_framework_is_a_departure(self):
         t = sc.DictTree({
-            "sylphx.toml": TOML.format(engine="atlas", dockerfile="apps/api/Dockerfile"),
+            "sylphx.toml": TOML.format(engine="sylphx", dockerfile="apps/api/Dockerfile"),
             "apps/api/Dockerfile": BUN,
             "apps/api/package.json": '{"dependencies": {"postgres": "3"}}',
         })
         self.assertEqual(sc.departures(t), ["bun-node-service apps/api/Dockerfile"])
 
-    def test_web_app_on_node_is_allowed(self):
+    def test_next_web_app_on_node_only_reports_its_web_runtime(self):
         t = sc.DictTree({
-            "sylphx.toml": TOML.format(engine="atlas", dockerfile="apps/web/Dockerfile"),
+            "sylphx.toml": TOML.format(engine="sylphx", dockerfile="apps/web/Dockerfile"),
             "apps/web/Dockerfile": "FROM oven/bun AS b\nFROM node:22-alpine AS runner\nCMD [\"node\", \"server.js\"]\n",
             "apps/web/package.json": '{"dependencies": {"next": "16"}}',
         })
-        self.assertEqual(sc.departures(t), [])
+        self.assertEqual(sc.departures(t), ["web-runtime apps/web/package.json next"])
 
     def test_each_solidstart_dependency_identifies_a_web_app(self):
         for field, name in (("dependencies", "@solidjs/start"),
@@ -79,7 +79,7 @@ class DeparturesTest(unittest.TestCase):
                             ("devDependencies", "vinxi")):
             with self.subTest(dependency=name):
                 t = sc.DictTree({
-                    "sylphx.toml": TOML.format(engine="atlas", dockerfile="Dockerfile"),
+                    "sylphx.toml": TOML.format(engine="sylphx", dockerfile="Dockerfile"),
                     "Dockerfile": NITRO,
                     "package.json": json.dumps({field: {name: "1"}}),
                 })
@@ -87,7 +87,7 @@ class DeparturesTest(unittest.TestCase):
 
     def test_final_stage_alias_is_followed(self):
         t = sc.DictTree({
-            "sylphx.toml": TOML.format(engine="atlas", dockerfile="Dockerfile"),
+            "sylphx.toml": TOML.format(engine="sylphx", dockerfile="Dockerfile"),
             "Dockerfile": "FROM node:22 AS base\nFROM base\n",
             "package.json": "{}",
         })
@@ -95,25 +95,25 @@ class DeparturesTest(unittest.TestCase):
 
     def test_a_non_javascript_entrypoint_on_a_bun_base_is_not_a_service(self):
         t = sc.DictTree({
-            "sylphx.toml": TOML.format(engine="atlas", dockerfile="migrator/Dockerfile"),
+            "sylphx.toml": TOML.format(engine="sylphx", dockerfile="migrator/Dockerfile"),
             "migrator/Dockerfile": 'FROM oven/bun:1.4\nENTRYPOINT ["atlas"]\nCMD ["migrate", "apply"]\n',
         })
         self.assertEqual(sc.departures(t), [])
 
-    def test_monorepo_web_app_named_by_the_command_is_allowed(self):
+    def test_monorepo_legacy_web_app_named_by_the_command_is_not_a_backend(self):
         t = sc.DictTree({
-            "sylphx.toml": TOML.format(engine="atlas", dockerfile="Dockerfile"),
+            "sylphx.toml": TOML.format(engine="sylphx", dockerfile="Dockerfile"),
             "Dockerfile": 'FROM oven/bun:1-alpine AS runner\nWORKDIR /app\nCMD ["bun", "apps/web/server.js"]\n',
             "package.json": '{"workspaces": ["apps/*"]}',
             "apps/web/package.json": '{"dependencies": {"next": "16"}}',
         })
-        self.assertEqual(sc.departures(t), [])
+        self.assertEqual(sc.departures(t), ["web-runtime apps/web/package.json next"])
 
     def test_nested_build_output_uses_the_nearest_web_package(self):
         for script in ("apps/web/.output/server/index.mjs", "/app/apps/web/.output/server/index.mjs"):
             with self.subTest(script=script):
                 t = sc.DictTree({
-                    "sylphx.toml": TOML.format(engine="atlas", dockerfile="Dockerfile"),
+                    "sylphx.toml": TOML.format(engine="sylphx", dockerfile="Dockerfile"),
                     "Dockerfile": f'FROM node:24\nCMD ["node", "{script}"]\n',
                     "package.json": '{"workspaces": ["apps/*"]}',
                     "apps/web/package.json": '{"devDependencies": {"vite": "8"}}',
@@ -127,7 +127,7 @@ class DeparturesTest(unittest.TestCase):
         ):
             with self.subTest(script=script):
                 t = sc.DictTree({
-                    "sylphx.toml": TOML.format(engine="atlas", dockerfile="Dockerfile"),
+                    "sylphx.toml": TOML.format(engine="sylphx", dockerfile="Dockerfile"),
                     "Dockerfile": f'FROM node:24\nCMD ["node", "{script}"]\n',
                     "package.json": '{"workspaces": ["apps/*"]}',
                     "apps/web/package.json": '{"devDependencies": {"vite": "8"}}',
@@ -137,14 +137,14 @@ class DeparturesTest(unittest.TestCase):
 
     def test_shell_form_command_on_a_bun_base_is_a_service(self):
         t = sc.DictTree({
-            "sylphx.toml": TOML.format(engine="atlas", dockerfile="worker/Dockerfile"),
+            "sylphx.toml": TOML.format(engine="sylphx", dockerfile="worker/Dockerfile"),
             "worker/Dockerfile": "FROM oven/bun:1.4\nCMD sh worker/start.sh\n",
         })
         self.assertEqual(sc.departures(t), ["bun-node-service worker/Dockerfile"])
 
     def test_entrypoint_script_wrapping_bun_is_a_service(self):
         t = sc.DictTree({
-            "sylphx.toml": TOML.format(engine="atlas", dockerfile="backend/Dockerfile"),
+            "sylphx.toml": TOML.format(engine="sylphx", dockerfile="backend/Dockerfile"),
             "backend/Dockerfile": 'FROM oven/bun:1.4\nENTRYPOINT ["./entrypoint.sh"]\nCMD ["bun", "run", "web-prod"]\n',
         })
         self.assertEqual(sc.departures(t), ["bun-node-service backend/Dockerfile"])
@@ -184,6 +184,50 @@ class DeparturesTest(unittest.TestCase):
         self.assertEqual(sc.departures(t_without_main), [])
 
 
+    def test_runtime_dependencies_include_aliases_optional_and_target_specific_declarations(self):
+        t = sc.DictTree({
+            "apps/web/package.json": json.dumps({"optionalDependencies": {"ui": "npm:react@19"},
+                                                "dependencies": {"next": "16", "drizzle-orm": "1"},
+                                                "devDependencies": {"drizzle-kit": "1"}}),
+            "crates/api/Cargo.toml": "[package]\nname = 'api'\n"
+                                     "[target.'cfg(unix)'.dependencies]\n"
+                                     "localdb = { package = 'rusqlite', version = '0.38', optional = true }\n",
+            "Cargo.toml": "[workspace]\nmembers = ['crates/worker']\n"
+                          "[workspace.dependencies.sql]\npackage = 'rusqlite'\nversion = '0.38'\n",
+            "crates/worker/Cargo.toml": "[package]\nname = 'worker'\n[dependencies.sql]\nworkspace = true\n",
+        })
+        self.assertEqual(sc.departures(t), [
+            "migration-package apps/web/package.json drizzle-kit",
+            "migration-package apps/web/package.json drizzle-orm",
+            "sqlite-runtime crates/api/Cargo.toml rusqlite",
+            "sqlite-runtime crates/worker/Cargo.toml rusqlite",
+            "web-runtime apps/web/package.json next",
+            "web-runtime apps/web/package.json react",
+        ])
+
+    def test_only_runtime_react_and_sqlite_count(self):
+        t = sc.DictTree({
+            "apps/web/package.json": '{"devDependencies":{"react":"19","next":"16"},'
+                                     '"peerDependencies":{"react":"19"}}',
+            "Cargo.toml": "[workspace.dependencies]\nrusqlite = '0.38'\n",
+            "apps/api/Cargo.toml": "[package]\nname = 'api'\n[dev-dependencies]\nrusqlite = '0.38'\n"
+                                   "[build-dependencies]\nrusqlite = '0.38'\n",
+            "vendor/atlas.hcl": "",
+            "apps/web/.output/drizzle.config.ts": "",
+        })
+        self.assertEqual(sc.departures(t), [])
+
+    def test_legacy_web_container_only_reports_its_web_runtime(self):
+        t = sc.DictTree({
+            "sylphx.toml": TOML.format(engine="sylphx", dockerfile="apps/web/Dockerfile"),
+            "apps/web/Dockerfile": 'FROM node:22\nCMD ["npm", "start"]\n',
+            "apps/web/package.json": '{"dependencies":{"react":"19","next":"16"}}',
+        })
+        self.assertEqual(sc.departures(t), [
+            "web-runtime apps/web/package.json next", "web-runtime apps/web/package.json react",
+        ])
+
+
 class DecideTest(unittest.TestCase):
     FOUND = ["migrations sylphx.toml drizzle", "ts-server api/package.json hono"]
 
@@ -211,8 +255,12 @@ class DecideTest(unittest.TestCase):
     def test_removing_a_departure_and_its_line_passes(self):
         self.assertEqual(sc.decide(self.FOUND[:1], {self.FOUND[0]}, set(self.FOUND)), [])
 
-    def test_first_adoption_seeds_from_the_head(self):
-        self.assertEqual(sc.decide(self.FOUND, set(self.FOUND), None), [])
+    def test_first_adoption_seeds_only_inherited_findings(self):
+        existing = set(self.FOUND[:1])
+        self.assertEqual(sc.decide(self.FOUND[:1], existing, None, previous=existing), [])
+        errors = sc.decide(self.FOUND, set(self.FOUND), None, previous=existing)
+        self.assertIn("baseline grew: '" + self.FOUND[1] + "'", errors[0])
+        self.assertIn("new departure from the default stack: '" + self.FOUND[1] + "'", errors[1])
 
     def test_no_baseline_anywhere_fails_every_departure(self):
         self.assertEqual(len(sc.decide(self.FOUND, None, None)), 2)
@@ -455,26 +503,104 @@ class GitTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("baseline grew", out)
 
-    def test_migration_engine_switch_passes_without_a_baseline_departure(self):
-        path = "services/api/sylphx.toml"
-        manifest = '[database.migrations]\nengine = "{}"\n'
-        base = self.commit({path: manifest.format("atlas"), sc.BASELINE: ""})
-        head = self.commit({path: manifest.format("sylphx")})
+
+    LEGACY_STACK = {
+        "services/api/sylphx.toml": ('[database.migrations]\nengine = "atlas"\n',
+                                     "migrations services/api/sylphx.toml atlas"),
+        "services/data/sylphx.toml": ('[database.migrations]\nengine = "drizzle"\n',
+                                      "migrations services/data/sylphx.toml drizzle"),
+        "services/api/atlas.hcl": ('env "prod" {}\n', "migration-config services/api/atlas.hcl atlas"),
+        "apps/web/drizzle.config.ts": ("export default {};\n", "migration-config apps/web/drizzle.config.ts drizzle"),
+        "crates/server/Cargo.toml": ("[package]\nname = 'server'\n[dependencies]\nrusqlite = '0.38'\n",
+                                     "sqlite-runtime crates/server/Cargo.toml rusqlite"),
+        "apps/next/package.json": ('{"dependencies":{"next":"16"}}', "web-runtime apps/next/package.json next"),
+        "apps/react/package.json": ('{"dependencies":{"react":"19"}}', "web-runtime apps/react/package.json react"),
+        "tools/db/package.json": ('{"devDependencies":{"drizzle-kit":"1"}}',
+                                  "migration-package tools/db/package.json drizzle-kit"),
+    }
+
+    def test_new_legacy_stack_fails_with_exact_rule_and_path(self):
+        base = self.commit({"README.md": "clean\n"})
+        for path, (contents, record) in self.LEGACY_STACK.items():
+            with self.subTest(path=path):
+                self.git("checkout", "--detach", base)
+                head = self.commit({path: contents})
+                rc, out = self.check(base, head)
+                self.assertEqual(rc, 1, out)
+                self.assertIn(f"::error::new departure from the default stack: '{record}'", out)
+                # Creating the first baseline in the same PR cannot bless a new departure.
+                head = self.commit({sc.BASELINE: record + "\n"})
+                rc, out = self.check(base, head)
+                self.assertEqual(rc, 1, out)
+                self.assertIn(f"::error::baseline grew: '{record}'", out)
+                self.assertIn(f"::error::new departure from the default stack: '{record}'", out)
+
+    def test_legacy_stack_baseline_passes_and_can_only_shrink(self):
+        files = {path: contents for path, (contents, _) in self.LEGACY_STACK.items()}
+        records = {record for _, record in self.LEGACY_STACK.values()}
+        base = self.commit({**files, sc.BASELINE: "\n".join(sorted(records)) + "\n"})
+        unchanged = self.commit({"README.md": "unrelated change\n"})
+        self.assertEqual(self.check(base, unchanged)[0], 0)
+        self.assertEqual(self.check("", unchanged)[0], 0)
+
+        path = "apps/web/drizzle.config.ts"
+        contents, record = self.LEGACY_STACK[path]
+        self.git("rm", path)
+        deleted = self.commit({sc.BASELINE: "\n".join(sorted(records - {record})) + "\n"})
+        rc, out = self.check(unchanged, deleted)
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"::notice::baseline shrank: '{record}'", out)
+
+        restored = self.commit({path: contents, sc.BASELINE: "\n".join(sorted(records)) + "\n"})
+        rc, out = self.check(deleted, restored)
+        self.assertEqual(rc, 1, out)
+        self.assertIn(f"::error::baseline grew: '{record}'", out)
+
+    def test_clean_rust_solidjs_and_sylphx_migrate_need_no_baseline(self):
+        base = self.commit({"README.md": "new project\n"})
+        head = self.commit({
+            "sylphx.toml": TOML.format(engine="sylphx", dockerfile="crates/api/Dockerfile"),
+            "crates/api/Dockerfile": RUST,
+            "crates/api/Cargo.toml": "[package]\nname = 'api'\n[dependencies]\ntokio-postgres = '0.7'\n",
+            "apps/web/package.json": '{"dependencies":{"solid-js":"1","@solidjs/start":"1"}}',
+        })
         rc, out = self.check(base, head)
         self.assertEqual(rc, 0, out)
-        self.assertIn("0 departure(s) found", out)
+        self.assertIn("0 departure(s) found, 0 recorded", out)
 
-        for engine in ("drizzle", "prisma", "typeorm"):
-            with self.subTest(engine=engine):
-                other = self.commit({path: manifest.format(engine)})
-                rc, out = self.check(head, other)
-                self.assertEqual(rc, 1, out)
-                self.assertIn(f"new departure from the default stack: 'migrations {path} {engine}'", out)
+    def test_pin_adoption_seeds_only_legacy_stack_already_observed_at_base(self):
+        old_pin = "ff58337df4d9c1d1b8ac624e594b0a92baf8c476"
+        workflow = ".github/workflows/ci.yml"
+        caller = "steps:\n  - uses: SylphxAI/.github/.github/actions/stack-conformance@{}\n"
+        path = "services/api/atlas.hcl"
+        content, record = self.LEGACY_STACK[path]
+        marker = sc.adoption.RULE_MARKER + sc.adoption.STACK_CONVERGENCE_RULE + "\n"
+        baseline = "# preserve existing baseline\n"
+        base = self.commit({sc.BASELINE: baseline, workflow: caller.format(old_pin), path: content})
+        unchanged_pin = self.commit({sc.BASELINE: baseline + marker + record + "\n"})
+        rc, out = self.check(base, unchanged_pin)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("rule adoption refused", out)
+
+        candidate = self.commit({sc.BASELINE: baseline, workflow: caller.format("e" * 40)})
+        with sc.Tree(self.repo, base) as before, sc.Tree(self.repo, candidate) as after:
+            plan = sc.adoption.plan_adoption(before, after, "example/app", shared_repo=str(ROOT),
+                                             today=sc.datetime.date(2026, 11, 30))
+        self.assertIn(marker + record + "\n", plan["baseline_text"])
+        next_path = "apps/next/package.json"
+        next_content, next_record = self.LEGACY_STACK[next_path]
+        adopted = self.commit({sc.BASELINE: plan["baseline_text"]})
+        rc, out = self.check(base, adopted)
+        self.assertEqual(rc, 0, out)
+        extra = self.commit({next_path: next_content, sc.BASELINE: plan["baseline_text"] + next_record + "\n"})
+        rc, out = self.check(base, extra)
+        self.assertEqual(rc, 1, out)
+        self.assertIn(f"::error::new departure from the default stack: '{next_record}'", out)
 
     def test_solidstart_nitro_check_passes_with_generated_output(self):
         base = self.commit({sc.BASELINE: ""})
         head = self.commit({
-            "sylphx.toml": TOML.format(engine="atlas", dockerfile="Dockerfile"),
+            "sylphx.toml": TOML.format(engine="sylphx", dockerfile="Dockerfile"),
             "Dockerfile": NITRO,
             "package.json": json.dumps({"dependencies": {"@solidjs/start": "1", "solid-js": "1"},
                                         "devDependencies": {"vinxi": "0.5"}}),
@@ -492,7 +618,7 @@ class GitTest(unittest.TestCase):
         for image, dockerfile in (("node", NITRO), ("bun", BUN)):
             with self.subTest(image=image):
                 head = self.commit({
-                    "sylphx.toml": TOML.format(engine="atlas", dockerfile="Dockerfile"),
+                    "sylphx.toml": TOML.format(engine="sylphx", dockerfile="Dockerfile"),
                     "Dockerfile": dockerfile,
                     "package.json": '{"dependencies": {"postgres": "3"}}',
                 })
@@ -619,7 +745,7 @@ class GitTest(unittest.TestCase):
         self.assertIn("new departure", out)
 
     def test_all_counts_clean_checkouts(self):
-        self.commit({"sylphx.toml": TOML.format(engine="atlas", dockerfile="none")})
+        self.commit({"sylphx.toml": TOML.format(engine="sylphx", dockerfile="none")})
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             sc.main(["all", self.repo])
@@ -670,7 +796,7 @@ class GitTest(unittest.TestCase):
         # Fixing one departure and deleting its shard passes cleanly.
         self.git("rm", "apps/c/sylphx.toml", ".github/stack-departures.d/apps-c.txt",
                  ".github/stack-departures.d/apps-b.txt")
-        shrunk = self.commit({"apps/b/sylphx.toml": TOML.format(engine="atlas", dockerfile="none")})
+        shrunk = self.commit({"apps/b/sylphx.toml": TOML.format(engine="sylphx", dockerfile="none")})
         rc, out = self.check(sharded, shrunk)
         self.assertEqual(rc, 0, out)
 
