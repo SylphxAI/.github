@@ -3,7 +3,8 @@
 # through the BuildCache gateway's Turbo door (`{TURBO_API}/v8/artifacts/<key>`),
 # never through GitHub artifact storage. Runs on Linux and macOS (bash 3.2).
 #
-# In:  MODE (put|get), NAME, STORE_PATH, STORE_RUN_ID, REPO_ID, REQUIRED,
+# In:  MODE (put|get), NAME, STORE_PATH, STORE_RUN_ID, GITHUB_RUN_ATTEMPT,
+#      REPO_ID, REQUIRED (get only),
 #      BUILD_CACHE_URL, BUILD_CACHE_NETWORK, BUILD_CACHE_MAX_TIME (seconds for
 #      each token attempt, default 10), RUN_STORE_MAX_BYTES (default 1 GiB, the
 #      gateway's largest entry), RUN_STORE_RETRY_DELAY (backoff base seconds, default 2),
@@ -44,8 +45,8 @@ if ! [[ "$part_bytes" =~ ^[0-9]{1,8}$ ]] || [ "$part_bytes" -eq 0 ] || [ "$part_
 fi
 
 fail() {
-  # A put with required=false and every get miss with required=false only warn.
-  if [ "$required" = false ]; then
+  # Optional reads can warn; a producer must publish a readable bundle.
+  if [ "$MODE" = get ] && [ "$required" = false ]; then
     echo "::warning::run-store $MODE $NAME: $1"
     exit 0
   fi
@@ -77,7 +78,7 @@ echo "unavailable=false" >> "$out"
 # and `unavailable=true` says found=false is not about the producer.
 unavailable_report() {
   echo "unavailable=true" >> "$out"
-  if [ "$required" = false ]; then
+  if [ "$MODE" = get ] && [ "$required" = false ]; then
     echo "::warning::run-store $MODE $NAME: store unavailable ($1); an entry may already exist"
     exit 0
   fi
@@ -325,38 +326,49 @@ raise SystemExit(0 if actual == expected else 1)
 PYDIGEST
 }
 
-# A retry keeps the first immutable root and its original deadline. Validate
-# the whole published graph before acknowledging it, including a raced root.
-check_existing_retained() {
-  local root_until existing_parts suffix index code receipt until saved_entry
-  saved_entry="$entry"
-  receipt="$(retention_receipt)" || fail "the existing bundle does not satisfy retention-days=$retention_days"
-  root_until="${receipt#retained_until=}"
-  request_entry GET "$work/existing-root" "reading the existing bundle" --max-filesize "$max_bytes"
-  [ "$code" = 200 ] || fail "the existing bundle is unreadable (HTTP $code)"
-  verify_download "$work/existing-root" || fail "the existing bundle failed SHA256 verification"
-  existing_parts="$(python3 "$parts_helper" inspect "$work/existing-root" "$work" "$max_bytes" "$part_bytes")" || fail "invalid existing parts manifest"
-  if [ "$existing_parts" -gt 0 ]; then
+# Read the published graph for consumers and for immutable-write replays.
+# The caller has already downloaded the root and holds its response headers.
+read_bundle() {
+  local root="$1" root_until="$2" root_url="$entry" count suffix index code receipt until
+  shift 2
+  verify_download "$root" || fail "the downloaded entry failed SHA256 verification"
+  count="$(python3 "$parts_helper" inspect "$root" "$work" "$max_bytes" "$part_bytes")" || fail "invalid parts manifest"
+  if [ "$count" -gt 0 ]; then
     suffix="$(cat "$work/part-suffix")"
     index=0
-    while [ "$index" -lt "$existing_parts" ]; do
-      entry="$saved_entry$suffix$index"
+    while [ "$index" -lt "$count" ]; do
+      entry="$root_url$suffix$index"
       request_entry GET "$work/part-$index" "reading bundle part $index" --max-filesize "$part_bytes"
       case "$code" in
         200) ;;
-        404) fail "an existing bundle part is missing (HTTP 404)" ;;
-        *) fail "an existing bundle part is unreadable (HTTP $code)" ;;
+        404) fail "bundle part $index is missing (HTTP 404)" ;;
+        *) fail "bundle part $index is unreadable (HTTP $code)" ;;
       esac
-      verify_download "$work/part-$index" || fail "an existing bundle part failed SHA256 verification"
-      receipt="$(retention_receipt)" || fail "an existing bundle part has no retention receipt"
-      until="${receipt#retained_until=}"
-      [ "$until" -ge "$root_until" ] || fail "the existing bundle outlives a part"
+      verify_download "$work/part-$index" || fail "bundle part $index failed SHA256 verification"
+      if [ -n "$root_until" ]; then
+        receipt="$(retention_receipt)" || fail "an existing bundle part has no retention receipt"
+        until="${receipt#retained_until=}"
+        [ "$until" -ge "$root_until" ] || fail "the existing bundle outlives a part"
+      fi
       index=$((index + 1))
     done
-    python3 "$parts_helper" join "$work/existing-root" "$work" "$max_bytes" "$part_bytes" || fail "incomplete or corrupt existing bundle"
+    python3 "$parts_helper" join "$root" "$work" "$max_bytes" "$part_bytes" || fail "incomplete or corrupt parts bundle"
+    mv "$work/bundle-joined.tgz" "$root" || fail "could not assemble bundle"
   fi
-  entry="$saved_entry"
-  echo "retained_until=$root_until" >> "$out"
+  entry="$root_url"
+  gzip -t "$root" 2>/dev/null || fail "refusing to unpack $key: corrupt gzip archive"
+  python3 "$(dirname "${BASH_SOURCE[0]}")/validate_archive.py" "$root" "$@" || fail "refusing to unpack $key: unsafe archive member"
+}
+
+keep_existing_bundle() {
+  local code receipt
+  request_entry GET "$work/existing-root" "reading the existing bundle" --max-filesize "$max_bytes"
+  [ "$code" = 200 ] || fail "${1:-could not reuse the existing bundle}: readback HTTP $code"
+  receipt="$(retention_receipt)" || fail "the existing bundle does not satisfy retention-days=$retention_days"
+  read_bundle "$work/existing-root" "${receipt#retained_until=}"
+  [ -z "$receipt" ] || echo "$receipt" >> "$out"
+  echo "run-store put $NAME: an entry already exists; it is kept"
+  exit 0
 }
 
 if [ "$MODE" = put ]; then
@@ -374,28 +386,24 @@ if [ "$MODE" = put ]; then
   echo "bytes=$bytes" >> "$out"
   echo "run-store put $NAME: packed_bytes=$bytes"
   [ "$bytes" -le "$max_bytes" ] || fail "the packed bundle is $bytes bytes, over the gateway's $max_bytes"
-  parts=0
-  if [ "$bytes" -gt "$part_bytes" ]; then
-    generation=""
-    if [ -n "$retention_days" ]; then generation="$(python3 -c 'import secrets; print(secrets.token_hex(16))')" || fail "could not name the upload generation"; fi
-    parts="$(python3 "$parts_helper" split "$work/bundle.tgz" "$work" "$max_bytes" "$part_bytes" "$generation")" || fail "could not split the packed bundle"
-    part_suffix="$(cat "$work/part-suffix")"
-  fi
   root_entry="$entry"
   # Keep an already committed protected root before touching any of its parts.
-  if [ "$parts" -gt 0 ] || [ -n "$retention_days" ]; then
+  if [ "$bytes" -gt "$part_bytes" ] || [ -n "$retention_days" ]; then
     request_entry HEAD /dev/null "checking the existing bundle" -I
     case "$code" in
       200)
         if grep -qi '^x-build-cache-scope: *protected' "$work/headers" || grep -qi '^x-build-cache-retain-until:' "$work/headers"; then
-          if [ -n "$retention_days" ]; then check_existing_retained; fi
-          echo "run-store put $NAME: an entry already exists; it is kept"
-          exit 0
+          keep_existing_bundle
         fi
         ;;
       404) ;;
       *) fail "could not check the existing bundle (HTTP $code)" ;;
     esac
+  fi
+  parts=0
+  if [ "$bytes" -gt "$part_bytes" ]; then
+    parts="$(python3 "$parts_helper" split "$work/bundle.tgz" "$work" "$max_bytes" "$part_bytes" "${GITHUB_RUN_ATTEMPT:-1}" "$retention_days")" || fail "could not split the packed bundle"
+    part_suffix="$(cat "$work/part-suffix")"
   fi
   store_entry() {
     local payload="$1"
@@ -410,20 +418,11 @@ if [ "$MODE" = put ]; then
         fi
         ;;
       409)
-        # A protected entry is written once: a re-run of the producer keeps the
-        # first attempt's bundle, built from the same commit.
-        echo "::notice::run-store put $NAME: the entry exists from an earlier attempt of this run; it is kept"
-        if [ -n "$retention_days" ] && [ "${is_part:-false}" != true ]; then
-          request_entry HEAD /dev/null "checking the existing bundle" -I
-          [ "$code" = 200 ] || fail "the existing bundle is unreadable (HTTP $code)"
-          check_existing_retained
-          exit 0
-        fi
-        if [ "${is_part:-false}" = true ]; then
-          request_entry GET "$work/existing-part" "checking the existing immutable part" --max-filesize "$part_bytes"
-          if [ "$code" != 200 ] || ! cmp -s "$payload" "$work/existing-part"; then
-            fail "an existing immutable part differs; no manifest was committed"
-          fi
+        # A root conflict is only a replay if the committed bundle is readable.
+        if [ "${is_part:-false}" != true ]; then keep_existing_bundle "HTTP 409: no readable committed bundle"; fi
+        request_entry GET "$work/existing-part" "checking the existing immutable part" --max-filesize "$part_bytes"
+        if [ "$code" != 200 ] || ! cmp -s "$payload" "$work/existing-part"; then
+          fail "HTTP 409: the immutable part differs or is missing; manifest not committed"
         fi
         stored=yes
         ;;
@@ -478,36 +477,10 @@ if [ "$code" = 404 ]; then
   fail "no entry $key (the producer job did not store it in run $STORE_RUN_ID, or it expired)"
 fi
 [ "$code" = 200 ] || fail "could not fetch $key (HTTP $code)"
-verify_download "$work/bundle.tgz" || fail "the downloaded entry failed SHA256 verification"
-parts="$(python3 "$parts_helper" inspect "$work/bundle.tgz" "$work" "$max_bytes" "$part_bytes")" || fail "invalid parts manifest"
-if [ "$parts" -gt 0 ]; then
-  root_entry="$entry"
-  part_suffix="$(cat "$work/part-suffix")"
-  index=0
-  while [ "$index" -lt "$parts" ]; do
-    entry="$root_entry$part_suffix$index"
-    request_entry GET "$work/part-$index" "reading bundle part $index" --max-filesize "$part_bytes"
-    case "$code" in
-      200) ;;
-      404) fail "bundle part $index is missing (HTTP 404)" ;;
-      *) fail "bundle part $index is unreadable (HTTP $code)" ;;
-    esac
-    verify_download "$work/part-$index" || fail "bundle part $index failed SHA256 verification"
-    index=$((index + 1))
-  done
-  python3 "$parts_helper" join "$work/bundle.tgz" "$work" "$max_bytes" "$part_bytes" || fail "incomplete or corrupt parts bundle"
-  mv "$work/bundle-joined.tgz" "$work/bundle.tgz" || fail "could not assemble bundle"
-fi
+# Validate the complete archive before anything is written to STORE_PATH.
+read_bundle "$work/bundle.tgz" "" "$STORE_PATH"
 bytes="$(file_bytes "$work/bundle.tgz")"
 [ "$bytes" -le "$max_bytes" ] || fail "the stored bundle exceeds the size limit"
-# The bundle's tar members are untrusted: reject an escaping or special member
-# before anything is written, so a bundle can never overwrite a trusted file or
-# reach outside STORE_PATH.
-if ! command -v python3 > /dev/null 2>&1; then
-  fail "python3 is required to validate the bundle"
-fi
-gzip -t "$work/bundle.tgz" 2>/dev/null || fail "refusing to unpack $key: corrupt gzip archive"
-python3 "$(dirname "${BASH_SOURCE[0]}")/validate_archive.py" "$work/bundle.tgz" "$STORE_PATH" || fail "refusing to unpack $key: unsafe archive member"
 mkdir -p "$STORE_PATH" || fail "cannot create $STORE_PATH"
 gzip -dc "$work/bundle.tgz" | tar -C "$STORE_PATH" -xf -
 rc=("${PIPESTATUS[@]}")

@@ -12,6 +12,7 @@ import io
 import json
 import os
 import pathlib
+import random
 import socket
 import subprocess
 import sys
@@ -108,7 +109,8 @@ class Fake:
     def __init__(self) -> None:
         self.store: dict[str, bytes] = {}
         self.requests: list[tuple[str, str, str | None]] = []
-        self.put_mode = "ok"  # ok | dropped | exists | full
+        self.put_mode = "ok"  # ok | dropped | full | too_large
+        self.put_statuses: dict[str, int] = {}
         self.failure_headers: dict[str, str] = {}
         self.failed_part: str | None = None
         self.protected = False
@@ -245,7 +247,7 @@ class Fake:
             def do_PUT(self) -> None:
                 owner.requests.append(("PUT", self.path, self.headers.get("Authorization")))
                 key = self._key()
-                delay = owner.put_commit_delays.get(key, 0)
+                delay = next((seconds for suffix, seconds in owner.put_commit_delays.items() if key.endswith(suffix)), 0)
                 expects_continue = delay and self.headers.get("Expect") == "100-continue"
                 if expects_continue:
                     # Opt in only for this request; the other fixtures use HTTP/1.0.
@@ -259,6 +261,9 @@ class Fake:
                     owner.continued_put_sizes.append(len(body))
                 if delay:
                     time.sleep(delay)
+                if key in owner.put_statuses:
+                    self._reply(owner.put_statuses[key])
+                    return
                 if owner.failed_part and key.endswith(owner.failed_part):
                     self._reply(413, b"body rejected", owner.failure_headers)
                     return
@@ -267,9 +272,6 @@ class Fake:
                     return
                 if owner.put_mode == "dropped":
                     self._reply(202, b'{"urls":[]}', {"x-build-cache": "dropped"})
-                elif owner.put_mode == "exists":
-                    owner.store.setdefault(key, b"")
-                    self._reply(409, b'{"error":{}}')
                 elif owner.put_mode == "full":
                     self._reply(507, b'{"error":{}}')
                 elif owner.put_mode == "too_large":
@@ -477,7 +479,7 @@ class RunStoreTest(unittest.TestCase):
         self.assertEqual(sum(method == "PUT" for method, _, _ in self.fake.requests), 2)
         self.assertEqual(self.fake.committed_puts, 1)
         self.assertIn("curl_exit=52", log)
-        self.assertIn("entry exists", log)
+        self.assertIn("an entry already exists; it is kept", log)
         members = tarfile.open(fileobj=io.BytesIO(next(iter(self.fake.store.values()))), mode="r:gz")
         with members:
             self.assertEqual(members.extractfile(source.name).read(), source.read_bytes())
@@ -584,7 +586,7 @@ class RunStoreTest(unittest.TestCase):
         self.fake.store[part] = b"x" * len(original)
         rc, log, _ = self.run_store("put", "retry-corrupt", src, **args)
         self.assertNotEqual(rc, 0, log)
-        self.assertIn("incomplete or corrupt existing bundle", log)
+        self.assertIn("incomplete or corrupt parts bundle", log)
 
     def test_short_piece_lifetime_refuses_root_publication(self) -> None:
         src = self.dir / "parts.bin"
@@ -680,7 +682,7 @@ class RunStoreTest(unittest.TestCase):
         rc, log, _ = self.run_store("put", "parts", src, RUN_STORE_PART_BYTES="1024")
         self.assertEqual(rc, 0, log)
         key = "run-store.v1.77.4242.parts"
-        self.assertTrue(self.fake.store[key].startswith(b"ci-run-store-parts-v1\n"))
+        self.assertTrue(self.fake.store[key].startswith(b"ci-run-store-parts-v2\n"))
         self.assertTrue(all(size <= 1024 for size in self.fake.put_sizes))
         puts = [path for method, path, _ in self.fake.requests if method == "PUT"]
         self.assertEqual(puts[-1], "/v8/artifacts/" + key)
@@ -716,7 +718,7 @@ class RunStoreTest(unittest.TestCase):
         src.write_bytes(os.urandom(4096))
         rc, log, _ = self.run_store("put", "parts", src, RUN_STORE_PART_BYTES="1024")
         self.assertEqual(rc, 0, log)
-        key = "run-store.v1.77.4242.parts.part-1"
+        key = next(k for k in self.fake.store if k.endswith(".part-1"))
         original = self.fake.store.pop(key)
         dest = self.dir / "missing-out"
         rc, log, out = self.run_store("get", "parts", dest, RUN_STORE_PART_BYTES="1024")
@@ -789,15 +791,101 @@ class RunStoreTest(unittest.TestCase):
         self.assertNotIn("run-store.v1.77.4242.parts", self.fake.store)
         self.assertIn("request_bytes=1024", log)
 
-    def test_incomplete_immutable_part_collision_fails_before_commit(self) -> None:
-        src = self.dir / "parts.bin"
-        src.write_bytes(os.urandom(4096))
+    def test_new_attempt_publishes_after_interrupted_immutable_upload(self) -> None:
+        src = self.dir / "index.html"
+        src.write_bytes(random.Random(1).randbytes(4096))
         self.fake.protected = True
-        self.fake.store["run-store.v1.77.4242.parts.part-0"] = b"prior incomplete producer"
-        rc, log, _ = self.run_store("put", "parts", src, RUN_STORE_PART_BYTES="1024")
-        self.assertNotEqual(rc, 0)
-        self.assertIn("immutable part differs", log)
-        self.assertNotIn("run-store.v1.77.4242.parts", self.fake.store)
+        self.fake.failed_part = ".part-1"
+        key = "run-store.v1.77.4242.site-dist"
+        args = {"RUN_STORE_PART_BYTES": "1024", "REQUIRED": "false"}
+        rc, log, _ = self.run_store("put", "site-dist", src, GITHUB_RUN_ATTEMPT="1", **args)
+        self.assertEqual(rc, 1, log)
+        self.assertNotIn(key, self.fake.store)
+        self.assertEqual(len(self.fake.store), 1)
+        orphan_key, orphan_bytes = next(iter(self.fake.store.items()))
+        self.assertRegex(orphan_key, r"\.parts-[0-9a-f]{32}\.part-0$")
+
+        self.fake.failed_part = None
+        payload = random.Random(2).randbytes(4096)
+        src.write_bytes(payload)
+        self.fake.requests.clear()
+        rc, log, out = self.run_store("put", "site-dist", src, GITHUB_RUN_ATTEMPT="2", **args)
+        self.assertEqual(rc, 0, log)
+        self.assertEqual(out["key"], key)
+        generation = json.loads(self.fake.store[key].split(b"\n", 1)[1])["generation"]
+        new_part = f"{key}.parts-{generation}.part-0"
+        self.assertNotEqual(new_part, orphan_key)
+        self.assertEqual(self.fake.store[orphan_key], orphan_bytes)
+        puts = [path for method, path, _ in self.fake.requests if method == "PUT"]
+        self.assertIn(f"/v8/artifacts/{new_part}", puts)
+        self.assertEqual(puts[-1], f"/v8/artifacts/{key}")
+
+        dest = self.dir / "published"
+        rc, log, out = self.run_store("get", "site-dist", dest, GITHUB_RUN_ATTEMPT="9", **args)
+        self.assertEqual(rc, 0, log)
+        self.assertEqual(out["found"], "true")
+        self.assertEqual((dest / src.name).read_bytes(), payload)
+
+    def test_identical_orphan_part_replays_but_differing_part_fails(self) -> None:
+        src = self.dir / "parts.bin"
+        src.write_bytes(random.Random(3).randbytes(4096))
+        self.fake.protected = True
+        root = "run-store.v1.77.4242.parts"
+        args = {"RUN_STORE_PART_BYTES": "1024", "REQUIRED": "false"}
+        self.fake.failed_part = ".part-1"
+        rc, log, _ = self.run_store("put", "parts", src, **args)
+        self.assertEqual(rc, 1, log)
+        key, original = next(iter(self.fake.store.items()))
+        self.fake.store[key] = b"incorrect part"
+        self.fake.failed_part = None
+        rc, log, _ = self.run_store("put", "parts", src, **args)
+        self.assertEqual(rc, 1, log)
+        self.assertIn("HTTP 409: the immutable part differs", log)
+        self.assertNotIn(root, self.fake.store)
+        self.fake.store[key] = original
+        rc, log, _ = self.run_store("put", "parts", src, **args)
+        self.assertEqual(rc, 0, log)
+        self.assertIn(root, self.fake.store)
+
+    def test_manifest_commit_failure_is_never_success(self) -> None:
+        src = self.dir / "parts.bin"
+        src.write_bytes(random.Random(4).randbytes(4096))
+        for status in (409, 413, 503):
+            with self.subTest(status=status):
+                name = f"commit-{status}"
+                key = f"run-store.v1.77.4242.{name}"
+                self.fake.put_statuses[key] = status
+                rc, log, out = self.run_store("put", name, src, RUN_STORE_PART_BYTES="1024", REQUIRED="false")
+                self.assertEqual(rc, 1, log)
+                self.assertIn(f"HTTP {status}", log)
+                self.assertEqual(out["unavailable"], str(status == 503).lower())
+                self.assertNotIn(key, self.fake.store)
+                self.assertTrue(any(k.startswith(key + ".parts-") for k in self.fake.store))
+
+    def test_manifest_race_requires_the_existing_graph_to_be_readable(self) -> None:
+        src = self.dir / "parts.bin"
+        src.write_bytes(random.Random(5).randbytes(4096))
+        self.fake.protected = True
+        root = "run-store.v1.77.4242.race"
+        args = {"RUN_STORE_PART_BYTES": "1024", "REQUIRED": "false"}
+        rc, log, _ = self.run_store("put", "race", src, **args)
+        self.assertEqual(rc, 0, log)
+        committed = dict(self.fake.store)
+        # Miss the early HEAD to simulate a root committed by another producer.
+        self.fake.head_statuses = [404]
+        rc, log, _ = self.run_store("put", "race", src, **args)
+        self.assertEqual(rc, 0, log)
+        self.assertIn("an entry already exists; it is kept", log)
+        self.assertEqual(self.fake.store, committed)
+        del self.fake.store[next(k for k in committed if k.endswith(".part-0"))]
+        # Neither an existing HEAD nor a raced PUT 409 proves the graph is valid.
+        for raced in (False, True):
+            with self.subTest(raced=raced):
+                self.fake.head_statuses = [404] if raced else []
+                rc, log, _ = self.run_store("put", "race", src, GITHUB_RUN_ATTEMPT="2", **args)
+                self.assertEqual(rc, 1, log)
+                self.assertIn("bundle part 0 is missing (HTTP 404)", log)
+                self.assertEqual(self.fake.store[root], committed[root])
 
     def test_manifest_bounds_refuse_unbounded_part_fetches(self) -> None:
         key = "run-store.v1.77.4242.invalid"
@@ -886,9 +974,8 @@ class RunStoreTest(unittest.TestCase):
         payload = os.urandom(part_bytes + 4096)
         src.write_bytes(payload)
         key = "run-store.v1.77.4242.slow-commit"
-        part_path = f"/v8/artifacts/{key}.part-0"
         # Leave room for curl to average the upload burst before detecting low speed.
-        self.fake.put_commit_delays[f"{key}.part-0"] = 12
+        self.fake.put_commit_delays[".part-0"] = 12
         args = {"RUN_STORE_PART_BYTES": str(part_bytes), "RUN_STORE_STALL_TIME": "2"}
         rc, log, out = self.run_store(
             "put", "slow-commit", src, RUN_STORE_REQUEST_MAX_TIME="20", RUN_STORE_REQUEST_BUDGET="20", **args
@@ -897,7 +984,10 @@ class RunStoreTest(unittest.TestCase):
         self.assertEqual(out["unavailable"], "false")
         self.assertNotIn("curl_exit=28", log)
         self.assertEqual(self.fake.continued_put_sizes, [part_bytes])
-        self.assertEqual([method for method, path, _ in self.fake.requests if path == part_path], ["PUT", "HEAD"])
+        part_requests = [(method, path) for method, path, _ in self.fake.requests if path.endswith(".part-0")]
+        part_path = part_requests[0][1]
+        self.assertTrue(part_path.startswith(f"/v8/artifacts/{key}.parts-"))
+        self.assertEqual(part_requests, [("PUT", part_path), ("HEAD", part_path)])
 
         dest = self.dir / "readback"
         rc, log, out = self.run_store("get", "slow-commit", dest, **args)
@@ -910,8 +1000,7 @@ class RunStoreTest(unittest.TestCase):
         src = self.dir / "payload.bin"
         src.write_bytes(os.urandom(part_bytes + 4096))
         key = "run-store.v1.77.4242.no-commit-ack"
-        part = f"{key}.part-0"
-        self.fake.put_commit_delays[part] = 12
+        self.fake.put_commit_delays[".part-0"] = 12
         start = time.monotonic()
         rc, log, out = self.run_store(
             "put", "no-commit-ack", src, RUN_STORE_PART_BYTES=str(part_bytes),
@@ -925,7 +1014,9 @@ class RunStoreTest(unittest.TestCase):
         self.assertRegex(log, r"network run-store-put: attempt=1/5 curl_exit=28 .*http_code=100 stop=retry")
         self.assertRegex(log, r"network run-store-put: .*curl_exit=28 .*stop=budget-exhausted")
         self.assertGreaterEqual(self.fake.continued_put_sizes.count(part_bytes), 2)
-        self.assertEqual({path for method, path, _ in self.fake.requests if method == "PUT"}, {f"/v8/artifacts/{part}"})
+        puts = {path for method, path, _ in self.fake.requests if method == "PUT"}
+        self.assertEqual(len(puts), 1)
+        self.assertRegex(puts.pop(), rf"^/v8/artifacts/{key}\.parts-[0-9a-f]{{32}}\.part-0$")
         self.assertNotIn(key, self.fake.store)
 
     def test_accepted_put_survives_transient_head_503_without_resending_upload(self) -> None:
@@ -967,22 +1058,30 @@ class RunStoreTest(unittest.TestCase):
         self.assertIn("dropped the write", log)
         self.assertEqual(sum(1 for r in self.fake.requests if r[0] == "PUT"), 1)
 
-    def test_best_effort_put_only_warns(self) -> None:
+    def test_optional_flag_cannot_mask_failed_put(self) -> None:
         src = self.dir / "f.txt"
         src.write_text("x")
         self.fake.put_mode = "full"
         rc, log, _ = self.run_store("put", "f", src, REQUIRED="false")
-        self.assertEqual(rc, 0, log)
-        self.assertIn("::warning::run-store put f: could not store the bundle (HTTP 507 ", log)
+        self.assertEqual(rc, 1, log)
+        self.assertIn("::error::run-store put f: could not store the bundle (HTTP 507 ", log)
         self.assertEqual(sum(1 for r in self.fake.requests if r[0] == "PUT"), 5)
 
     def test_protected_rerun_keeps_the_first_entry(self) -> None:
         src = self.dir / "f.txt"
         src.write_text("x")
-        self.fake.put_mode = "exists"
+        self.fake.protected = True
+        key = "run-store.v1.77.4242.f"
+        self.fake.store[key] = bundle([regular(src.name, b"first bytes")])
+        original = self.fake.store[key]
         rc, log, _ = self.run_store("put", "f", src)
         self.assertEqual(rc, 0, log)
-        self.assertIn("::notice::", log)
+        self.assertIn("an entry already exists; it is kept", log)
+        self.assertEqual(self.fake.store[key], original)
+        self.fake.store[key] = b"not a valid bundle"
+        rc, log, _ = self.run_store("put", "f", src, REQUIRED="false")
+        self.assertEqual(rc, 1, log)
+        self.assertIn("corrupt gzip archive", log)
 
     def test_no_oidc_fails_without_retry(self) -> None:
         src = self.dir / "f.txt"
