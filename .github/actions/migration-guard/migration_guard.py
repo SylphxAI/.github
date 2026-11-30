@@ -1561,6 +1561,7 @@ def token_violations(tokens: list[Token], dialect: str, nesting: int = 0,
                      historical_tables: set[str] | None = None,
                      marked_tokens: set[int] | None = None, *,
                      all_table_drops: bool = False,
+                     proven_type_changes: frozenset[int] | set[int] = frozenset(),
                      verified_drops: frozenset[int] | set[int] = frozenset()) -> list[tuple[int, str]]:
     if nesting > 64:
         raise SqlError("procedural body nesting is too deep to inspect")
@@ -1754,6 +1755,8 @@ def token_violations(tokens: list[Token], dialect: str, nesting: int = 0,
         if at < len(stmt) and kw(stmt[at], "ONLY"):
             at += 1
         table, at = name(stmt, at)
+        if dialect == "postgres" and at < len(stmt) and stmt[at].kind == "symbol" and stmt[at].value == "*":
+            at += 1
         clauses = []
         for clause in split(stmt[at:], ","):
             pos = 2 if starts(clause, "ADD", "COLUMN") else 1
@@ -1784,7 +1787,7 @@ def token_violations(tokens: list[Token], dialect: str, nesting: int = 0,
                 column, at = name(flat, at)
                 rest = flat[at:]
                 key = table, column
-                if starts(rest, "TYPE") or starts(rest, "SET", "DATA", "TYPE"):
+                if id(first) not in proven_type_changes and (starts(rest, "TYPE") or starts(rest, "SET", "DATA", "TYPE")):
                     out.append((first.line, "column type change (narrowing cannot be excluded)"))
                 if starts(rest, "SET", "DEFAULT"):
                     defaults.add(key)
@@ -2167,15 +2170,20 @@ def paired_concurrent_index_valid(sql: str, tokens: list[Token], dialect: str,
 
 def check_sql(sql: str, dialect: str, concurrent_index_runtime: str = "",
               later_bodies: tuple[str, ...] | list[str] = (), *,
-              historical_tables: set[str] | None = None) -> list[tuple[int, str]]:
+              historical_tables: set[str] | None = None,
+              type_history: ColumnTypeHistory | None = None) -> list[tuple[int, str]]:
     tokens, markers = lex(sql, dialect)
     if (concurrent_index_runtime != CONCURRENT_INDEX_RUNTIME
             and paired_concurrent_index_valid(sql, tokens, dialect, later_bodies)):
         return []
     # Lexical failures remain errors even when a marker is present.
     marked_tokens = {id(tokens[m.next_token]) for m in markers if m.next_token < len(tokens)}
+    proven = set()
+    if dialect == "postgres" and has_alter_type(tokens):
+        facts = type_history if type_history is not None else ColumnTypeHistory()
+        proven = facts.replay(sql_statements(tokens, dialect), dialect)
     errors = token_violations(tokens, dialect, historical_tables=historical_tables,
-                              marked_tokens=marked_tokens)
+                              marked_tokens=marked_tokens, proven_type_changes=proven)
     # A released-expand reference does not prove resumability or effective
     # connection bounds. Operational findings are never marker exemptions.
     operational = concurrent_index_violations(sql, tokens, dialect, concurrent_index_runtime)
@@ -2192,7 +2200,7 @@ def check_sql(sql: str, dialect: str, concurrent_index_runtime: str = "",
 
 
 class Column(NamedTuple):
-    sql_type: tuple[tuple[str, str], ...]
+    sql_type: TypeSignature
     required: bool
     default: bool
     line: int
@@ -2842,6 +2850,417 @@ def snapshot_foreign_actions(definition: list[Token], dialect: str,
     return {(source, target, referenced, action): line for line, action in actions}
 
 
+TypeSignature = tuple[tuple[str, str], ...]
+
+# Match the entire scalar type, never just a prefix (array, domain, charset,
+# unsigned, collation, etc. need their own proof). Typmods are SQL token values.
+SCALAR_TYPE = re.compile(
+    r"(SMALLINT|INT2|INTEGER|INT|INT4|BIGINT|INT8|NUMERIC|DECIMAL|REAL|FLOAT4|"
+    r"DOUBLE PRECISION|FLOAT8|VARCHAR|CHARACTER VARYING|CHAR|CHARACTER|TEXT)"
+    r"(?: \( ([0-9]{1,10})(?: , ([+-]? ?[0-9]{1,10}))? \))?"
+)
+INTEGER_DIGITS = {"SMALLINT": 5, "INT2": 5, "INTEGER": 10, "INT": 10, "INT4": 10,
+                  "BIGINT": 19, "INT8": 19}
+
+
+class ScalarType(NamedTuple):
+    family: str
+    width: int | None = None  # integral digits, float bits, or characters
+    scale: int | None = None
+
+
+def scalar_type(sql_type: TypeSignature, dialect: str) -> ScalarType | None:
+    if dialect not in {"postgres", "mysql"} or any(kind not in {"word", "symbol"} for kind, _ in sql_type):
+        return None
+    text = " ".join(value for _, value in sql_type)
+    if dialect == "postgres":
+        text = text.removeprefix("PG_CATALOG . ")
+    m = SCALAR_TYPE.fullmatch(text)
+    if not m:
+        return None
+    base, size, scale = m.groups()
+    width = int(size) if size is not None else None
+    if width == 0:
+        return None
+    if base in {"NUMERIC", "DECIMAL"}:
+        if width is None:
+            # MySQL DECIMAL with no typmod is DECIMAL(10,0), not unbounded.
+            return ScalarType("numeric") if dialect == "postgres" else ScalarType("numeric", 10, 0)
+        frac = int(scale.replace(" ", "")) if scale is not None else 0
+        if dialect == "mysql" and not (0 <= frac <= min(width, 30) and width <= 65):
+            return None
+        if dialect == "postgres" and not (-1000 <= frac <= 1000 and width <= 1000):
+            return None
+        return ScalarType("numeric", width - frac, frac)
+    if scale is not None:
+        return None
+    if base in {"CHAR", "CHARACTER"}:
+        return ScalarType("char", width if width is not None else 1)
+    if base in {"VARCHAR", "CHARACTER VARYING"}:
+        return ScalarType("varchar", width) if width is not None or dialect == "postgres" else None
+    if width is not None:
+        return None
+    if base in INTEGER_DIGITS:
+        return ScalarType("integer", INTEGER_DIGITS[base])
+    if base == "TEXT":
+        return ScalarType("text")
+    if dialect == "mysql" and base == "REAL":
+        return ScalarType("mysql_real")  # depends on REAL_AS_FLOAT
+    return ScalarType("float", 32 if base in {"REAL", "FLOAT4"} else 64)
+
+
+def is_provably_lossless_widening(before_type: TypeSignature | None,
+                                  after_type: TypeSignature,
+                                  dialect: str = "postgres") -> bool:
+    """Does the destination preserve the entire source value domain?"""
+    if not before_type or not after_type:
+        return False
+    if before_type == after_type:
+        return True
+    before, after = scalar_type(before_type, dialect), scalar_type(after_type, dialect)
+    if before is None or after is None:
+        return False
+    if before == after:
+        return True
+    if after.family == "numeric" and before.family in {"numeric", "integer"}:
+        if after.width is None:
+            return True
+        scale = before.scale if before.scale is not None else 0
+        return (before.width is not None and before.width <= after.width
+                and after.scale is not None and scale <= after.scale)
+    if before.family == "mysql_real" and after == ScalarType("float", 64):
+        return True
+    if before.family == after.family and before.family in {"integer", "float"}:
+        return before.width <= after.width
+    if before.family in {"char", "varchar"}:
+        if after.family == "text":
+            return True
+        if after.family == "varchar":
+            return after.width is None or (before.width is not None and before.width <= after.width)
+    return False
+
+
+def column_declared_type(definition: list[Token], at: int, dialect: str):
+    """Use the same type/column-attribute boundary for replay and snapshots."""
+    depth, end = 0, len(definition)
+    for i in range(at, len(definition)):
+        token = definition[i]
+        if depth == 0 and token.kind == "word" and token.value in {
+                "NOT", "NULL", "DEFAULT", "PRIMARY", "UNIQUE", "REFERENCES", "CHECK",
+                "CONSTRAINT", "GENERATED", "AUTO_INCREMENT", "COMMENT"}:
+            end = i
+            break
+        if token.kind == "symbol":
+            depth += (token.value == "(") - (token.value == ")")
+    sql_type, rest = definition[at:end], definition[end:]
+    options = []
+    flat = top_level(rest)
+    for i, token in enumerate(flat):
+        # MySQL permits column options on either side of DEFAULT/COMMENT.
+        if kw(token, "COLLATE") or dialect == "mysql" and (
+                kw(token, "CHARSET") or starts(flat[i:], "CHARACTER", "SET")):
+            _, option_end = snapshot_name(flat, i + (2 if kw(token, "CHARACTER") else 1), dialect)
+            options.extend(flat[i:option_end])
+    return sql_type, rest, type_signature(sql_type + options)
+
+
+def type_signature(tokens: list[Token]) -> TypeSignature:
+    # Keyword folding must not turn a Unicode custom type into a built-in.
+    return tuple((t.kind, t.raw if t.kind == "word" and not t.raw.isascii() else value)
+                 for t, (_, value) in zip(tokens, signature(tokens)))
+
+
+def has_alter_type(tokens: list[Token]) -> bool:
+    return any(kw(t, "TYPE") for t in tokens) and (
+        has(tokens, "ALTER", "TABLE") or has(tokens, "ALTER", "FOREIGN", "TABLE"))
+
+
+def alter_table(stmt: list[Token], dialect: str):
+    at = 2 if starts(stmt, "ALTER", "TABLE") else 3 if starts(stmt, "ALTER", "FOREIGN", "TABLE") else None
+    if at is None:
+        return None
+    if starts(stmt[at:], "IF", "EXISTS"):
+        at += 2
+    if dialect == "postgres" and starts(stmt[at:], "ONLY"):
+        at += 1
+    table, at = replay_name(stmt, at, dialect)
+    if at < len(stmt) and stmt[at].kind == "symbol" and stmt[at].value == "*":
+        at += 1
+    return table, split(stmt[at:], ",")
+
+
+def replay_name(tokens: list[Token], at: int, dialect: str):
+    # PostgreSQL folds ASCII letters in unquoted identifiers and truncates at
+    # 63 bytes. Never let a spelling the proof doesn't model alias another key.
+    parts, end = snapshot_name(tokens, at, dialect)
+    identifiers = tokens[at:end:2]
+    if dialect == "postgres" and any(not token.value.isascii() or len(token.value) > 63
+                                     or token.kind == "identifier" and not token.raw.startswith('"')
+                                     for token in identifiers):
+        raise SqlError("unsupported identifier in type history")
+    return parts, end
+
+
+def relation_key(table: tuple[str, ...], dialect: str) -> tuple[str, ...]:
+    if dialect == "sqlite":
+        table = tuple(part.lower() for part in table)
+    if len(table) == 1 and dialect != "mysql":
+        return ("public" if dialect == "postgres" else "main", *table)
+    return table
+
+
+def table_constraint(definition: list[Token], dialect: str) -> bool:
+    return bool(definition) and definition[0].kind == "word" and definition[0].value in (
+        {"CONSTRAINT", "PRIMARY", "UNIQUE", "FOREIGN", "CHECK", "EXCLUDE"}
+        | ({"KEY", "INDEX", "FULLTEXT", "SPATIAL"} if dialect == "mysql" else set()))
+
+
+class ColumnTypeHistory:
+    """Replay explicit DDL facts; opaque or ambiguous DDL can only remove facts.
+
+    This is schema-source analysis, not execution of historical SQL. A migration
+    directory describes one database from its declared baseline. Never obtain a
+    fact from inside a conditional/procedural body or from another directory.
+    """
+    def __init__(self):
+        self.columns: dict[tuple[str, ...], dict[str, TypeSignature | None]] = {}
+        self.complete: set[tuple[str, ...]] = set()
+        self.absent: set[tuple[str, ...]] = set()
+        self.incomplete = False
+        self.uncertain_path = False
+
+    def forget(self, table: tuple[str, ...] | None = None) -> None:
+        if table is None:
+            self.columns.clear()
+            self.complete.clear()
+            self.absent.clear()
+            self.incomplete = True
+        else:
+            self.columns[table] = {}
+            self.complete.discard(table)
+            self.absent.discard(table)
+
+    def replay(self, statements: list[list[Token]], dialect: str) -> set[int]:
+        proven: set[int] = set()
+        for stmt in statements:
+            try:
+                if self.namespace_barrier(stmt, dialect):
+                    self.forget()
+                    self.uncertain_path = True
+                elif self.uncertain_path:
+                    # A changed path can also shadow built-in type names.
+                    continue
+                elif starts(stmt, "DO") and dialect == "postgres":
+                    self.replay_do(stmt, dialect)
+                else:
+                    proven.update(self.statement(stmt, dialect))
+            except SqlError:
+                # A valid but unmodeled history statement is not a narrowing
+                # finding by itself, but cannot leave stale proof behind.
+                self.forget()
+        return proven
+
+    @staticmethod
+    def namespace_barrier(stmt: list[Token], dialect: str) -> bool:
+        if dialect != "postgres":
+            return starts(stmt, "USE") or starts(stmt, "ATTACH") or starts(stmt, "DETACH")
+        if starts(stmt, "SET") or starts(stmt, "RESET") or starts(stmt, "DISCARD"):
+            return bool({"search_path", "schema", "role", "authorization", "all"}
+                        & {t.value.lower() for t in top_level(stmt)[1:] if t.kind in {"word", "identifier"}})
+        for i, t in enumerate(stmt[:-2]):
+            if t.kind in {"word", "identifier"} and t.value.lower() == "set_config" and stmt[i + 1].value == "(":
+                setting = unquote_postgres_literal(stmt[i + 2])
+                if setting is None or setting.lower() in {"search_path", "role", "session_authorization"}:
+                    return True
+        return False
+
+    def replay_do(self, stmt: list[Token], dialect: str) -> None:
+        # Do not trust procedural statements to run. Inspect for invalidation
+        # only, including literal format templates with identifier placeholders.
+        source = unquote_postgres_literal(stmt[1]) if len(stmt) == 2 else None
+        if source is None:
+            self.forget()
+            self.uncertain_path = True
+            return
+        tokens, _ = lex(source, dialect)
+        for part in split(tokens, ";"):
+            if self.namespace_barrier(part, dialect) or any(
+                    t.kind == "word" and t.value in {"SEARCH_PATH", "RESET", "DISCARD"} for t in part):
+                self.forget()
+                self.uncertain_path = True
+                return
+            for i, token in enumerate(part):
+                if token.kind != "word":
+                    continue
+                if token.value in {"ALTER", "CREATE", "DROP"}:
+                    self.invalidate_ddl(part[i:], dialect)
+                elif token.value in {"EXECUTE", "CALL", "DO"} and not (starts(part[i:], "DO", "NOTHING") or starts(part[i:], "DO", "UPDATE")):
+                    tail = part[i:]
+                    source = unquote_postgres_literal(tail[1]) if len(tail) == 2 and kw(token, "EXECUTE") else None
+                    if starts(tail, "EXECUTE", "FORMAT") and len(tail) > 5 and tail[2].value == "(":
+                        args, end = group(tail, 2)
+                        template = unquote_postgres_literal(args[0]) if args else None
+                        # Only identifier substitutions, never executable SQL
+                        # fragments. An identifier placeholder may name any table.
+                        if template is not None and len(args) > 2 and args[1].value == "," and (
+                                end == len(tail) or starts(tail[end:], "INTO")) and "%" not in template.replace("%I", ""):
+                            source = template.replace("%I", '"__guard_unknown_relation__"')
+                    if source is None:
+                        self.forget()
+                        self.uncertain_path = True
+                        return
+                    expanded, _ = lex(source, dialect)
+                    for dynamic in sql_statements(expanded, dialect):
+                        if self.namespace_barrier(dynamic, dialect) or not self.invalidate_ddl(dynamic, dialect):
+                            self.forget()
+                            self.uncertain_path = True
+                            return
+
+    @staticmethod
+    def neutral_alter(clause: list[Token]) -> bool:
+        return any(starts(clause, *prefix) for prefix in (
+            ("ENABLE", "ROW", "LEVEL", "SECURITY"), ("DISABLE", "ROW", "LEVEL", "SECURITY"),
+            ("FORCE", "ROW", "LEVEL", "SECURITY"), ("NO", "FORCE", "ROW", "LEVEL", "SECURITY"),
+            ("VALIDATE", "CONSTRAINT"), ("RENAME", "CONSTRAINT"), ("OWNER", "TO")))
+
+    def invalidate_ddl(self, stmt: list[Token], dialect: str) -> bool:
+        """Forget the possible DDL targets of an executed procedural statement."""
+        alter = alter_table(stmt, dialect)
+        if alter:
+            table, clauses = alter
+            if not all(self.neutral_alter(c) for c in clauses):
+                if any(any(starts(c, *prefix) for prefix in (
+                        ("RENAME",), ("SET", "SCHEMA"), ("INHERIT",), ("ATTACH",))) for c in clauses) or (
+                        "__guard_unknown_relation__" in table):
+                    self.forget()
+                else:
+                    self.forget(relation_key(table, dialect))
+            return True
+        at = table_start(stmt)
+        if at is not None or starts(stmt, "DROP", "TABLE") or starts(stmt, "DROP", "SCHEMA"):
+            self.forget()
+            return True
+        return bool(stmt) and stmt[0].kind == "word" and stmt[0].value in {"SELECT", "UPDATE", "INSERT", "DELETE"} and not (
+            starts(stmt, "SELECT") and has(stmt, "INTO"))
+
+    def statement(self, stmt: list[Token], dialect: str) -> set[int]:
+        proven: set[int] = set()
+        if (starts(stmt, "CREATE", "TEMP") or starts(stmt, "CREATE", "TEMPORARY")
+                or starts(stmt, "SELECT") and has(top_level(stmt), "INTO")):
+            # A temporary relation can shadow a persistent table.
+            self.forget()
+            self.uncertain_path = True
+            return proven
+        create_at = table_start(stmt)
+        if create_at is not None:
+            conditional = starts(stmt[create_at:], "IF", "NOT", "EXISTS")
+            table, end = replay_name(stmt, create_at + (3 if conditional else 0), dialect)
+            table = relation_key(table, dialect)
+            if has(stmt[end:], "INHERITS") or has(stmt[end:], "PARTITION", "OF"):
+                self.forget()
+                return proven
+            if conditional and table not in self.absent and (self.incomplete or table in self.columns):
+                return proven  # cannot replace the type of a pre-existing relation
+            self.forget(table)
+            if end < len(stmt) and stmt[end].kind == "symbol" and stmt[end].value == "(":
+                body, _ = group(stmt, end)
+                if any(starts(c, "LIKE") for c in split(body, ",")):
+                    return proven
+                columns = {}
+                for definition in split(body, ","):
+                    if not table_constraint(definition, dialect):
+                        column, at = replay_name(definition, 0, dialect)
+                        columns[column[-1]] = column_declared_type(definition, at, dialect)[2]
+                self.columns[table] = columns
+                self.complete.add(table)
+            return proven
+        if starts(stmt, "DROP", "TABLE"):
+            at = 4 if starts(stmt[2:], "IF", "EXISTS") else 2
+            for part in split(stmt[at:], ","):
+                table, _ = replay_name(part, 0, dialect)
+                key = relation_key(table, dialect)
+                self.forget(key)
+                self.absent.add(key)
+            return proven
+        if any(starts(stmt, *prefix) for prefix in (
+                ("ALTER", "SCHEMA"), ("DROP", "SCHEMA"), ("IMPORT", "FOREIGN", "SCHEMA"),
+                ("RENAME", "TABLE"), ("ROLLBACK",), ("ABORT",), ("CREATE", "CAST"),
+                ("DROP", "CAST"), ("CREATE", "EVENT", "TRIGGER"), ("ALTER", "EXTENSION"),
+                ("CALL",), ("EXECUTE",), ("PREPARE",))):
+            self.forget()
+            if any(starts(stmt, word) for word in ("CALL", "EXECUTE", "PREPARE")):
+                self.uncertain_path = True
+            return proven
+        alter = alter_table(stmt, dialect)
+        if not alter:
+            return proven
+        table, clauses = alter
+        key = relation_key(table, dialect)
+        table_at = 3 if starts(stmt, "ALTER", "FOREIGN", "TABLE") else 2
+        if starts(stmt[table_at:], "IF", "EXISTS") and key not in self.complete:
+            self.forget(key)  # the entire statement might be a no-op
+            return proven
+        if any(any(starts(c, *prefix) for prefix in (
+                ("SET", "SCHEMA"), ("INHERIT",), ("ATTACH", "PARTITION"))) for c in clauses):
+            self.forget()
+            return proven
+        columns = self.columns.setdefault(key, {})
+        prior = columns.copy()  # clauses in one ALTER are not sequential SQL statements
+        for clause in clauses:
+            first = clause[0]
+            if self.neutral_alter(clause):
+                continue
+            at = 2 if starts(clause[1:], "COLUMN") else 1
+            if kw(first, "ADD"):
+                conditional = starts(clause[at:], "IF", "NOT", "EXISTS")
+                at += 3 if conditional else 0
+                if table_constraint(clause[at:], dialect):
+                    continue
+                column, end = replay_name(clause, at, dialect)
+                col = column[-1]
+                if not conditional or key in self.complete and col not in columns:
+                    columns[col] = column_declared_type(clause, end, dialect)[2]
+            elif kw(first, "DROP"):
+                if starts(clause[at:], "CONSTRAINT"):
+                    continue
+                at += 2 if starts(clause[at:], "IF", "EXISTS") else 0
+                column, _ = replay_name(clause, at, dialect)
+                columns.pop(column[-1], None)
+            elif kw(first, "ALTER"):
+                column, end = replay_name(clause, at, dialect)
+                col = column[-1]
+                rest = clause[end:]
+                type_at = 1 if starts(rest, "TYPE") else 3 if starts(rest, "SET", "DATA", "TYPE") else None
+                if type_at is not None:
+                    previous = prior.get(col)
+                    target = rest[type_at:]
+                    using_at = next((i for i, t in enumerate(target) if kw(t, "USING")), len(target))
+                    after = type_signature(target[:using_at])
+                    # Replay only modeled built-ins (equal opaque signatures
+                    # alone cannot prove the source and target resolve alike).
+                    if (using_at == len(target) and scalar_type(previous or (), dialect) is not None
+                            and is_provably_lossless_widening(previous, after, dialect)):
+                        proven.add(id(first))
+                    columns[col] = after
+            elif starts(clause, "RENAME", "TO"):
+                destination, _ = replay_name(clause, 2, dialect)
+                new_key = (*key[:-1], destination[-1])
+                if key in self.complete:
+                    self.complete.add(new_key)
+                self.columns[new_key] = self.columns.pop(key)
+                self.absent.discard(new_key)
+                self.complete.discard(key)
+                self.absent.add(key)
+            elif kw(first, "RENAME"):
+                old, end = replay_name(clause, at, dialect)
+                new, _ = replay_name(clause, end + 1, dialect)
+                columns[new[-1]] = columns.pop(old[-1], None)
+            elif kw(first, "MODIFY") or kw(first, "CHANGE"):
+                self.forget(key)
+                return set()
+        return proven
+
+
 def snapshot(sql: str, dialect: str) -> tuple[dict[tuple[str, ...], Table], list[list[Token]], set[str]]:
     tokens, markers = lex(sql, dialect)
     statements = split(tokens, ";")
@@ -2910,32 +3329,15 @@ def snapshot(sql: str, dialect: str) -> tuple[dict[tuple[str, ...], Table], list
             foreign_actions.update(snapshot_foreign_actions(definition, dialect, column_name))
             if column_name in columns:
                 raise SqlError(f"duplicate column {column_name}")
-            depth, type_end = 0, len(definition)
-            for i in range(at, len(definition)):
-                token = definition[i]
-                if depth == 0 and any(kw(token, word) for word in (
-                        "NOT", "NULL", "DEFAULT", "PRIMARY", "UNIQUE", "REFERENCES", "CHECK", "CONSTRAINT", "GENERATED", "AUTO_INCREMENT", "COMMENT")):
-                    type_end = i
-                    break
-                if token.kind == "symbol":
-                    depth += (token.value == "(") - (token.value == ")")
-            sql_type = definition[at:type_end]
+            sql_type, rest, sql_type_signature = column_declared_type(definition, at, dialect)
             if not sql_type:
                 raise SqlError(f"column {column_name} has no explicit type")
-            rest = definition[type_end:]
             flat = top_level(rest)
-            # MySQL COLLATE is a column attribute and can follow DEFAULT or
-            # COMMENT, outside the leading type tokens.
-            collation = []
-            for i, token in enumerate(flat):
-                if kw(token, "COLLATE"):
-                    _, collation_end = snapshot_name(flat, i + 1, dialect)
-                    collation.extend(flat[i:collation_end])
             generated = has(flat, "GENERATED") or has(flat, "AUTO_INCREMENT") or any(has(sql_type, t) for t in ("SERIAL", "BIGSERIAL", "SMALLSERIAL"))
             default_at = next((i for i, t in enumerate(rest) if kw(t, "DEFAULT")), None)
             default = generated or default_at is not None and default_at + 1 < len(rest) and not kw(rest[default_at + 1], "NULL")
             required = has(flat, "NOT", "NULL") or has(flat, "PRIMARY", "KEY") or generated and (has(flat, "IDENTITY") or has(flat, "AUTO_INCREMENT") or has(sql_type, "SERIAL") or has(sql_type, "BIGSERIAL") or has(sql_type, "SMALLSERIAL"))
-            columns[column_name] = Column(signature(sql_type + collation), required, default, definition[0].line)
+            columns[column_name] = Column(sql_type_signature, required, default, definition[0].line)
         for column in primary:
             if column not in columns:
                 raise SqlError(f"primary key references undeclared column {column}")
@@ -2970,7 +3372,7 @@ def check_schema(old_sql: str, new_sql: str, dialect: str) -> list[tuple[int, st
             after = current.columns.get(column)
             if after is None:
                 errors.append((current.line, f"column {label}.{column} was removed or renamed"))
-            elif before.sql_type != after.sql_type:
+            elif not is_provably_lossless_widening(before.sql_type, after.sql_type, dialect):
                 errors.append((after.line, f"column {label}.{column} type changed (narrowing cannot be excluded)"))
         for column, after in current.columns.items():
             before = previous.columns.get(column)
@@ -3330,9 +3732,39 @@ def check_range(root: Path, base: str, head: str, dirs: list[str], dialect: str,
                     if dialect_for(historical_path) == file_dialect:
                         historical_tables.update(declared_tables(
                             git(root, "cat-file", "blob", historical_blob[1]), file_dialect))
+            type_history = None
+            if file_dialect == "postgres" and has_alter_type(lex(sql, file_dialect)[0]):
+                type_history = ColumnTypeHistory()
+                # Use immutable blobs, never a PR edit to a historical SQL
+                # file. Only earlier migrations in this database can be facts.
+                chain = {p: blob for p, blob in ({p: new[p] for p in added} | base_migrations).items()
+                         if p not in withdrawals and str(PurePosixPath(p).parent) == parent
+                         and dialect_for(p) == file_dialect}
+                paths = sorted(chain)
+                numbered = [version(p) for p in paths if version(p) is not None]
+                if len(numbered) == len(paths):
+                    paths.sort(key=version)
+                elif numbered != sorted(numbered):
+                    # Numeric and filename order disagree in a mixed chain.
+                    paths = [path]
+                    type_history.forget()
+                for historical_path in paths:
+                    if historical_path == path:
+                        break
+                    historical_blob = chain[historical_path]
+                    if historical_blob[0] not in {"100644", "100755"}:
+                        type_history.forget()
+                        continue
+                    try:
+                        body = git(root, "cat-file", "blob", historical_blob[1])
+                        type_history.replay(sql_statements(lex(body, file_dialect)[0], file_dialect), file_dialect)
+                    except (SqlError, UnicodeError):
+                        type_history.forget()
+                # The final check uses the same state machine on statements in
+                # the candidate, so an earlier change can establish a new type.
             errors.extend(f"{path}:{line}: {reason}" for line, reason in check_sql(
                 sql, file_dialect, concurrent_index_runtime, later_bodies=later_bodies,
-                historical_tables=historical_tables))
+                historical_tables=historical_tables, type_history=type_history))
         except (SqlError, UnicodeError) as exc:
             errors.append(f"{path}: cannot inspect SQL: {exc}")
     for path in schemas or []:
