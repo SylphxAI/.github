@@ -375,8 +375,9 @@ skip the artifact rule.
 
 ### Consumer rollout
 
-Callers pin `SylphxAI/.github` by full commit SHA (`# main`), so merging this
-rule does not change pinned consumers until their pin advances:
+Callers using `@main` receive updates when they merge. Callers that opt into
+immutable SHAs can use `# main` for Renovate updates.
+
 1. Inventory workflows and local composite actions offline with
    `WORKFLOW_LINT_RULES=artifact-retention python3 path/to/workflow-lint/contract.py`.
 2. Use [run-store](../../../docs/run-store.md) for large handoffs and apply the

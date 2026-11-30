@@ -12,8 +12,8 @@ description: >
   Vendor model version literals in product source must use the runtime
   default or a Sylphx AI <provider>/<line>-latest alias. Existing literals
   use a separate shrinking model-pin category in the repository baseline.
-  Shared SylphxAI/.github references are checked offline for full commit SHAs
-  (the source repository also allows @main for its own references).
+  Enterprise .github references allow @main or a full commit SHA; other
+  GitHub actions and reusable workflows require a full commit SHA.
   Repository automation also refuses forced branch updates, including force
   options, + refspecs, mirror pushes and forced GitHub branch-ref PATCH calls.
   Exact inherited occurrences use an independently shrinking force-push baseline.

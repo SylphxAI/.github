@@ -1,7 +1,7 @@
 # Public Skills provider-owned merge-queue barrier specification
 
-> Historical. The target-specific barrier is retired; current Skills admission
-> is owned by `SylphxAI/skills`.
+> Superseded historical specification. Do not use it as current policy. Live
+> instruction authority is in AnyAgents Org OS: `org:standards/*` and workspace `skills`.
 
 Decision record:
 [`ADR-43-public-skills-merge-queue-barrier.md`](../adr/ADR-43-public-skills-merge-queue-barrier.md).

@@ -10,8 +10,8 @@ that adds it is open, and names the file and line.
   workflow_pin_check.py audit --org ORG    judge every non-archived repository of ORG (read-only)
 
 A pin is `uses: owner/repo[/path]@<40-hex>` where `owner` is one of the organizations in
-policy/optimistic-merge.json (override with --owner). Tags and branches are not judged here
-(the conformance audits and the Keel pin check cover them); a local `./` call has no pin.
+policy/optimistic-merge.json (override with --owner). Only enterprise .github sources
+can use @main; all other remote uses require a SHA. A local ./ call has no pin.
 `owner/repo@sha` passes when the SHA is on the captured default-branch commit and contains
 the action metadata or reusable workflow. Off-branch, missing and unreadable targets fail.
 
@@ -24,16 +24,15 @@ import argparse
 import fnmatch
 import json
 import os
-import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import audit_optimistic_merge as om  # noqa: E402  (same reader, same conventions)
 import action_pin_drift_check as provenance  # noqa: E402 - reason: reuse the adjacent immutable source proof reader
+from workflow_ref_policy import ENTERPRISE_SOURCES, format_errors, github_refs
 
 ROOT = Path(__file__).resolve().parents[1]
-USES = re.compile(r"^\s*-?\s*uses\s*:\s*['\"]?([\w.-]+)/([\w.-]+)((?:/[^@\s'\"]+)?)@([0-9a-fA-F]{40})['\"]?\s*(?:#.*)?$")
 
 
 def default_owners() -> list[str]:
@@ -43,15 +42,10 @@ def default_owners() -> list[str]:
 def find_pins(text: str, owners: list[str]) -> list[dict]:
     """Every full-SHA pin of an owned repository in one workflow or action file, with its line."""
     wanted = {o.lower() for o in owners}
-    pins = []
-    for number, line in enumerate(text.splitlines(), 1):
-        if line.lstrip().startswith("#"):
-            continue
-        match = USES.match(line)
-        if match and match.group(1).lower() in wanted:
-            pins.append({"line": number, "repo": f"{match.group(1)}/{match.group(2)}",
-                         "path": match.group(3).lstrip("/"), "sha": match.group(4).lower()})
-    return pins
+    return [{"line": line, "repo": repo, "path": path, "sha": ref.lower()}
+            for line, repo, path, ref, _ in github_refs(text)
+            if (repo.split('/')[0].lower() in wanted or repo.lower() in ENTERPRISE_SOURCES)
+            and provenance.FULL_SHA.fullmatch(ref)]
 
 
 class Reachability:
@@ -83,16 +77,31 @@ class Reachability:
 
 def judge(files: dict[str, str], owners: list[str], reach: Reachability) -> list[dict]:
     """Offenders in `files` ({path: text}): [{file, line, repo, sha, why}]."""
-    offenders = []
+    offenders = [{"file": path, "line": line, "repo": repo, "sha": ref, "why": why}
+                 for path, line, repo, ref, why in format_errors(files)]
     for name in sorted(files):
         for pin in find_pins(files[name] or "", owners):
             ok, why = reach.check(pin["repo"], pin["sha"], pin["path"])
             if not ok:
                 offenders.append({"file": name, "line": pin["line"], "repo": pin["repo"], "sha": pin["sha"], "why": why})
+    for repo in sorted({repo for text in files.values() for _, repo, _, ref, _ in github_refs(text or '')
+                        if repo.lower() in ENTERPRISE_SOURCES and ref == 'main'}):
+        try:
+            # Check that the moving ref currently resolves, not just that its format is allowed.
+            source = reach.sources.setdefault(repo, provenance.Commits(reach.gh, repo))
+            if repo not in reach.anchors:
+                reach.anchors[repo], _ = source.main_head(repo)
+            head = reach.anchors[repo]
+            facts = {head: source.evidence(head, head)}
+        except Exception as error:
+            head, facts = '', {'': {'error': str(error)[:200]}}
+        offenders.extend({**finding, "repo": repo} for finding in
+                         provenance.validate_pin_provenance(files, head, facts,
+                             require_main_marker=False, repository=repo) if finding['sha'] == 'main')
     for repo, source in reach.sources.items():
-        if repo.lower() == provenance.SHARED_REPO.lower() and repo in reach.anchors:
+        if repo.lower() in ENTERPRISE_SOURCES and repo in reach.anchors:
             offenders.extend({**finding, "repo": repo} for finding in
-                             provenance.dependency_errors(files, source, reach.anchors[repo]))
+                             provenance.dependency_errors(files, source, reach.anchors[repo], repo))
     return offenders
 
 
@@ -142,7 +151,7 @@ def main(argv: list[str] | None = None, gh=None) -> int:
     check = sub.add_parser("check", help="judge one checked-out repository")
     check.add_argument("--dir", default=".")
     check.add_argument("--shared-only", action="store_true",
-                       help="check only SylphxAI/.github refs with its full format and dependency contract")
+                       help="check enterprise .github source proofs and remote ref format")
     scan = sub.add_parser("audit", help="judge every repository of the organizations")
     scan.add_argument("--org", action="append", required=True)
     scan.add_argument("--json", dest="json_out")
@@ -156,8 +165,8 @@ def main(argv: list[str] | None = None, gh=None) -> int:
             except Exception as error:  # noqa: BLE001 - reason: unavailable shared-source proof must fail closed
                 print(f"::error::shared pin proof unavailable: {str(error)[:200]}")
                 return 1
-            print(f"shared pin proof: {report['mode']}, main anchor {report['head']}")
-            offenders = [{**finding, "repo": provenance.SHARED_REPO} for finding in report["offenders"]]
+            print(f"shared pin proof: {report['mode']}, main anchors {report['heads']}")
+            offenders = report["offenders"]
         else:
             offenders = judge(files, args.owner or default_owners(), Reachability(gh))
         if offenders:

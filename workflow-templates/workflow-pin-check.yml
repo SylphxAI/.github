@@ -2,8 +2,8 @@ name: Workflow pin check
 
 # Fails a pull request that pins another of our repositories to a commit that is not on that repository's
 # default branch (a pin to an unmerged pull request's head becomes unreachable once it is squash-merged
-# and fails merge_group at startup). Copy to .github/workflows/workflow-pin-check.yml and replace the
-# commit placeholder with the pinned commit of SylphxAI/.github (docs/workflow-pin-check.md).
+# and fails merge_group at startup). Copy to .github/workflows/workflow-pin-check.yml
+# (docs/workflow-pin-check.md).
 on:
   pull_request:
     paths: ['.github/workflows/**', '.github/actions/**']
@@ -33,6 +33,6 @@ jobs:
           private-key: ${{ secrets.CUBEAGE_CI_READER_APP_KEY }}
           owner: SylphxAI
           permission-contents: read
-      - uses: SylphxAI/.github/.github/actions/workflow-pin-check@PINNED_COMMIT_SHA
+      - uses: SylphxAI/.github/.github/actions/workflow-pin-check@main
         with:
           token: ${{ steps.reader.outputs.token }}

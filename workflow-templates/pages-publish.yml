@@ -5,8 +5,7 @@ name: Pages publish
 # finishes its checks after newer commits have landed, so "is this run still the main tip" skips most
 # runs and freezes the preview; "ahead of what is served" never goes back and always ships the newest
 # verified commit. GitHub supersedes older pending runs of a group, so the newest run always survives.
-# Copy to .github/workflows/pages-publish.yml, replace the commit placeholder with the pinned commit of
-# SylphxAI/.github, set `workflows:` to the name of the workflow that gates main (Verify or CI), and
+# Copy to .github/workflows/pages-publish.yml, set `workflows:` to the name of the workflow that gates main (Verify or CI), and
 # replace the "Pack" and "Publish" steps with the title's own (the ones its CI and Pages deploy run).
 # See docs/pages-publish-gate.md.
 on:
@@ -46,7 +45,7 @@ jobs:
 
       - id: gate
         if: github.event_name != 'workflow_dispatch'
-        uses: SylphxAI/.github/.github/actions/pages-publish-gate@PINNED_COMMIT_SHA
+        uses: SylphxAI/.github/.github/actions/pages-publish-gate@main
         with:
           run-sha: ${{ env.RUN_SHA }}
           # The preview's identity file: JSON with git_sha (product.meta.json), or a GIT_SHA.txt.

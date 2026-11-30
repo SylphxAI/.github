@@ -56,7 +56,6 @@ repository.
 | [repomap](https://github.com/SylphxAI/repomap) | Code graphs, search, call paths and change-impact analysis. |
 | [lockdocs](https://github.com/SylphxAI/lockdocs) | Offline library docs for the exact versions in your lockfile. |
 | [AnyAgents](https://github.com/SylphxAI/anyagents) | Persistent agent state, messaging, groups and cross-harness coordination. |
-| [Skills](https://github.com/SylphxAI/skills) | Reusable Agent Skills and reference standards across agent harnesses. |
 | [Mark (readme-mark)](https://github.com/SylphxAI/readme-mark) | The open-source service behind Mark's README visuals. |
 | [Firestore ODM (firestore_odm)](https://github.com/SylphxAI/firestore_odm) | Type-safe Firestore models and queries for Flutter and Dart. |
 | [Google Photos Delete Tool](https://github.com/SylphxAI/Google-Photos-Delete-Tool) | Browser extension and userscript for duplicate review and bulk deletion. |

@@ -2,8 +2,7 @@ name: Web smoke
 
 # The job is named `web-smoke` on purpose: that is the check run the Keel repin bot's settle step
 # requires (docs/keel-repin.md) and the one to require in the repository's ruleset.
-# Copy to .github/workflows/web-smoke.yml, replace the commit placeholder with the pinned commit of
-# SylphxAI/.github, and replace the "Pack the web build" step with this repository's own pack steps
+# Copy to .github/workflows/web-smoke.yml and replace the "Pack the web build" step with this repository's own pack steps
 # (the ones its CI and Pages deploy run); the action only judges what they write to `pack-dir`.
 # Add `web-smoke.yml` to the repin workflow's `ci-workflows` so the bot starts it on a repin branch.
 # Under optimistic merge (docs/optimistic-merge.md) call this file from .github/workflows/ci.yml (it now
@@ -42,7 +41,7 @@ jobs:
           set -euo pipefail
           keel pack --profile web --out dist/web
 
-      - uses: SylphxAI/.github/.github/actions/web-smoke@PINNED_COMMIT_SHA
+      - uses: SylphxAI/.github/.github/actions/web-smoke@main
         with:
           pack-dir: dist/web
           reader-app-id: ${{ secrets.KEEL_READER_APP_ID }}

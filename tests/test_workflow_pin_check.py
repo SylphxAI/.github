@@ -29,7 +29,7 @@ class FakeGh:
     def __init__(self, branch="main"):
         self.branch, self.calls = branch, []
         self.status = {ON_MAIN: "identical", ANCESTOR: "behind", OFF_MAIN: "ahead"}
-        self.targets = {"action.yml", "other/action.yaml", "sub/action.yml", ".github/workflows/x.yml"}
+        self.targets = {"action.yml", "other/action.yaml", "sub/action.yml", ".github/workflows/x.yml", ".github/actions/needs-pass/action.yml"}
         self.truncated = False
 
     def rest(self, path):
@@ -149,7 +149,8 @@ class Command(unittest.TestCase):
         self.assertEqual(self.run_check(workflow(f"SylphxAI/x@{OFF_MAIN}")), 1)
         self.assertEqual(self.run_check(workflow(f"SylphxAI/x@{ON_MAIN}")), 0)
         self.assertEqual(self.run_check(workflow(f"SylphxAI/x/missing@{ON_MAIN}")), 1)
-        self.assertEqual(self.run_check(workflow("actions/checkout@v4")), 0)
+        self.assertEqual(self.run_check(workflow("actions/checkout@v4")), 1)
+        self.assertEqual(self.run_check(workflow("SylphxAI/.github/.github/actions/needs-pass@main")), 0)
 
 
 if __name__ == "__main__":

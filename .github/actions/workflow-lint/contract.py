@@ -26,6 +26,7 @@ from expected_checks import DECLARATION, check_declaration
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts"))
 from merge_lane import WorkflowLoader, contexts, events, merge_lane_findings, runnable, runner_evaluations
 from merge_lane_gate import exempt
+from workflow_ref_policy import valid_ref
 from pr_concurrency import problems as pr_concurrency_problems
 from artifact_retention import (
     action_problems as artifact_retention_action_problems,
@@ -360,8 +361,8 @@ def scan_io_job(document, name, node, add, routes):
             if (path.startswith("../") or path == ".." or overwritten or not providers
                     or not max(providers, key=lambda p: len(p[0]))[1]):
                 fail(action, "local action requires a preceding SylphxAI/.github checkout with a 40-hex ref")
-        elif not SHA.fullmatch(target.rpartition("@")[2]):
-            fail(action, "remote uses must be pinned to a 40-hex SHA")
+        elif not valid_ref(target):
+            fail(action, "remote uses must be pinned to a 40-hex SHA (enterprise .github may use @main)")
         if target.lower().startswith("actions/checkout@"):
             options = fields(props.get("with"))
             base = posixpath.normpath(scalar(options.get("path")) or ".")

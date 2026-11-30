@@ -1,7 +1,8 @@
 # Workflow pin check
 
-A workflow that calls another repository's reusable workflow or action pins it by commit
-(`uses: owner/repo/path@<40-hex>`). Pinning the head of that repository's *unmerged* pull request
+Remote actions and reusable workflows require a full commit SHA, except the four
+enterprise `.github` sources listed in [shared-action pin provenance](action-pin-drift-check.md),
+which can also use `@main`. Pinning the head of that repository's *unmerged* pull request
 works while the branch lives. When the pull request is squash-merged and its branch deleted, the
 commit is unreachable, and the next `merge_group` run fails at startup with no job and no annotation
 (the case that stopped a title's merge queue on a pin to a studio pull request head).
@@ -31,7 +32,7 @@ Each repository's anchor and each distinct commit's proof are read once per run,
 files reference different actions at that commit. The source reader and target resolution are shared
 with the installed stack-conformance guard.
 
-For `SylphxAI/.github`, both entrypoints also inspect the referenced action or workflow's shared
+For enterprise `.github` sources, both entrypoints also inspect the referenced action or workflow's shared
 dependencies at their pinned commits. A valid parent workflow cannot conceal a missing action or
 off-main pin in an older source revision. Failures name the caller's file and line, the failing source
 file and line, and the dependency chain. Nested source references retain the source repository's
@@ -43,29 +44,19 @@ source. This follows [GitHub's workflow syntax](https://docs.github.com/en/actio
 (read 2026-10-30). Immutable source blobs are cached, and repeated dependencies are inspected once per
 root reference.
 
-A failure prints `file:line: pin owner/repo@sha: reason` and a `::error file=,line=` annotation. Tags,
-branches and `./` calls are not judged here; third-party owners (`actions/*`) are out of scope. After
-the dependency merges, repin to its merge commit.
+A failure prints the file and line. Third-party SHA **format** is checked; remote
+ancestry is checked for our repositories. Local `./` calls have no remote ref.
 
 ## Using it
 
-Repositories already running required `stack-conformance` use its shared-pin provenance check for
-`SylphxAI/.github` references; they do not need another required job. This standalone action also
-checks references to other repositories in the configured organizations.
+`stack-conformance` checks reference format only, offline. Use this checker when
+remote ancestry and exact target proof are needed. Set `shared-only: 'true'` to
+limit remote reads to the four enterprise `.github` sources, while still requiring
+SHA format for other remote references. The token needs read access to each
+referenced shared repository. This mode ignores the `owners` input.
 
-For repositories that need only the shared-reference contract, set `shared-only: 'true'` on this
-action. That opt-in mode calls the same validator as stack-conformance: every `SylphxAI/.github`
-reference needs a full SHA, `# main`, main ancestry, an existing target, and valid shared dependencies.
-Malformed branch, tag, missing and short-SHA refs fail. Other repositories are outside this mode,
-so the ordinary read-only job token only needs to read the public shared source. The `owners` input
-is ignored in this mode. Generic standalone behavior remains the default.
-
-Copy `workflow-templates/shared-pin-check.yml`, replace its commit placeholder with a reviewed main
-commit, and require `workflow-pin-check` on pull requests and merge groups. This template runs on
-every pull request, so an unrelated change still receives its required verdict. Install one required
-provenance gate per caller; a repository already requiring the current stack-conformance gate keeps
-using that gate. Existing invalid references and missing version comments must be repaired in the
-same caller change.
+Copy `workflow-templates/shared-pin-check.yml` for that mode and require the job
+on both pull requests and merge groups. No SHA substitution is needed.
 
 The equivalent local invocation is:
 
@@ -73,8 +64,7 @@ The equivalent local invocation is:
 python3 scripts/workflow_pin_check.py check --shared-only --dir REPO
 ```
 
-For a standalone installation, copy `workflow-templates/workflow-pin-check.yml` to the repository's `.github/workflows/`, replace
-`PINNED_COMMIT_SHA` with the reviewed commit of this repository, and add the `workflow-pin-check` job
+For a standalone installation, copy `workflow-templates/workflow-pin-check.yml` to the repository's `.github/workflows/` and add the `workflow-pin-check` job
 to the required checks. The token must read every repository the workflows pin (the reader App the
 repin and web-smoke workflows already use). It runs on our own runners only.
 

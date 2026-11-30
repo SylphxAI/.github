@@ -84,8 +84,18 @@ class SharedOnlyAction(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(MAIN, result.stdout)
 
-    def test_branch_tag_and_short_sha_fail(self):
-        for ref in ("", "main", "feature", "v1", "abc123"):
+    def test_main_resolves_without_version_comment(self):
+        result = self.run_action("SylphxAI/.github/.github/actions/example@main")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(MAIN, result.stdout)
+
+    def test_third_party_tag_still_fails(self):
+        result = self.run_action("actions/checkout@v4")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("must use a full commit SHA", result.stdout)
+
+    def test_other_branch_tag_and_short_sha_fail(self):
+        for ref in ("", "feature", "v1", "abc123"):
             with self.subTest(ref=ref):
                 result = self.run_action(f"SylphxAI/.github/.github/actions/example@{ref} # main")
                 self.assertNotEqual(result.returncode, 0, result.stdout)

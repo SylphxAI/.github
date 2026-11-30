@@ -86,7 +86,7 @@ class PublicEntryPointTests(unittest.TestCase):
                     for row in report['findings']:
                         self.assertEqual(row['repository'], 'SylphxAI/anyagents')
                         self.assertEqual(row['commit'], report['commit'])
-                        self.assertTrue(row['contract'].startswith('https://github.com/SylphxAI/skills/'))
+                        self.assertTrue(row['contract'].startswith('org:standards/'))
                         self.assertIsInstance(row['line'], int)
 
     def test_platform_rename_reads_legacy_decisions_from_base_and_canonical_from_head(self):
@@ -672,7 +672,7 @@ class HistoricalDecisionTests(unittest.TestCase):
 
 
 class DistributionTests(unittest.TestCase):
-    def test_downloaded_action_without_git_uses_immutable_supplied_pin(self):
+    def test_downloaded_action_reports_sha_only_when_immutable(self):
         import os
         import shutil
         with tempfile.TemporaryDirectory() as d:
@@ -681,7 +681,7 @@ class DistributionTests(unittest.TestCase):
             action = source / '.github/actions/stack-conformance'
             shutil.copytree(ACTION, action)
             (source / 'scripts').mkdir()
-            for name in ('action_pin_drift_check.py', 'audit_optimistic_merge.py', 'source_provenance.py'):
+            for name in ('action_pin_drift_check.py', 'audit_optimistic_merge.py', 'source_provenance.py', 'workflow_ref_policy.py'):
                 shutil.copy(ROOT / 'scripts' / name, source / 'scripts' / name)
             (source / 'policy').mkdir()
             for name in ('architecture-repositories.json', 'source-relocations.json'):
@@ -689,14 +689,14 @@ class DistributionTests(unittest.TestCase):
             (root / 'consumer').mkdir()
             f = GitFixture(root / 'consumer')
             report = root / 'report.json'
-            for pin, expected in [('a'*40, 0), ('main', 1)]:
+            for pin, reported in [('a'*40, 'a'*40), ('main', None)]:
                 run = subprocess.run(['python3', str(action / 'stack_conformance.py'), 'check',
                     '--repo', str(f.root), '--base', f.base, '--head', 'HEAD', '--report', str(report),
                     '--repository', 'Cubeage/example'], capture_output=True, text=True,
                     env=os.environ | {'STACK_CONFORMANCE_CHECKER_COMMIT': pin})
-                self.assertEqual(run.returncode, expected, run.stdout + run.stderr)
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
                 data = json.loads(report.read_text())
-                self.assertEqual(data['checker_commit'], pin if expected == 0 else None)
+                self.assertEqual(data['checker_commit'], reported)
 
 class StandardFitRegressionTests(unittest.TestCase):
     evaluate = StructuralBoundaryTests.evaluate

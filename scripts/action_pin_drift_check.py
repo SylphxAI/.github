@@ -1,17 +1,9 @@
 #!/usr/bin/env python3
-"""Fail invalid, unreleased, missing-target or stale SylphxAI/.github pins.
+"""Validate enterprise .github refs against captured main commits and exact targets.
 
-Callers require full SHAs with # main so Renovate follows the branch. Every pin
-must be an ancestor of the captured shared main anchor and contain the exact
-action metadata or workflow file. The source repository alone exempts the
-comment and resolves @main to that anchor. Missing proof always fails.
-
-The shared caller gate uses this validator without an age limit and follows
-shared dependencies at their pinned source commits. The
-standalone check and central audit additionally enforce DRIFT_DAYS: a week
-allows Renovate to land a grouped update while exposing stale shared logic
-within a working week. GitHub reads use gh; --shared-source explicitly selects
-a complete offline origin/main snapshot, reported with its full anchor SHA.
+Enterprise shared sources may use @main. A caller that chooses a full SHA
+must reference a merged commit; the drift audit also checks its age. GitHub
+reads use gh; --shared-source selects an offline SylphxAI/.github snapshot.
 """
 from __future__ import annotations
 
@@ -34,28 +26,33 @@ ROOT = Path(__file__).resolve().parents[1]
 SHARED_REPO = "SylphxAI/.github"
 # Days a shared-action pin may lag .github main before the check fails. See the module docstring.
 DRIFT_DAYS = 7
-USES = re.compile(r"^\s*-?\s*uses\s*:\s*(?P<value>'[^']*'|\"[^\"]*\"|[^\s'\"]+)(?:\s+#(?P<version>.*))?\s*$")
-SHARED_USE = re.compile(r"SylphxAI/\.github(?P<path>/[^@\s]+)?(?:@(?P<ref>.*))?", re.IGNORECASE)
-FULL_SHA = re.compile(r"[0-9a-fA-F]{40}")
+from workflow_ref_policy import ENTERPRISE_SOURCES, FULL_SHA, USES, format_errors, github_refs
 
 
-def find_pins(text: str) -> list[dict]:
+class SourceSet:
+    """One immutable main snapshot and proof cache per referenced enterprise repo."""
+
+    def __init__(self, gh, shared_source=None):
+        self.gh, self.shared_source, self.sources, self.heads = gh, shared_source, {}, {}
+
+    def get(self, repository):
+        key = repository.lower()
+        if key not in self.sources:
+            self.sources[key] = (GitCommits(self.shared_source) if self.shared_source and key == SHARED_REPO.lower()
+                                 else Commits(self.gh, repository))
+        if key not in self.heads:
+            self.heads[key] = self.sources[key].main_head(repository)
+        return self.sources[key], *self.heads[key]
+
+
+def find_pins(text: str, repository=SHARED_REPO) -> list[dict]:
     """Every shared-source reference, including invalid branch/tag/short-SHA refs."""
     pins = []
-    for number, line in enumerate(text.splitlines(), 1):
-        match = USES.match(line)
-        if not match:
-            continue
-        value = match.group("value")
-        if value.startswith(("'", '\"')):
-            value = value[1:-1]
-        reference = SHARED_USE.fullmatch(value)
-        if reference:
-            ref = reference.group("ref") or ""
+    for number, repo, path, ref, comment in github_refs(text):
+        if repo.lower() == repository.lower():
             full_sha = FULL_SHA.fullmatch(ref) is not None
-            pins.append({"line": number, "path": (reference.group("path") or "").lstrip("/"),
-                         "sha": ref.lower() if full_sha else ref, "full_sha": full_sha,
-                         "tracks_main": (match.group("version") or "").strip() == "main"})
+            pins.append({"line": number, "path": path, "sha": ref.lower() if full_sha else ref,
+                         "full_sha": full_sha, "tracks_main": comment == "main"})
     return pins
 
 
@@ -71,26 +68,26 @@ def target_paths(path: str) -> set[str]:
     return {f"{path}/action.yml", f"{path}/action.yaml"} if path else {"action.yml", "action.yaml"}
 
 
-def main_marker_errors(files: dict[str, str], require_main_marker: bool = True) -> list[dict]:
-    """Pure format checks; only the source exempts its comment and may use @main."""
+def main_marker_errors(files: dict[str, str], require_main_marker: bool = True, repository=SHARED_REPO) -> list[dict]:
+    """Pure format checks. SHA-pinned callers can still track main with Renovate."""
     errors = []
     for name in sorted(files):
-        for pin in find_pins(files[name] or ""):
-            if not pin["full_sha"] and not (not require_main_marker and pin["sha"] == "main"):
-                errors.append(_offender(name, pin, "shared-action ref must be a full 40-hex commit SHA"))
-            elif require_main_marker and not pin["tracks_main"]:
+        for pin in find_pins(files[name] or "", repository):
+            if not pin["full_sha"] and pin["sha"] != "main":
+                errors.append(_offender(name, pin, "shared-action ref must be @main or a full 40-hex commit SHA"))
+            elif pin["full_sha"] and require_main_marker and not pin["tracks_main"]:
                 errors.append(_offender(name, pin, "missing # main version comment; append # main after the SHA "
                                         "so Renovate can follow the shared-action branch"))
     return errors
 
 
 def validate_pin_provenance(files: dict[str, str], head_sha: str, facts: dict,
-                            require_main_marker: bool = True) -> list[dict]:
+                            require_main_marker: bool = True, repository=SHARED_REPO) -> list[dict]:
     """Pure validation of acquired main ancestry and exact target-file evidence."""
-    errors = main_marker_errors(files, require_main_marker)
+    errors = main_marker_errors(files, require_main_marker, repository)
     for name in sorted(files):
-        for pin in find_pins(files[name] or ""):
-            source_main = not require_main_marker and pin["sha"] == "main"
+        for pin in find_pins(files[name] or "", repository):
+            source_main = pin["sha"] == "main"
             if not pin["full_sha"] and not source_main:
                 continue
             sha = head_sha if source_main else pin["sha"]
@@ -100,7 +97,7 @@ def validate_pin_provenance(files: dict[str, str], head_sha: str, facts: dict,
                                         proof.get("error", "main ancestry/target evidence is unavailable")))
                 continue
             if proof["ancestor"] is not True:
-                errors.append(_offender(name, pin, f"{pin['sha'][:9]} is not on {SHARED_REPO} main "
+                errors.append(_offender(name, pin, f"{pin['sha'][:9]} is not on {repository} main "
                                         f"(anchor {head_sha[:9]}); use a merged main commit"))
                 continue
             if not isinstance(proof.get("files"), (set, frozenset, list, tuple)):
@@ -253,11 +250,11 @@ def local_targets(text):
             yield number, value[2:]
 
 
-def dependency_errors(files, source, head_sha):
+def dependency_errors(files, source, head_sha, repository=SHARED_REPO):
     """Inspect the pinned source graph, attributing each broken nested reference to its caller."""
     errors = []
     for name in sorted(files):
-        for root in find_pins(files[name] or ""):
+        for root in find_pins(files[name] or "", repository):
             if not root["full_sha"] and root["sha"] != "main":
                 continue
             sha = head_sha if root["sha"] == "main" else root["sha"]
@@ -283,11 +280,11 @@ def dependency_errors(files, source, head_sha):
                     finding = _offender(name, root, f"dependency {target}@{commit[:9]} could not be read: {str(error)[:160]}")
                     errors.append({**finding, "dependency_chain": trail})
                     continue
-                nested = find_pins(text)
+                nested = find_pins(text, repository)
                 facts = {pin["sha"] if pin["full_sha"] else head_sha:
                          source.evidence(pin["sha"] if pin["full_sha"] else head_sha, head_sha)
                          for pin in nested if pin["full_sha"] or pin["sha"] == "main"}
-                for failure in validate_pin_provenance({target: text}, head_sha, facts, require_main_marker=False):
+                for failure in validate_pin_provenance({target: text}, head_sha, facts, require_main_marker=False, repository=repository):
                     finding = _offender(name, root, f"dependency {target}@{commit[:9]}:{failure['line']}: {failure['why']}")
                     errors.append({**finding, "dependency_chain": trail})
                 for pin in nested:
@@ -303,36 +300,52 @@ def dependency_errors(files, source, head_sha):
 
 
 def judge(files: dict[str, str], commits, head_sha: str, head_date: datetime.datetime,
-          days: int | None = DRIFT_DAYS, require_main_marker: bool = True) -> list[dict]:
-    shas = {head_sha if pin["sha"] == "main" and not require_main_marker else pin["sha"]
-            for text in files.values() for pin in find_pins(text or "")
-            if pin["full_sha"] or (pin["sha"] == "main" and not require_main_marker)}
+          days: int | None = DRIFT_DAYS, require_main_marker: bool = True, repository=SHARED_REPO) -> list[dict]:
+    shas = {head_sha if pin["sha"] == "main" else pin["sha"]
+            for text in files.values() for pin in find_pins(text or "", repository)
+            if pin["full_sha"] or pin["sha"] == "main"}
     facts = {sha: commits.evidence(sha, head_sha) for sha in sorted(shas)}
-    offenders = validate_pin_provenance(files, head_sha, facts, require_main_marker)
-    offenders.extend(dependency_errors(files, commits, head_sha))
+    offenders = validate_pin_provenance(files, head_sha, facts, require_main_marker, repository)
+    offenders.extend(dependency_errors(files, commits, head_sha, repository))
     if days is not None:
         for name in sorted(files):
-            for pin in find_pins(files[name] or ""):
-                sha = head_sha if pin["sha"] == "main" and not require_main_marker else pin["sha"]
+            for pin in find_pins(files[name] or "", repository):
+                sha = head_sha if pin["sha"] == "main" else pin["sha"]
                 if sha not in facts or not facts[sha].get("ancestor"):
                     continue
-                behind = (head_date - commits.date(SHARED_REPO, sha)).days
+                behind = (head_date - commits.date(repository, sha)).days
                 if behind > days:
-                    offenders.append(_offender(name, pin, f"pins {SHARED_REPO}@{pin['sha'][:9]}, {behind} days behind main "
+                    offenders.append(_offender(name, pin, f"pins {repository}@{pin['sha'][:9]}, {behind} days behind main "
                                                f"(head {head_sha[:9]}); move it to or past {head_sha[:9]}", behind))
     return offenders
 
 
-def review_pins(files, repository="", shared_source=None, gh=None):
-    """Caller gate: live proof by default, explicitly anchored offline proof when requested."""
-    source = GitCommits(shared_source) if shared_source else Commits(gh or om.Gh())
-    if not any(find_pins(text or "") for text in files.values()):
-        return {"head": None, "mode": "no shared pins", "offenders": []}
-    head, date = source.main_head(SHARED_REPO)
-    offenders = judge(files, source, head, date, days=None,
-                      require_main_marker=repository.lower() != SHARED_REPO.lower())
-    offenders.extend(metadata_permission_errors(files, source, head))
-    return {"head": head, "mode": source.mode, "offenders": offenders}
+def review_pins(files, repository="", shared_source=None, gh=None, *, days=None, sources=None):
+    """Check trusted sources, and enforce immutable format for all other calls."""
+    sources = sources or SourceSet(gh or om.Gh(), shared_source)
+    offenders = [{"file": path, "line": line, "repo": repo, "path": "", "sha": ref, "why": why}
+                 for path, line, repo, ref, why in format_errors(files)
+                 if repo.lower() not in ENTERPRISE_SOURCES]
+    referenced = {repo.lower(): repo for text in files.values() for _, repo, _, _, _ in github_refs(text or '')
+                  if repo.lower() in ENTERPRISE_SOURCES}
+    heads, modes = {}, set()
+    for key, repo in sorted(referenced.items()):
+        try:
+            source, head, date = sources.get(repo)
+        except Exception as error:  # unreadable source fails closed, independently of peers
+            for name, text in files.items():
+                for pin in find_pins(text or '', repo):
+                    offenders.append({**_offender(name, pin, "shared pin proof unavailable: " + str(error)[:200]), "repo": repo})
+            continue
+        heads[repo] = head
+        modes.add(source.mode)
+        findings = judge(files, source, head, date, days, require_main_marker=repository.lower() != key,
+                         repository=repo)
+        if key == SHARED_REPO.lower():
+            findings.extend(metadata_permission_errors(files, source, head))
+        offenders.extend({**finding, "repo": repo} for finding in findings)
+    return {"head": next(iter(heads.values()), None), "heads": heads,
+            "mode": ", ".join(sorted(modes)) or "no shared proofs", "offenders": offenders}
 
 
 def permission_level(lines, indent):
@@ -365,12 +378,12 @@ def metadata_permission_errors(files, source, head_sha):
     errors, seen = [], set()
 
     def resolve(value, origin):
-        shared = SHARED_USE.fullmatch(value)
+        shared = next((ref for ref in github_refs("uses: " + value) if ref[1].lower() == SHARED_REPO.lower()), None)
         if shared:
-            ref = shared['ref'] or ''
+            _, _, path, ref, _ = shared
             if not FULL_SHA.fullmatch(ref) and ref != 'main':
                 return None
-            commit, path = (head_sha if ref == 'main' else ref.lower()), (shared['path'] or '').lstrip('/')
+            commit = head_sha if ref == 'main' else ref.lower()
         elif value.startswith('$/') or value.startswith('./.github/workflows/'):
             commit, path = origin, value[2:]
         elif value.startswith('./'):
@@ -484,6 +497,9 @@ def audit(gh, orgs: list[str], hands_off: list[str], days: int = DRIFT_DAYS, pub
     except Exception as err:  # noqa: BLE001 - reason: an unreadable head must fail the entire audit
         return {"head": None, "repos": [],
                 "summary": {"repos": 0, "PASS": 0, "FAIL": 0, "UNREADABLE": 0, "head_error": str(err)[:120]}}
+    sources = SourceSet(gh)
+    sources.sources[SHARED_REPO.lower()] = commits
+    sources.heads[SHARED_REPO.lower()] = (head_sha, head_date)
     repos = []
     for org in orgs:
         if org.lower() in om.NEVER_READ_OWNERS:
@@ -501,19 +517,17 @@ def audit(gh, orgs: list[str], hands_off: list[str], days: int = DRIFT_DAYS, pub
             if files is None:
                 repos.append({"repo": repo, "status": "UNREADABLE", "offenders": [], "error": error})
                 continue
-            offenders = judge(files, commits, head_sha, head_date, days,
-                              require_main_marker=repo.lower() != SHARED_REPO.lower())
+            offenders = review_pins(files, repo, days=days, sources=sources)["offenders"]
             repos.append({"repo": repo, "status": "FAIL" if offenders else "PASS", "offenders": offenders,
-                          "pins": sum(len(find_pins(t)) for t in files.values())})
+                          "pins": sum(repo.lower() in ENTERPRISE_SOURCES for t in files.values() for _, repo, _, _, _ in github_refs(t))})
     counts = {s: sum(1 for r in repos if r["status"] == s) for s in ("PASS", "FAIL", "UNREADABLE")}
     return {"head": head_sha, "scope": "public" if public_only else "visible", "repos": repos,
             "summary": {"repos": len(repos), **counts}}
 
 
 def render_offenders(offenders: list[dict]) -> str:
-    return "\n".join(f"{o['file']}:{o['line']}: pin {SHARED_REPO}/{o['path']}@{o['sha'][:9]}: {o['why']}"
-                     if o["path"] else f"{o['file']}:{o['line']}: pin {SHARED_REPO}@{o['sha'][:9]}: {o['why']}"
-                     for o in offenders)
+    return "\n".join(f"{o['file']}:{o['line']}: {o.get('repo', SHARED_REPO)}{('/' + o['path']) if o['path'] else ''}"
+                     f"@{o['sha'][:9]}: {o['why']}" for o in offenders)
 
 
 # --- watch the watcher: a red trunk must draw a red-main run that actually repaired it ------------
@@ -633,7 +647,7 @@ def main(argv: list[str] | None = None, gh=None) -> int:
     sub = parser.add_subparsers(dest="mode", required=True)
     check = sub.add_parser("check", help="judge one checked-out repository")
     check.add_argument("--dir", default=".")
-    check.add_argument("--repository", default="", help="owner/name; only the shared source exempts # main and permits @main")
+    check.add_argument("--repository", default="", help="caller owner/name, for the optional immutable-pin # main convention")
     check.add_argument("--shared-source", help="explicit offline checkout with complete origin/main history")
     scan = sub.add_parser("audit", help="judge every repository of the organizations")
     scan.add_argument("--org", action="append", required=True)
@@ -647,22 +661,15 @@ def main(argv: list[str] | None = None, gh=None) -> int:
     args = parser.parse_args(argv)
     gh = gh or om.Gh()
     if args.mode == "check":
-        commits = GitCommits(args.shared_source) if args.shared_source else Commits(gh)
-        try:
-            head_sha, head_date = commits.main_head(SHARED_REPO)
-        except Exception as err:  # noqa: BLE001 - reason: every acquisition failure must produce an audit finding
-            print(f"could not read {SHARED_REPO} main: {err}", file=sys.stderr)
-            return 2
-        offenders = judge(read_dir(Path(args.dir)), commits, head_sha, head_date, args.days,
-                          require_main_marker=args.repository.lower() != SHARED_REPO.lower())
-        print(f"shared pin proof: {commits.mode}, main anchor {head_sha}")
+        report = review_pins(read_dir(Path(args.dir)), args.repository, args.shared_source, gh, days=args.days)
+        offenders = report['offenders']
+        print(f"shared pin proof: {report['mode']}, main anchors {report['heads']}")
         if offenders:
             print(render_offenders(offenders))
             for o in offenders:
                 print(f"::error file={o['file']},line={o['line']}::{o['why']}")
             return 1
-        print(f"shared-action pins have valid format, main ancestry and targets; "
-              f"at most {args.days} days behind {SHARED_REPO} main ({head_sha[:9]})")
+        print(f"shared-action refs valid; immutable pins at most {args.days} days behind main")
         return 0
     policy = json.loads((ROOT / "policy" / "optimistic-merge.json").read_text())
     hands_off = [r for e in policy.get("exemptions", []) if e["class"] == "hands-off" for r in e["repos"]]

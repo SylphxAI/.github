@@ -810,6 +810,10 @@ def checker_revision():
     supplied = os.environ.get("STACK_CONFORMANCE_CHECKER_COMMIT", "")
     if re.fullmatch(r"[0-9a-f]{40}", supplied):
         return supplied
+    if supplied == "main":
+        # A downloaded composite exposes its ref, not the resolved commit.
+        # Do not substitute a later main lookup or the caller commit.
+        return None
     local = subprocess.run(["git", "-C", str(pathlib.Path(__file__).parent), "rev-parse", "HEAD"],
                            text=True, capture_output=True)
     if local.returncode == 0:

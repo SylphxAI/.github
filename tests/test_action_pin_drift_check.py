@@ -77,7 +77,7 @@ class FindPins(unittest.TestCase):
         text = workflow(
             f"SylphxAI/.github/.github/actions/needs-pass@{BEHIND} # main",
             f"SylphxAI/.github/.github/workflows/rust-ci.yml@{FRESH} # main",
-            "SylphxAI/.github/.github/actions/needs-pass@main",  # invalid refs must be judged
+            "SylphxAI/.github/.github/actions/needs-pass@main",  # branch references are checked at captured main
             "actions/checkout@" + "f" * 40,
             "./.github/actions/local")
         found = drift.find_pins(text)
@@ -106,8 +106,20 @@ class FindPins(unittest.TestCase):
 
 
 class Judge(unittest.TestCase):
+    def test_enterprise_main_resolves_targets_and_full_sha_still_checks_ancestry(self):
+        for owner in ('SylphxAI', 'Cubeage', 'EpiowAI', 'OzyrixLtd'):
+            host = f'{owner}/.github/.github/actions/needs-pass'
+            fake = FakeGh()
+            files = {'ci.yml': workflow(f'{host}@main')}
+            report = drift.review_pins(files, 'Cubeage/title', gh=fake)
+            self.assertEqual(report['offenders'], [])
+            self.assertIn(f'repos/{owner}/.github/commits/main', fake.calls)
+            files = {'ci.yml': workflow(f'{host}@{GONE} # main')}
+            report = drift.review_pins(files, 'Cubeage/title', gh=fake)
+            self.assertIn('could not be read', report['offenders'][0]['why'])
+
     def test_branch_tag_short_and_quoted_comment_refs_fail_format(self):
-        for ref in ("", "main", "v1", "abc123", "z" * 40):
+        for ref in ("", "v1", "abc123", "z" * 40):
             found, _ = judge({"ci.yml": workflow(f"SylphxAI/.github/.github/actions/x@{ref} # main")})
             self.assertIn("full 40-hex", found[0]["why"])
 
@@ -384,7 +396,7 @@ class Command(unittest.TestCase):
         self.assertEqual(self.run_check(workflow(f"SylphxAI/.github/.github/actions/x@{HEAD}")), 1)
         self.assertEqual(self.run_check(workflow(f"SylphxAI/.github/.github/actions/x@{BEHIND} # main")), 1)
         self.assertEqual(self.run_check(workflow(f"SylphxAI/.github/.github/actions/x@{FRESH} # main")), 0)
-        self.assertEqual(self.run_check(workflow("actions/checkout@v4")), 0)
+        self.assertEqual(self.run_check(workflow("actions/checkout@v4")), 1)
 
     def test_an_unreadable_head_is_a_check_error_not_a_pass(self):
         class NoHead(FakeGh):
@@ -393,7 +405,7 @@ class Command(unittest.TestCase):
                     raise RuntimeError("Not Found (HTTP 404)")
                 return super().rest(path)
 
-        self.assertEqual(self.run_check(workflow(f"SylphxAI/.github/.github/actions/x@{FRESH} # main"), NoHead()), 2)
+        self.assertEqual(self.run_check(workflow(f"SylphxAI/.github/.github/actions/x@{FRESH} # main"), NoHead()), 1)
 
 
 if __name__ == "__main__":

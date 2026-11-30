@@ -7,10 +7,9 @@ See [the seven architecture classes](docs/stack-conformance.md#architecture-clas
 for the checks implemented here. Group architecture policy lives in Org OS
 Knowledge: `org:governance/agents-full`.
 
-- A change to a shared action or workflow reaches every caller that pins it, so
-  callers use a full commit SHA followed by `# main`. Existing Renovate grouped
-  auto-merge updates move these pins; no custom updater is needed. New checker
-  rules ship with rule-scoped caller baseline adoption in the same pin bump.
+- Enterprise `.github` actions and reusable workflows may track `@main`. Other
+  remote actions and workflows require full commit SHAs. Shared SHA pins must
+  be reachable from `main`; `# main` tells Renovate to update them.
 - Keep secrets, tokens, and `.env` files out of the repository.
 - Test with `python -m pytest`, narrowest target first.
 

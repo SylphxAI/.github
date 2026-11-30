@@ -140,11 +140,12 @@ cache is keyed by `Packages/manifest.json`, `packages-lock.json` and
 
 ## Third-party actions
 
-Pin by full commit SHA with the version in a trailing comment. Callers pin this
-repository's workflows and actions by full commit SHA followed by `# main`:
+Pin third-party actions by full commit SHA, with the version in a trailing comment.
+Enterprise `.github` actions and workflows may use `@main` or a merged full
+commit SHA (`# main` lets Renovate track it):
 
 ```yaml
-- uses: SylphxAI/.github/.github/actions/stack-conformance@FULL_40_CHARACTER_SHA # main
+- uses: SylphxAI/.github/.github/actions/stack-conformance@main
 ```
 
 The existing Renovate grouped auto-merge configuration follows shared `main`
