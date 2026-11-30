@@ -2094,6 +2094,50 @@
         ".github/actions/stack-conformance/stack_conformance.py": "6d822edb09bced7bfff0eb697b1cc37658b2e40ea41282629f168da49cdc92d9"
       }
     },
+    "f922f7a8806bd7cbfa6225b181280bf79bf37e6a9c366b7215aab5dad7537d43": {
+      "rules": [
+        "architecture/C1/cache-economy",
+        "architecture/C1/deal-randomness",
+        "architecture/C1/privileged-branch",
+        "architecture/C1/project-portability",
+        "architecture/C2/provider-bypass",
+        "architecture/C2/tenant-read-functions",
+        "architecture/C3/bundled-method",
+        "architecture/C3/downstream-config",
+        "architecture/C3/downstream-import",
+        "architecture/C4/competing-default",
+        "architecture/C4/undeclared-setting",
+        "architecture/C5/cron-progress",
+        "architecture/C5/idle-floor",
+        "architecture/C5/polling-loop",
+        "architecture/C5/polling-timer",
+        "architecture/C6/retired-route",
+        "architecture/C6/unexplained-suppression",
+        "architecture/C7/failure-only-verdict",
+        "architecture/C7/merge-only-completion",
+        "force-push",
+        "legacy/stack-convergence",
+        "model-pin",
+        "model-selector"
+      ],
+      "sources": {
+        ".github/actions/auth-surface-guard/check.py": "8f4c8eeeca04aad7e8c3d1ea1b4c4614e6f8e9f154123c811580747cbb06adf8",
+        ".github/actions/stack-conformance/action.yml": "a3ce2e3d2b7db4759690f8fc4068b804e5d4f17ea2f0904012e95f75cca3efe9",
+        ".github/actions/stack-conformance/architecture.py": "e2523e116bc8cd83a19366e60e724caedcf655b1ad2c802c0931845cdaeb5c9e",
+        ".github/actions/stack-conformance/cache-economy-profiles.json": "b8f542094ec0d3bfaf9a564ba92891fc68266c85fc6b6d9064b898854d762de6",
+        ".github/actions/stack-conformance/deal_randomness.py": "b1e84ecdd7953550c7dd7311d7b413000de4daf62e2efff104ad3a70325b7f14",
+        ".github/actions/stack-conformance/model_pins.py": "5b0a6aa3f361c3f10b97df761b1402f71124d5fe845053ccbd47e2bcf1888a1b",
+        ".github/actions/stack-conformance/no_force_push.py": "606da069d810c3710dfe4094bd1d9bd238559dc1bc648affa16508952083ed45",
+        ".github/actions/stack-conformance/project_portability.py": "d2305a1a108a5d460a4e03eb9fbed8731815e8cc06383e06fc37c17b75d3ac9e",
+        ".github/actions/stack-conformance/rust_reachability.py": "10fa10fdd4d424677ae682300f8ce28319e72c9e16f9ca2b1d4539b300e3e6e7",
+        ".github/actions/stack-conformance/stack_conformance.py": "3bb643f066d339ca268b4269cc862762ac263efa116065d82ecf2fa6a5e588a6",
+        ".github/actions/stack-conformance/staged_retirement.py": "0ded090bf741d496099f477447dbca3aaa5452249abf589d357b9e39f06a65be",
+        ".github/actions/stack-conformance/tenant_reads.py": "2276499ffa7d3d628abc72d67143231932bbaf6dd5100e237b83131294511b48",
+        "policy/deal-randomness-scope.json": "8936933d322b886ac22162f2140d681a9555f225db0f39f9e84dbf60d9243650",
+        "policy/source-relocations.json": "5d0e123b6064a9071059e7b9c09dcd49f1adbfb825fcffd71f7077b91db112cb",
+        "scripts/source_provenance.py": "89b047f7f9221688114543356f7de6f8ced1fdca6143ea44ec8ca788a98a28ca"
+      }
+    },
     "fb9f9c94589ab63ac2a6d5be4988bb8176936b6fbe1f30b91b4ee513cdcbd4d1": {
       "rules": [
         "architecture/C1/cache-economy",
