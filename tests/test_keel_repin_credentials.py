@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import subprocess
+from urllib.parse import urlunsplit
 
 import pytest
 import yaml
@@ -60,18 +61,20 @@ def test_read_tokens_append_without_changing_existing_config(tmp_path, prior_cou
         assert f"GIT_CONFIG_VALUE_{index}" not in exported
     env.update(exported)
 
+    keel_token, layer_token, extra_token = (env[name] for name in ("KEEL_TOKEN", "LAYER_TOKEN", "EXTRA_TOKEN"))
+    def rewrite(token, path, source):
+        destination = urlunsplit(("https", f"x-access-token:{token}@github.com", path, "", ""))
+        return f"url.{destination}.insteadOf", source
+
     expected = prior + [
-        ("url.https://x-access-token:fake-keel-token@github.com/SylphxAI/keel.insteadOf",
-         "https://github.com/SylphxAI/keel"),
-        ("url.https://x-access-token:fake-keel-token@github.com/SylphxAI/keel.insteadOf",
-         "ssh://git@github.com/SylphxAI/keel"),
+        rewrite(keel_token, "/SylphxAI/keel", "https://github.com/SylphxAI/keel"),
+        rewrite(keel_token, "/SylphxAI/keel", "ssh://git@github.com/SylphxAI/keel"),
     ]
     if layer != "keel":
         repo = "cubeage-kit" if layer == "kit" else "tycoon-engine"
-        expected.append((f"url.https://x-access-token:fake-layer-token@github.com/Cubeage/{repo}.insteadOf",
-                         f"https://github.com/Cubeage/{repo}"))
-    expected.extend((f"url.https://x-access-token:fake-extra-token@github.com/example/{repo}.insteadOf",
-                     f"https://github.com/example/{repo}") for repo in ["first", "second", "third"])
+        expected.append(rewrite(layer_token, f"/Cubeage/{repo}", f"https://github.com/Cubeage/{repo}"))
+    expected.extend(rewrite(extra_token, f"/example/{repo}", f"https://github.com/example/{repo}")
+                    for repo in ["first", "second", "third"])
     assert env["GIT_CONFIG_COUNT"] == str(len(expected))
     assert [(env[f"GIT_CONFIG_KEY_{index}"], env[f"GIT_CONFIG_VALUE_{index}"])
             for index in range(len(expected))] == expected

@@ -11,6 +11,7 @@ import pathlib
 import tempfile
 import textwrap
 import unittest
+from urllib.parse import urlunsplit
 import urllib.error
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
@@ -244,12 +245,14 @@ class Fetch(unittest.TestCase):
 
     def test_token_goes_through_the_environment_and_is_scrubbed_from_errors(self):
         seen = []
+        token = "SECRET"
 
         def fake_run(cmd, **kw):
             seen.append((cmd, kw.get("env", {})))
-            return mock.Mock(returncode=1, stdout="", stderr="fatal: bad https://x-access-token:SECRET@github.com/x")
+            url = urlunsplit(("https", f"x-access-token:{token}@github.com", "/x", "", ""))
+            return mock.Mock(returncode=1, stdout="", stderr=f"fatal: bad {url}")
 
-        with mock.patch.dict(os.environ, {"KEEL_TOKEN": "SECRET"}), mock.patch.object(web_smoke, "run", fake_run):
+        with mock.patch.dict(os.environ, {"KEEL_TOKEN": token}), mock.patch.object(web_smoke, "run", fake_run):
             with tempfile.TemporaryDirectory() as d:
                 with self.assertRaises(web_smoke.Refused) as e:
                     web_smoke.fetch_keel_scripts(SHA, d)
