@@ -278,7 +278,7 @@ stack category. `scan` prints records for inspection; its output alone does
 not authorize adoption. A run without a base checks the committed ratchet
 against itself. Unreadable automation inputs fail the check.
 
-The [2026-10-30 audit snapshot](../policy/force-push-audit.json) records 12 sites
+The [2026-10-30 audit snapshot](https://github.com/SylphxAI/.github/blob/b10ce9095def3b001c744f0b70ede8a26ff97dcb/policy/force-push-audit.json) records 12 sites
 across 7 repositories, each with its observed default SHA and exact baseline
 record: cloud (4), sylphx-clients (2), this shared repository (2), mcp-registry
 (1), repomap (1), hk-mahjong-tycoon-sx (1), and mahjong-xgmj-java-sx (1).

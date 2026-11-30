@@ -12,7 +12,6 @@ Use one from another repository with
 
 | Action | What it does |
 | --- | --- |
-| [metadata-sync](.github/actions/metadata-sync/README.md) | Offline required-region/field patching with whole-plan validation and deterministic check/write; caller owns rendering ([anymd/repomap adoption](.github/actions/metadata-sync/README.md#adoption-in-anymd-and-repomap)) |
 | [brand](.github/actions/brand/README.md) | Builds brand assets or checks provenance hashes and surface copies, with caller-owned masters and data |
 | [ci-policy](docs/ci-policy.md) | Short contribution metadata and added-commit secret checks, without a CI aggregate verdict or polling |
 | [ci-ok](.github/actions/ci-ok/action.yml) | Requires named job dependencies to succeed, with contribution metadata and added-commit secret checks; [caller migration](docs/ci-ok.md) |
@@ -62,6 +61,14 @@ The same credential helper supports declared read-only CI consumers with
 `--identity github-oidc --actions pull`; see
 [registry pull credentials](docs/registry-pull-auth.md). The default remains
 the existing publisher's `pull,push` request.
+
+## 3-Patch Circuit Breaker
+
+The [weekly audit](.github/workflows/circuit-breaker-audit.yml) flags policy and CI
+paths touched by more than two commits in 14 days. A trip calls for a root-boundary
+refactor, not another patch. It does not block the merge queue. Audit complete
+local worktrees (current HEAD) with `python3 scripts/circuit_breaker_audit.py . /path/to/another/repo`.
+JSON goes to stdout and Markdown to stderr; add `--fail-on-trip` for a nonzero exit on a trip.
 
 ## Repository settings
 

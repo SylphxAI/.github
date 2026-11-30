@@ -23,10 +23,7 @@ Public surfaces:
 - `workflow-templates/` (starter workflows; [docs/optimistic-merge.md](docs/optimistic-merge.md))
 - `templates/`, `brand/`, and `COMPANY.md`
 
-The historical public-Skills cleanroom and external-admission decisions remain
-in `docs/adr/`, but their target-specific workflows, policies, executors, and
-source-inspection tests are retired. Live standards and instructions are in
-AnyAgents Org OS (`org:standards/*` and workspace `skills`).
+Live standards and instructions are in AnyAgents Org OS (`org:standards/*` and workspace skills).
 
 ## Delivery
 
@@ -37,8 +34,6 @@ successful consumer invocation.
 
 Repository scanning belongs to [Sylphx Enact Repository
 Ingestion](https://github.com/SylphxAI/enact/blob/main/docs/specs/repository-ingestion.md).
-GroundAtlas package/action dogfood is retired; the accepted historical decision
-remains in `docs/adr/0003-local-groundatlas-project-control-gate.md`.
 
 Platform repository renaming and shared-policy compatibility are documented in
 [docs/platform-repository-rename.md](docs/platform-repository-rename.md).
