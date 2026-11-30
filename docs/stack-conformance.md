@@ -60,7 +60,6 @@ in lint. Pin a published `SylphxAI/.github` main commit containing the feature:
 ```yaml
 - uses: SylphxAI/.github/.github/actions/stack-conformance@main
   with:
-    base: ${{ needs.plan.outputs.base || github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.inputs.code-base }}
     auth-surface: full
     auth-baseline: .github/auth-departures.txt
 ```
@@ -217,7 +216,8 @@ history checks. Other changes may only remove records.
 This category does not reseed or loosen existing stack or architecture debt.
 `scan --repository ORG/REPO` prints these records with the other categories.
 When checking without a base, the committed baseline is used, as for the
-original stack rules; pull requests must supply their actual base.
+original stack rules. The action supplies the event base by default on pull
+requests and merge groups.
 
 For staged adoption, change the shared-action SHA and baseline in the same PR
 using the [offline adoption helper](#adopting-new-rules-with-a-pin-bump);
@@ -426,8 +426,18 @@ The pack source check cannot be waived in a game's departures baseline.
 
 ## The rule at a pull request
 
-The check reads git objects at the base and the head; it needs no second
-checkout.
+The check reads Git objects at the base and the head; it needs no second
+checkout. An explicit `base` (for example, the `ci-range` output) always
+takes precedence. With no explicit `base`, the action uses
+`pull_request.base.sha` on `pull_request` and `pull_request_target`, and
+`merge_group.base_sha` on `merge_group`. On other events, including `push` and
+`workflow_dispatch`, the base stays empty and the stack check audits the full
+head against its committed baseline.
+
+For a shallow checkout, the stack checker fetches a missing base commit from
+`origin` and fails if it is still unavailable. The optional `auth-surface`
+check reuses that same base: `diff` compares the two revisions, and `full`
+still audits the entire head and uses the base to validate inherited departures.
 
 - Both commits are scanned with the same checker. A finding already present
   at the base is non-blocking and remains visible in notices or the JSON

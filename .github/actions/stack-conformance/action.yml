@@ -28,7 +28,10 @@ description: >
 
 inputs:
   base:
-    description: Base commit of the change (the ci-range `base` output). Empty checks the head against its own baseline.
+    description: >
+      Base commit of the change (for example, the ci-range `base` output).
+      When omitted, pull_request, pull_request_target, and merge_group use the
+      event base SHA. Other events check the head against its own baseline.
     default: ""
   head:
     description: Head commit to check.
@@ -62,6 +65,8 @@ runs:
       shell: bash
       env:
         BASE: ${{ inputs.base }}
+        PR_BASE: ${{ github.event.pull_request.base.sha }}
+        MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
         HEAD_REV: ${{ inputs.head }}
         BASELINE: ${{ inputs.baseline }}
         MODEL_ALIASES: ${{ inputs.model-aliases }}
@@ -80,6 +85,12 @@ runs:
         if [ "$delivery" = "delivered" ]; then
           echo "::notice::$GITHUB_REPOSITORY is a delivered customer repository; stack conformance is not checked."
           exit 0
+        fi
+        if [ -z "$BASE" ]; then
+          case "$GITHUB_EVENT_NAME" in
+            pull_request|pull_request_target) BASE="$PR_BASE" ;;
+            merge_group) BASE="$MERGE_GROUP_BASE" ;;
+          esac
         fi
         report="$RUNNER_TEMP/stack-conformance-report.json"
         echo "report=$report" >> "$GITHUB_OUTPUT"
