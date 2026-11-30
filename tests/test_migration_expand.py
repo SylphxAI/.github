@@ -231,6 +231,7 @@ class ExpandSqlTests(unittest.TestCase):
             SQLITE_WIDEN.replace("details FROM entries;", "details FROM entries WHERE rank > 1;"),
             SQLITE_WIDEN.replace("rank, details FROM entries;", "rank, NULL FROM entries;"),
             SQLITE_WIDEN.replace("resume_at_ms BIGINT", "resume_at_ms BIGINT NOT NULL DEFAULT 0"),
+            SQLITE_WIDEN.replace("resume_at_ms BIGINT", "ROWID BIGINT"),
             SQLITE_WIDEN.replace("INSERT INTO entries_upgrade", "INSERT OR IGNORE INTO entries_upgrade"),
         ):
             with self.subTest(sql=sql):

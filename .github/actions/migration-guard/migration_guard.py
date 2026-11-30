@@ -2888,7 +2888,10 @@ def sqlite_rebuild_expands(sql: str, previous: list[str], scanned: list[list[Tok
             old_names = {col[0] for col in old_attrs}
             new_names = {col[0] for col in new_attrs}
             if (old_attrs != tuple(col for col in new_attrs if col[0] in old_names)
-                    or set(hidden) & new_names or old_rows != rows(table, copy)):
+                    # A declared column of any case can shadow the hidden rowid
+                    # and make the value comparison read the wrong column.
+                    or set(hidden) & {name.lower() for name in new_names}
+                    or old_rows != rows(table, copy)):
                 raise SqlError("SQLite rebuild changed existing columns or row values")
             old, prior_checks, pk, opts = sqlite_table_shape(schema["table", table][1])
             new, new_checks, pk2, opts2 = sqlite_table_shape(current["table", table][1])
