@@ -31,55 +31,19 @@ HEADGREEN: the merge-group head must pass the required checks. The CI check is
 after the merge ([optimistic-merge.md](optimistic-merge.md)). Values:
 `policy/merge-queue.json` `settings`.
 
-The fleet default is Tier-2 (`SQUASH`, `HEADGREEN`, `max_entries_to_build: 5`,
-`min_entries_to_merge: 2`, `max_entries_to_merge: 5`,
-`min_entries_to_merge_wait_minutes: 1`, `check_response_timeout_minutes: 20`).
-Change a number in the policy file in a pull request, then apply.
+The fleet defaults are SQUASH and HEADGREEN, three concurrent builds, up to
+three entries per merge, one minimum, zero collection wait, and a 60-minute
+check deadline. This includes sylphx, infra and anyagents. A single green PR
+can merge without waiting for a batch. This does not remove any required checks.
 
-A repository that needs another value lists an `overrides` entry with its ruleset
-name and a reason; `fast_gate_overrides` does the same for a ruleset gated by
-another check (the platform's `deploy/pins` branch by `pin-ok`). `exclude` lists
-repositories never read or written; the hands-off repositories of
-`policy/optimistic-merge.json` are always excluded.
+Documented overrides can lower concurrency or raise the timeout to 120 minutes.
+Keel keeps its measured two-build cap and 120-minute deadline. Native workloads
+may retain their explicit grouping or merge method. The policy validates that
+maximum entries per merge never exceeds build concurrency.
 
-`SylphxAI/sylphx` overrides the default to batch 4 to 8 entries
-with a 2-minute collection window (`max_entries_to_build: 8`,
-`min_entries_to_merge: 4`, `max_entries_to_merge: 8`,
-`min_entries_to_merge_wait_minutes: 2`) and keeps a 60-minute transition deadline
-until p90 gate latency stays at or below 5 minutes.
-
-`SylphxAI/keel` caps concurrent HEADGREEN builds and entries per merge at two,
-merges a single green entry without a collection wait, and gives checks up to
-120 minutes to complete.
-
-`SylphxAI/infra` keeps 8 concurrent HEADGREEN builds, a merge limit of 8, and a
-60-minute deadline, but lets a single green entry merge without a collection
-wait. [infra#6081](https://github.com/SylphxAI/infra/pull/6081) measured 182s for
-merge-group CI and 330s for PR CI (down from 943s). Before raising the build
-limit from 8 to 16, measure peak job fan-out and runner headroom by label during
-concurrent merge-group and PR runs. At 28 jobs per group, 16 groups could demand
-448 slots before PR workloads.
-
-`SylphxAI/anyagents` allows 12 concurrent HEADGREEN builds and up to 12 entries
-per merge, with a one-entry minimum and no collection wait.
-[anyagents#457](https://github.com/SylphxAI/anyagents/pull/457) split Linux into
-parallel shards and selects checks based on the changed files. The policy
-sets a repository-specific deadline to accommodate runner wait and cold
-compilation.
-
-Slow native/game repositories carry explicit overrides:
-
-- `Cubeage/hk-mahjong-tycoon-keel` keeps a 120-minute response deadline (measured
-  82-minute native/browser merge-group gate on 2026-11-02) and its existing
-  `ALLGREEN` build/merge limits of 10.
-- `Cubeage/hk-mahjong-tycoon` preserves its live `MERGE` method,
-  `max_entries_to_build: 2`, `max_entries_to_merge: 10`, and 240-minute deadline
-  for Unity/Android/iOS and backend merge-group gates.
-- `Cubeage/cubeage-native-sdk` keeps a 60-minute response deadline (measured
-  Android/iOS merge-group runs of 20 to 34 minutes on 2026-11-18).
-- `Cubeage/solar2d-singular-sdk` preserves its existing `ALLGREEN` grouping,
-  build/merge limits of 10, `min_entries_to_merge: 1`, `wait: 0`, and 60-minute
-  timeout.
+The policy's fast_gate_overrides list names rulesets using a different fast
+check. Explicit exclusions, hands-off repositories, and delivered customer
+repositories are not changed.
 
 ## Required approving reviews: none
 
@@ -213,25 +177,29 @@ an operator with repository administration runs the dry-run, reviews the diff,
 and applies it with the same `--repo` scope and a fresh backup directory.
 
 ```sh
-scripts/apply_merge_queue.py --dry-run                    # diff of every ruleset (the default)
+scripts/apply_merge_queue.py --dry-run                    # diff of every repository ruleset
+scripts/apply_merge_queue.py --org SylphxAI --dry-run      # diff of repositories in one organization
 scripts/apply_merge_queue.py --repo SylphxAI/.github      # one repository
 scripts/apply_merge_queue.py --check                      # exit 1 on any drift (for a schedule)
-scripts/apply_merge_queue.py --audit-bypasses --enterprise sylphxai --org SylphxAI  # fail closed on redacted or non-empty bypass_actors
+scripts/apply_merge_queue.py --audit-bypasses --enterprise sylphxai --org SylphxAI  # verify break-glass actors at all three scopes
 scripts/apply_merge_queue.py --apply --backup-dir DIR     # write; saves each ruleset in DIR first
 scripts/apply_merge_queue.py --rollback DIR               # put the saved merge_queue parameters back
 ```
 
 Empty `required_status_checks: []` rules inside a ruleset carrying another rule
 (such as `merge_queue`) enforce no checks and are pruned on apply.
-`--audit-bypasses` inspects REST ruleset details and exits non-zero whenever
-`bypass_actors` is non-empty or omitted/redacted by a token lacking editor
-visibility.
+Full repository convergence manages the exact list in the policy: OrganizationAdmin
+(always), plus the built-in repository Admin role (RepositoryRole ID 5, always).
+GitHub returns null for the OrganizationAdmin ID. Org and enterprise rulesets
+are read-only here; their audit expects OrganizationAdmin only. The audit
+reports missing or unapproved actors as VIOLATION, redacted lists as UNREADABLE,
+and exits nonzero for either. A redacted bypass list prevents ruleset writes.
+The check-only application and queue rollback preserve existing actors.
 
 Reads are one GraphQL query per 100 repositories plus one custom-property read
-per selected, non-excluded repository, and one ruleset-detail read per selected,
-non-excluded repository ruleset that carries a `pull_request` rule (its
-extra-approval flag is not in the GraphQL schema). Writes are one `PUT` per
-drifted ruleset, a second apart, read back, and stop at the first 403. The
+per selected, non-excluded repository and one REST detail read per selected,
+non-excluded repository ruleset. Writes are one PUT per drifted repository
+ruleset, a second apart, read back, and stop at the first 403. The
 credential needs repository administration on each repository. Running
 `--apply` twice writes nothing the second time.
 `--apply` refuses a backup directory that already holds a backup of a ruleset it
