@@ -1,4 +1,5 @@
 """Run the audit against real Git histories and exercise the workflow output contract."""
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -7,8 +8,12 @@ import sys
 import tempfile
 import unittest
 
+import yaml
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts/circuit_breaker_audit.py"
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts/circuit_breaker_audit.py"
+ACTION = ROOT / ".github/actions/circuit-breaker-audit/action.yml"
 AS_OF = "2026-02-15T12:00:00Z"
 
 
@@ -65,12 +70,57 @@ class CircuitBreaker(unittest.TestCase):
         self.assertEqual(data["since"], "2026-02-01T12:00:00+00:00")
         self.assertEqual(data["repositories"][0]["trips"],
                          [{"path": path, "touches": 3} for path in sorted(paths)])
+        self.assertEqual(self.metrics(data["repositories"][0]), (3, 3, 100.0))
+        self.assertIn(" | 3 | 3 | 100.0% |", result.stderr)
         self.assertIn("3-Patch Circuit Breaker tripped — STOP patching, refactor root boundary!", result.stderr)
         self.assertEqual(self.audit().returncode, 0)
         for flags in [("--max-touches", "3"), ("--days", "1")]:
             clean = self.audit("--fail-on-trip", *flags)
             self.assertEqual(clean.returncode, 0, clean.stderr)
             self.assertFalse(json.loads(clean.stdout)["tripped"])
+
+    @staticmethod
+    def metrics(repo):
+        return repo["total_commits"], repo["policy_commits"], repo["policy_commit_share_pct"]
+
+    def test_zero_commits_in_window(self):
+        self.commit({"policy/old": "a"}, "2026-01-01T00:00:00Z")
+        result = self.audit("--max-policy-share", "0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        repo, = json.loads(result.stdout)["repositories"]
+        self.assertEqual(self.metrics(repo), (0, 0, 0.0))
+        self.assertFalse(repo["policy_share_exceeded"])
+        self.assertIn(" | 0 | 0 | 0.0% |", result.stderr)
+
+    def test_mixed_commits_count_once_even_for_multiple_policy_paths(self):
+        self.commit({"policy/a": "a", ".github/workflows/b.yml": "b", "README.md": "notes"})
+        self.commit({"README.md": "more notes"})
+        self.git(self.repo, "commit", "--allow-empty", "-qm", "empty fixture")
+        result = self.audit()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        repo, = report["repositories"]
+        self.assertEqual(self.metrics(repo), (3, 1, 33.3))
+        self.assertEqual(repo["matched_paths"], 2)
+        self.assertEqual(repo["trips"], [])
+        self.assertNotIn("max_policy_share", report)
+        self.assertIn(" | 3 | 1 | 33.3% |", result.stderr)
+
+    def test_policy_share_limit_is_independent_of_path_trips(self):
+        self.commit({"policy/a": "a"})
+        self.commit({"README.md": "notes"})
+        self.commit({"README.md": "more notes"})
+        for threshold, exit_code in [("33.3", 1), ("33.4", 0), ("100", 0)]:
+            with self.subTest(threshold=threshold):
+                result = self.audit("--max-policy-share", threshold)
+                self.assertEqual(result.returncode, exit_code, result.stderr)
+                report = json.loads(result.stdout)
+                self.assertEqual(report["max_policy_share"], float(threshold))
+                self.assertFalse(report["tripped"])
+                self.assertEqual(report["repositories"][0]["policy_share_exceeded"], bool(exit_code))
+                self.assertEqual("**(exceeded)**" in result.stderr, bool(exit_code))
+        self.commit({"policy/b": "b"})
+        self.assertEqual(self.audit("--max-policy-share", "50").returncode, 0)
 
     def test_old_committer_date_does_not_hide_a_newer_dated_ancestor(self):
         self.commit({"policy/rule.yml": "a"})
@@ -95,6 +145,7 @@ class CircuitBreaker(unittest.TestCase):
         left, right = json.loads(result.stdout)["repositories"]
         self.assertEqual((left["repo"], right["repo"]), (str(other), str(self.repo)))
         self.assertEqual(left["matched_paths"], 1)
+        self.assertEqual([self.metrics(repo) for repo in (left, right)], [(1, 1, 100.0)] * 2)
         self.assertEqual([trip["path"] for trip in right["trips"]], [tricky, "config/limit.txt"])
         self.assertTrue(summary.read_text().startswith("Existing summary\n##"))
         self.assertIn(r"\nops/&lt;details&gt;&#124;\trule.YAML", summary.read_text())
@@ -110,8 +161,9 @@ class CircuitBreaker(unittest.TestCase):
             self.git(self.repo, "merge", "--no-edit", "feature")
         self.commit({rule: "resolve"})
         result = self.audit("--max-touches", "0")
-        self.assertEqual(json.loads(result.stdout)["repositories"][0]["trips"],
-                         [{"path": other, "touches": 1}, {"path": rule, "touches": 4}])
+        repo, = json.loads(result.stdout)["repositories"]
+        self.assertEqual(repo["trips"], [{"path": other, "touches": 1}, {"path": rule, "touches": 4}])
+        self.assertEqual(self.metrics(repo), (4, 4, 100.0))
 
     def test_rename_and_delete_count_on_each_path(self):
         old, new = "policy/old", "policy/new"
@@ -130,6 +182,8 @@ class CircuitBreaker(unittest.TestCase):
         cases = [(("--regex", "["), [self.repo], "regex"),
                  (("--days", "0"), [self.repo], "positive"),
                  (("--max-touches", "-1"), [self.repo], "nonnegative"),
+                 *[(("--max-policy-share", value), [self.repo], "between 0 and 100")
+                   for value in ("nan", "inf", "-0.1", "101")],
                  ((), [self.repo, shallow], "shallow history"),
                  ((), [self.root], "Git audit failed")]
         for flags, repos, reason in cases:
@@ -138,3 +192,31 @@ class CircuitBreaker(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(result.stdout, "")
                 self.assertIn(reason, result.stderr)
+
+    def test_composite_audits_caller_checkout_with_default_and_extra_globs(self):
+        # Execute the real action run step from a caller workspace, not the action checkout.
+        now = datetime.now(timezone.utc).isoformat()
+        extra = "config/a rule.txt"
+        self.commit({"policy/a": "a"}, date=now)
+        self.commit({extra: "a"}, date=now)
+        self.commit({extra: "b"}, date=now)
+        action = yaml.load(ACTION.read_text(), Loader=yaml.BaseLoader)
+        step, = action["runs"]["steps"]
+        summary = self.root / "summary.md"
+        for overrides, expected in [({}, 0), ({"fail-on-trip": "true"}, 1), ({"max-policy-share": "99"}, 1)]:
+            with self.subTest(overrides=overrides):
+                inputs = {key: value["default"] for key, value in action["inputs"].items()}
+                inputs.update({"repository-path": "repo", "extra-globs": f"{extra}\r\n\nnever-match*", "max-touches": "1"})
+                inputs.update(overrides)
+                env = {key: inputs[expression.removeprefix("${{ inputs.").removesuffix(" }}")]
+                       for key, expression in step["env"].items()}
+                result = subprocess.run(
+                    [step["shell"], "-euo", "pipefail", "-c", step["run"]], cwd=self.root,
+                    env={**os.environ, **env, "GITHUB_ACTION_PATH": str(ACTION.parent),
+                         "GITHUB_STEP_SUMMARY": str(summary)}, capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
+                repo, = json.loads(result.stdout)["repositories"]
+                self.assertEqual(self.metrics(repo), (3, 3, 100.0))
+                self.assertEqual(repo["trips"], [{"path": extra, "touches": 2}])
+                self.assertIn(" | 3 | 3 | 100.0% |", summary.read_text())

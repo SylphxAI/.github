@@ -2,21 +2,65 @@ name: 3-Patch Circuit Breaker
 
 on:
   workflow_dispatch:
+    inputs:
+      fail-on-trip:
+        description: Fail when a policy path trips; false reports only.
+        type: boolean
+        default: false
   schedule:
     - cron: '41 6 * * 1'
+  workflow_call:
+    inputs:
+      days:
+        description: Trailing 24-hour periods to audit.
+        type: number
+        default: 14
+      max-touches:
+        description: Maximum commits per policy path before it trips.
+        type: number
+        default: 2
+      fail-on-trip:
+        description: Fail when a policy path trips; false reports only.
+        type: boolean
+        default: false
+      max-policy-share:
+        description: Optional maximum policy commit percentage (0–100); fail when exceeded before rounding.
+        type: string
+        default: ''
+      extra-globs:
+        description: Additional case-insensitive policy globs, one per line.
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 jobs:
   audit:
-    if: github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+    # Direct runs audit our default branch; reusable calls audit the caller's ref.
+    if: >-
+      ${{ !startsWith(github.workflow_ref, 'SylphxAI/.github/.github/workflows/circuit-breaker-audit.yml@')
+          || (github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) }}
     runs-on: sylphx-linux-control
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out the called workflow's action and script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: SylphxAI/.github
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - name: Check out the caller history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Audit policy churn on the default branch
-        run: python3 -I scripts/circuit_breaker_audit.py --markdown "$GITHUB_STEP_SUMMARY" --fail-on-trip
+          path: circuit-breaker-target
+      - uses: ./.github/actions/circuit-breaker-audit
+        with:
+          repository-path: circuit-breaker-target
+          days: ${{ format('{0}', inputs.days) || '14' }}
+          max-touches: ${{ format('{0}', inputs.max-touches) || '2' }}
+          fail-on-trip: ${{ inputs.fail-on-trip && 'true' || 'false' }}
+          max-policy-share: ${{ inputs.max-policy-share }}
+          extra-globs: ${{ inputs.extra-globs }}

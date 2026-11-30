@@ -1,0 +1,44 @@
+name: 3-Patch Circuit Breaker
+description: Report policy commit share and per-path churn from a full-history checkout of the caller repository.
+
+inputs:
+  days:
+    description: Trailing 24-hour periods to audit.
+    default: '14'
+  max-touches:
+    description: Maximum commits per policy path before it trips.
+    default: '2'
+  fail-on-trip:
+    description: Fail when a policy path trips; false reports only.
+    default: 'false'
+  max-policy-share:
+    description: Optional maximum policy commit percentage (0–100); fail when exceeded before rounding.
+    default: ''
+  extra-globs:
+    description: Additional case-insensitive policy globs, one per line.
+    default: ''
+  repository-path:
+    description: Path to the caller checkout (fetch-depth 0), relative to the workspace.
+    default: '.'
+
+runs:
+  using: composite
+  steps:
+    - name: Audit policy churn
+      shell: bash
+      env:
+        DAYS: ${{ inputs.days }}
+        MAX_TOUCHES: ${{ inputs.max-touches }}
+        FAIL_ON_TRIP: ${{ inputs.fail-on-trip }}
+        MAX_POLICY_SHARE: ${{ inputs.max-policy-share }}
+        EXTRA_GLOBS: ${{ inputs.extra-globs }}
+        REPOSITORY_PATH: ${{ inputs.repository-path }}
+      run: |
+        args=(--days="$DAYS" --max-touches="$MAX_TOUCHES" --markdown "$GITHUB_STEP_SUMMARY")
+        if [[ "$FAIL_ON_TRIP" == 'true' ]]; then args+=(--fail-on-trip); fi
+        if [[ -n "$MAX_POLICY_SHARE" ]]; then args+=(--max-policy-share="$MAX_POLICY_SHARE"); fi
+        while IFS= read -r glob; do
+          glob="${glob%$'\r'}"
+          if [[ -n "$glob" ]]; then args+=(--extra-glob="$glob"); fi
+        done <<< "$EXTRA_GLOBS"
+        python3 -I "$GITHUB_ACTION_PATH/../../../scripts/circuit_breaker_audit.py" "${args[@]}" -- "$REPOSITORY_PATH"
