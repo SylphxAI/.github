@@ -12,8 +12,8 @@ not use the merge-gate class.
 ## Adopt it in a repository
 
 Copy `workflow-templates/rust-check.yml` to
-`.github/workflows/sylphx-check.yml` (the CLI dispatches that file name)
-and replace `PIN_MAIN_SHA` with the full main commit SHA you are adopting.
+`.github/workflows/sylphx-check.yml` (the CLI dispatches that file name).
+It calls the shared reusable workflow on `@main`.
 The compile cache needs no secrets. Then, from any machine:
 
     sylphx build check --repo ORG/REPO --ref my-branch -p my-crate [--tests]

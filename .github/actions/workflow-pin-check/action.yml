@@ -15,7 +15,7 @@ inputs:
     description: Space-separated owners whose pins are judged. Empty means the organizations in policy/optimistic-merge.json.
     default: ''
   shared-only:
-    description: Check only SylphxAI/.github refs, including full SHA, main comment, ancestry, target and nested dependencies. Ignores owners.
+    description: Check enterprise .github refs (main or SHA, ancestry, target and nested dependencies) and immutable format for other refs. Ignores owners.
     default: 'false'
 
 runs:

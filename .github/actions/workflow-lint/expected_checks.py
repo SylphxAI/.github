@@ -21,13 +21,14 @@ import yaml
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts"))
 from merge_lane import WorkflowLoader, contexts, events, expression, runnable, truth
 from github_paths import pattern_regex
+from workflow_ref_policy import valid_ref
 
 DECLARATION = ".github/required-workflow-checks.json"
 EVENTS = {"pull_request", "merge_group"}
 VERIFIER_NAME = "expected-checks / verify"
 VERIFIER_WORKFLOW = "expected-checks.yml"
 ADVISORY = re.compile(r"^#\s*optimistic-merge:\s*advisory\b([^\n]+)", re.I | re.M)
-REMOTE = re.compile(r"([\w.-]+)/([\w.-]+)/(.github/workflows/[^@]+\.ya?ml)@([a-fA-F0-9]{40})$")
+REMOTE = re.compile(r"([\w.-]+)/([\w.-]+)/(\.github/workflows/[^@]+\.ya?ml)@([^@\s]+)$")
 
 
 class DeclarationError(ValueError):
@@ -53,7 +54,7 @@ def closure(jobs, roots):
 def roots(jobs, context):
     return [key for key, job in jobs.items() if runnable(job, context) and
             (key == "ci-ok" or job.get("name") == "ci-ok" or any(
-                re.fullmatch(r"(?:SylphxAI/\.github/|\./)\.github/actions/ci-ok(?:-polling)?(?:@[a-fA-F0-9]{40})?",
+                re.fullmatch(r"(?:SylphxAI/\.github/|\./)\.github/actions/ci-ok(?:-polling)?(?:@(?:main|[a-fA-F0-9]{40}))?",
                              step.get("uses", "")) and runnable(step, context)
                 for step in job.get("steps", [])))]
 
@@ -78,8 +79,8 @@ def literal_name(key, job, location):
 
 def fetch_reusable(target):
     match = REMOTE.fullmatch(target)
-    if not match:
-        raise DeclarationError(f"reusable workflow must use a full immutable SHA: {target}")
+    if not match or not valid_ref(target):
+        raise DeclarationError(f"reusable workflow must use a full immutable SHA or enterprise .github @main: {target}")
     owner, repo, path, sha = match.groups()
     url = f"https://api.github.com/repos/{owner}/{repo}/contents/{path}?ref={sha}"
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "workflow-lint"}
@@ -114,7 +115,7 @@ def compile_declaration(workflows, resolve_remote=fetch_reusable, require_verifi
                 job.get('continue-on-error', False) is not False):
             return False
         for step in job.get('steps', []):
-            if not re.fullmatch(r'SylphxAI/\.github/\.github/actions/(?:needs-pass|ci-ok)@[a-fA-F0-9]{40}', step.get('uses', '')):
+            if not re.fullmatch(r'SylphxAI/\.github/\.github/actions/(?:needs-pass|ci-ok)@(?:main|[a-fA-F0-9]{40})', step.get('uses', '')):
                 continue
             inputs = step.get('with', {})
             if ('if' not in step and step.get('continue-on-error', False) is False and
@@ -193,8 +194,8 @@ def compile_declaration(workflows, resolve_remote=fetch_reusable, require_verifi
                 called = decoded[file]
             else:
                 match = REMOTE.fullmatch(target)
-                if not match:
-                    raise DeclarationError(f"reusable workflow must use a full immutable SHA: {target}")
+                if not match or not valid_ref(target):
+                    raise DeclarationError(f"reusable workflow must use a full immutable SHA or enterprise .github @main: {target}")
                 nested_origin = (f'{match[1]}/{match[2]}', match[4])
                 if target not in remote_cache:
                     remote_cache[target] = yaml.load(resolve_remote(target), Loader=WorkflowLoader) or {}

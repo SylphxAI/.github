@@ -8,8 +8,7 @@ Actions.
 ## Boundary
 
 It owns reusable GitHub surfaces that serve more than one repository. Product
-code, repository-specific policy, runtime state, delivery evidence, Skills
-admission, and Sylphx Enact state stay with their owning repositories.
+code, repository-specific policy, runtime state, delivery evidence, and Sylphx Enact state stay with their owning repositories.
 
 Public surfaces:
 
@@ -26,8 +25,8 @@ Public surfaces:
 
 The historical public-Skills cleanroom and external-admission decisions remain
 in `docs/adr/`, but their target-specific workflows, policies, executors, and
-source-inspection tests are retired. `SylphxAI/skills` now owns its admission
-and static instruction authority.
+source-inspection tests are retired. Live standards and instructions are in
+AnyAgents Org OS (`org:standards/*` and workspace `skills`).
 
 ## Delivery
 

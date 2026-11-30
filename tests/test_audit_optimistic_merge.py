@@ -41,7 +41,7 @@ def starter(name: str, pin: str = FLOOR) -> str:
 
 
 def red_main(pin: str = FLOOR) -> str:
-    return re.sub(r"red-main\.yml@[0-9a-f]{40}", f"red-main.yml@{pin}", (STARTERS / "red-main.yml").read_text())
+    return re.sub(r"red-main\.yml@(?:main|[0-9a-f]{40})", f"red-main.yml@{pin}", (STARTERS / "red-main.yml").read_text())
 
 
 def with_input(text: str, key: str, value: str) -> str:
@@ -78,7 +78,7 @@ def conformant(org: str = "SylphxAI", name: str = "tool", branch: str = "main", 
 
 
 def compare_fake(statuses: dict | None = None):
-    statuses = {NEWER: "ahead", OLDER: "behind", **(statuses or {})}
+    statuses = {"main": "ahead", NEWER: "ahead", OLDER: "behind", **(statuses or {})}
     calls = []
 
     def read(floor, pin):
@@ -107,10 +107,10 @@ class ConformantTest(unittest.TestCase):
     def test_red_main_starter_pin_meets_the_policy_floor(self) -> None:
         pins = audit.uses_refs((STARTERS / "red-main.yml").read_text(), r"\.github/workflows/red-main\.yml")
         self.assertEqual(len(pins), 1, pins)
-        self.assertRegex(pins[0], r"^[0-9a-f]{40}$")
+        self.assertEqual(pins, ["main"])
         # New starters can adopt a fix before it becomes mandatory for existing callers.
         result = subprocess.run(
-            ["git", "merge-base", "--is-ancestor", FLOOR, pins[0]],
+            ["git", "merge-base", "--is-ancestor", FLOOR, "HEAD"],
             cwd=ROOT, capture_output=True, text=True,
         )
         self.assertEqual(result.returncode, 0, f"{pins[0]} must meet floor {FLOOR}: {result.stderr}")
@@ -394,7 +394,7 @@ class RowFailureTest(unittest.TestCase):
         facts["files"]["red-main.yml"] = red_main(OLDER)
         self.only(facts, "R4", "behind")
         facts["files"]["red-main.yml"] = red_main("main")
-        self.only(facts, "R4", "40-hex")
+        self.assertEqual(failing(run_rows(facts)), set())
         facts["files"]["red-main.yml"] = red_main("4224d78")
         self.only(facts, "R4", "40-hex")
         facts["files"]["red-main.yml"] = None
@@ -527,7 +527,7 @@ class RowFailureTest(unittest.TestCase):
         self.only(facts, "R5", "behind")
         facts = conformant()
         facts["files"]["ci.yml"] = starter("optimistic-gate.yml", "main")
-        self.only(facts, "R5", "40-hex")
+        self.assertEqual(failing(run_rows(facts)), set())
         facts = conformant()
         facts["files"]["ci.yml"] = re.sub(r"  main-state:.*?\n\n", "", facts["files"]["ci.yml"], flags=re.S)
         facts["files"]["ci.yml"] = facts["files"]["ci.yml"].replace("[main-state, plan,", "[plan,")
@@ -847,6 +847,8 @@ class FakeGh:
         return {"data": data}
 
     def rest(self, path: str) -> dict:
+        if path == "repos/SylphxAI/.github/commits/main":
+            return {"sha": NEWER}
         self.compares.append(path)
         pin = path.rsplit("...", 1)[1]
         return {"status": self.statuses.get(pin, "ahead")}

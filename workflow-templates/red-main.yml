@@ -55,7 +55,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch'
       || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.head_branch == github.event.repository.default_branch)
-    uses: SylphxAI/.github/.github/workflows/red-main.yml@25ee18a1893955a28481d1c0035464c610775a26 # main 25ee18a (SylphxAI/.github#589, consolidated red-main notifications)
+    uses: SylphxAI/.github/.github/workflows/red-main.yml@main
     # One secret, passed by name. The handler needs exactly the builder App's
     # private key, and `secrets: inherit` would hand it every secret this
     # repository holds. The handler reads it as

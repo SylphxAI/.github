@@ -3,7 +3,6 @@ name: iOS TestFlight
 # Sign, archive and upload to TestFlight on the internal macOS runners
 # (SylphxAI/.github docs/ios-release.md). TestFlight only: the reusable
 # workflow never submits for review or releases.
-# Replace COMMIT_SHA with the SylphxAI/.github commit you have reviewed.
 # Create the `ios-release` environment in this repository (deployment branches:
 # main + release tags) and keep the secrets in it: there is no `secrets:` block
 # here, the workflow reads them from that environment.
@@ -16,7 +15,7 @@ permissions:
 
 jobs:
   testflight:
-    uses: SylphxAI/.github/.github/workflows/ios-release.yml@COMMIT_SHA
+    uses: SylphxAI/.github/.github/workflows/ios-release.yml@main
     with:
       scheme: MyApp
       bundle-id: com.example.myapp

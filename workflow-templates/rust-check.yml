@@ -44,7 +44,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: SylphxAI/.github/.github/workflows/rust-check.yml@PIN_MAIN_SHA # main; replace on adoption
+    uses: SylphxAI/.github/.github/workflows/rust-check.yml@main
     with:
       ref: ${{ inputs.ref }}
       packages: ${{ inputs.packages }}

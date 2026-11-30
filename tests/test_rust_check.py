@@ -183,5 +183,5 @@ class StarterTemplate(unittest.TestCase):
 
     def test_starter_requires_an_explicit_pin_and_no_cache_secrets(self) -> None:
         job = self.spec["jobs"]["check"]
-        self.assertEqual(job["uses"], "SylphxAI/.github/.github/workflows/rust-check.yml@PIN_MAIN_SHA")
+        self.assertEqual(job["uses"], "SylphxAI/.github/.github/workflows/rust-check.yml@main")
         self.assertNotIn("secrets", job)

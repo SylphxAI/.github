@@ -53,8 +53,22 @@ class CallerGate(unittest.TestCase):
                 self.assertEqual(report['shared_pin_errors'], [])
                 self.assertEqual(calls, [])
 
-    def test_rejects_mutable_short_and_missing_pins(self):
-        for suffix in ('@main', '@v1', '@abcdef01', ''):
+    def test_enterprise_main_and_third_party_sha_boundary(self):
+        for ref in ('SylphxAI/.github/.github/actions/needs-pass@main',
+                    'Cubeage/.github/.github/workflows/check.yml@main',
+                    'EpiowAI/.github/.github/actions/check@main',
+                    'OzyrixLtd/.github/.github/actions/check@main',
+                    'actions/checkout@' + 'a' * 40):
+            result, report, _ = self.check(ref)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(report['shared_pin_errors'], [])
+        for ref in ('actions/checkout@v4', 'SylphxAI/other@main', 'unrelated/.github/.github/actions/needs-pass@main'):
+            result, report, _ = self.check(ref)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn('must use a full commit SHA', report['shared_pin_errors'][0])
+
+    def test_rejects_other_mutable_short_and_missing_pins(self):
+        for suffix in ('@v1', '@abcdef01', ''):
             with self.subTest(suffix=suffix):
                 result, report, calls = self.check('SylphxAI/.github/.github/actions/example' + suffix)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)

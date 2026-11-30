@@ -40,7 +40,7 @@ A `workspace:*` dependency in source manifests is valid monorepo intent. A `work
        secrets: inherit
    ```
 
-   `release.yml@main` delegates to `publish-npm.yml@main`, which uses `changesets/action@v1` for version PRs / GitHub Releases and the Sylphx manager-aware publisher for actual npm publication.
+   `release.yml@main` delegates to `publish-npm.yml@main`, which uses the SHA-pinned `changesets/action` for version PRs / GitHub Releases and the Sylphx manager-aware publisher for actual npm publication.
 
 4. **Publication must audit the exact packed artifact.** The Sylphx publisher detects the workspace package manager, materializes internal `workspace:*`, `workspace:^`, and `workspace:~` ranges from local package versions, packs each package, reads `package/package.json` inside the tarball, fails if any dependency field still contains `workspace:`, then publishes the same audited tarball with `npm publish <tarball>`.
 

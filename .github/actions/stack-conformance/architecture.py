@@ -20,7 +20,7 @@ import tokenize
 import tomllib
 from urllib.parse import quote
 
-CONTRACT = "https://github.com/SylphxAI/skills/blob/main/skills/self-challenge/references/architecture.md"
+CONTRACT = "org:standards/universal-application-engineering-standard"
 _scope_spec = importlib.util.spec_from_file_location("source_scope", pathlib.Path(__file__).with_name("source_scope.py"))
 source_scope = importlib.util.module_from_spec(_scope_spec)
 _scope_spec.loader.exec_module(source_scope)
@@ -723,7 +723,7 @@ def scan_file(path, text, repository, declared, retired_routes, *, tree=None, _v
         add(at, "C1", "deal-randomness", why, end)
         scope_reason = scope_reason or deal_randomness.scope_reason(repository, path, text, tree)
         out[-1]["scope_warning"] = scope_reason
-        out[-1]["contract"] = "https://github.com/SylphxAI/skills/blob/main/skills/self-challenge/references/games.md#hard-lines"
+        out[-1]["contract"] = "org:standards/game-standard"
     if excluded(path) or suffix in {".lua", ".cs"}:
         return with_occurrences(out)
     if suffix == ".toml":
@@ -772,7 +772,7 @@ def scan_file(path, text, repository, declared, retired_routes, *, tree=None, _v
     if cache_economy_applicability(repository, path):
         for at, end in economy_cache_reads(clean, code, suffix):
             add(at, "C1", "cache-economy", "Player economy handler reads cached authority; validate balance, grant, reward, purchase or entitlement against authority in the granting transaction", end)
-            out[-1]["contract"] = "https://github.com/SylphxAI/skills/blob/main/skills/self-challenge/references/games.md#hard-lines"
+            out[-1]["contract"] = "org:standards/game-standard"
     if suffix == ".java":
         return with_occurrences(out)
     clean_lower = clean.lower()
@@ -914,7 +914,9 @@ def decisions(text, repository, today, *, ignore_expired=False):
             raise ValueError("decision scope does not match this repository or contains a wildcard")
         if not re.fullmatch(r"[a-f0-9]{64}", row["source_sha256"]) or len(row["reason"].split()) < 3:
             raise ValueError("decision needs an exact source hash and specific rationale")
-        if not all(row[k].startswith("https://") for k in ("contract", "authority", "evidence")):
+        contract = row["contract"]
+        if (not (contract.startswith("https://") or re.fullmatch(r"org:standards/[a-z0-9-]+(?:#[a-z0-9-]+)?", contract))
+                or not all(row[k].startswith("https://") for k in ("authority", "evidence"))):
             raise ValueError("decision must link its contract, authority and evidence")
         identity = tuple(row[k] for k in ("path", "line", "class", "rule", "source_sha256"))
         if identity in seen:

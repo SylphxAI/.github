@@ -11,7 +11,7 @@ This file is historical rationale, not current policy.
 - Date: 2026-07-11
 - Decision owner: SylphxAI
 - Original pull request: <https://github.com/SylphxAI/.github/pull/34>
-- Current amendment: [`ADR-36-public-skills-cleanroom-control-plane.md`](./ADR-36-public-skills-cleanroom-control-plane.md)
+- Historical amendment: [`ADR-36-public-skills-cleanroom-control-plane.md`](./ADR-36-public-skills-cleanroom-control-plane.md)
 - Specification: [`../specs/public-skills-external-admission.md`](../specs/public-skills-external-admission.md)
 
 ## Context

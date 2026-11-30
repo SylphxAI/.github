@@ -58,7 +58,7 @@ Update the existing required stack step rather than duplicating the auth check
 in lint. Pin a published `SylphxAI/.github` main commit containing the feature:
 
 ```yaml
-- uses: SylphxAI/.github/.github/actions/stack-conformance@<published-full-sha> # main
+- uses: SylphxAI/.github/.github/actions/stack-conformance@main
   with:
     base: ${{ needs.plan.outputs.base || github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.inputs.code-base }}
     auth-surface: full
@@ -797,7 +797,7 @@ handling.
 Every entry names `repository`, `path`, `line`, `class`, `rule`, `source_sha256`,
 `owner`, `reason`, `contract`, `expires`, `authority`, `evidence` and
 `reconsideration`. The hash covers the exact file, so changed context cannot
-silently inherit an old decision. Contract, authority and evidence are HTTPS
+silently inherit an old decision. Contracts can be Org OS `org:standards/<slug>` references or HTTPS links; authority and evidence are HTTPS
 links; the reason must be specific. Wildcards, duplicate entries, expired
 entries, wrong repositories and unmatched/stale records fail. A decision
 explains why a static candidate is justified; it cannot authorize a backdoor,

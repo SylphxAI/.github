@@ -146,7 +146,7 @@ class ExpectedChecksContractTest(unittest.TestCase):
         for child in [simple('${{ matrix.name }}', trigger='on: workflow_call').replace(
                 '    name:', '    strategy: {matrix: {name: [one, two]}}\n    name:', 1),
                 simple(trigger='on: workflow_call').replace('    name: test', '    if: inputs.selected\n    name: test')]:
-            for invalid in [noop, gate.replace('@' + 'a' * 40, '@main'),
+            for invalid in [noop, gate.replace('@' + 'a' * 40, '@v1'),
                             gate.replace('        with:', '        if: success()\n        with:'),
                             gate.replace('toJSON(needs)', 'toJSON(inputs)'),
                             gate.replace('    if: always()', '    continue-on-error: true\n    if: always()'),
@@ -189,7 +189,7 @@ class ExpectedChecksContractTest(unittest.TestCase):
         self.assertEqual([r['name'] for r in self.compile({'caller.yml': caller,
             'reusable.yml': called})['checks']], ['call / ci-ok', 'call / test'])
 
-    def test_remote_reusables_are_resolved_only_at_full_sha(self):
+    def test_remote_reusables_use_full_sha_or_enterprise_main(self):
         pin = 'a' * 40
         target = 'org/repo/.github/workflows/test.yml@' + pin
         text = 'on: pull_request\njobs:\n  call:\n    uses: ' + target + '\n'
@@ -199,6 +199,8 @@ class ExpectedChecksContractTest(unittest.TestCase):
             return simple('callee', trigger='on: workflow_call')
         self.assertEqual(self.compile({'caller.yml': text}, resolve_remote=remote)['checks'][0]['name'], 'call / callee')
         self.assertEqual(requested, [target])
+        first_party = text.replace('org/repo', 'SylphxAI/.github').replace(pin, 'main')
+        self.assertEqual(self.compile({'caller.yml': first_party}, resolve_remote=remote)['checks'][0]['name'], 'call / callee')
         with self.assertRaisesRegex(compiler.DeclarationError, 'immutable SHA'):
             self.compile({'caller.yml': text.replace(pin, 'main')}, resolve_remote=remote)
 

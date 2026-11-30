@@ -1,6 +1,6 @@
 # Auth surface guard
 
-Checks three source patterns from [The one sign-in flow](https://github.com/SylphxAI/skills/blob/main/skills/deliver-and-verify/references/auth.md#the-one-sign-in-flow):
+Checks three source patterns from the live AnyAgents workspace `deliver-and-verify` skill and Org OS `org:standards/*`:
 
 | Rule | What it reports |
 | --- | --- |

@@ -53,11 +53,8 @@ def pin_checker():
 
 def sha_pin_errors(tree, repository):
     """Check reference format only, with no remote lookup or comment requirement."""
-    find_pins = pin_checker().find_pins
-    source_repository = repository.lower() == "sylphxai/.github"
-    return [f"{path}:{pin['line']}: SylphxAI/.github references must use a full commit SHA"
-            for path, text in workflow_files(tree).items() for pin in find_pins(text)
-            if not pin["full_sha"] and not (source_repository and pin["sha"] == "main")]
+    return [f"{path}:{line}: {why}"
+            for path, line, _, _, why in pin_checker().format_errors(workflow_files(tree))]
 
 
 def checker_pins(tree, *, required=True):
@@ -66,6 +63,9 @@ def checker_pins(tree, *, required=True):
         for line in text.splitlines():
             match = STACK_USE.match(line)
             if match:
+                if match[1] == "main":
+                    pins.add("main")
+                    continue
                 if not re.fullmatch(r"[a-fA-F0-9]{40}", match[1]):
                     raise ValueError("old stack checker must use an immutable full SHA")
                 pins.add(match[1].lower())
@@ -287,6 +287,8 @@ def old_checkers(base_tree, *, shared_repo=None, source_tree=None, tree_cache=No
                           else (source_tree if source_tree is not None else PublishedCheckerTree)(pin))
         return cache[pin]
     for pin in checker_pins(base_tree):
+        if pin == "main":
+            raise ValueError("new baseline adoption requires immutable evidence of the prior checker")
         identity = registry["commits"].get(pin)
         actual = None
         if identity is None:

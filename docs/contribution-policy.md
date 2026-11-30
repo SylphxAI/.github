@@ -3,7 +3,7 @@
 Both `ci-ok` and `needs-pass` run the shared contribution check before returning
 a pre-merge verdict. Repositories with another required verdict can invoke
 `.github/actions/contribution-policy` directly from that job. Pin the shared
-repository to a released full commit SHA followed by `# main`.
+repository via `@main`, or a released full commit SHA followed by `# main`.
 
 The single configuration is [policy/contribution-policy.json](../policy/contribution-policy.json).
 Author and committer names and email addresses must match one configured pair

@@ -47,8 +47,8 @@ base that is not in the checkout judges every pin strictly. The starter passes `
 
 ## Using it
 
-Copy `workflow-templates/keel-pin-check.yml` to the title's `.github/workflows/`, replace
-`PINNED_COMMIT_SHA` with the reviewed commit of this repository, and give it the read-only reader App
+Copy `workflow-templates/keel-pin-check.yml` to the title's `.github/workflows/`
+and give it the read-only reader App
 secrets the repin and web-smoke workflows already use. The checkout needs `fetch-depth: 2`. The job runs on
 our runners only (the action refuses a GitHub-hosted one). Once a title's pin is clean, add the
 `keel-pin-check` job to its required checks.

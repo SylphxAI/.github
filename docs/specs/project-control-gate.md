@@ -43,10 +43,7 @@ It must:
 1. check out the repository;
 2. set up Node.js 22.14.0;
 3. run `node --check` against
-   `.github/actions/setup-changesets-publisher/changesets-publish.mjs`;
-4. run `node --test tests/public-skills-admission.test.mjs`;
-5. run `node --test tests/public-skills-merge-queue-barrier.test.mjs`;
-6. run `python3 -B tests/test_public_skills_ruleset_executor.py`.
+   `.github/actions/setup-changesets-publisher/changesets-publish.mjs`.
 
 It must **not** install or invoke `groundatlas`, call
 `SylphxAI/groundatlas@…`, or upload `.groundatlas*` fleet artifacts as a
@@ -55,7 +52,6 @@ required gate.
 ## Acceptance
 
 - The Changesets publisher syntax check passes.
-- Public-skills unit control suites that still apply pass.
 - No reusable workflow/action public input, output, permission, or behavior is
   changed by this local gate.
 - No Yes-class GroundAtlas package/action reverse dependency remains in this

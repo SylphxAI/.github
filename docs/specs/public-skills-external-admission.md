@@ -1,7 +1,7 @@
 # Public Skills External Admission Specification
 
-> Historical. The external cleanroom admission machinery is retired; current
-> Skills admission is owned by `SylphxAI/skills`.
+> Superseded historical specification. Do not use it as current policy. Live
+> instruction authority is in AnyAgents Org OS: `org:standards/*` and workspace `skills`.
 
 Decision records:
 

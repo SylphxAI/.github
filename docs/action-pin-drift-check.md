@@ -1,44 +1,24 @@
 # Shared-action pin provenance and drift
 
-Every caller of `SylphxAI/.github` must use a full commit SHA followed by
-`# main`, for example:
+`SylphxAI/.github`, `Cubeage/.github`, `EpiowAI/.github`, and `OzyrixLtd/.github`
+can publish reusable workflows and actions to callers on `@main`:
 
 ```yaml
-- uses: SylphxAI/.github/.github/actions/needs-pass@<40-hex> # main
+- uses: SylphxAI/.github/.github/actions/needs-pass@main
 ```
 
-Renovate uses the comment to follow the branch. A bare SHA can keep resolving
-while receiving no updates. A recent commit can also come from an unmerged
-branch, or predate the action it names. Resolving a commit alone proves neither
-that it was released on main nor that GitHub can load the target.
+Other remote actions and reusable workflows require a full 40-hex commit SHA.
+For a shared source pinned to a SHA, use a merged main commit and add a `# main`
+comment to let Renovate keep it current. References inside the shared source
+itself don't require that comment. No other branch, tag, or short SHA is accepted.
 
-## What it decides
-
-The shared parser reads `.github/workflows/` and nested `.github/actions/` YAML
-files. Each `SylphxAI/.github` reference must have a full 40-hex SHA and an
-external `# main` comment, including a reference to the current head. For quoted
-values the comment belongs outside the quotes. Branches, tags, short SHAs and
-malformed refs fail.
-
-The checker captures shared `main` once as an immutable SHA. Every pin must be
-an ancestor of that anchor, and its Git tree must contain the exact reusable
-workflow file or the action directory's `action.yml` or `action.yaml`. A
-feature-branch commit fails even when it is recent and contains the action.
-Missing main, compare or tree evidence fails with the acquisition reason;
-truncated trees fail too. Proof is cached per SHA and main anchor.
-
-The source repository `SylphxAI/.github` has a narrow exception to avoid updating
-its own pins after every release: its SHA references need no `# main` comment,
-and `@main` resolves to the captured immutable main anchor. Ancestry and target
-checks still apply. Other source branch/tag refs fail. External callers cannot
-use this exception.
-
-The central audit and standalone `check` also fail pins more than `DRIFT_DAYS`
-(7) days behind main's committer date. A week allows Renovate to open and land
-its grouped update while exposing stale shared logic within a working week.
-The standalone `workflow-pin-check` action's `shared-only` mode checks
-format, ancestry and target existence without an age limit. The stack action
-checks only SHA format, offline, without requiring `# main` comments.
+The checker captures each referenced source's `main` once as an immutable anchor.
+A full SHA must be reachable from that anchor; `@main` resolves to the anchor.
+The exact workflow or action metadata and nested source dependencies are checked.
+Unknown commits, missing files, or incomplete proof fail closed. The standalone
+check and fleet drift audit also reject immutable pins more than seven days
+behind the main commit. Stack conformance checks syntax offline; it does not
+claim that a SHA is reachable.
 
 ## Local use
 
