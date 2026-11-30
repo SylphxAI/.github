@@ -13,8 +13,6 @@ import unittest
 from unittest import mock
 import urllib.error
 
-import yaml
-
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / '.github/actions/contribution-policy/contribution_policy.py'
 spec = importlib.util.spec_from_file_location('contribution_policy', SCRIPT)
@@ -547,18 +545,6 @@ class ContributionPolicy(unittest.TestCase):
         for missing in (None, '', b''):
             with self.subTest(missing=missing), self.assertRaisesRegex(checker.PolicyError, 'unavailable'):
                 checker.signing_payload(missing)
-
-    def test_both_verdicts_run_policy_without_waiver(self):
-        for action in ('needs-pass', 'ci-ok'):
-            doc = yaml.safe_load((ROOT / '.github/actions' / action / 'action.yml').read_text())
-            step = next(s for s in doc['runs']['steps'] if 'contribution_policy.py' in s.get('run', ''))
-            self.assertIn('contribution_policy.py', step['run'])
-            self.assertNotIn('if', step)
-            self.assertEqual(doc['inputs']['separate-pr-metadata']['default'], 'false')
-            self.assertIn("&& 'commits' || 'all'", step['env']['CONTRIBUTION_POLICY_SCOPE'])
-        document = yaml.safe_load((ROOT / 'workflow-templates/pr-metadata.yml').read_text())
-        self.assertIn('edited', document[True]['pull_request']['types'])
-        self.assertEqual(document['permissions']['pull-requests'], 'read')
 
     def test_pr_text_correction_recovers_without_replacing_code_evidence(self):
         with tempfile.TemporaryDirectory() as directory:

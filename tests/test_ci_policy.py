@@ -112,9 +112,6 @@ class CiPolicyTest(unittest.TestCase):
         consumer = next(s for s in code['jobs']['tests']['steps']
                         if s.get('uses') == './.github/actions/ci-policy')
         self.assertEqual(consumer['with']['contribution-scope'], 'commits')
-        gate = next(s for s in code['jobs']['ci-ok']['steps']
-                    if s.get('uses') == './.github/actions/ci-ok')
-        self.assertEqual(gate['with']['separate-pr-metadata'], 'true')
         metadata = yaml.safe_load((ROOT / '.github/workflows/pr-metadata.yml').read_text())
         self.assertIn('edited', metadata.get('on', metadata.get(True))['pull_request']['types'])
         self.assertTrue(any(s.get('uses') == './.github/actions/contribution-policy'

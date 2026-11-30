@@ -10,6 +10,7 @@ the executable jobs in the called workflow are checked instead.
 from __future__ import annotations
 
 import datetime
+import json
 import os
 import pathlib
 import posixpath
@@ -25,7 +26,7 @@ from expected_checks import DECLARATION, check_declaration
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts"))
 from merge_lane import WorkflowLoader, contexts, events, merge_lane_findings, runnable, runner_evaluations
-from merge_lane_gate import exempt
+from audit_optimistic_merge import load_policy, exemption_for, waived_rows
 from workflow_ref_policy import valid_ref
 from pr_concurrency import problems as pr_concurrency_problems
 from artifact_retention import (
@@ -415,6 +416,20 @@ def _composite_actions(root):
     return actions
 
 
+def exempt(repository, today):
+    source = pathlib.Path(__file__).resolve().parents[3]
+    scope = json.loads((source / 'policy/merge-lane-scope.json').read_text())
+    if repository in scope['excluded_repositories']:
+        return {'class': 'paused-or-stopped', 'owner': 'CEO', 'review': 'portfolio lifecycle decision',
+                **scope['excluded_repositories'][repository]}
+    policy = load_policy(source / 'policy/optimistic-merge.json')
+    entry, _ = exemption_for(policy, repository, today)
+    # Existing audit-only no-build/frozen entries do not silently waive the
+    # runner rule. Only an explicit, expiring R8 policy does.
+    return entry if entry and (entry['class'] in ('hands-off', 'frozen-legacy') or
+        entry['class'] == 'static-runner-policy' and 'R8' in waived_rows(policy, entry)) else None
+
+
 def scan_dir(root, rules="all"):
     if rules not in VALID_RULES:
         raise ValueError(f"unknown workflow-lint rules: {rules}")
@@ -448,12 +463,8 @@ def scan_dir(root, rules="all"):
                      for rel, text in actions.items()
                      for line, problem in artifact_retention_action_problems(text))
         return found
-    # The required verdict repeats R8 against immutable source without relying
-    # on checkout. Here it also fails early for workflow-lint consumers, even
-    # when unrelated legacy contract findings are report-only.
     private = None
     try:
-        import json
         event = json.loads(pathlib.Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
         private = event.get("repository", {}).get("private")
     except (KeyError, OSError, ValueError):

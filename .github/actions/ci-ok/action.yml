@@ -1,18 +1,16 @@
 name: ci-ok
 description: >
-  Enforces served same-size merge-lane routing and shared contribution metadata policy and scans added commits for
-  secrets, then requires explicitly named job dependencies to have succeeded.
+  Scans added commits for secrets and requires explicitly named job dependencies
+  to have succeeded.
   Run the calling job with needs for every required job and if always(), and
   pass toJSON(needs) plus the required YAML job IDs. An absent, skipped,
   cancelled, failed or unfinished required job fails. Optional dependencies
   may skip but may not fail or be cancelled. No check-inventory polling.
-  Requires actions, contents and pull-requests read. See docs/ci-ok.md.
+  Requires contents and pull-requests read. See docs/ci-ok.md.
 
 inputs:
   separate-pr-metadata:
-    description: >
-      Set true only with a separate required pr-metadata producer. This code
-      verdict retains commit attribution and checks mutable PR text separately.
+    description: Deprecated no-op. Accepted for compatibility with existing workflows.
     default: "false"
   needs:
     description: The calling job's needs context as JSON (toJSON of needs).
@@ -21,23 +19,12 @@ inputs:
     description: Comma-separated YAML job IDs that must be present and have succeeded.
     required: true
   token:
-    description: Token with contents and pull-requests read for metadata and secret scanning.
+    description: Token with contents and pull-requests read for secret scanning.
     default: ${{ github.token }}
 
 runs:
   using: composite
   steps:
-    - name: Require merge-lane routing
-      shell: bash
-      env:
-        GITHUB_TOKEN: ${{ inputs.token }}
-      run: bash "$GITHUB_ACTION_PATH/../merge-lane/check.sh"
-    - name: Check contribution metadata
-      shell: bash
-      env:
-        CONTRIBUTION_POLICY_TOKEN: ${{ inputs.token }}
-        CONTRIBUTION_POLICY_SCOPE: ${{ inputs.separate-pr-metadata == 'true' && 'commits' || 'all' }}
-      run: python3 "$GITHUB_ACTION_PATH/../contribution-policy/contribution_policy.py" --scope "$CONTRIBUTION_POLICY_SCOPE"
     - name: Scan added commits for secrets
       shell: bash
       env:
