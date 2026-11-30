@@ -917,7 +917,7 @@ def cmd_check(args) -> int:
             progress("reading the base Git tree")
             if not has_rev(args.repo, args.base):
                 fetch_objects(args.repo, "origin", "--quiet", "--depth=1", "--filter=blob:none",
-                              refs=(args.base,), failure="base commit fetch failed for " + args.base)
+                              refs=(args.base,), failure="base commit is unavailable: fetch failed for " + args.base)
             if not has_rev(args.repo, args.base):
                 raise SystemExit("base commit is unavailable; check did not review the change")
             base_tree = Tree(args.repo, args.base, progress=reads, blob_cache=blob_cache)
