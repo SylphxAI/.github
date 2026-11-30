@@ -42,11 +42,15 @@ another check (the platform's `deploy/pins` branch by `pin-ok`). `exclude` lists
 repositories never read or written; the hands-off repositories of
 `policy/optimistic-merge.json` are always excluded.
 
-Tier-1 high-concurrency monorepos (`SylphxAI/sylphx`, `SylphxAI/keel`) override the default to batch 4 to 8 entries
+`SylphxAI/sylphx` overrides the default to batch 4 to 8 entries
 with a 2-minute collection window (`max_entries_to_build: 8`,
 `min_entries_to_merge: 4`, `max_entries_to_merge: 8`,
-`min_entries_to_merge_wait_minutes: 2`) and keep a 60-minute transition deadline
+`min_entries_to_merge_wait_minutes: 2`) and keeps a 60-minute transition deadline
 until p90 gate latency stays at or below 5 minutes.
+
+`SylphxAI/keel` caps concurrent HEADGREEN builds and entries per merge at two,
+merges a single green entry without a collection wait, and gives checks up to
+120 minutes to complete.
 
 `SylphxAI/infra` keeps 8 concurrent HEADGREEN builds, a merge limit of 8, and a
 60-minute deadline, but lets a single green entry merge without a collection
