@@ -78,7 +78,8 @@ jobs:
     uses: SylphxAI/.github/.github/workflows/circuit-breaker-audit.yml@main
 ```
 
-Defaults are report-only. Use `with: {fail-on-trip: true, max-policy-share: '5.0'}`
+Defaults are report-only. Set `max-policy-share: '5.0'` to report breaches without
+failing the run. Use `with: {fail-on-trip: true, max-policy-share: '5.0'}`
 to fail if any path exceeds its touch limit or the repository exceeds 5% policy
 commits. The share limit compares the unrounded percentage; equality passes.
 Use `days`, `max-touches`, or newline-separated `extra-globs` to adjust the scan.

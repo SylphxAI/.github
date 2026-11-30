@@ -110,17 +110,18 @@ class CircuitBreaker(unittest.TestCase):
         self.commit({"policy/a": "a"})
         self.commit({"README.md": "notes"})
         self.commit({"README.md": "more notes"})
-        for threshold, exit_code in [("33.3", 1), ("33.4", 0), ("100", 0)]:
-            with self.subTest(threshold=threshold):
-                result = self.audit("--max-policy-share", threshold)
-                self.assertEqual(result.returncode, exit_code, result.stderr)
-                report = json.loads(result.stdout)
-                self.assertEqual(report["max_policy_share"], float(threshold))
-                self.assertFalse(report["tripped"])
-                self.assertEqual(report["repositories"][0]["policy_share_exceeded"], bool(exit_code))
-                self.assertEqual("**(exceeded)**" in result.stderr, bool(exit_code))
+        for threshold, exceeded in [("33.3", True), ("33.4", False), ("100", False)]:
+            for flags in ((), ("--fail-on-trip",)):
+                with self.subTest(threshold=threshold, flags=flags):
+                    result = self.audit("--max-policy-share", threshold, *flags)
+                    self.assertEqual(result.returncode, int(bool(flags) and exceeded), result.stderr)
+                    report = json.loads(result.stdout)
+                    self.assertEqual(report["max_policy_share"], float(threshold))
+                    self.assertFalse(report["tripped"])
+                    self.assertEqual(report["repositories"][0]["policy_share_exceeded"], exceeded)
+                    self.assertEqual("**(exceeded)**" in result.stderr, exceeded)
         self.commit({"policy/b": "b"})
-        self.assertEqual(self.audit("--max-policy-share", "50").returncode, 0)
+        self.assertEqual(self.audit("--max-policy-share", "50", "--fail-on-trip").returncode, 0)
 
     def test_old_committer_date_does_not_hide_a_newer_dated_ancestor(self):
         self.commit({"policy/rule.yml": "a"})
@@ -203,7 +204,10 @@ class CircuitBreaker(unittest.TestCase):
         action = yaml.load(ACTION.read_text(), Loader=yaml.BaseLoader)
         step, = action["runs"]["steps"]
         summary = self.root / "summary.md"
-        for overrides, expected in [({}, 0), ({"fail-on-trip": "true"}, 1), ({"max-policy-share": "99"}, 1)]:
+        share_limit = {"max-policy-share": "99"}
+        for overrides, expected in [({}, 0), ({"fail-on-trip": "true"}, 1), (share_limit, 0),
+                                    ({**share_limit, "fail-on-trip": "true"}, 1)]:
+            summary.write_text("")
             with self.subTest(overrides=overrides):
                 inputs = {key: value["default"] for key, value in action["inputs"].items()}
                 inputs.update({"repository-path": "repo", "extra-globs": f"{extra}\r\n\nnever-match*", "max-touches": "1"})
@@ -219,4 +223,9 @@ class CircuitBreaker(unittest.TestCase):
                 repo, = json.loads(result.stdout)["repositories"]
                 self.assertEqual(self.metrics(repo), (3, 3, 100.0))
                 self.assertEqual(repo["trips"], [{"path": extra, "touches": 2}])
-                self.assertIn(" | 3 | 3 | 100.0% |", summary.read_text())
+                if "max-policy-share" in overrides:
+                    self.assertTrue(repo["policy_share_exceeded"])
+                    self.assertIn(" | 3 | 3 | 100.0% **(exceeded)** |", summary.read_text())
+                else:
+                    self.assertNotIn("policy_share_exceeded", repo)
+                    self.assertIn(" | 3 | 3 | 100.0% |", summary.read_text())

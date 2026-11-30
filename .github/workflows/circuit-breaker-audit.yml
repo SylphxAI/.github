@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       fail-on-trip:
-        description: Fail when a policy path trips; false reports only.
+        description: Fail on a policy path trip or policy share breach; false reports only.
         type: boolean
         default: false
   schedule:
@@ -20,11 +20,11 @@ on:
         type: number
         default: 2
       fail-on-trip:
-        description: Fail when a policy path trips; false reports only.
+        description: Fail on a policy path trip or policy share breach; false reports only.
         type: boolean
         default: false
       max-policy-share:
-        description: Optional maximum policy commit percentage (0–100); fail when exceeded before rounding.
+        description: Optional maximum policy commit percentage (0–100), evaluated before rounding.
         type: string
         default: ''
       extra-globs:
