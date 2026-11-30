@@ -458,6 +458,157 @@ class HistoryTests(unittest.TestCase):
         self.commit()
         self.assertIn("merged migration", "\n".join(self.check()[0]))
 
+    def migration_cutover(self, legacy="atlas/migrations", filename="001.sql"):
+        path = f"{legacy}/{filename}"
+        sql = "ALTER TABLE accounts ADD FOREIGN KEY (owner_id) REFERENCES owners(id) ON DELETE CASCADE;\n"
+        self.write(path, sql)
+        self.migration_workflow(legacy)
+        self.base = self.commit()
+        return path, sql
+
+    def migration_workflow(self, directory):
+        scope = "\n".join("            " + line for line in directory.splitlines())
+        self.write(".github/workflows/migration-guard.yml", f"""name: Migration Guard
+jobs:
+  migration-guard:
+    steps:
+      - uses: SylphxAI/.github/.github/actions/migration-guard@ff58337df4d9c1d1b8ac624e594b0a92baf8c476
+        with:
+          dialect: postgres
+          migration-directories: |
+{scope}
+""")
+
+    def check_cutover(self, dirs="migrations"):
+        self.migration_workflow(dirs)
+        self.commit()
+        env = {
+            "GITHUB_WORKSPACE": str(self.root),
+            "GITHUB_WORKFLOW_REF": "SylphxAI/example/.github/workflows/migration-guard.yml@refs/pull/1/merge",
+            "GITHUB_JOB": "migration-guard",
+            "MIGRATION_BASE": self.base,
+            "MIGRATION_HEAD": "HEAD",
+            "MIGRATION_DIALECT": "postgres",
+            "MIGRATION_DIRECTORIES": dirs,
+        }
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            result = guard.main([], env)
+        return result, output.getvalue()
+
+    def test_pure_migration_move_with_head_only_or_both_scopes(self):
+        initial = self.base
+        for legacy in ("atlas/migrations", "drizzle"):
+            for scope in ("migrations", f"{legacy}\nmigrations"):
+                with self.subTest(legacy=legacy, scope=scope):
+                    self.git("reset", "--hard", initial)
+                    before, _ = self.migration_cutover(legacy)
+                    (self.root / "migrations").mkdir(exist_ok=True)
+                    self.git("mv", before, "migrations/001.sql")
+                    result, output = self.check_cutover(scope)
+                    self.assertEqual(result, 0, output)
+                    self.assertIn("0 new SQL migration file", output)
+
+    def test_pure_migration_move_without_workflow_when_both_scopes_supplied(self):
+        before, _ = self.migration_cutover()
+        (self.root / "migrations").mkdir()
+        self.git("mv", before, "migrations/001.sql")
+        self.commit()
+        self.assertEqual(self.check(["atlas/migrations", "migrations"]), ([], 0))
+
+    def test_move_with_one_byte_edit_fails_even_if_new_sql_is_additive(self):
+        before, _ = self.migration_cutover()
+        self.write(before, "SELECT 1;\n")
+        self.base = self.commit()
+        self.git("rm", before)
+        self.write("migrations/001.sql", "SELECT 2;\n")
+        result, output = self.check_cutover()
+        self.assertEqual(result, 1, output)
+        self.assertIn(before + ": merged migration", output)
+
+    def test_deleted_migration_fails_even_with_head_only_scope(self):
+        before, _ = self.migration_cutover()
+        self.git("rm", before)
+        result, output = self.check_cutover()
+        self.assertEqual(result, 1, output)
+        self.assertIn(before + ": merged migration", output)
+
+    def test_destructive_copy_from_retained_source_is_checked(self):
+        _, sql = self.migration_cutover()
+        self.write("migrations/001.sql", sql)
+        result, output = self.check_cutover()
+        self.assertEqual(result, 1, output)
+        self.assertIn("migrations/001.sql:1: ON DELETE CASCADE", output)
+
+    def test_removing_fixture_is_not_proof_of_migration_provenance(self):
+        _, sql = self.migration_cutover()
+        self.write("tests/fixtures/001.sql", sql)
+        self.base = self.commit()
+        (self.root / "migrations").mkdir()
+        self.git("mv", "tests/fixtures/001.sql", "migrations/001.sql")
+        result, output = self.check_cutover("tests/fixtures\nmigrations")
+        self.assertEqual(result, 1, output)
+        self.assertIn("migrations/001.sql:1: ON DELETE CASCADE", output)
+
+    def test_existing_unscoped_sql_is_checked_when_its_directory_is_adopted(self):
+        self.migration_cutover()
+        self.write("migrations/001.sql", "DROP TABLE accounts;")
+        self.base = self.commit()
+        result, output = self.check_cutover()
+        self.assertEqual(result, 1, output)
+        self.assertIn("migrations/001.sql:1: DROP TABLE", output)
+
+    def test_schema_snapshot_remains_checked_alongside_pure_move(self):
+        before, _ = self.migration_cutover()
+        self.write("db/schema.sql", "CREATE TABLE accounts (id int, balance int);")
+        self.base = self.commit()
+        self.write("db/schema.sql", "CREATE TABLE accounts (id int);")
+        (self.root / "migrations").mkdir()
+        self.git("mv", before, "migrations/001.sql")
+        self.commit()
+        errors, count = guard.check_range(self.root, self.base, "HEAD", ["atlas/migrations", "migrations"],
+                                          "postgres", schemas=["db/schema.sql"])
+        self.assertEqual(count, 0)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("balance", errors[0])
+
+    def test_new_destructive_sql_is_checked_alongside_pure_move(self):
+        before, _ = self.migration_cutover()
+        self.write("migrations/002_drop.sql", "DROP TABLE accounts;")
+        self.git("mv", before, "migrations/001.sql")
+        result, output = self.check_cutover()
+        self.assertEqual(result, 1, output)
+        self.assertIn("migrations/002_drop.sql:1: DROP TABLE", output)
+        self.assertNotIn("001.sql:", output)
+
+    def test_one_removal_cannot_exempt_two_identical_destinations(self):
+        before, sql = self.migration_cutover()
+        self.write("migrations/a/001.sql", sql)
+        self.write("migrations/b/001.sql", sql)
+        self.git("rm", before)
+        result, output = self.check_cutover()
+        self.assertEqual(result, 1, output)
+        self.assertIn(before + ": merged migration", output)
+        self.assertIn("ON DELETE CASCADE", output)
+
+    def test_equal_multiplicity_of_identical_blobs_is_preserved(self):
+        before, sql = self.migration_cutover()
+        second = "atlas/migrations/nested/001.sql"
+        self.write(second, sql)
+        self.base = self.commit()
+        self.write("migrations/a/001.sql", sql)
+        self.write("migrations/b/001.sql", sql)
+        self.git("rm", before, second)
+        result, output = self.check_cutover()
+        self.assertEqual(result, 0, output)
+
+    def test_relocated_revision_counts_toward_new_migration_ordering(self):
+        before, _ = self.migration_cutover(filename="0009_historical.sql")
+        self.write("migrations/0008_backdated.sql", "SELECT 1;")
+        self.git("mv", before, "migrations/0009_historical.sql")
+        result, output = self.check_cutover()
+        self.assertEqual(result, 1, output)
+        self.assertIn("above 9 already on the base", output)
+
     def test_numbered_migration_must_follow_merged_chain_even_with_marker(self):
         self.write("db/0000_backdated.sql", "-- contract: release-1\nSELECT 1;")
         self.commit()

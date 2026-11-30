@@ -60,9 +60,23 @@ The comparison base and head come from the PR, merge group, or push event.
 history. Missing refs, missing configuration and unreadable SQL fail the check.
 PRs behind main compare against their common ancestor.
 
-Merged SQL files cannot be changed, deleted or renamed, even with a contract
-marker. Append a new migration. Numeric `NNNN_name.sql` versions must be unique
-within their directory and greater than the highest version on the base.
+Merged SQL files cannot be edited, dropped, or renamed to a different filename,
+even with a contract marker. To change SQL, append a new migration. Numeric
+`NNNN_name.sql` versions must be unique within their directory; new versions
+must be above the highest historical version, including relocated files.
+
+For a directory cutover, move the existing files without changing their names
+or bytes and update `migration-directories` in the same workflow/job. The guard
+reads the invoking job's literal input from the base workflow in Git, so the
+head input can list just the new directory. For local CLI runs, pass both the
+old and new directories with repeated `--directory` flags.
+
+Each exempt destination must be a newly added regular SQL file with exactly
+one removed historical counterpart of the same filename, mode, and raw Git
+blob SHA-256. A retained source, an edit (even whitespace), an unscoped fixture,
+or unmatched copies do not earn a relocation exemption. New migrations and
+configured schema snapshots still undergo their normal safety checks. This
+does not change how migration runners verify their own history or checksums.
 
 New migrations are refused for:
 
