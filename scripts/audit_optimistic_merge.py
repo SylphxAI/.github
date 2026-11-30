@@ -7,10 +7,12 @@ reads, never a write.
 
 Rows, per non-archived repository of the policy's organizations:
 
-  R1   sylphx.toml declares [ci] merge = "optimistic" with an explicit on_red
+  R1   sylphx.toml declares [ci] merge = "optimistic" with on_red (native trunk) or verification = "premerge"
   R2   ci.yml runs on merge_group and defines the `ci-ok` job
-  R3   verify.yml runs on push to the default branch, defines a `verified` job
-       and never cancels a running trunk verify (cancel-in-progress is not true)
+  R3   verify.yml defines a verified job and runs on native trunk push unless
+       the repository explicitly adopts premerge verification; then ci-ok waits
+       for the reusable suite instead of repeating it on push. Trunk verify
+       never cancels an in-flight run.
   R3b  every other workflow that runs on push to the default branch is called
        from verify.yml or marked `# optimistic-merge: advisory`, else its red
        never reaches the red-main handler; and every other workflow that runs
@@ -434,7 +436,7 @@ def dispatch_callers(text: str) -> list[tuple[str, dict[str, str]]]:
 
 
 def toml_ci(text: str | None) -> dict:
-    """The `merge` and `on_red` values of the [ci] table."""
+    """The merge and verification settings of the [ci] table."""
     out: dict[str, str] = {}
     in_ci = False
     for line in (text or "").splitlines():
@@ -443,7 +445,7 @@ def toml_ci(text: str | None) -> dict:
         if header:
             in_ci = header.group(1).strip() == "ci"
             continue
-        match = re.match(r"""^(merge|on_red)\s*=\s*["']([^"']*)["']$""", line)
+        match = re.match(r"""^(merge|on_red|verification)\s*=\s*["']([^"']*)["']$""", line)
         if in_ci and match:
             out[match.group(1)] = match.group(2)
     return out
@@ -568,6 +570,7 @@ def evaluate_rows(facts: dict, policy: dict, compare: Comparer) -> dict[str, dic
     files = facts.get("files") or {}
     ci, verify, redmain = files.get("ci.yml"), files.get("verify.yml"), files.get("red-main.yml")
     declared = toml_ci(facts.get("toml"))
+    premerge = declared.get("verification") == "premerge"
     rows: dict[str, dict] = {}
 
     def need(cond: bool, ok: str, bad: str) -> dict:
@@ -577,6 +580,10 @@ def evaluate_rows(facts: dict, policy: dict, compare: Comparer) -> dict[str, dic
     if declared.get("merge") != "optimistic":
         rows["R1"] = _row("FAIL", "sylphx.toml has no [ci] merge = \"optimistic\"" if facts.get("toml") is not None
                           else "no sylphx.toml")
+    elif declared.get("verification") not in (None, "premerge"):
+        rows["R1"] = _row("FAIL", "[ci] verification must be premerge or omitted for native trunk proof")
+    elif premerge:
+        rows["R1"] = _row("PASS", "explicit premerge verification")
     elif declared.get("on_red") not in ON_RED:
         rows["R1"] = _row("FAIL", "[ci] on_red is not explicit (revert, revert_pr_unarmed or notify)")
     else:
@@ -595,7 +602,15 @@ def evaluate_rows(facts: dict, policy: dict, compare: Comparer) -> dict[str, dic
         rows["R3"] = _row("FAIL", "no .github/workflows/verify.yml")
     else:
         missing = []
-        if not push_covers(verify, branch):
+        if premerge:
+            if push_covers(verify, branch):
+                missing.append(f"no duplicate push trigger covering {branch}")
+            if "workflow_call" not in triggers(verify):
+                missing.append("a workflow_call trigger")
+            callers = ci_jobs_calling(ci or "", "/.github/workflows/").get("verify.yml", set())
+            if not callers.intersection(job_needs_closure(ci or "", "ci-ok")):
+                missing.append("a ci.yml call awaited by ci-ok")
+        elif not push_covers(verify, branch):
             missing.append(f"a push trigger covering {branch}")
         if not has_job(verify, "verified"):
             missing.append("a `verified` job")
@@ -604,10 +619,12 @@ def evaluate_rows(facts: dict, policy: dict, compare: Comparer) -> dict[str, dic
             # `false`, or the starter's `github.event_name == 'pull_request'`
             # (cancel a superseded pull-request run, never a trunk run).
             value = match.group(1).strip("'\"") if match else ""
-            if match and value.lower() in ("true", "yes", "1"):
+            if match and value.lower() not in ("false", "no", "0") and not PR_ONLY_CANCEL.fullmatch(value):
                 missing.append("cancel-in-progress: false")
                 break
-        rows["R3"] = need(not missing, f"push to {branch}, verified, no cancel", "verify.yml lacks " + ", ".join(missing))
+        summary = "premerge suite in ci-ok" if premerge else f"push to {branch}"
+        rows["R3"] = need(not missing, f"{summary}, verified, no trunk cancellation",
+                          "verification contract requires " + ", ".join(missing))
 
     # R3b
     if verify is None:
@@ -658,7 +675,9 @@ def evaluate_rows(facts: dict, policy: dict, compare: Comparer) -> dict[str, dic
                            "; ".join(bad))
 
     # R4
-    if redmain is None:
+    if premerge and redmain is None:
+        rows["R4"] = _row("PASS", "no native trunk repair for premerge verification")
+    elif redmain is None:
         rows["R4"] = _row("FAIL", "no .github/workflows/red-main.yml")
     else:
         pins = uses_refs(redmain, r"\.github/workflows/red-main\.yml")
@@ -683,7 +702,9 @@ def evaluate_rows(facts: dict, policy: dict, compare: Comparer) -> dict[str, dic
         rows["R4"] = need(not bad, "pinned at or after the floor, verify dispatchable", "; ".join(bad))
 
     # R5
-    if ci is None:
+    if premerge and not has_job(ci or "", "main-state"):
+        rows["R5"] = _row("PASS", "no native trunk admission gate for premerge verification")
+    elif ci is None:
         rows["R5"] = _row("FAIL", "no ci.yml")
     else:
         pins = uses_refs(ci, r"\.github/actions/main-red-gate")
@@ -718,7 +739,9 @@ def evaluate_rows(facts: dict, policy: dict, compare: Comparer) -> dict[str, dic
     # R7
     on_red = declared.get("on_red")
     app = org in policy.get("writer_app_orgs", []) or facts["repo"] in policy.get("writer_app_repos", [])
-    if on_red not in ON_RED:
+    if premerge:
+        rows["R7"] = _row("PASS", "no native trunk write token needed")
+    elif on_red not in ON_RED:
         rows["R7"] = _row("FAIL", "on_red not declared")
     elif app and on_red == "notify":
         rows["R7"] = _row("FAIL", f"the builder App reaches {org}: on_red should be revert, not notify")

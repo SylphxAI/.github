@@ -99,6 +99,9 @@ def receipt(payload, sha, tree, env):
     run_path = f"{root}/actions/runs/{run['id']}"
     require(snapshot(proof.api(run_path)) == snapshot(run), 'PR attempt changed before proof')
 
+    require(pr['base']['sha'] == payload['merge_group']['base_sha'],
+            'default branch moved since the PR run')
+
     # A PR run's head_sha identifies the branch tip, NOT the synthetic merge
     # checkout. GitHub records the commit resolving a local reusable call.
     prefix = f'{repo}/.github/workflows/{called}@'

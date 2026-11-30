@@ -36,12 +36,14 @@ concurrency:
 ```
 
 Row R9 of the [conformance check](optimistic-merge.md#conformance-check)
-reports every pull-request workflow without it.
+reports every pull-request workflow without it. Use `cancel-in-progress: false`
+for deploy and release workflows so bursts cannot starve production.
 
 ## Triggers
 
 Code CI uses `pull_request: types: [opened, synchronize, reopened]`,
-`merge_group`, explicit `workflow_dispatch`, and `push: branches: [main]`. Install the companion
+`merge_group` where the queue is enabled, and explicit `workflow_dispatch`.
+Do not add a duplicate `push: main` suite. Install the companion
 [`pr-metadata.yml`](../workflow-templates/pr-metadata.yml) and require its
 `pr-metadata` check separately. Its own concurrency group handles PR title/body
 edits and `ready_for_review` without starting or cancelling code CI. It never
@@ -93,16 +95,30 @@ required checks can commit the [resolved v2 expected-check declaration](../.gith
 The lint compiles its names/events/filters from workflow source and blocks drift;
 verdict runtimes read only that immutable data.
 
-## Which events run the heavy jobs
+## Verify Once
 
-Follow [optimistic-merge.md](optimistic-merge.md): the merge group runs the
-gate only; every pull request push, including a draft, runs the heavy jobs its
-change affects; the trunk and the nightly schedule run everything. A heavy
-job that cannot run on every pull request (a device matrix, a store build) is gated on
-`github.event_name == 'merge_group' || github.event_name == 'schedule'` or on
-`workflow_dispatch`, and the PR path keeps the light checks. Say so in the
-workflow: a skipped heavy job is only safe when something still runs it before
-release.
+1. Select behavior checks from the real PR or queue diff. Keep a stable
+   `ci-ok` aggregate that requires the planner and waits for selected jobs;
+   a proven path skip can pass, but a failing selected job cannot. Include
+   SQL and migration integrity files in `migration-guard`; include the UI,
+   shared UI packages, lockfiles and Playwright config in the console lane.
+   If the diff is unavailable, run the lanes rather than silently skipping.
+2. In high-contention repos, use `ci-range` in `mode: merge-group` to
+   authenticate the successful native PR leaf and `ci-ok` on the exact
+   `HEAD^{tree}`, with the same default-branch base. Never infer a match
+   from a PR head SHA or a green check name. A moved base, another queued
+   change, incomplete evidence, or a tree mismatch runs the affected suite.
+   Use the same inputs/toolchain on both events for reusable checks.
+3. Remove duplicate verification on `push: main`; keep deploy/release and
+   behavior that genuinely requires trunk. Never treat a PR, queue, nightly
+   or manual check as authorization for a deployment that requires native
+   trunk proof. See [native trunk proof](optimistic-merge.md#native-trunk-proof-and-repair).
+4. Where `module_size_scan.py` exists, freeze it at **≥1,500 lines**,
+   production code only. Exclude all tests, fixtures and test-only modules;
+   do not ratchet the threshold downward.
+
+Optional nightly checks cover distinct behavior (for example an extended
+browser matrix) rather than gating PRs against mutable external dependencies.
 
 ## Dependency advisory checks
 

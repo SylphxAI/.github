@@ -1,24 +1,13 @@
-# Post-merge verification for optimistic merge (docs/optimistic-merge.md in
-# SylphxAI/.github). Everything the gate dropped - integration, database and
-# browser tests, device matrices, release builds - runs here on each push to
-# the trunk, and on every pull request push, including drafts (ci.yml calls
-# this file). The `verified` job's check run on the head commit is the marker
-# the platform's Release reads: only verified commits deploy.
-#
-# One run covers every commit since the last one whose suite passed, so a
-# newer run supersedes an in-flight one on the trunk: the newest run still
-# carries the commits the superseded one held (the latest push wins).
-# The red-main handler dispatches this workflow on a temporary branch with
-# `lanes` set to the lanes it suspects.
-#
-# Adopting: replace each `@main` below with the commit of SylphxAI/.github
-# main you adopt, then fill in the lanes. A repository whose default branch is
-# not `main` lists its own branch under `push` below.
+# Affected verification called by CI on PRs and merge groups. Dispatch is
+# for diagnosis, including red-main candidate tracing in native-push adopters.
+# Optional nightly coverage is independent, never deploy authorization.
+# Keep enterprise .github actions at @main; pin third-party actions by SHA.
 name: Verify
 
 on:
-  push:
-    branches: [main]
+  # Optional independent nightly coverage:
+  # schedule:
+  #   - cron: "17 3 * * *"
   workflow_call:
     inputs:
       lanes:
@@ -41,11 +30,11 @@ on:
         type: string
         default: ""
 
-# A newer run supersedes an in-flight one on the trunk and on a pull request.
-# A merge group never cancels: a cancelled entry ejects the queue.
+# The caller cancels superseded PR runs. Dispatch, nightly and any explicitly
+# adopted trunk-proof run never cancel an in-flight run.
 concurrency:
-  group: verify-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  group: ${{ github.workflow }}-verify-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -56,7 +45,7 @@ permissions:
 
 jobs:
   plan:
-    runs-on: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}
+    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}
     timeout-minutes: 10
     outputs:
       base: ${{ steps.range.outputs.base }}
@@ -70,14 +59,15 @@ jobs:
         uses: SylphxAI/.github/.github/actions/ci-range@main
         with:
           only: ${{ inputs.lanes }}
+          global-patterns: ''
           lanes: |
-            integration: src/* tests/*
-            e2e:
+            integration: src/* tests/* Cargo.toml Cargo.lock .github/workflows/verify.yml
+            e2e: console/* apps/console/* web/* apps/web/* frontend/* e2e/* playwright.config.* package.json pnpm-lock.yaml bun.lock package-lock.json .github/workflows/verify.yml
 
   integration:
     needs: plan
     if: fromJSON(needs.plan.outputs.run).integration
-    runs-on: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}
+    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -100,7 +90,7 @@ jobs:
   e2e:
     needs: plan
     if: fromJSON(needs.plan.outputs.run).e2e
-    runs-on: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}
+    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -108,8 +98,8 @@ jobs:
           ref: ${{ github.event.inputs.code-merge || github.sha }}
       - run: echo "browser, device or release-build lanes"
 
-  # The marker. Named exactly `verified`; never a required check (it exists
-  # only after a merge).
+  # Suite verdict. Only a native trunk-push run of an approved producer may
+  # use this name as Release proof; PR/queue/manual/nightly results cannot.
   verified:
     name: verified
     if: always() && !cancelled()

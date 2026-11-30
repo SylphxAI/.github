@@ -37,8 +37,7 @@ jobs:
           fetch-depth: 0
           filter: ${{ github.event.repository.visibility == 'public' && 'blob:none' || '' }}
           persist-credentials: false
-      # Pin the shared action to a reviewed commit SHA with a `# main` marker.
-      - uses: SylphxAI/.github/.github/actions/migration-guard@<commit-sha> # main
+      - uses: SylphxAI/.github/.github/actions/migration-guard@main
         with:
           dialect: postgres
           migration-directories: |
@@ -50,10 +49,12 @@ Only public repositories use blobless fetching. Private or unknown visibility
 fetches full blobs so historical SQL remains readable after checkout removes
 credentials.
 
-Require this job in the repository's merge rules, or make the existing required
-`ci-ok` verdict depend on its success. Run it for every PR and merge group,
-including changes that only touch CI. A path-filtered workflow cannot enforce
-an always-required check reliably.
+Keep the workflow trigger unfiltered so the required `ci-ok` always reports.
+Make `ci-ok` depend on the planner and migration guard. The planner can skip the
+guard only when it proves no SQL or migration integrity path changed; unknown
+diffs run the guard. See the [CI starter](../workflow-templates/ci-fast-path.yml).
+If the migration job itself is required, it cannot be path-filtered: move the
+required context into `ci-ok` in the same adoption PR.
 
 The comparison base and head come from the PR, merge group, or push event.
 `base-ref` and `head-ref` can override them for a manual run. Fetch the complete

@@ -367,7 +367,9 @@ class AdversarialContextTests(unittest.TestCase):
                 # evaluates these before setting the action's inputs.
                 required_without_proof = required.replace(
                     "${{ !(github.event_name == 'merge_group' && needs.template-plan.result == 'success' && needs.template-plan.outputs.pr-reused == 'true') && 'rust-node-consumer' || '' }}",
-                    'rust-node-consumer')
+                    'rust-node-consumer').replace(
+                    "${{ needs.plan.outputs.pr-reused == 'true' && 'plan,stack' || 'plan,stack,suite' }}",
+                    'plan,stack,suite')
                 selected_required = required_without_proof.replace(
                     "${{ github.event_name != 'push' && 'template-plan,template-verdict' || '' }}",
                     'template-plan,template-verdict' if event != 'push' else '')
