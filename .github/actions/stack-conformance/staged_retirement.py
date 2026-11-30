@@ -102,6 +102,7 @@ def plan(base, head, original, introduced, departures, parse_baseline, baseline)
 def check(head, base, head_lines, base_lines, departures, decide, *, baseline, allow_seed=False, notice=lambda _: None):
     """Keep retirement visible while allowing only exact inputs or deletion."""
     # A trunk check validates the committed binding against its own tree.
+    has_base = base is not None
     base = base or head
     old = set(head_lines or ()) if base_lines is None and base is head else set(base_lines or ())
     current = set(head_lines or ())
@@ -149,5 +150,5 @@ def check(head, base, head_lines, base_lines, departures, decide, *, baseline, a
     for line in sorted(current - old):
         if line.startswith(CATEGORY + " "):
             errors.append("new retired project requires a source-bound adoption record: " + line)
-    errors += decide(found, current, old if base_lines is not None else None, previous=previous)
+    errors += decide(found, current, old if base_lines is not None else None, previous=previous if has_base else None)
     return errors

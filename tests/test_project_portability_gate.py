@@ -59,7 +59,7 @@ class ProjectPortabilityGateTests(unittest.TestCase):
         f = self.fixture()
         base = f.commit({WORKFLOW: workflow(OLD), SOURCE: BAD})
         f.commit({'README.md': 'unrelated change\n'})
-        self.assertIn('project-portability', f.check(base, 1)[0])
+        self.assertIn('::notice::inherited architecture finding:', f.check(base, 0)[0])
         result = f.plan(base)
         self.assertIn(RULE, result['introduced_rules'])
         baseline = result['baseline_text']
@@ -268,7 +268,10 @@ class ProjectPortabilityGateTests(unittest.TestCase):
         base = f.commit({path: source})
         with self.assertRaisesRegex(ValueError, 'unrecorded portability debt cannot be migrated'):
             f.plan(base)
-        self.assertIn('project-portability', f.check(base, 1)[0])
+        # The source is inherited, but the obsolete broad record still cannot be rekeyed.
+        output, _ = f.check(base, 1)
+        self.assertIn('::notice::inherited architecture finding:', output)
+        self.assertIn('architecture baseline cannot grow or seed new debt', output)
         self.assertEqual((f.root / sc.BASELINE).read_text(), original)
 
 

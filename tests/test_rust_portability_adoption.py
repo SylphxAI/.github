@@ -35,7 +35,7 @@ class RustPortabilityAdoptionTests(unittest.TestCase):
         rows = ARCH.scan_file(PATH, UNSEEN, 'example/app', set(), [])
         self.assertEqual(len(rows), 1)
         self.assertNotIn('legacy_portability_keys', rows[0])
-        self.assertIn('project-portability', f.check(base, 1)[0])
+        self.assertIn('::notice::inherited architecture finding:', f.check(base, 0)[0])
         f.write({WORKFLOW: workflow(LEXICAL)})
         f.git('add', '.')
         candidate = f.git('write-tree')

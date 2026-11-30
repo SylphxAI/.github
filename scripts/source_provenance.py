@@ -206,7 +206,7 @@ def legacy_errors(head, base, records, baseline, departures, parse_baseline, dec
             notice(row['prefix'] + ': ' + message)
         def scoped_decide(found, entries, old, *, previous=None):
             return decide(found, entries, old, previous=previous, notice=scoped_notice)
-        scoped_errors = (retirement.check(current, prior, legacy(current), legacy(prior),
+        scoped_errors = (retirement.check(current, prior if base is not None else None, legacy(current), legacy(prior),
                          departures, scoped_decide, baseline=baseline, notice=scoped_notice) if retirement else
                          scoped_decide(departures(current), legacy(current), legacy(prior), previous=set(departures(prior))))
         errors += [row['prefix'] + ': ' + error for error in scoped_errors]
@@ -225,7 +225,6 @@ def architecture_report(head, base, records, baseline, changed, today, architect
                                        file_cache=sub_cache, shared_views=shared_views)
         previous = architecture.evaluate(prior, record['source_repository'], None, today, ignore_expired=True,
                                          file_cache=sub_cache, shared_views=shared_views)
-        old = {architecture.baseline_key(row): row for row in previous['findings']}
         def entries(tree):
             return {v for v in parse_baseline(tree.read(baseline)) or () if v.startswith('architecture ')}
         head_records, base_records = entries(current), entries(prior)
@@ -234,13 +233,12 @@ def architecture_report(head, base, records, baseline, changed, today, architect
         errors += [prefix + ': ' + error for error in architecture.baseline_errors(
             report['findings'], head_records, base_records, previous['findings'],
             notice=lambda message: notice(prefix + ': ' + message))]
+        if base is not None:
+            architecture.compare_base(report['findings'], previous['findings'])
         for row in report['findings']:
-            key = architecture.baseline_key(row)
-            ancestor = old.get(key)
-            row['changed'] = not bool(ancestor) or bool(ancestor['decision'] and not row['decision'])
-            if row['rule'] in {'tenant-read-functions', 'deal-randomness', 'project-portability'}:
-                row['changed'] = key not in head_records
-            row['source_root_baseline_recorded'] = key in head_records
+            if base is None:
+                row['changed'] = (row['rule'] in {'tenant-read-functions', 'deal-randomness', 'project-portability'}
+                                  and not row['baseline_recorded'])
             row['source_provenance'] = {k: record[k] for k in ('prefix', 'source_repository', 'source_commit', 'source_tree', 'proof')}
             row['path'] = prefix + '/' + row['path']
             combined['findings'].append(row)

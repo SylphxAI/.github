@@ -5,8 +5,9 @@ description: >
   org:rulings/de-glue-clean-cut-mandate: Rust backend services, PostgreSQL
   service state, SolidJS web apps, and sylphx migrate for first-party schema
   changes. The shrinking baseline records inherited Atlas, Drizzle, rusqlite,
-  Next.js and React departures. New debt cannot be recorded in a PR.
-  A fixed departure is an informational notice. Reads Git objects only;
+  Next.js and React departures for standalone audits. With a base commit,
+  unchanged findings are advisory even when unrecorded. New debt cannot be
+  recorded in a PR. Reads Git objects only;
   needs a checkout of the head and fetches a missing base commit without
   blobs. A confirmed delivered customer repository is not checked.
   Vendor model version literals in product source must use the runtime

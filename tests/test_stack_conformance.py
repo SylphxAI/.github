@@ -519,6 +519,63 @@ class GitTest(unittest.TestCase):
                                   "migration-package tools/db/package.json drizzle-kit"),
     }
 
+    def test_unrecorded_atlas_next_and_react_are_inherited_on_main_adoption(self):
+        workflow = ".github/workflows/ci.yml"
+        reference = "steps:\n  - uses: SylphxAI/.github/.github/actions/stack-conformance@{}\n"
+        source = {
+            "db/atlas.hcl": 'env "prod" {}\n',
+            "sylphx.toml": '[database.migrations]\nengine = "atlas"\n',
+            "apps/site/package.json": '{"dependencies":{"next":"16","react":"19"}}',
+        }
+        base = self.commit({**source, workflow: reference.format("a" * 40)})
+        head = self.commit({workflow: reference.format("main")})
+        self.assertFalse((pathlib.Path(self.repo) / sc.BASELINE).exists())
+        rc, out = self.check(base, head)
+        self.assertEqual(rc, 0, out)
+        records = ["migration-config db/atlas.hcl atlas", "migrations sylphx.toml atlas",
+                   "web-runtime apps/site/package.json next", "web-runtime apps/site/package.json react"]
+        report = json.loads((pathlib.Path(self.repo) / ".git" / "report.json").read_text())
+        for record in records:
+            message = f"inherited departure from the default stack: '{record}' (already present at base)"
+            self.assertIn(f"::notice::{message}", out)
+            self.assertIn(message, report["notices"])
+        self.assertEqual(self.check(base, base)[0], 0)
+        self.assertEqual(self.check("", head)[0], 1)
+
+        self.git("rm", *source)
+        clean = self.commit({"README.md": "clean\n"})
+        rc, out = self.check(head, clean)
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("inherited departure", out)
+        restored = self.commit(source)
+        rc, out = self.check(clean, restored)
+        self.assertEqual(rc, 1, out)
+        for record in records:
+            self.assertIn(f"::error::new departure from the default stack: '{record}'", out)
+
+    def test_model_force_push_and_keel_allow_exact_inheritance_not_new_occurrences(self):
+        model, push, docker = "src/client.ts", "scripts/publish.sh", "Dockerfile.web"
+        source = {
+            "Cargo.toml": KeelGameGuardTest.MANIFEST,
+            model: 'export const model = "openai/gpt-4o";\n',
+            push: "git push -f origin HEAD:pin\n",
+            docker: "FROM rust AS pack\nRUN keel pack --profile web\n",
+        }
+        base = self.commit(source)
+        moved = self.commit({docker: "# Packaging\n" + source[docker], "README.md": "unrelated\n"})
+        rc, out = self.check(base, moved)
+        self.assertEqual(rc, 0, out)
+        for kind in ("vendor model pin", "forced branch update", "Keel game boundary"):
+            self.assertIn(f"::notice::inherited {kind}", out)
+        self.assertEqual(self.check("", moved)[0], 1)
+
+        head = self.commit({model: source[model] * 2, push: source[push] * 2,
+                            docker: source[docker] + source[docker].replace("AS pack", "AS other")})
+        rc, out = self.check(moved, head)
+        self.assertEqual(rc, 1, out)
+        for message in ("vendor model id", "force push is forbidden", "keel-pack-source Dockerfile.web:4 other"):
+            self.assertIn(message, out)
+
     def test_new_legacy_stack_fails_with_exact_rule_and_path(self):
         base = self.commit({"README.md": "clean\n"})
         for path, (contents, record) in self.LEGACY_STACK.items():

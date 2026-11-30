@@ -160,11 +160,12 @@ class PublicGuardTests(unittest.TestCase):
                     self.assertIn(reads.DECLARATION, output)
                     self.assertIn("PATCH /v1/resources/{id}", output)
 
-    def test_existing_gap_without_explicit_adoption_fails_even_on_docs(self):
+    def test_unrecorded_existing_gap_is_a_notice_even_on_docs(self):
         f = self.fixture()
         base = f.commit({WORKFLOW: workflow(), "sylphx.toml": MANIFEST})
         f.commit({"README.md": "documentation change\n"})
-        f.check(base, 1)
+        output, _ = f.check(base, 0)
+        self.assertIn("::notice::inherited architecture finding: sylphx.toml", output)
 
     def test_only_new_rule_is_seeded_and_existing_gap_then_shrinks(self):
         f = self.fixture()
@@ -204,7 +205,7 @@ class PublicGuardTests(unittest.TestCase):
         f = self.fixture()
         base = f.commit({WORKFLOW: workflow(), "sylphx.toml": MANIFEST,
                          reads.DECLARATION: '{"version":1,"functions":["desk_report.counts()"]}'})
-        f.check(base, 1)
+        f.check("", 1)
         plan = f.plan(base)
         self.assertEqual(len(plan["evidence"]["added_records"]), 1)
         adopted = f.commit({sc.BASELINE: plan["baseline_text"]})
@@ -213,7 +214,7 @@ class PublicGuardTests(unittest.TestCase):
             line for line in plan["baseline_text"].splitlines() if not line.startswith("architecture ")) + "\n"})
         f.check(adopted, 0)
 
-    def test_removing_baseline_record_while_gap_remains_fails(self):
+    def test_removing_baseline_record_leaves_inherited_gap_visible(self):
         f = self.fixture()
         base = f.commit({WORKFLOW: workflow(), "sylphx.toml": MANIFEST})
         plan = f.plan(base)
@@ -221,7 +222,9 @@ class PublicGuardTests(unittest.TestCase):
         f.check(base, 0)
         f.commit({sc.BASELINE: "\n".join(line for line in plan["baseline_text"].splitlines()
                  if not line.startswith("architecture ")) + "\n"})
-        f.check(adopted, 1)
+        output, _ = f.check(adopted, 0)
+        self.assertIn("::notice::inherited architecture finding: sylphx.toml", output)
+        f.check("", 1)
 
     def test_released_profile_stays_historical_and_current_profile_binds_module(self):
         profile = sc.adoption.source_profile(sc.Tree(str(ROOT), RELEASE))
