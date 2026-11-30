@@ -354,7 +354,7 @@ class GateCoverageTest(unittest.TestCase):
                                     for step in value.get("steps", []))]
                 self.assertEqual(len(lint_jobs), 1)
                 # Dropping the lint job from the gate is itself refused.
-                mutant = text.replace("needs: [changes, gate, heavy]", "needs: [changes, heavy]").replace("needs: [changes, gate]", "needs: changes") if starter == "ci-fast-path.yml" else text.replace("plan, lint, test", "plan, test")
+                mutant = text.replace("[plan, gate, migration-guard, console]", "[plan, migration-guard, console]").replace("[plan, gate]", "[plan]") if starter == "ci-fast-path.yml" else text.replace("plan, lint, test", "plan, test")
                 self.assertTrue(any(f"job {lint_jobs[0]}:" in f.problem for f in self.scan(mutant, metadata=metadata)))
 
     def test_repository_scan_wires_the_rule(self):

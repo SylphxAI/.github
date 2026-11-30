@@ -1,12 +1,9 @@
 # Optimistic merge: adopting it in a repository
 
-The merge queue proves a change can land; the full suite proves the trunk
-after it lands. Queue time drops to the fast gate, and only verified commits
-deploy. The rule is owner `standards/dx.md` (Merge queue); the platform
-contract - what `verified` means to Release, what the red-main handler may do -
-is `docs/services/hosting/verified-commits.md` in `SylphxAI/sylphx`. This page
-is the recipe. One pull request per repository carries all of it, so there is
-no half state.
+Verify the affected behavior before merge. The merge queue reuses proven PR
+results only for the exact evaluated tree; otherwise it runs the suite. A
+post-merge workflow is for work that actually needs trunk, not a second CI run.
+Adopt this in one PR, including the ruleset and any release-proof migration.
 
 ## What runs where
 
@@ -14,20 +11,17 @@ no half state.
 | --- | --- | --- |
 | Pull request opened or pushed, including a draft | gate lanes + the full suite the change affects | `ci-ok` and `pr-metadata` |
 | PR title/body edited or marked ready | contribution metadata only; code CI continues on the same head | `pr-metadata`; existing `ci-ok` code evidence is retained |
-| Merge group | gate lanes only (target p90 under 5 min); while the trunk is red and its way back is in motion, only a revert or the labelled fix is admitted | `ci-ok` |
-| Push to the trunk | the full suite over every commit since the last verified one | none; `verified` marks the commit |
-| `verify.yml` fails on the trunk | red-main handler: trace and revert (never a rerun; a flake is quarantined through the quarantine list) | - |
+| Merge group | path-filtered gate; reuse the PR suite only with authenticated exact-tree evidence, otherwise run it | `ci-ok` |
+| Manual dispatch or optional nightly | diagnostics or extra coverage | none |
+| Push to the trunk | no duplicate Verify run; deploy/release or an explicitly required native trunk proof only | none |
+| Approved native trunk Verify fails | event-driven red-main handler, when installed | none |
 
-Gate lanes: format, lint, typecheck, workflow parse, generated-code and
-contract drift, the unit tests the change affects, and - only when the change
-touches the repository's migration globs - the migration lanes: lint and
-integrity (atlas lint and `atlas.sum`, drizzle checks) and the database-backed
-migration tests. DDL cannot be undone by a revert, so a migration is
-exercised before it reaches the trunk. A change to `sylphx.toml`, a `package.json`, a
-Dockerfile or the stack baseline also runs the stack-conformance lane
-([stack-conformance.md](stack-conformance.md)). Everything else -
-integration and database tests, browser and device matrices, release builds,
-proofs - is a suite lane.
+Keep format, lint, typecheck, workflow parse and affected tests in CI. Run
+`migration-guard` only on SQL or migration-integrity changes and include it in
+`ci-ok`; never make a conditional job itself a required check. A DDL change
+cannot be undone by a revert. Console and Playwright jobs follow their own
+source, shared UI dependencies, configuration and lockfiles, not backend paths.
+See [Verify Once](ci-template.md#verify-once) for the full rule.
 
 ## The pull request
 
@@ -39,14 +33,17 @@ proofs - is a suite lane.
 
    [ci]
    merge = "optimistic"
-   on_red = "notify"   # "revert" once the builder App holds the write grant
+   verification = "premerge"
    ```
+
+   Use this mode only when no downstream consumer requires native trunk proof.
+   If Release requires it, follow the native-proof section below instead.
 
 2. **`.github/workflows/ci.yml`** from
    [`workflow-templates/optimistic-gate.yml`](../workflow-templates/optimistic-gate.yml):
    the gate lanes, a `suite` job that calls `verify.yml` on every pull request
-   push, including drafts, and the `ci-ok` aggregate. Install the companion
-   [`pr-metadata.yml`](../workflow-templates/pr-metadata.yml), pin its action,
+   push, including drafts, and as fallback in the merge queue, behind `ci-ok`. Install the companion
+   [`pr-metadata.yml`](../workflow-templates/pr-metadata.yml)
    and require `pr-metadata` separately after observing its PR and merge-group
    producer. Code CI accepts only `opened`, `synchronize`, and `reopened` PR
    events; metadata concurrency must never share the code group. Keep the
@@ -80,7 +77,27 @@ proofs - is a suite lane.
    material is the caller's, install steps included, and is never added here.
    A file or directory another job of the same run needs is a hand-over: use
    [`run-store`](run-store.md), never `upload-artifact`.
-4. **`.github/workflows/red-main.yml`** from
+4. **Ruleset:** require `ci-ok` and `pr-metadata` separately. Never require
+   `verified`, a path-filtered lane, or a check from a standalone workflow that
+   is not guaranteed to report. Install the queue only on high-contention repos.
+5. **Dependencies:** enterprise `SylphxAI/.github/...@main` tracks shared main;
+   pin third-party actions and workflows by full commit SHA.
+
+## Native trunk proof and repair
+
+Release and the shared red-main handler currently authenticate a native
+`push` run on the default branch from the approved workflow. The same check
+name on a PR, merge group, dispatch or nightly is **not** equivalent. Do not
+switch an adopter to `verification = "premerge"` while a producer consumer
+still relies on it. Keep its native push producer and existing `on_red` setting;
+remove repeated suite work only when equivalent evidence is authenticated. For
+reusable queue lanes already proven on the shipped tree, use the documented
+`ci-range` native-push reuse inputs below; keep the native `verified` job and
+run the selected lane normally if the proof is unavailable. Keep deploy and
+release concurrency non-cancelling. New premerge-only adopters omit the
+red-main caller and native `main-state` gate.
+
+For a native-proof repository, install **`.github/workflows/red-main.yml`** from
    [`workflow-templates/red-main.yml`](../workflow-templates/red-main.yml),
    unchanged. The write token comes, in this order, from the Kernel Broker
    (federation, no key), then the builder App key (`SYLPHX_BUILDER_APP_ID`
@@ -108,42 +125,17 @@ proofs - is a suite lane.
    **Trunk**: the handler guards the repository's default branch, read from
    the event payload, so a repository on `master` is classified like one on
    `main`. The `trunk` input names a different branch. The starter's `if:`
-   compares the failed run's branch with the same default branch; list that
-   branch under `push` in `verify.yml` too.
+   compares the failed push run's branch with the default branch. The caller
+   has no polling schedule; other runs skip before a runner is allocated.
    **Key in an environment**: a repository may hold the key in a GitHub
    environment (deployments limited to the trunk and release tags) instead of
    a repository secret. The caller sets `with: environment: <name>` and drops
    the `secrets:` pass-through; the handler job enters that environment and
    reads `SYLPHX_BUILDER_PRIVATE_KEY` from it (a `uses:` job cannot declare
    `environment:` itself). The default, empty, keeps the passed-secret path.
-5. **Labels** the handler uses but never creates, and silently skips when
-   absent: `flake`, `quarantine`, `auto-revert`, `queue-jump:red-main`, and
-   `main-red-fix` (below). Create them in the same change.
-6. **Pin** every `SylphxAI/.github/...@main` in the starters to the commit you
-   adopt.
-7. **Rust repositories**: add `.github/workflows/sylphx-check.yml`, a copy of
-   [`workflow-templates/rust-check.yml`](../workflow-templates/rust-check.yml),
-   unchanged. It lets an agent run `cargo check` on CI instead of the desk
-   (`sylphx build check`, or until the CLI ships
-   `gh workflow run sylphx-check.yml -R ORG/REPO -f ref=BRANCH -f packages="a b"`);
-   see [rust-check.md](rust-check.md).
-8. **Ruleset**: retain `ci-ok` for code and require `pr-metadata` separately
-   after observing its producer. `verified` is never a
-   required check: it exists only after a merge, so requiring it deadlocks
-   the queue. The queue's own parameters (HEADGREEN and the rest) come from
-   [merge-queue-settings.md](merge-queue-settings.md), not from the ruleset by hand.
-
-`verified` needs only the gating suite lanes. A report-only lane (for example
-one that runs only quarantined tests) stays out of its `needs` and uses
-`continue-on-error`, because the handler also wakes on any failed Verify run.
-A lane that runs `--include-ignored` must skip the quarantined tests by name,
-or the marker does not hold there.
-
-**Deploying only verified commits** is a separate, later opt-in: add the
-`verified` required proof to the environment's delivery policy only after
-Release keeps waiting releases instead of dropping them on each new commit
-(cloud#10373 live in production). Until then the declaration speeds the
-queue, and deploys stay as they are.
+Create the labels the handler uses: `flake`, `quarantine`, `auto-revert`,
+`queue-jump:red-main`, and `main-red-fix`. Keep the native `main-state` job in
+`ci-ok` for repositories using red-trunk admission. See [Stop the line](#stop-the-line-on-a-red-trunk).
 
 ## The red-main handler
 
@@ -171,12 +163,8 @@ labelled `red-main-infra` and the owner label (and comments on the ops issue),
 so the report reaches a person instead of only a run's step summary. When the
 handler itself fails it opens one issue labelled `red-main-broken`.
 
-**Watch the watcher.** The caller's `red-main.yml` also runs `main-red-gate`
-in `mode: watch` on a 15-minute schedule: when the trunk has stayed red past
-`watch-limit-minutes` (default 30), whatever the handler's verdict was, it
-files one issue labelled `red-main-red-watchdog` and the owner label. It
-reverts nothing and dispatches nothing; a safety net that fails silently is
-worse than none.
+Published infrastructure and handler-failure issues are the event-driven
+escalation surface. A green trunk does not boot a watchdog runner.
 
 ## Stop the line on a red trunk
 
@@ -245,10 +233,6 @@ benchmark or nightly) never makes the trunk red here.
 
 - [`main-red-gate`](../.github/actions/main-red-gate/action.yml): the red-trunk
   admission rule above; `mode`, `verify-workflow`, `verdict-check`, `hold-minutes` and `fix-label` inputs. Its
-  `mode: watch` is the scheduled half of the andon (see
-  [the red-main handler](#the-red-main-handler)): it files one issue labelled
-  `red-main-red-watchdog` when the trunk has stayed red past
-  `watch-limit-minutes` (default 30), whatever the handler's verdict was.
 - [`ci-range`](../.github/actions/ci-range/action.yml): the range and the lane
   selection, the same answer in the gate and in verify. Lanes are
   `name: path globs`. The whitespace-separated `global-patterns` input
@@ -391,7 +375,7 @@ benchmark or nightly) never makes the trunk red here.
   one argument per line, never shell-quoted and never split on spaces:
 
   ```yaml
-  - uses: SylphxAI/.github/.github/actions/workflow-lint@<pin>
+  - uses: SylphxAI/.github/.github/actions/workflow-lint@main
     with:
       ignore: |
         property "workflow_sha" is not defined
@@ -506,11 +490,9 @@ leaves the alert open; no parallel writer should edit lifecycle markers.
 
 ## Rules kept from the July rollout
 
-- A newer trunk run supersedes an in-flight verify, so the latest push's run
-  starts at once (`concurrency: cancel-in-progress: true` on push). Each run
-  still covers the whole range since the last verified commit - the base is the
-  newest *successful* run, never `HEAD~1` - so a superseded run's commits stay
-  in the newest run, and fast-forwarding to the latest trunk is free.
+- When native trunk proof is required, later pushes must not cancel an
+  in-flight deploy or release. The proof range covers changes since the last
+  authenticated successful trunk run, not just `HEAD~1`.
 - Verify cost follows cycles, not commits: one run covers the whole range since
   the last verified commit, never `HEAD~1`.
 - A culprit is traced among the unverified commits at once; when it cannot be
@@ -613,14 +595,14 @@ exemption and writes the whole report with `--json`.
 
 | Row | Holds when |
 | --- | --- |
-| R1 | `sylphx.toml` has `[ci] merge = "optimistic"` and an explicit `on_red` |
+| R1 | `sylphx.toml` has `[ci] merge = "optimistic"` and either native `on_red` or explicit `verification = "premerge"` |
 | R2 | `ci.yml` runs on `merge_group` and has the `ci-ok` job |
-| R3 | `verify.yml` runs on push to the default branch, has a `verified` job and does not cancel a trunk run |
+| R3 | `verify.yml` has a `verified` job and no trunk cancellation. Native-proof adopters require a default-branch push; explicit premerge adopters require a reusable suite awaited by `ci-ok`, with no duplicate trunk push |
 | R3b | every other workflow that runs on push to the default branch is called from `verify.yml`, or carries the comment `# optimistic-merge: advisory`; otherwise its red never reaches the handler. Every other workflow that runs on `merge_group` is called from `ci.yml` by a job that is in the transitive dependency graph of `ci-ok`, or carries `# optimistic-merge: gate-external`; otherwise it is a gate step `ci-ok` never waits for |
-| R4 | `red-main.yml` calls the shared handler pinned to a full SHA at or after the policy floor, its `if:` follows the default branch, and its verify workflow can be dispatched as the handler dispatches it: it has a `workflow_dispatch` trigger, and every caller in the repository that names it in `verify-workflow` sends the `lane-input` the workflow declares (default `lanes`, the handler's own default) or an explicit `lane-input: ""`, else the candidate dispatch is refused with HTTP 422 |
-| R5 | `ci.yml` has `main-state` on `main-red-gate`, pinned at or after the floor, and `ci-ok` needs it |
+| R4 | Native-proof adopters: `red-main.yml` calls the shared handler at `@main` or a merged SHA at or after the policy floor, its `if:` follows the default branch, and its verify workflow can be dispatched as the handler dispatches it: it has a `workflow_dispatch` trigger, and every caller in the repository that names it in `verify-workflow` sends the `lane-input` the workflow declares (default `lanes`, the handler's own default) or an explicit `lane-input: ""`, else the candidate dispatch is refused with HTTP 422 |
+| R5 | Native-proof adopters: `ci.yml` has `main-state` on `main-red-gate`, pinned at or after the floor, and `ci-ok` needs it |
 | R6 | the default branch has a merge queue, `ci-ok` is required (where R2 applies) and `verified` is not |
-| R7 | `on_red` is `revert` (or `revert_pr_unarmed`) where the builder App reaches the repository, `notify` elsewhere |
+| R7 | Native-proof adopters: `on_red` is `revert` (or `revert_pr_unarmed`) where the builder App reaches the repository, `notify` elsewhere |
 | R8 | every merge-reachable shared Linux job selects its served, same-size `-merge` twin, following local reusable calls, job conditions, matrix rows and inputs. Control and hosted pools pass. A plain pool without a served same-size twin passes with a capacity notice; an unserved twin fails. Required verdict actions enforce the same rule against the tested commit. See [merge-lane.md](merge-lane.md) for source and coverage boundaries |
 | R9 | every workflow that runs on `pull_request` has a workflow-level `concurrency:` whose `cancel-in-progress` is `${{ github.event_name == 'pull_request' }}` ([ci-template.md](ci-template.md#concurrency)): a superseded pull-request run is cancelled, a merge-group or trunk run never is; a literal `true` holds only where neither `merge_group` nor a push to the default branch starts the workflow |
 
@@ -633,11 +615,11 @@ every pin behind it then fails R4 and R5 until it is repinned.
 
 ## Read back after landing
 
-- The first merge group passes with only the gate lanes, and the first push
-  run of `Verify` ends with a `verified` check run on the trunk. A later push
-  supersedes the in-flight run and starts without waiting, and the newest run
-  still reaches `verified` over the whole range.
-- `gh workflow run red-main.yml` classifies the newest failed verify run (a
-  rehearsal; it acts only as `on_red` allows).
+- An unchanged PR tree reuses the suite on the first merge group. A changed
+  base or missing proof runs the affected suite; failed tests block `ci-ok`.
+- Premerge-only adopters see no Verify run on squash merge. Native-proof
+  adopters confirm the exact merged SHA still produces trusted `verified`
+  evidence before release and that the red-main manual rehearsal can resolve
+  a conclusive failed native push.
 - Report: gate p90, pull request CI wall p50/p90 and arm-to-merge p50/p90,
   before and after.

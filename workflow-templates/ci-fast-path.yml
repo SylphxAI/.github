@@ -1,9 +1,6 @@
-# Fast-path CI: docs-only pull requests skip the heavy jobs, a new push
-# supersedes the pull request's run, heavy jobs wait for the cheap gate, and
-# one `ci-ok` aggregate (skipped = pass) is the required check. See
-# docs/ci-template.md in SylphxAI/.github. Replace each `@main` with the
-# commit you adopt (callers pin by commit), then fill in the jobs. Install
-# pr-metadata.yml alongside this workflow for title, body and ready events.
+# Fast-path CI with path-filtered jobs and a stable ci-ok verdict. See
+# docs/ci-template.md. Enterprise .github dependencies track @main; pin
+# third-party actions by SHA. Install pr-metadata.yml for metadata events.
 name: CI
 
 on:
@@ -22,8 +19,6 @@ on:
         type: string
       code-base-ref:
         type: string
-  push:
-    branches: [main]
 
 concurrency:
   group: ${{ github.workflow }}-${{ (github.event.pull_request.number || github.event.inputs.code-pr) && format('pr-{0}', github.event.pull_request.number || github.event.inputs.code-pr) || format('{0}-{1}', github.event_name, github.ref) }}
@@ -31,16 +26,34 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
+  checks: read
   pull-requests: read
 
 jobs:
-  changes:
-    uses: SylphxAI/.github/.github/workflows/changes.yml@main
+  plan:
+    runs-on: sylphx-linux-control
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.range.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.code-merge || github.sha }}
+          filter: blob:none
+      - id: range
+        uses: SylphxAI/.github/.github/actions/ci-range@main
+        with:
+          global-patterns: ''
+          lanes: |
+            code: !*.md !LICENSE*
+            console: console/* apps/console/* web/* apps/web/* frontend/* e2e/* playwright.config.* package.json pnpm-lock.yaml bun.lock package-lock.json .github/workflows/ci.yml
+            migration-guard: *.[sS][qQ][lL] atlas.sum */atlas.sum
 
   # The cheap gate: format, lint, typecheck, unit tests. Standard runner.
   gate:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run).code
     runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}
     timeout-minutes: 20
     steps:
@@ -56,25 +69,46 @@ jobs:
           toolchain: npm
       - run: echo "format, lint, typecheck, unit tests"
 
-  # Heavy jobs (release build, e2e, iOS/Android) wait for the gate, skip on a
-  # docs-only change. Drafts run the same checks: marking ready is metadata
-  # only and must never restart or cancel the head's code evidence.
-  heavy:
-    needs: [changes, gate]
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-xlarge-merge' || 'sylphx-linux-xlarge' }}
-    timeout-minutes: 45
+  # The aggregate, not this conditional lane, is the required check.
+  migration-guard:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['migration-guard']
+    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.inputs.code-merge || github.sha }}
-      - run: echo "full build, e2e, mobile"
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: SylphxAI/.github/.github/actions/migration-guard@main
+        with:
+          dialect: postgres
+          # Replace with your actual migration directories and schema files.
+          migration-directories: |
+            migrations
+            atlas/migrations
+          # Do not override a native queue base; the guard also checks its parent.
+          base-ref: ${{ github.event.inputs.code-base }}
+          head-ref: ${{ github.event.inputs.code-merge || github.sha }}
+
+  # Browser coverage waits for the gate; pure backend edits skip this runner.
+  console:
+    needs: [plan, gate]
+    if: fromJSON(needs.plan.outputs.run).console
+    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-xlarge-merge' || 'sylphx-linux-xlarge' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.code-merge || github.sha }}
+      - run: echo "run the console build and Playwright tests"
 
   # The required check. Skipped jobs pass; a failed job fails; a cancelled job
   # (a superseded push) is reported CANCELLED and does not fail.
   ci-ok:
     if: always() && !cancelled()
-    needs: [changes, gate, heavy]
+    needs: [plan, gate, migration-guard, console]
     # The current workflow's verdict has a reserved seat; superseded workflows
     # must not publish a stale red aggregate beside their replacement.
     runs-on: sylphx-linux-control
@@ -84,4 +118,4 @@ jobs:
         with:
           separate-pr-metadata: 'true'
           needs: ${{ toJSON(needs) }}
-          required: changes
+          required: plan

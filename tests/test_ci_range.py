@@ -640,19 +640,42 @@ class StarterWorkflowTest(unittest.TestCase):
         self.assertIn("ci-ok", gate["jobs"])
         # A bot-opened pull request gets its ci-ok from a dispatched run.
         self.assertIn("workflow_dispatch", gate[True])
-        self.assertEqual(gate["jobs"]["suite"]["if"], "github.event_name != 'merge_group'")
+        self.assertEqual(gate["jobs"]["suite"]["if"], "needs.plan.outputs.pr-reused != 'true'")
+        verdict = gate["jobs"]["ci-ok"]["steps"][0]["with"]["required"]
+        self.assertIn("pr-reused == 'true' && 'plan,stack' || 'plan,stack,suite'", verdict)
 
-    def test_verify_starter_supersedes_the_trunk_run(self) -> None:
-        # The latest trunk push wins: a newer run supersedes an in-flight one,
-        # and a cancelled verify is never a red trunk (RedMainOnlyOnFailureTest).
-        # A pull request run is superseded too; only `workflow_call` never
-        # cancels. The range base is the last *successful* run (`ci-range`), so a
-        # superseded run's commits stay in the newest run.
+    def test_verify_starter_has_no_automatic_trunk_run_and_never_cancels(self) -> None:
         import yaml
+        for name in ("optimistic-verify.yml", "optimistic-gate.yml", "ci-fast-path.yml"):
+            with self.subTest(name=name):
+                workflow = yaml.safe_load((ROOT / "workflow-templates" / name).read_text())
+                self.assertNotIn("push", workflow[True])
         verify = yaml.safe_load((ROOT / "workflow-templates" / "optimistic-verify.yml").read_text())
-        cancel = " ".join(str(verify["concurrency"]["cancel-in-progress"]).split())
-        self.assertIn("github.event_name == 'push'", cancel)
-        self.assertIn("github.event_name == 'pull_request'", cancel)
+        self.assertFalse(verify["concurrency"]["cancel-in-progress"])
+        self.assertEqual(set(verify[True]), {"workflow_call", "workflow_dispatch"})
+
+    def test_starter_lanes_follow_sql_and_console_diffs(self) -> None:
+        import yaml
+        for name in ("optimistic-verify.yml", "optimistic-gate.yml", "ci-fast-path.yml"):
+            with self.subTest(name=name):
+                workflow = yaml.safe_load((ROOT / "workflow-templates" / name).read_text())
+                step = next(step for step in workflow["jobs"]["plan"]["steps"] if step.get("id") == "range")
+                lanes = ci_range.parse_lanes(step["with"]["lanes"])
+                def selected(paths):
+                    return ci_range.select(lanes, paths, global_patterns=step["with"]["global-patterns"])
+                lane = "migration-guard" if "migration-guard" in lanes else "e2e"
+                self.assertFalse(selected(["src/backend.rs"])[lane])
+                self.assertFalse(selected([".github/actions/something/action.yml"])[lane])
+                self.assertTrue(selected(None)[lane])
+                if lane == "migration-guard":
+                    self.assertTrue(selected(["atlas/migrations/0001.SQL"])[lane])
+                    self.assertTrue(selected(["atlas/migrations/atlas.sum"])[lane])
+                    self.assertIn(lane, workflow["jobs"]["ci-ok"]["needs"])
+                browser = next((lane for lane in ("console", "e2e") if lane in lanes), None)
+                if browser:
+                    self.assertFalse(selected(["src/backend.rs"])[browser])
+                    self.assertTrue(selected(["apps/console/src/page.tsx"])[browser])
+                    self.assertTrue(selected(["playwright.config.ts"])[browser])
 
     def test_verify_starter_hand_over_keeps_a_bounded_size(self) -> None:
         # docs/optimistic-merge.md: a heavy hand-over between jobs of a run
@@ -707,7 +730,11 @@ class RedMainOnlyOnFailureTest(unittest.TestCase):
     def test_caller_fires_only_on_a_failed_trunk_run(self) -> None:
         import yaml
         caller = yaml.safe_load((ROOT / "workflow-templates" / "red-main.yml").read_text())
+        self.assertEqual(set(caller[True]), {"workflow_run", "workflow_dispatch"})
+        self.assertEqual(set(caller["jobs"]), {"red-main"})
+        self.assertNotIn("runs-on", caller["jobs"]["red-main"])
         condition = " ".join(caller["jobs"]["red-main"]["if"].split())
+        self.assertIn("github.event.workflow_run.event == 'push'", condition)
         self.assertIn("github.event.workflow_run.conclusion == 'failure'", condition)
         self.assertIn("github.event.workflow_run.head_branch == github.event.repository.default_branch", condition)
         self.assertEqual(caller[True]["workflow_run"]["workflows"], ["Verify"])  # yaml reads `on` as True

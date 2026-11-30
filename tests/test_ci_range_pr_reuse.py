@@ -45,7 +45,7 @@ def proof_case(tmp_path, monkeypatch):
         monkeypatch.setenv(key, value)
     repo = dict(id=REPO_ID, full_name=REPO)
     payload = dict(action='checks_requested', repository=dict(repo, default_branch='main'),
-                   merge_group=dict(head_sha=sha, head_ref=REF, base_ref='refs/heads/main'))
+                   merge_group=dict(head_sha=sha, head_ref=REF, base_ref='refs/heads/main', base_sha=BASE))
     assoc = dict(id=30, number=NUMBER, head=dict(ref='feature', sha=HEAD, repo=dict(id=REPO_ID)),
                  base=dict(ref='main', sha=BASE, repo=dict(id=REPO_ID)))
     pull = dict(deepcopy(assoc), state='open')
@@ -109,7 +109,7 @@ def test_same_tree_different_commit_authenticates_through_action_entrypoint(proo
 
 @pytest.mark.parametrize('scenario', [
     'tree', 'parents', 'binding', 'contract', 'ambiguous_binding', 'closed', 'fork', 'missing_runs',
-    'incomplete_runs', 'pending', 'newer_failure', 'event', 'workflow_sha', 'wrong_base',
+    'incomplete_runs', 'pending', 'newer_failure', 'event', 'workflow_sha', 'wrong_base', 'moved_base',
     'wrong_run', 'wrong_pr', 'check_app', 'leaf_failure', 'aggregate_skipped',
     'wrong_attempt', 'jobs_drift', 'attempt_drift', 'newer_drift', 'provider_error', 'timeout',
 ])
@@ -126,6 +126,8 @@ def test_unproven_tree_falls_back(proof_case, monkeypatch, scenario):
         monkeypatch.setenv('PR_REUSE_JOB', 'wrong / job')
     elif scenario == 'wrong_base':
         payload['merge_group']['base_ref'] = 'refs/heads/other'
+    elif scenario == 'moved_base':
+        payload['merge_group']['base_sha'] = 'f' * 40
     elif scenario == 'tree':
         paths[f'git/commits/{MERGE}']['tree']['sha'] = 'f' * 40
     elif scenario == 'parents':
