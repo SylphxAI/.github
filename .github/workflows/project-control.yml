@@ -390,7 +390,6 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/needs-pass
         with:
-          separate-pr-metadata: 'true'
           needs: ${{ toJSON(needs) }}
           required: template-plan
 
@@ -489,6 +488,5 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/ci-ok
         with:
-          separate-pr-metadata: 'true'
           needs: ${{ toJSON(needs) }}
           required: stack,project-control,tests,ci-range-consumer,${{ !(github.event_name == 'merge_group' && needs.template-plan.result == 'success' && needs.template-plan.outputs.pr-reused == 'true') && 'rust-node-consumer' || '' }},${{ github.event_name != 'push' && 'template-plan,template-verdict' || '' }},${{ (github.event_name != 'workflow_dispatch' || !inputs.junit-producer-run) && 'junit-producer' || 'junit-consumer' }}

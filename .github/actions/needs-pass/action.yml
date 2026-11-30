@@ -1,8 +1,7 @@
 name: needs-pass
 description: >
-  Enforces served same-size merge-lane routing and shared contribution metadata policy (contents and pull-requests:
-  read), then automatically scans the added commits of every pull request and merge group
-  for secrets before returning the aggregate verdict. Fetches immutable Git
+  Scans added commits for secrets on pull requests and merge groups and returns
+  the aggregate job verdict. The scan fetches immutable Git
   objects into a temporary bare repository; no caller checkout is needed.
   Requires contents and pull-requests: read. Exact reasoned exceptions use
   .desk-secret-allowlist.json (see docs/secret-scan.md).
@@ -24,10 +23,7 @@ description: >
 
 inputs:
   separate-pr-metadata:
-    description: >
-      Set true only after installing a separate required pr-metadata producer.
-      Keep commit attribution in this code verdict; validate mutable PR text
-      in that producer so a text correction never requires rerunning code.
+    description: Deprecated no-op. Accepted for compatibility with existing workflows.
     default: "false"
   needs:
     description: "The calling job's needs context as JSON (toJSON of needs)."
@@ -55,17 +51,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Require merge-lane routing
-      shell: bash
-      env:
-        GITHUB_TOKEN: ${{ github.token }}
-      run: bash "$GITHUB_ACTION_PATH/../merge-lane/check.sh"
-    - name: Check contribution metadata
-      shell: bash
-      env:
-        CONTRIBUTION_POLICY_TOKEN: ${{ github.token }}
-        CONTRIBUTION_POLICY_SCOPE: ${{ inputs.separate-pr-metadata == 'true' && 'commits' || 'all' }}
-      run: python3 "$GITHUB_ACTION_PATH/../contribution-policy/contribution_policy.py" --scope "$CONTRIBUTION_POLICY_SCOPE"
     - shell: bash
       env:
         NEEDS: ${{ inputs.needs }}

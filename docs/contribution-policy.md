@@ -1,9 +1,9 @@
 # Contribution metadata
 
-Both `ci-ok` and `needs-pass` run the shared contribution check before returning
-a pre-merge verdict. Repositories with another required verdict can invoke
-`.github/actions/contribution-policy` directly from that job. Pin the shared
-repository via `@main`, or a released full commit SHA followed by `# main`.
+Run `.github/actions/contribution-policy` in the separate `pr-metadata`
+workflow. Repositories with an explicit code-side commit policy can use
+[`ci-policy`](ci-policy.md) with `contribution-scope: commits`. The shared
+`ci-ok` and `needs-pass` verdicts do not run contribution metadata checks.
 
 The single configuration is [policy/contribution-policy.json](../policy/contribution-policy.json).
 Author and committer names and email addresses must match one configured pair
@@ -103,14 +103,8 @@ check separately after observing it on PR heads and merge groups. It handles
 separate concurrency group supersedes metadata checks only. Keep
 `merge_group` enabled to recheck current PR text immediately before merge.
 Path filters must not omit the metadata check. An optional job alone does not
-enforce the policy. After requiring that producer, set
-`separate-pr-metadata: 'true'` on every code verdict action, including nested
-Verify jobs. The default remains `false` for existing callers. The opt-in
-keeps immutable commit identities/messages and secret checks in code CI while
-moving mutable PR text to its separate required producer. This lets a
-title/body correction recover metadata without leaving successful code CI red.
-The legacy cross-workflow `ci-ok` action also excludes `pr-metadata` from its
-code verdict when opted in.
+enforce the policy. A title/body correction reruns metadata without rerunning
+code CI.
 
 Code workflows accept only `opened`, `synchronize`, and `reopened` PR events.
 Title/body edits and marking ready never start or cancel code CI, and metadata

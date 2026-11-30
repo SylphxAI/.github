@@ -1,15 +1,17 @@
 # Keel repin
 
-A title that builds on Keel polls Keel's tags itself. When a new `keel-verified-*` tag is ahead of
-its pin, it opens the pull request that moves the pin. No central bot, no cross-org App, and no
-dependence on someone remembering.
+When a new `keel-verified-*` tag is ahead of a title's Keel pin, the title's
+repin workflow opens a PR. The starter listens for `repository_dispatch` with
+event type `keel-release` and also supports manual runs. Configure and verify
+the release sender before replacing an installed scheduled workflow. Point the
+sender at the title repository only after the verified release and its channel
+mapping are available; the title resolves the tag itself.
 
 ## The flow
 
-Each title carries one small workflow, `keel-repin.yml` (from `workflow-templates/keel-repin.yml`),
-that runs every 4 hours on our own runners (`47 */4 * * *`, matching Keel's 4-hour `17 */4 * * *`
-tag cadence, with API-only `poll` and `settle` on `sylphx-linux-control` and `repin` on
-`sylphx-linux-standard`) and calls the `keel-repin` action in three modes:
+The `keel-repin.yml` workflow uses `sylphx-linux-control` for API-only `poll`
+and `settle` jobs and `sylphx-linux-standard` for `repin`. It calls the
+`keel-repin` action in three modes:
 
 1. **poll** reads the newest `keel-verified-*` tag. It waits until that release's
    `channel.json` maps the exact tag and peeled source commit to a version and both
@@ -152,8 +154,8 @@ by the bot: the pull request waits (told as a stall, below), then turns red afte
 (default 360). A title with no web build lists only its aggregate check in `required-checks`.
 
 **A newer repin closes the older one.** When the newest `keel-verified-*` tag is ahead of the pin, the
-title's poll opens the repin for that tag (`workflow-templates/keel-repin.yml` has no `tag` input set, so
-`poll` always resolves the newest verified tag). `settle` then closes an older open repin pull request on
+title's poll opens the repin for that tag. A release event uses the latest
+verified tag; a manual run can select a specific tag. `settle` then closes an older open repin pull request on
 the same repository with one comment naming the newer one, so only the newest repin stays live and a title
 never carries two red repin pull requests. The older one's branch is kept, so closing and deleting the
 branch is what has the next poll rebuild that tag.
@@ -161,8 +163,9 @@ branch is what has the next poll rebuild that tag.
 **A stalled check is waiting, not red.** An unfinished check whose runner has not picked the job up is the
 queue, not the change: nothing about the pull request is wrong. `settle` treats a pending verdict whose
 oldest unfinished check has waited `STALL_MINUTES` (20) as stalled, leaves the pull request open, and adds
-one comment saying the runner has not picked the job up. The next scheduled run reads the same head and
-merges it as soon as the checks are green.
+one comment saying the runner has not picked the job up. If checks finish
+after the settle job exits, run the workflow manually to recheck the same head
+and merge once the required checks are green.
 
 **A red pull request** (a failed check, a required check that never appeared, a draft, a refused merge) is
 left open and gets one comment naming the failing check and mentioning `owner`. The comment is keyed by

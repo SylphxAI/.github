@@ -111,10 +111,6 @@ class MetadataEvents(unittest.TestCase):
         self.assertIn('console', fast['jobs']['ci-ok']['needs'])
         for path in CODE:
             self.assertNotIn('github.event.action', document(path)['jobs']['ci-ok'].get('if', ''))
-            for job in document(path)['jobs'].values():
-                for step in job.get('steps', []):
-                    if 'actions/needs-pass' in step.get('uses', ''):
-                        self.assertEqual(step['with']['separate-pr-metadata'], 'true')
         for name in ('ci-fast-path', 'optimistic-gate', 'optimistic-verify'):
             for job in document(STARTERS / (name + '.yml'))['jobs'].values():
                 for step in job.get('steps', []):

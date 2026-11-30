@@ -1367,8 +1367,14 @@ class ActionContractTest(unittest.TestCase):
         self.assertEqual(wf["jobs"]["poll"]["permissions"], {"contents": "read", "pull-requests": "read"})
         self.assertEqual(wf["jobs"]["repin"]["permissions"], {"contents": "write", "pull-requests": "write", "actions": "write"})
         self.assertEqual(wf["jobs"]["settle"]["permissions"], {"contents": "write", "pull-requests": "write", "checks": "read", "actions": "write"})
-        # A cadence matched to Keel's 4-hour tag schedule, with API-only jobs on control runners.
-        self.assertEqual(wf[True]["schedule"], [{"cron": "47 */4 * * *"}])
+
+    def test_template_runs_only_on_keel_release_or_manual_dispatch(self):
+        import yaml
+        wf = yaml.safe_load((ROOT / "workflow-templates" / "keel-repin.yml").read_text())
+        triggers = wf[True]
+        self.assertEqual(set(triggers), {"repository_dispatch", "workflow_dispatch"})
+        self.assertEqual(triggers["repository_dispatch"], {"types": ["keel-release"]})
+        self.assertEqual(set(triggers["workflow_dispatch"]["inputs"]), {"tag", "dry_run"})
 
     def test_template_runs_on_our_runners_only(self):
         text = (ROOT / "workflow-templates" / "keel-repin.yml").read_text()
