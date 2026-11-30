@@ -32,9 +32,6 @@ name: Red main
 # `exit 0`. Nothing is ever rerun: a flaky test is quarantined through the
 # repository's quarantine list, not retried. When the handler itself fails, it
 # opens (or comments on) one issue labelled `red-main-broken` and `owner:ops`.
-# A scheduled watchdog in the caller's `red-main.yml` files one issue labelled
-# `red-main-red-watchdog` when the trunk stays red past 30 minutes whatever the
-# verdict was (watch the watcher).
 #
 # Revert rules (every repository, by default):
 #   1. a culprit that adds or changes a migration (`[ci] migration_paths`,
@@ -1219,7 +1216,7 @@ jobs:
             # One open issue per repository names the current infra failure,
             # commented on again for each further one: the report is visible
             # to a person, never only in this run's step summary.
-            body="\`$TRUNK\` failed of INFRASTRUCTURE at \`$HEAD_SHA\` ($VERIFY_WORKFLOW, lane(s) \`${FAILED_LANES:-unknown}\`, [run]($RUN_URL)). Signature: \`$INFRA_SIGNATURE\`. Nothing was reverted: a runner or platform failure is not a code fault. The trunk stays red until the platform recovers or a person forward-fixes; if it is still red in 30 minutes the watchdog files a separate \`red-main-red-watchdog\` issue."
+            body="\`$TRUNK\` failed of INFRASTRUCTURE at \`$HEAD_SHA\` ($VERIFY_WORKFLOW, lane(s) \`${FAILED_LANES:-unknown}\`, [run]($RUN_URL)). Signature: \`$INFRA_SIGNATURE\`. Nothing was reverted: a runner or platform failure is not a code fault. The trunk stays red until the platform recovers or a person forward-fixes."
             for label in red-main-infra "$OWNER_LABEL"; do
               gh api --method POST "repos/$REPO/labels" -f name="$label" -f color=b60205 \
                 -f description="red-main infrastructure escalation" >/dev/null 2>&1 || true

@@ -947,7 +947,7 @@ runs:
         # One open issue per repository names the current infra failure,
         # commented on again for each further one: the report is visible
         # to a person, never only in this run's step summary.
-        body="\`$TRUNK\` failed of INFRASTRUCTURE at \`$HEAD_SHA\` ($VERIFY_WORKFLOW, lane(s) \`${FAILED_LANES:-unknown}\`, [run]($RUN_URL)). Signature: \`$INFRA_SIGNATURE\`. Nothing was reverted: a runner or platform failure is not a code fault. The trunk stays red until the platform recovers or a person forward-fixes; if it is still red in 30 minutes the watchdog files a separate \`red-main-red-watchdog\` issue."
+        body="\`$TRUNK\` failed of INFRASTRUCTURE at \`$HEAD_SHA\` ($VERIFY_WORKFLOW, lane(s) \`${FAILED_LANES:-unknown}\`, [run]($RUN_URL)). Signature: \`$INFRA_SIGNATURE\`. Nothing was reverted: a runner or platform failure is not a code fault. The trunk stays red until the platform recovers or a person forward-fixes."
         for label in red-main-infra "$OWNER_LABEL"; do
           gh api --method POST "repos/$REPO/labels" -f name="$label" -f color=b60205 \
             -f description="red-main infrastructure escalation" >/dev/null 2>&1 || true

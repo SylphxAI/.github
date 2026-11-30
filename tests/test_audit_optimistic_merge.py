@@ -62,11 +62,20 @@ VERIFY_WORKFLOW = "verify.yml"
 
 def conformant(org: str = "SylphxAI", name: str = "tool", branch: str = "main", on_red: str | None = None) -> dict:
     on_red = on_red or ("revert" if org == "SylphxAI" else "notify")
-    verify = starter("optimistic-verify.yml").replace("branches: [main]", f"branches: [{branch}]")
+    verify = starter("optimistic-verify.yml").replace("on:\n", f"on:\n  push:\n    branches: [{branch}]\n", 1)
+    gate = starter("optimistic-gate.yml").replace("jobs:\n", f"""jobs:
+  main-state:
+    if: github.event_name == 'merge_group'
+    runs-on: sylphx-linux-standard-merge
+    steps:
+      - uses: SylphxAI/.github/.github/actions/main-red-gate@{FLOOR}
+
+""", 1).replace("needs: [plan, lint, test, migration-guard, stack, suite]",
+                "needs: [main-state, plan, lint, test, migration-guard, stack, suite]")
     return {
         "org": org, "repo": f"{org}/{name}", "name": name, "fork": False, "private": True, "branch": branch,
         "errors": [], "toml": f'version = "1"\n\n[ci]\nmerge = "optimistic"\non_red = "{on_red}"\n',
-        "files": {"ci.yml": starter("optimistic-gate.yml"), "verify.yml": verify,
+        "files": {"ci.yml": gate, "verify.yml": verify,
                   "red-main.yml": red_main()},
         "all_workflows": {"ci.yml": "", "verify.yml": "", "red-main.yml": ""},
         "merge_queue": True, "rules_error": None,
@@ -99,7 +108,7 @@ def failing(rows: dict) -> set:
 
 
 class ConformantTest(unittest.TestCase):
-    def test_starters_are_conformant_out_of_the_box(self) -> None:
+    def test_native_proof_adopter_is_conformant(self) -> None:
         rows = run_rows(conformant())
         self.assertEqual(failing(rows), set(), rows)
         self.assertEqual({r["status"] for r in rows.values()}, {"PASS"})
@@ -124,7 +133,7 @@ class ConformantTest(unittest.TestCase):
 
     def test_master_trunk_with_main_hardcoded_fails_caller_and_verify(self) -> None:
         facts = conformant("Cubeage", "big2-tycoon-keel", branch="master")
-        facts["files"]["verify.yml"] = starter("optimistic-verify.yml")  # push: [main]
+        facts["files"]["verify.yml"] = conformant()["files"]["verify.yml"]
         facts["files"]["red-main.yml"] = red_main().replace(
             "== github.event.repository.default_branch", "== 'main'")
         rows = run_rows(facts)
@@ -238,8 +247,8 @@ class RowFailureTest(unittest.TestCase):
         self.only(facts, "R3b", "not needed by ci-ok")
         # Called from ci.yml and needed by ci-ok: R3b is satisfied.
         facts["files"]["ci.yml"] = facts["files"]["ci.yml"].replace(
-            "needs: [main-state, plan, lint, test, migrations, stack, suite]",
-            "needs: [main-state, plan, lint, test, migrations, stack, suite, pin]")
+            "needs: [main-state, plan, lint, test, migration-guard, stack, suite]",
+            "needs: [main-state, plan, lint, test, migration-guard, stack, suite, pin]")
         self.assertNotIn("R3b", failing(run_rows(facts)))
 
     def test_r3b_names_every_merge_group_workflow_outside_ci(self) -> None:
@@ -258,8 +267,8 @@ class RowFailureTest(unittest.TestCase):
         facts["files"]["ci.yml"] += ("\n  pin:\n    uses: ./.github/workflows/keel-pin-check.yml\n"
                                      "    secrets: inherit\n")
         facts["files"]["ci.yml"] = facts["files"]["ci.yml"].replace(
-            "needs: [main-state, plan, lint, test, migrations, stack, suite]",
-            "needs: [main-state, plan, lint, test, migrations, stack, suite, pin]")
+            "needs: [main-state, plan, lint, test, migration-guard, stack, suite]",
+            "needs: [main-state, plan, lint, test, migration-guard, stack, suite, pin]")
         self.assertNotIn("R3b", failing(run_rows(facts)))
 
     def test_r3b_a_job_named_by_a_ci_job_name_counts_as_needed(self) -> None:
@@ -270,8 +279,8 @@ class RowFailureTest(unittest.TestCase):
         facts["files"]["ci.yml"] += ("\n  pin:\n    name: pin-check\n"
                                      "    uses: ./.github/workflows/keel-pin-check.yml\n")
         facts["files"]["ci.yml"] = facts["files"]["ci.yml"].replace(
-            "needs: [main-state, plan, lint, test, migrations, stack, suite]",
-            "needs: [main-state, plan, lint, test, migrations, stack, suite, pin-check]")
+            "needs: [main-state, plan, lint, test, migration-guard, stack, suite]",
+            "needs: [main-state, plan, lint, test, migration-guard, stack, suite, pin-check]")
         self.assertNotIn("R3b", failing(run_rows(facts)))
 
     def test_r3b_a_pr_only_workflow_outside_ci_passes(self) -> None:
@@ -507,7 +516,7 @@ class RowFailureTest(unittest.TestCase):
     def test_r3b_and_r5_follow_the_queue_gate_dependencies_transitively(self) -> None:
         facts = conformant()
         facts["all_workflows"]["extra.yml"] = "on: merge_group\njobs:\n  extra:\n    runs-on: x\n"
-        direct = "needs: [main-state, plan, lint, test, migrations, stack, suite]"
+        direct = "needs: [main-state, plan, lint, test, migration-guard, stack, suite]"
         ci = facts["files"]["ci.yml"].replace(direct, "needs: source-verdict")
         ci += ("\n  source-verdict:\n    runs-on: sylphx-linux-control\n    "
                + direct.replace("suite]", "suite, extra]")
@@ -523,10 +532,10 @@ class RowFailureTest(unittest.TestCase):
             "needs: [main-state, plan,", "needs: [plan,")
         self.only(facts, "R5", "does not need")
         facts = conformant()
-        facts["files"]["ci.yml"] = starter("optimistic-gate.yml", OLDER)
+        facts["files"]["ci.yml"] = facts["files"]["ci.yml"].replace(FLOOR, OLDER)
         self.only(facts, "R5", "behind")
         facts = conformant()
-        facts["files"]["ci.yml"] = starter("optimistic-gate.yml", "main")
+        facts["files"]["ci.yml"] = conformant()["files"]["ci.yml"].replace(FLOOR, "main")
         self.assertEqual(failing(run_rows(facts)), set())
         facts = conformant()
         facts["files"]["ci.yml"] = re.sub(r"  main-state:.*?\n\n", "", facts["files"]["ci.yml"], flags=re.S)
@@ -759,34 +768,23 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(audit.toml_ci(None), {})
 
 
-class StarterDraftTest(unittest.TestCase):
-    """A draft's code evidence must survive the metadata-only ready transition."""
+class PremergeStarterTest(unittest.TestCase):
+    def setUp(self):
+        self.facts = conformant()
+        self.facts["toml"] = '[ci]\nmerge = "optimistic"\nverification = "premerge"\n'
+        self.facts["files"] = {"ci.yml": starter("optimistic-gate.yml"),
+                               "verify.yml": starter("optimistic-verify.yml")}
+        self.facts["all_workflows"].pop("red-main.yml")
 
-    def setUp(self) -> None:
-        import yaml
-        gate = yaml.safe_load((STARTERS / "optimistic-gate.yml").read_text())
-        self.step = gate["jobs"]["ci-ok"]["steps"][0]["with"]["required-unless-merge-group"]
-        spec = importlib.util.spec_from_file_location("needs_pass", ROOT / ".github/actions/needs-pass/needs_pass.py")
-        self.needs_pass = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.needs_pass)
+    def test_premerge_starters_conform_without_native_trunk_proof(self):
+        rows = run_rows(self.facts)
+        self.assertEqual(failing(rows), set(), rows)
 
-    def required(self, draft: bool) -> set:
-        return self.needs_pass.names(self.step)
-
-    def test_draft_pull_request_requires_the_suite(self) -> None:
-        needs = {"plan": {"result": "success"}, "suite": {"result": "skipped"}}
-        bad = self.needs_pass.verdict(needs, {"plan"}, set(), "pull_request", self.required(True))
-        self.assertEqual(bad, ["suite: skipped (must succeed)"])
-
-    def test_ready_pull_request_and_dispatch_still_need_the_suite(self) -> None:
-        needs = {"plan": {"result": "success"}, "suite": {"result": "skipped"}}
-        for event in ("pull_request", "workflow_dispatch"):
-            bad = self.needs_pass.verdict(needs, {"plan"}, set(), event, self.required(False))
-            self.assertEqual(bad, ["suite: skipped (must succeed)"], event)
-
-    def test_merge_group_never_needs_the_suite(self) -> None:
-        needs = {"plan": {"result": "success"}, "suite": {"result": "skipped"}}
-        self.assertEqual(self.needs_pass.verdict(needs, {"plan"}, set(), "merge_group", self.required(False)), [])
+    def test_premerge_rejects_duplicate_push_and_unawaited_suite(self):
+        self.facts["files"]["verify.yml"] = conformant()["files"]["verify.yml"]
+        self.assertIn("duplicate push trigger", run_rows(self.facts)["R3"]["detail"])
+        self.facts["files"]["ci.yml"] = self.facts["files"]["ci.yml"].replace(", suite]", "]")
+        self.assertIn("awaited by ci-ok", run_rows(self.facts)["R3"]["detail"])
 
 
 # --- collection against a fake GitHub -------------------------------------------------

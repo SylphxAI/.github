@@ -1,6 +1,6 @@
 {
   "name": "Optimistic merge",
-  "description": " gate:The merge queue runs only the fast lanes; ci-ok is the required check.",
+  "description": " gate: Reuse exact-tree PR evidence in the merge queue; ci-ok is the required check.",
   "iconName": "octicon git-merge-queue",
   "categories": ["Continuous integration"]
 }

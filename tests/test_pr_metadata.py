@@ -103,12 +103,12 @@ class MetadataEvents(unittest.TestCase):
 
     def test_draft_and_ready_heads_have_the_same_required_code_evidence(self):
         gate = document(STARTERS / 'optimistic-gate.yml')
-        self.assertEqual(gate['jobs']['suite']['if'], "github.event_name != 'merge_group'")
+        self.assertEqual(gate['jobs']['suite']['if'], "needs.plan.outputs.pr-reused != 'true'")
         verdict = gate['jobs']['ci-ok']['steps'][0]['with']
-        self.assertEqual(verdict['required-unless-merge-group'], 'suite')
+        self.assertIn("|| 'plan,stack,suite'", verdict['required'])
         self.assertIn('suite', gate['jobs']['ci-ok']['needs'])
         fast = document(STARTERS / 'ci-fast-path.yml')
-        self.assertEqual(fast['jobs']['heavy']['if'], "needs.changes.outputs.code == 'true'")
+        self.assertIn('console', fast['jobs']['ci-ok']['needs'])
         for path in CODE:
             self.assertNotIn('github.event.action', document(path)['jobs']['ci-ok'].get('if', ''))
             for job in document(path)['jobs'].values():
