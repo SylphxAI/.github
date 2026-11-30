@@ -17,7 +17,7 @@ Rows, per non-archived repository of the policy's organizations:
        on merge_group is called from ci.yml by a job ci-ok needs, or marked
        `# optimistic-merge: gate-external`, else it is a gate step no check
        requires and the merge queue admits the change without it
-  R4   red-main.yml calls the shared handler pinned (full SHA) at or after the
+  R4   red-main.yml calls the shared handler via @main or by a SHA at or after the
        policy floor, its `if:` follows the repository's default branch, and the
        verify workflow it names can be dispatched as the handler dispatches it:
        a `workflow_dispatch` trigger, and a `lane-input` (default `lanes`) that
@@ -332,7 +332,7 @@ def uses_refs(text: str, path_pattern: str) -> list[str]:
     """Refs after `@` for every `uses: SylphxAI/.github/<path_pattern>@ref`."""
     found = []
     for line in _code_lines(text):
-        match = re.match(rf"^\s*-?\s*uses\s*:\s*SylphxAI/\.github/{path_pattern}@(\S+)", line)
+        match = re.match(rf"^\s*-?\s*uses\s*:\s*['\"]?SylphxAI/\.github/{path_pattern}@([^\s'\"]+)", line, re.IGNORECASE)
         if match:
             found.append(match.group(1))
     return found
@@ -496,8 +496,8 @@ class Comparer:
         self.floor, self.read, self.cache = floor, read, {}
 
     def at_or_after(self, pin: str) -> tuple[bool | None, str]:
-        if not SHA40.match(pin):
-            return False, f"pin `{pin[:20]}` is not a full 40-hex commit SHA"
+        if pin != "main" and not SHA40.fullmatch(pin):
+            return False, f"pin `{pin[:20]}` must be @main or a full 40-hex commit SHA"
         if pin == self.floor:
             return True, ""
         if pin not in self.cache:
@@ -997,8 +997,20 @@ def collect(gh, orgs: list[str], policy: dict, today: datetime.date, batch: int 
 def compare_reader(gh, policy: dict):
     repo = policy["pin_floor"]["repo"]
 
+    main = None
+
     def read(floor: str, pin: str) -> str:
-        return gh.rest(f"repos/{repo}/compare/{floor}...{pin}")["status"]
+        nonlocal main
+        if main is None:
+            main = gh.rest(f"repos/{repo}/commits/main")["sha"]
+            if not SHA40.fullmatch(main):
+                raise ValueError("shared main did not resolve to a commit")
+        resolved = main if pin == "main" else pin
+        if resolved != main:
+            ancestry = gh.rest(f"repos/{repo}/compare/{main}...{resolved}")["status"]
+            if ancestry not in ("behind", "identical"):
+                raise ValueError("pin is not reachable from shared main")
+        return gh.rest(f"repos/{repo}/compare/{floor}...{resolved}")["status"]
     return read
 
 

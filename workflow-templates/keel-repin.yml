@@ -6,8 +6,7 @@ name: Keel repin
 # starts the repository's CI on that branch by workflow_dispatch (SylphxAI/.github docs/keel-repin.md).
 # The `settle` job merges a repin pull request once every required check (CI and the web smoke)
 # succeeded on its exact head commit, and says so on the pull request when one is red.
-# Copy to .github/workflows/keel-repin.yml, replace the commit placeholder with the pinned
-# commit of SylphxAI/.github, and set `check-command`, `ci-workflows`, `required-checks` and
+# Copy to .github/workflows/keel-repin.yml and set `check-command`, `ci-workflows`, `required-checks` and
 # `owner` for this repository. Needs the repository setting named in docs/keel-repin.md, and
 # every workflow in `ci-workflows` must list workflow_dispatch.
 on:
@@ -47,7 +46,7 @@ jobs:
         with:
           persist-credentials: false
       - id: poll
-        uses: SylphxAI/.github/.github/actions/keel-repin@PINNED_COMMIT_SHA
+        uses: SylphxAI/.github/.github/actions/keel-repin@main
         with:
           mode: poll
           tag: ${{ inputs.tag || 'latest' }}
@@ -67,7 +66,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: SylphxAI/.github/.github/actions/keel-repin@PINNED_COMMIT_SHA
+      - uses: SylphxAI/.github/.github/actions/keel-repin@main
         with:
           mode: repin
           tag: ${{ needs.poll.outputs.tag }}
@@ -86,7 +85,7 @@ jobs:
       checks: read
       actions: write
     steps:
-      - uses: SylphxAI/.github/.github/actions/keel-repin@PINNED_COMMIT_SHA
+      - uses: SylphxAI/.github/.github/actions/keel-repin@main
         with:
           mode: settle
           dry-run: ${{ inputs.dry_run == true }}
