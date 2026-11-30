@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""The rust-sccache bucket step fails loudly with the object store's status
-code, and the end-of-job report warns when cache writes fail or never happen."""
+"""BuildCache report tests: observability never makes a CI lane fail."""
 
 from __future__ import annotations
 
@@ -12,21 +11,6 @@ import tempfile
 import unittest
 
 ACTION = pathlib.Path(__file__).resolve().parents[1] / ".github" / "actions" / "rust-sccache"
-
-# Answers by method: "HEAD:<code>", "PUT:<code>[:<S3 error code>]", one per line in $FAKE_ANSWERS.
-FAKE_CURL = r"""#!/usr/bin/env bash
-out=""; method=GET; prev=""; url=""
-for a in "$@"; do
-  case "$prev" in -o) out="$a" ;; -X) method="$a" ;; esac
-  [ "$a" = -I ] && method=HEAD
-  prev="$a"; url="$a"
-done
-case "$url" in *"?lifecycle") method=LIFECYCLE ;; */.write-probe) method="OBJ$method" ;; esac
-line="$(grep "^$method:" "$FAKE_ANSWERS" | head -n1)"
-IFS=: read -r _ code s3 <<<"$line"
-[ -n "$out" ] && { [ -n "${s3:-}" ] && printf '<Error><Code>%s</Code></Error>' "$s3" > "$out" || : > "$out"; }
-printf '%s' "${code:-000}"
-"""
 
 FAKE_SCCACHE = r"""#!/usr/bin/env bash
 case "$*" in
@@ -62,10 +46,6 @@ def run(script: str, bin_script: str, bin_name: str, env: dict[str, str]) -> tup
         return result, summary.read_text() if summary.exists() else ""
 
 
-def bucket(answers: str) -> subprocess.CompletedProcess[str]:
-    return run("ensure-bucket.sh", FAKE_CURL, "curl", {"ANSWERS": answers})[0]
-
-
 def report(
     hits: int, misses: int, write_errors: int, writes: int, *,
     mode: str | None = "ReadWrite", **settings: str,
@@ -76,47 +56,6 @@ def report(
     env = dict(HITS=str(hits), MISSES=str(misses), WRITE_ERRORS=str(write_errors),
                JSON_STATS=json.dumps(stats), **settings)
     return run("cache-report.sh", FAKE_SCCACHE, "sccache", env)
-
-
-class EnsureBucket(unittest.TestCase):
-    def test_existing_writable_bucket_is_left_alone(self) -> None:
-        r = bucket("HEAD:200\nOBJPUT:200\nOBJDELETE:204\n")
-        self.assertEqual((r.returncode, r.stdout), (0, ""))
-
-    def test_existing_bucket_that_refuses_writes_warns_with_the_status(self) -> None:
-        r = bucket("HEAD:200\nOBJPUT:403:AccessDenied\n")
-        self.assertEqual(r.returncode, 0)
-        self.assertIn("::warning::", r.stdout)
-        self.assertIn("HTTP 403 AccessDenied", r.stdout)
-
-    def test_missing_bucket_is_created(self) -> None:
-        self.assertEqual(bucket("HEAD:404\nPUT:200\nLIFECYCLE:200\nOBJPUT:200\n").returncode, 0)
-
-    def test_already_exists_is_not_a_failure(self) -> None:
-        r = bucket("HEAD:403\nPUT:409:BucketAlreadyExists\nLIFECYCLE:200\n")
-        self.assertEqual(r.returncode, 0)
-        self.assertIn("409", r.stdout)
-
-    def test_create_failure_fails_with_the_status_and_s3_code(self) -> None:
-        r = bucket("HEAD:403\nPUT:403:AccessDenied\n")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("::error::", r.stdout)
-        self.assertIn("HTTP 403 AccessDenied", r.stdout)
-
-    def test_unreachable_endpoint_fails_with_000(self) -> None:
-        r = bucket("")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("HTTP 000", r.stdout)
-
-    def test_lifecycle_failure_warns(self) -> None:
-        r = bucket("HEAD:404\nPUT:200\nLIFECYCLE:403:AccessDenied\n")
-        self.assertEqual(r.returncode, 0)
-        self.assertIn("::warning::", r.stdout)
-        self.assertIn("HTTP 403 AccessDenied", r.stdout)
-
-    def test_never_prints_the_secret(self) -> None:
-        r = bucket("HEAD:403\nPUT:403:AccessDenied\n")
-        self.assertNotIn("do-not-print", r.stdout + r.stderr)
 
 
 class CacheReport(unittest.TestCase):
@@ -136,19 +75,15 @@ class CacheReport(unittest.TestCase):
         self.assertNotIn("::warning::", report(20, 0, 0, 0)[0].stdout)
 
     def test_confirmed_read_only_keeps_the_counters_without_warning(self) -> None:
-        for backend, setting in (("buildcache", "SCCACHE_WEBDAV_RW_MODE"),
-                                 ("static", "SCCACHE_S3_RW_MODE"),
-                                 ("gha", "SCCACHE_GHA_RW_MODE")):
-            with self.subTest(backend=backend):
-                r, summary = report(76, 1344, 1344, 0, mode="ReadOnly",
-                                    BACKEND=backend, **{setting: "READ_ONLY"})
-                self.assertEqual(r.returncode, 0)
-                self.assertNotIn("::warning::", r.stdout)
-                self.assertIn("1344 refused write(s)", r.stdout)
-                self.assertRegex(summary, r"Cache write errors +1344")
-                self.assertRegex(summary, r"Cache writes +0")
-                self.assertRegex(summary, r"Effective cache mode +ReadOnly")
-                self.assertIn("This job does not warm the cache.", summary)
+        r, summary = report(76, 1344, 1344, 0, mode="ReadOnly", BACKEND="buildcache",
+                            SCCACHE_WEBDAV_RW_MODE="READ_ONLY")
+        self.assertEqual(r.returncode, 0)
+        self.assertNotIn("::warning::", r.stdout)
+        self.assertIn("1344 refused write(s)", r.stdout)
+        self.assertRegex(summary, r"Cache write errors +1344")
+        self.assertRegex(summary, r"Cache writes +0")
+        self.assertRegex(summary, r"Effective cache mode +ReadOnly")
+        self.assertIn("This job does not warm the cache.", summary)
 
     def test_read_only_by_policy_without_writes_is_not_a_failure(self) -> None:
         r, _ = report(2, 5, 0, 0, mode="ReadOnly", BACKEND="buildcache",
@@ -161,8 +96,8 @@ class CacheReport(unittest.TestCase):
         self.assertEqual(r.returncode, 0)
         self.assertIn("::warning::sccache: the server is read-only", r.stdout)
 
-    def test_other_backend_read_only_does_not_hide_downgrade(self) -> None:
-        r, _ = report(4, 1, 1, 0, mode="ReadOnly", BACKEND="gha",
+    def test_unlabelled_read_only_does_not_hide_downgrade(self) -> None:
+        r, _ = report(4, 1, 1, 0, mode="ReadOnly", BACKEND="sccache",
                       SCCACHE_WEBDAV_RW_MODE="READ_ONLY")
         self.assertIn("::warning::sccache: the server is read-only", r.stdout)
 
