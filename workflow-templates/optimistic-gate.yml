@@ -177,6 +177,5 @@ jobs:
     steps:
       - uses: SylphxAI/.github/.github/actions/needs-pass@main
         with:
-          separate-pr-metadata: 'true'
           needs: ${{ toJSON(needs) }}
           required: ${{ needs.plan.outputs.pr-reused == 'true' && 'plan,stack' || 'plan,stack,suite' }}

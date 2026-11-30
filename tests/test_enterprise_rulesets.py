@@ -3,36 +3,7 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-POLICY = json.loads((ROOT / "policy/enterprise-ci-candidate.json").read_text())
 PROPERTIES = json.loads((ROOT / "policy/enterprise-properties.json").read_text())
-
-
-def test_candidate_stays_in_evaluate_without_bypasses_or_queue():
-    assert POLICY["name"] == "enterprise-required-ci-gate"
-    assert POLICY["target"] == "branch"
-    assert POLICY["enforcement"] == "evaluate"
-    assert POLICY["bypass_actors"] == []
-    assert POLICY["rules"] == [{
-        "type": "required_status_checks",
-        "parameters": {
-            "strict_required_status_checks_policy": False,
-            "do_not_enforce_on_create": True,
-            "required_status_checks": [{"context": "ci-ok", "integration_id": 15368}],
-        },
-    }]
-
-
-def test_gate_preserves_org_property_scope_and_excludes_delivered():
-    assert POLICY["conditions"] == {
-        "organization_name": {"include": ["SylphxAI"], "exclude": []},
-        "ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []},
-        "repository_property": {
-            "include": [{"name": "sylphx_ci_gate", "source": "custom",
-                         "property_values": ["required"]}],
-            "exclude": [{"name": "sylphx_delivery", "source": "custom",
-                         "property_values": ["delivered"]}],
-        },
-    }
 
 
 def test_promoted_definitions_preserve_values_and_new_repo_default():

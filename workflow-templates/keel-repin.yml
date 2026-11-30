@@ -1,7 +1,7 @@
 name: Keel repin
 
-# Every 4 hours (offset 30 minutes after Keel's 17 */4 * * * verified-tag cadence), checks
-# Keel's tags with the read-only reader App; on a new keel-verified-* tag that is ahead of this
+# On a keel-release repository dispatch (or a manual run), checks Keel's tags with
+# the read-only reader App; on a new keel-verified-* tag that is ahead of this
 # repository's pin it opens the pull request `chore/keel-repin-<tag>` with the workflow token and
 # starts the repository's CI on that branch by workflow_dispatch (SylphxAI/.github docs/keel-repin.md).
 # The `settle` job merges a repin pull request once every required check (CI and the web smoke)
@@ -10,8 +10,8 @@ name: Keel repin
 # `owner` for this repository. Needs the repository setting named in docs/keel-repin.md, and
 # every workflow in `ci-workflows` must list workflow_dispatch.
 on:
-  schedule:
-    - cron: "47 */4 * * *"
+  repository_dispatch:
+    types: [keel-release]
   workflow_dispatch:
     inputs:
       tag:

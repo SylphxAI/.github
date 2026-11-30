@@ -552,11 +552,10 @@ pool. Never change runner size or add capacity merely to satisfy routing. For
 example, Cubeage's xlarge Android build and candidate bundles retain their
 serving plain lane. Capacity is a separate measured decision.
 
-The [merge-lane check](merge-lane.md) is part of both shared verdict actions,
-not just the fleet audit. It reads all workflows at the exact tested commit,
-including merge-reachable local reusable workflows, matrix rows, inputs and
-job conditions. Comments, step conditions, a wrong-event selector or an
-unresolved expression with a plain-label fallback do not excuse a job.
+[Workflow-lint and the fleet audit](merge-lane.md) check routing across
+workflows, including local reusable calls, matrix rows, inputs and job
+conditions. Comments, step conditions, a wrong-event selector or an unresolved
+expression with a plain-label fallback do not excuse a job.
 A public repository may select free standard hosted runners; public visibility
 does not excuse a self-hosted plain pool with a served twin.
 

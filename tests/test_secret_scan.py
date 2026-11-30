@@ -596,12 +596,17 @@ class ManifestTest(unittest.TestCase):
             with self.assertRaises(module.ScanError):
                 module.revisions('workflow_dispatch', event, 'a' * 40)
 
-    def test_needs_pass_invokes_scan_automatically(self):
+    def test_shared_verdicts_keep_secret_scan_and_accept_existing_inputs(self):
         import yaml
         for action in ('needs-pass', 'ci-ok'):
             with self.subTest(action=action):
                 manifest = yaml.safe_load((ROOT / f'.github/actions/{action}/action.yml').read_text())
+                self.assertEqual(manifest['inputs']['separate-pr-metadata']['default'], 'false')
                 steps = manifest['runs']['steps']
+                self.assertEqual(len(steps), 2)
+                self.assertTrue(any(action.replace('-', '_') + '.py' in step.get('run', '')
+                                    for step in steps))
+                self.assertFalse(any('inputs.separate-pr-metadata' in str(step) for step in steps))
                 scanner = next(step for step in steps if 'secret_scan.py' in step.get('run', ''))
                 self.assertIn('--fetch', scanner['run'])
                 self.assertIn('--pre-merge-only', scanner['run'])

@@ -18,12 +18,12 @@ Use one from another repository with
 | [ci-ok](.github/actions/ci-ok/action.yml) | Requires named job dependencies to succeed, with contribution metadata and added-commit secret checks; [caller migration](docs/ci-ok.md) |
 | [ci-ok-polling](.github/actions/ci-ok-polling/README.md) | Legacy cross-workflow verdict that fails immediately on concluded failures; prefer explicit job dependencies |
 | [native-bridge-check](docs/native-bridge-check.md) | Checks Lua and Unity Android dispatch names against the exact pinned SDK release artifact |
-| [contribution-policy](docs/contribution-policy.md) | Checks commit identities and public pull request metadata; included in both shared verdict actions |
+| [contribution-policy](docs/contribution-policy.md) | Checks commit identities and public pull request metadata in a separate workflow or explicit policy job |
 | [migration-guard](docs/migration-guard.md) | Refuses destructive PostgreSQL/MySQL migrations, edits to merged SQL migrations, and unsafe changes to schema snapshots |
 | [setup-ci-test](docs/ci-test.md) | Installs `ci-test`, which requires fresh evidence of executed libtest, JUnit or Vitest tests and preserves runner failures |
 | [main-red-gate](.github/actions/main-red-gate/action.yml) | Stop the line: while the trunk's newest conclusive Verify run is red and its way back is in motion, a merge group is admitted only for a revert, a live-outage fix or a pull request labelled `main-red-fix`; a red trunk with nothing in motion admits with a warning |
 | [needs-pass](.github/actions/needs-pass/action.yml) | The aggregate verdict of a workflow, including [added-commit secret scanning](docs/secret-scan.md) on PRs and merge groups. A skipped job never counts as passing a required check outside `merge_group`: list PR-time jobs in `required-unless-merge-group` so a `workflow_dispatch` run cannot post a green check over a red one |
-| [merge-lane](docs/merge-lane.md) | Required R8 verdict over immutable workflow source; included in ci-ok and needs-pass, with served same-size merge pools and local reusable call-graph checks |
+| [merge-lane](docs/merge-lane.md) | Workflow-lint and fleet-audit rule for same-size merge pools and local reusable call graphs |
 | [workflow-lint](.github/actions/workflow-lint/README.md) | Actionlint syntax/reference checks, pre-merge performance rules, and job timeout/required-path failure contracts (report-only inventory or enforce) |
 | [expected-checks](.github/actions/workflow-lint/README.md#resolved-expected-check-declaration) | Verifies canonical, evaluated-SHA expected-check JSON through a SHA-pinned organization-required workflow |
 | [secret-scan](.github/actions/secret-scan/action.yml) | Runs gitleaks over added commits; reports locations without values and accepts exact reasoned exceptions |

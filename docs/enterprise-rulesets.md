@@ -33,14 +33,6 @@ this configuration, **not** that Enterprise status checks are universally
 unsupported. The backend cause remains unresolved. Do not weaken the working CI
 gate or repeat speculative creates to force a migration.
 
-[`policy/enterprise-ci-candidate.json`](../policy/enterprise-ci-candidate.json)
-is the **unapplied candidate**, saved in evaluate mode. It preserves the existing
-check and publisher binding, adds an explicit exclusion for
-`sylphx_delivery=delivered`, and limits coverage to `SylphxAI`. It is not the live
-CI authority and must not be treated as an applied policy. It does not expand CI
-to other organizations, feature branches, exempt repositories or delivered
-customer projects. BGCA remains CI-exempt and delivered.
-
 ## Repository properties
 
 [`policy/enterprise-properties.json`](../policy/enterprise-properties.json)

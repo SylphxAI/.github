@@ -80,7 +80,7 @@ and failure-propagation findings. Gate coverage, enrolled declaration drift, man
 [R8 merge-lane routing](../../../docs/merge-lane.md) remain blocking in either
 mode. R8 follows all workflows in the checkout and their local reusable calls,
 including matrices, input defaults and job conditions, using the same core as
-the immutable-source required verdict and fleet audit.
+the fleet audit.
 Runner selectors are evaluated separately for each declared triggering event;
 local reusable workflows inherit the caller's event. PR labels and supplied
 inputs remain unknown until bound, so every reachable pool is checked. A PR

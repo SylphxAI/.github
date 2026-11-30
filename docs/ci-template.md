@@ -53,10 +53,8 @@ carries the PR number, base branch, base and head SHAs, and immutable merge SHA.
 Its verdict refuses a changed target base. Each base-edit metadata run has a
 unique concurrency key so later text edits cannot discard that dispatch.
 PR numbers isolate fork branches and trunk pushes; an explicit retarget dispatch
-shares only its intended PR's code group. Bot PRs
-dispatch both metadata and code workflows. After the separate metadata check
-is required, set `separate-pr-metadata: 'true'` on all code verdict actions,
-including called Verify jobs, so correcting text cannot leave code CI red.
+shares only its intended PR's code group. Bot PRs dispatch both metadata and
+code workflows. The code verdict does not validate PR text.
 Draft pushes run the same affected tests as ready PRs. A bare `push`
 on every branch plus `pull_request` runs each commit twice. For docs, rely on
 the `changes` job rather than trigger-level `paths-ignore`: a skipped required
