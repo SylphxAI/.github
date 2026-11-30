@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Read v1 cache manifests and v2 retained manifests with isolated generations."""
+"""Read v1 manifests and write v2 manifests with isolated part generations."""
 import hashlib
 import json
 import math
 import re
+import secrets
 from pathlib import Path
 import sys
 
@@ -38,14 +39,14 @@ def manifest(path, maximum, part_bytes):
 
 def main():
     mode, source_name, directory_name, max_text, part_text = sys.argv[1:6]
-    generation = sys.argv[6] if len(sys.argv) == 7 else ''
-    if generation and not re.fullmatch(r'[0-9a-f]{32}', generation):
-        raise ValueError('invalid part generation')
     maximum, part_bytes = int(max_text), int(part_text)
     if maximum < 1 or not 1 <= part_bytes <= PART_BYTES:
         raise ValueError('invalid upload size limit')
     source, directory = Path(source_name), Path(directory_name)
     if mode == 'split':
+        attempt, retained = sys.argv[6:8]
+        if not re.fullmatch(r'[1-9][0-9]{0,19}', attempt):
+            raise ValueError('invalid run attempt')
         digest = hashlib.sha256()
         size = 0
         parts = 0
@@ -60,12 +61,16 @@ def main():
                 digest.update(data)
                 (directory / ('part-' + str(parts))).write_bytes(data)
                 parts += 1
-        value = {'parts': parts, 'size': size, 'sha256': digest.hexdigest()}
-        if generation:
-            value['generation'] = generation
-        magic = MAGIC_V2 if generation else MAGIC
-        (directory / 'manifest').write_bytes(magic + json.dumps(value, separators=(',', ':')).encode() + b'\n')
-        (directory / 'part-suffix').write_text('.parts-' + generation + '.part-' if generation else '.part-')
+        sha256 = digest.hexdigest()
+        if retained:
+            # A new retained publication needs fresh piece lifetimes.
+            generation = secrets.token_hex(16)
+        else:
+            # A different attempt or repack cannot reuse orphaned pieces.
+            generation = hashlib.sha256(f'{attempt}:{part_bytes}:{sha256}'.encode()).hexdigest()[:32]
+        value = {'parts': parts, 'size': size, 'sha256': sha256, 'generation': generation}
+        (directory / 'manifest').write_bytes(MAGIC_V2 + json.dumps(value, separators=(',', ':')).encode() + b'\n')
+        (directory / 'part-suffix').write_text('.parts-' + generation + '.part-')
         print(parts)
     elif mode == 'inspect':
         value = manifest(source, maximum, part_bytes)

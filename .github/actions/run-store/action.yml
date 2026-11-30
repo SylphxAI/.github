@@ -10,8 +10,8 @@ description: >
   merge queue and schedules write the protected scope, every other event the
   dev scope), so a pull request run can never write what a main run reads.
   Bundles are at most 1 GiB, sent in requests of at most 64 MiB; a manifest
-  commits large bundles after their parts. Optional retention-days preserves
-  an immutable handover for 1-30 days; empty keeps the existing cache policy.
+  commits large bundles after their isolated parts. Optional retention-days
+  preserves an immutable handover for 1-30 days; empty keeps the cache policy.
   See docs/run-store.md.
 
 inputs:
@@ -37,8 +37,8 @@ inputs:
   required:
     description: >
       get: "true" fails the step on a miss; "false" sets `found` to false and
-      lets the job decide (rebuild, skip). put: "true" fails the step when the
-      entry could not be stored and read back; "false" only warns.
+      lets the job decide (rebuild, skip). Put always fails if no readable
+      bundle can be confirmed. Use continue-on-error for optional publication.
     default: "true"
   retention-days:
     description: >
