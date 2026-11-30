@@ -2383,6 +2383,232 @@ def pg_check_expands(previous: list[str], candidate: list[list[Token]]) -> set[i
     return set(allowed.values())
 
 
+class PgFiniteCheck(NamedTuple):
+    column: str
+    values: frozenset[str | int]
+
+
+def pg_finite_check(expr: list[Token]) -> PgFiniteCheck | None:
+    """Parse exactly identifier IN (homogeneous literals), with no trailing expression."""
+    if len(expr) < 4 or not kw(expr[1], "IN") or expr[2][:2] != ("(", "symbol"):
+        return None
+    column = proof_name(expr[0], "postgres")
+    body, end = group(expr, 2)
+    parts = split(body, ",")
+    if end != len(expr) or not parts or len(body) != sum(map(len, parts)) + len(parts) - 1:
+        return None
+    values: set[str | int] = set()
+    for part in parts:
+        if (len(part) == 1 and part[0].kind == "literal"
+                and re.fullmatch(r"'(?:[^'\\\x00]|'')*'", part[0].raw)):
+            values.add(part[0].raw[1:-1].replace("''", "'"))
+            continue
+        if not (len(part) == 1 or len(part) == 2 and part[0][:2] in {("+", "symbol"), ("-", "symbol")}):
+            return None
+        digits = part[-1]
+        # No promotion of the IN list to a different common type.
+        if digits.kind != "word" or not re.fullmatch(r"[0-9]{1,10}", digits.raw):
+            return None
+        value = int(digits.raw) * (-1 if part[0].value == "-" else 1)
+        if not -(2**31) < value < 2**31:
+            return None
+        values.add(value)
+    if len({type(value) for value in values}) != 1:
+        return None
+    return PgFiniteCheck(column, frozenset(values))
+
+
+def pg_finite_relation(stmt: list[Token], at: int) -> tuple[tuple[str, ...], int]:
+    parts, end = snapshot_name(stmt, at, "postgres")
+    if len(parts) > 2:
+        raise SqlError("unsupported relation in CHECK proof")
+    return relation_key(tuple(proof_name(t, "postgres") for t in stmt[at:end:2]), "postgres"), end
+
+
+def pg_finite_alter(stmt: list[Token]):
+    if not starts(stmt, "ALTER", "TABLE"):
+        return None
+    at = 4 if starts(stmt[2:], "IF", "EXISTS") else 2
+    table, end = pg_finite_relation(stmt, at + int(starts(stmt[at:], "ONLY")))
+    return table, split(stmt[end:], ",")
+
+
+def pg_finite_drop(clause: list[Token]) -> str | None:
+    if starts(clause, "DROP", "CONSTRAINT"):
+        at = 4 if starts(clause[2:], "IF", "EXISTS") else 2
+        if len(clause) == at + 1 or len(clause) == at + 2 and kw(clause[-1], "RESTRICT"):
+            return proof_name(clause[at], "postgres")
+    return None
+
+
+def pg_finite_add(definition: list[Token]):
+    at = 2 if starts(definition, "CONSTRAINT") else 0
+    if not starts(definition[at:], "CHECK"):
+        return None
+    if len(definition) <= at + 1 or definition[at + 1][:2] != ("(", "symbol"):
+        raise SqlError("expected CHECK expression")
+    body, end = group(definition, at + 1)
+    return (proof_name(definition[1], "postgres") if at else None), body, definition[end:]
+
+
+def pg_finite_barrier(stmt: list[Token]) -> bool:
+    return (any(starts(stmt, *prefix) for prefix in (
+        ("DO",), ("CALL",), ("EXECUTE",), ("PREPARE",), ("SET",), ("RESET",), ("DISCARD",),
+        ("ROLLBACK",), ("ABORT",), ("SAVEPOINT",), ("RELEASE",),
+        ("DROP", "SCHEMA"), ("ALTER", "SCHEMA"), ("ALTER", "FOREIGN", "TABLE"),
+        ("CREATE", "EVENT", "TRIGGER"), ("ALTER", "EVENT", "TRIGGER"),
+        ("CREATE", "EXTENSION"), ("ALTER", "EXTENSION"), ("DROP", "EXTENSION"),
+        ("CREATE", "CAST"), ("DROP", "CAST"), ("CREATE", "OPERATOR"),
+        ("DROP", "OPERATOR"), ("ALTER", "OPERATOR"), ("DROP", "OWNED"), ("IMPORT", "FOREIGN", "SCHEMA"),
+    )) or starts(stmt, "SELECT") and has(top_level(stmt), "INTO")
+        or any(t.kind in {"word", "identifier"} and t.value.lower() == "set_config" for t in stmt))
+
+
+def pg_create_checks(definitions: list[list[Token]]):
+    for definition in definitions:
+        if table_constraint(definition, "postgres"):
+            if check := pg_finite_add(definition):
+                yield check
+            continue
+        flat = {id(t) for t in top_level(definition)}
+        for i, token in enumerate(definition):
+            if id(token) in flat and kw(token, "CHECK"):
+                start = i - 2 if i >= 2 and kw(definition[i - 2], "CONSTRAINT") else i
+                name, body, tail = pg_finite_add(definition[start:])
+                options = tail if starts(tail, "NO", "INHERIT") or starts(tail, "NOT", "ENFORCED") else []
+                yield name, body, options
+
+
+def pg_prior_finite_check(prior: list[list[Token]], table: tuple[str, ...],
+                          name: str, check: PgFiniteCheck) -> PgFiniteCheck | None:
+    """Replay the target relation's column type and enforced CHECK identity."""
+    column = check.column
+    generated = f"{table[-1]}_{column}_check"
+    can_generate = name == generated and len(generated) < 63
+    sql_type = None
+    old = None
+
+    for stmt in prior:
+        if (starts(stmt, "ALTER", "INDEX") or starts(stmt, "ALTER", "DOMAIN")) and has(stmt, "RENAME"):
+            can_generate = False
+        # Constraint names generated by PostgreSQL are namespace-wide. An
+        # explicit collision can consume the name even on a different table.
+        named = any(n.kind in {"word", "identifier"}
+                    and (n.value if n.kind == "identifier" else n.value.lower())[:63] == name for n in stmt)
+        at = table_start(stmt)
+        if at is not None:
+            conditional = starts(stmt[at:], "IF", "NOT", "EXISTS")
+            relation, end = pg_finite_relation(stmt, at + 3 * conditional)
+            if has(stmt[end:], "INHERITS") or has(stmt[end:], "PARTITION", "OF"):
+                return None
+            if relation[-1] == table[-1] and (relation != table or not starts(stmt, "CREATE", "TABLE")):
+                return None  # May shadow an unqualified target.
+            if relation == table:
+                if conditional and sql_type is not None:
+                    continue  # Cannot overwrite an existing relation.
+                if conditional or not starts(stmt, "CREATE", "TABLE") or sql_type is not None:
+                    return None
+                body, end = group(stmt, end)
+                definitions = split(body, ",")
+                if stmt[end:] or any(starts(d, "LIKE") for d in definitions):
+                    return None
+                for d in definitions:
+                    if not table_constraint(d, "postgres") and proof_name(d[0], "postgres") == column:
+                        sql_type = column_declared_type(d, 1, "postgres")[2]
+                checks = list(pg_create_checks(definitions))
+                # A second anonymous CHECK mentioning this column could have
+                # received the unsuffixed name. Do not infer a catalog suffix.
+                anonymous = [c for c in checks if c[0] is None and any(
+                    t.kind in {"word", "identifier"} and (t.value if t.kind == "identifier" else t.value.lower()) == column
+                    for t in c[1])]
+                matched = [c for c in checks if c[0] == name]
+                if not matched and can_generate and not named and len(anonymous) == 1:
+                    matched = anonymous
+                old = pg_finite_check(matched[0][1]) if len(matched) == 1 and not matched[0][2] else None
+            elif relation[0] == table[0] and generated.startswith(relation[-1] + "_"):
+                can_generate = False
+        if starts(stmt, "DROP", "TABLE"):
+            at = 4 if starts(stmt[2:], "IF", "EXISTS") else 2
+            if any(pg_finite_relation(part, 0)[0] == table for part in split(stmt[at:], ",")):
+                sql_type, old = None, None
+        if alter := pg_finite_alter(stmt):
+            relation, clauses = alter
+            if any(any(starts(c, *prefix) for prefix in (("RENAME", "TO"), ("SET", "SCHEMA"),
+                       ("INHERIT",), ("ATTACH", "PARTITION"))) for c in clauses):
+                return None
+            if relation == table:
+                # PostgreSQL applies DROP before ADD, regardless of clause order.
+                for clause in clauses:
+                    if pg_finite_drop(clause) == name:
+                        old = None
+                for clause in clauses:
+                    if pg_finite_drop(clause) is not None:
+                        continue
+                    added = pg_finite_add(clause[1:]) if starts(clause, "ADD") else None
+                    if added:
+                        if added[0] == name:
+                            old = pg_finite_check(added[1]) if not added[2] else None
+                    elif starts(clause, "ADD", "COLUMN") and not starts(clause[2:], "IF", "NOT", "EXISTS"):
+                        if proof_name(clause[2], "postgres") == column or named and has(clause, "CHECK"):
+                            return None
+                    elif starts(clause, "ADD", "CONSTRAINT") and not has(clause, "CHECK"):
+                        continue
+                    elif not ColumnTypeHistory.neutral_alter(clause) or starts(clause, "RENAME", "CONSTRAINT"):
+                        return None
+            elif any(starts(c, "RENAME", "CONSTRAINT") and proof_name(c[-1], "postgres") == name for c in clauses):
+                can_generate = False
+        if named:
+            can_generate = False
+    scalar = scalar_type(sql_type or (), "postgres")
+    family = {"text", "varchar"} if isinstance(next(iter(check.values)), str) else {"integer"}
+    return old if scalar and scalar.family in family and old and old.column == column else None
+
+
+def pg_finite_check_expands(previous: list[str], candidate: list[list[Token]]) -> set[int]:
+    """Prove the exact DROP in one ALTER or two adjacent ALTERs."""
+    prior = [stmt for body in previous for stmt in sql_statements(lex(body, "postgres")[0], "postgres")]
+    if any(pg_finite_barrier(stmt) for stmt in [*prior, *candidate]):
+        return set()
+    alters = [pg_finite_alter(stmt) for stmt in candidate]
+    allowed = set()
+    for i, alter in enumerate(alters):
+        if not alter:
+            continue
+        table, clauses = alter
+        name = pg_finite_drop(clauses[0]) if clauses else None
+        if name is None:
+            continue
+        end = i
+        if len(clauses) == 2:
+            replacement = clauses[1]
+        elif len(clauses) == 1 and i + 1 < len(alters) and alters[i + 1] and alters[i + 1][0] == table and len(alters[i + 1][1]) == 1:
+            end += 1
+            replacement = alters[end][1][0]
+        else:
+            continue
+        # Neither statement may change inheritance scope.
+        if any(starts(candidate[k][2:], "ONLY") or starts(candidate[k][4:], "ONLY") for k in range(i, end + 1)):
+            continue
+        parsed = pg_finite_add(replacement[1:]) if starts(replacement, "ADD") else None
+        if not parsed or parsed[2] or (check := pg_finite_check(parsed[1])) is None:
+            continue
+        # No sibling ALTER on this table can add a second predicate. A plain
+        # nullable built-in column does not constrain existing rows.
+        if any(other and other[0] == table and not i <= j <= end and not all(
+                starts(c, "ADD", "COLUMN") and len(c) >= 4 and scalar_type(type_signature(c[3:]), "postgres")
+                for c in other[1]) for j, other in enumerate(alters)):
+            continue
+        # A later opaque relation change can invalidate the same-table proof.
+        if any(has(stmt, "INHERITS") or has(stmt, "PARTITION", "OF") or has(stmt, "ATTACH", "PARTITION")
+               or has(stmt, "SET", "SCHEMA") or has(stmt, "RENAME", "TO")
+               for stmt in candidate[end + 1:]):
+            continue
+        old = pg_prior_finite_check([*prior, *candidate[:i]], table, name, check)
+        if old is not None and check.values > old.values:
+            allowed.add(id(clauses[0][0]))
+    return allowed
+
+
 def sqlite_statements(sql: str) -> list[list[Token]]:
     # SQLite's own splitter keeps trigger bodies out of the top-level stream.
     tokens, _ = lex(sql, "sqlite")
@@ -2744,7 +2970,9 @@ def drop_phase_findings(before: str, after: str, dialect: str, *,
     parsed = [stmt for stmt, _ in current]
     try:
         if not before and dialect == "postgres" and any(has(stmt, "DROP", "CONSTRAINT") for stmt in parsed):
-            proof = pg_check_expands(history() if history else [], parsed)
+            previous = history() if history else []
+            proof = pg_check_expands(previous, parsed)
+            proof |= pg_finite_check_expands(previous, parsed)
         if not before and dialect == "sqlite" and history and any(starts(stmt, "DROP", "TABLE") for stmt in parsed):
             proof = sqlite_rebuild_expands(after, history(), parsed)
     except (SqlError, sqlite3.Error, UnicodeError):
