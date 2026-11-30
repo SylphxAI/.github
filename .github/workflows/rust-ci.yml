@@ -126,12 +126,6 @@ on:
         type: number
         default: 45
     secrets:
-      SYLPHX_CI_CACHE_ACCESS_KEY:
-        description: The organization's own compile-cache user (organization secret).
-        required: false
-      SYLPHX_CI_CACHE_SECRET_KEY:
-        description: Its secret key.
-        required: false
       GIT_DEPS_APP_ID:
         description: Id of the caller's own reader App, installed on the owners in git-deps.
         required: false
@@ -146,8 +140,7 @@ jobs:
   rust:
     name: Rust (fmt, clippy, test)
     # id-token: the compile cache (BuildCache) knows the job by its GitHub OIDC
-    # identity. Without it the cache action falls back to the static secrets,
-    # then the Actions cache. The caller's job must grant it too.
+    # identity. The caller's job must grant the same permission.
     permissions:
       contents: read
       id-token: write
@@ -293,20 +286,32 @@ jobs:
           done
           # Cargo's own git client does not read insteadOf; the git CLI does.
           echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
-      - name: Compile cache (sccache)
-        # One namespace per organization; the backend is the action's choice
-        # (docs/adr/0004-fleet-rust-compile-cache.md).
-        id: sccache
+      # Use the action from the called workflow's exact revision rather than
+      # the caller tree or a separate pin that can lag behind the workflow.
+      - name: Checkout Rust cache action
+        id: sccache-source
         continue-on-error: true
-        uses: SylphxAI/.github/.github/actions/rust-sccache@1a67e6f4d57bb0f9aab89ebc11c3b866c3e50fe6 # main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 2
         with:
-          s3-access-key: ${{ secrets.SYLPHX_CI_CACHE_ACCESS_KEY }}
-          s3-secret-key: ${{ secrets.SYLPHX_CI_CACHE_SECRET_KEY }}
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .rust-cache-source
+          sparse-checkout: |
+            .github/actions/rust-sccache
+            .github/actions/_shared
+          persist-credentials: false
+      - name: Compile cache (sccache)
+        id: sccache
+        if: steps.sccache-source.outcome == 'success'
+        continue-on-error: true
+        uses: ./.rust-cache-source/.github/actions/rust-sccache
+        with:
           key-prefix: ${{ inputs.key-prefix }}
       - name: Compile without cache when unavailable
-        if: steps.sccache.outcome == 'failure'
+        if: steps.sccache-source.outcome == 'failure' || steps.sccache.outcome == 'failure'
         run: |
-          echo "::warning::sccache installation failed; compiling cold. Compiler and test failures remain blocking."
+          echo "::warning::sccache setup failed; compiling cold. Compiler and test failures remain blocking."
           echo "RUSTC_WRAPPER=" >> "$GITHUB_ENV"
           echo "### Rust compile cache unavailable: compiling cold" >> "$GITHUB_STEP_SUMMARY"
       - name: Format

@@ -368,15 +368,9 @@ benchmark or nightly) never makes the trunk red here.
   (the PR-time jobs) makes a skipped job a failure on every event but
   `merge_group`, so a dispatch run cannot post a green verdict over a red one.
 - [`rust-sccache`](../.github/actions/rust-sccache/action.yml): the Rust
-  compile cache. On Sylphx runners it uses the org's own prefix of the
-  in-cluster object store through the per-org credential the platform puts
-  on every runner (short-lived, scoped to `sccache/<installation id>/`; no
-  secret, and no org can read or poison another's entries). Elsewhere, the
-  GitHub Actions cache (no secret; its default per-repository limit evicts
-  old entries, and it is never raised - spend stays $0). The
-  `s3-access-key` / `s3-secret-key` inputs (the organization secrets
-  `SYLPHX_CI_CACHE_*`) still work until they are retired. Entries are
-  prefixed by repository.
+  compile cache. GitHub OIDC exchanges the job identity for a short-lived
+  BuildCache token. No static credentials are accepted. If BuildCache is
+  unavailable, the job compiles without a remote compiler cache.
 - [`workflow-lint`](../.github/actions/workflow-lint/action.yml): pinned
   actionlint, the gate's workflow parse. The Linux x64 archive remains
   actionlint 1.7.12, SHA-256

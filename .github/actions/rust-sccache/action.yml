@@ -4,62 +4,15 @@ description: >
   sccache, points it at a backend and sets RUSTC_WRAPPER, so every rustc
   invocation after this step is served from the cache when it can be. Run it
   after the Rust toolchain is installed and before the first cargo command.
-  Backend, first that applies (backend.sh): (1) BuildCache, the platform's
-  compile-cache gateway: the job's GitHub OIDC token (the job needs
-  `permissions: id-token: write`) is exchanged for a run token scoped by the
-  event - main, the merge queue and schedules write the protected scope, every
-  other event a dev scope that reads protected - and the token goes only to
-  the sccache server, never to the job's environment; (2) the organization's
-  own bucket when the s3-* inputs carry its SYLPHX_CI_CACHE_* pair and an
-  explicit endpoint; (3) the
-  repository's GitHub Actions cache, which needs no secret. A backend that
-  fails or whose server will not start falls through to the next. Never the
-  platform's ci-sccache bucket. The cache only ever speeds a job up: if no
-  backend works the job compiles cold and says so. Linux x86_64 only; on any
-  other runner it does nothing.
+  BuildCache is the only compile-cache backend. The job exchanges its GitHub
+  OIDC identity (requires id-token: write) for a short-lived, event-scoped run
+  token shared only with the sccache server. If the gateway is unavailable or
+  the server cannot start, the job compiles without a wrapper. Linux x86_64 only.
 
 inputs:
-  s3-access-key:
-    description: >
-      S3 access key - the organization secret SYLPHX_CI_CACHE_ACCESS_KEY, an
-      object-store user of the organization's own (never shared across
-      organizations). The fallback when BuildCache is not available to the
-      job. Static S3 requires both keys and an explicit s3-endpoint; otherwise
-      the next fallback is the GitHub Actions cache backend.
-    default: ""
-  s3-secret-key:
-    description: S3 secret key.
-    default: ""
-  s3-endpoint:
-    description: >
-      Explicit S3 endpoint URL reachable from this runner. Empty skips static
-      S3, even when both keys are set: no cell's cluster Service is assumed.
-      A cluster name that the runner cannot resolve skips this backend with
-      one warning and the next backend is tried.
-    default: ""
-  s3-bucket:
-    description: >
-      S3 bucket. Empty means `ci-sccache-<organization, lowercase>`, created on
-      first use; its expiry (14 days; 1 day for the retired `<owner>/` namespace) is applied on every run so the cache stays bounded.
-    default: ""
   key-prefix:
-    description: >
-      Prefix for every cache entry, under the org's prefix on the org backend.
-      One namespace per organization (docs/adr/0004-fleet-rust-compile-cache.md):
-      sccache keys are content hashes, so a repository in the prefix would only
-      lower the hit rate. Leave it; change it only to roll the whole namespace
-      after a poisoned entry, as one change in every caller.
+    description: Prefix within the scope granted by BuildCache.
     default: rustc
-  actions-cache:
-    description: >
-      "false" skips the GitHub Actions cache backend, for a caller that brings
-      its own fallback (read the `backend` output).
-    default: "true"
-  build-cache:
-    description: >
-      "false" skips the BuildCache backend (it is also skipped when the job
-      has no `id-token: write` permission).
-    default: "true"
   build-cache-url:
     description: >
       BuildCache gateway URL. Empty inherits the runner's BUILD_CACHE_URL
@@ -77,7 +30,7 @@ inputs:
 outputs:
   backend:
     description: >
-      The backend sccache runs on - buildcache|static|gha|none - also written
+      The backend sccache runs on - buildcache|none - also written
       to the job summary.
     value: ${{ steps.sccache.outputs.backend }}
 
@@ -91,15 +44,6 @@ runs:
       with:
         path: ${{ runner.temp }}/pinned-tools/sccache-aa73c7270c997894038c0d8f0d297865f57569e1687883322bc431713d4bb9dd
         key: pinned-release-sccache-linux-x64-aa73c7270c997894038c0d8f0d297865f57569e1687883322bc431713d4bb9dd
-    - name: Export the Actions cache service to sccache
-      if: inputs.actions-cache != 'false' && runner.os == 'Linux' && runner.arch == 'X64'
-      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-      with:
-        script: |
-          // Only a JavaScript action sees these; sccache reads them from the environment.
-          for (const name of ['ACTIONS_RESULTS_URL', 'ACTIONS_CACHE_URL', 'ACTIONS_RUNTIME_TOKEN', 'ACTIONS_CACHE_SERVICE_V2']) {
-            if (process.env[name]) core.exportVariable(name, process.env[name]);
-          }
     - name: sccache
       id: sccache
       if: runner.os == 'Linux' && runner.arch == 'X64'
@@ -109,13 +53,7 @@ runs:
         GITHUB_TOKEN: ${{ github.token }}
         SHA256: aa73c7270c997894038c0d8f0d297865f57569e1687883322bc431713d4bb9dd
         BINARY_SHA256: 0b44834be857e21b026f7db49a7762023fedb5eb5ed60725a66f698d8d79a34b
-        S3_ACCESS_KEY: ${{ inputs.s3-access-key }}
-        S3_SECRET_KEY: ${{ inputs.s3-secret-key }}
-        S3_ENDPOINT: ${{ inputs.s3-endpoint }}
-        S3_BUCKET: ${{ inputs.s3-bucket }}
         KEY_PREFIX: ${{ inputs.key-prefix }}
-        ACTIONS_CACHE: ${{ inputs.actions-cache }}
-        BUILD_CACHE: ${{ inputs.build-cache }}
         INPUT_BUILD_CACHE_URL: ${{ inputs.build-cache-url }}
         INPUT_BUILD_CACHE_NETWORK: ${{ inputs.build-cache-network }}
       run: |

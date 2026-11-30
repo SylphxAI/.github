@@ -81,14 +81,16 @@ class RustCiWorkflow(unittest.TestCase):
 
     def test_one_org_wide_namespace_through_the_shared_action(self) -> None:
         cache = step("Compile cache (sccache)")
-        self.assertRegex(cache["uses"], r"^SylphxAI/\.github/\.github/actions/rust-sccache@[0-9a-f]{40}$")
-        # The pin carries the buildcache backend (the runner-carried "org" backend is gone).
-        self.assertIn("rust-sccache@1a67e6f4d57bb0f9aab89ebc11c3b866c3e50fe6", cache["uses"])
-        self.assertNotIn("'org'", self.text)
-        self.assertEqual(cache["with"]["key-prefix"], "${{ inputs.key-prefix }}")
-        spec = yaml.safe_load(self.text)[True]["workflow_call"]["inputs"]
-        self.assertEqual(spec["key-prefix"]["default"], "rustc")
-        self.assertIn("secrets.SYLPHX_CI_CACHE_ACCESS_KEY", cache["with"]["s3-access-key"])
+        source = step("Checkout Rust cache action")
+        self.assertEqual(source["with"]["repository"], "${{ job.workflow_repository }}")
+        self.assertEqual(source["with"]["ref"], "${{ job.workflow_sha }}")
+        self.assertFalse(source["with"]["persist-credentials"])
+        self.assertEqual(cache["uses"], f"./{source['with']['path']}/.github/actions/rust-sccache")
+        self.assertEqual(cache["if"], "steps.sccache-source.outcome == 'success'")
+        self.assertEqual(cache["with"], {"key-prefix": "${{ inputs.key-prefix }}"})
+        spec = yaml.safe_load(self.text)[True]["workflow_call"]
+        self.assertEqual(spec["inputs"]["key-prefix"]["default"], "rustc")
+        self.assertEqual(set(spec["secrets"]), {"GIT_DEPS_APP_ID", "GIT_DEPS_APP_KEY"})
         names = [s.get("name") for s in job()["steps"]]
         self.assertLess(names.index("Rust toolchain"), names.index("Compile cache (sccache)"))
         for later in ("Format", "Clippy", "Test"):
@@ -97,9 +99,11 @@ class RustCiWorkflow(unittest.TestCase):
     def test_only_the_optional_accelerator_may_fail_without_blocking_checks(self) -> None:
         self.assertIs(step("Compile cache (sccache)")["continue-on-error"], True)
         for candidate in job()["steps"]:
-            if candidate.get("name") != "Compile cache (sccache)":
+            if candidate.get("name") not in {"Compile cache (sccache)", "Checkout Rust cache action"}:
                 self.assertNotIn("continue-on-error", candidate)
-        self.assertEqual(step("Compile without cache when unavailable")["if"], "steps.sccache.outcome == 'failure'")
+        self.assertIs(step("Checkout Rust cache action")["continue-on-error"], True)
+        self.assertEqual(step("Compile without cache when unavailable")["if"],
+                         "steps.sccache-source.outcome == 'failure' || steps.sccache.outcome == 'failure'")
 
     def test_failed_installer_clears_partial_wrapper_and_preserves_compiler_failure(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
