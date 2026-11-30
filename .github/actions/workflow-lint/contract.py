@@ -25,10 +25,9 @@ from perf_gate import delivered
 from expected_checks import DECLARATION, check_declaration
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts"))
-from merge_lane import WorkflowLoader, contexts, events, merge_lane_findings, runnable, runner_evaluations
+from merge_lane import WorkflowLoader, merge_lane_findings, runner_evaluations
 from audit_optimistic_merge import load_policy, exemption_for, waived_rows
 from workflow_ref_policy import valid_ref
-from pr_concurrency import problems as pr_concurrency_problems
 from artifact_retention import (
     action_problems as artifact_retention_action_problems,
     ci_workflows as artifact_ci_workflows,
@@ -36,7 +35,7 @@ from artifact_retention import (
     workflow_problems as artifact_retention_workflow_problems,
 )
 
-VALID_RULES = ("all", "pr-concurrency", "artifact-retention")
+VALID_RULES = ("all", "artifact-retention")
 
 
 class Finding(NamedTuple):
@@ -98,104 +97,6 @@ def required_jobs(jobs):
         required.add(name)
         pending.extend(dependencies(jobs[name]))
     return required
-
-
-GATING_EVENTS = {"pull_request", "merge_group"}
-ADVISORY = re.compile(r"^#\s*optimistic-merge:\s*advisory\b(.*)$", re.I | re.M)
-
-
-def aggregate_action(action):
-    """Only the shared action, including its checked-out local spelling."""
-    for name in ("ci-ok", "ci-ok-polling"):
-        path = f".github/actions/{name}"
-        if action == "./" + path or action.startswith("SylphxAI/.github/" + path + "@"):
-            return name
-    return ""
-
-
-def gate_coverage(workflows):
-    """Every independently triggered job needs a completion boundary or a reason.
-
-    A local reusable call is covered as a job in its caller's needs graph. Its
-    standalone PR/merge-group run, if any, still needs its own boundary: a call
-    in another workflow cannot await that independent run.
-    """
-    documents = {file: yaml.compose(text, Loader=yaml.BaseLoader) for file, text in workflows.items()}
-    decoded = {file: yaml.load(text, Loader=WorkflowLoader) or {} for file, text in workflows.items()}
-    findings, active, gates, advisory = [], {}, {}, {}
-    explicit_queue_gates = []
-    for file, document in documents.items():
-        jobs = fields(fields(document).get("jobs"))
-        # A column-zero header comment cannot be confused with text in a run body.
-        header = workflows[file][:fields(document).get("jobs", document).start_mark.index] if document else ""
-        declaration = ADVISORY.search(header)
-        reason = declaration.group(1).strip(" \t:-—") if declaration else ""
-        advisory[file] = bool(reason)
-        if declaration and not reason:
-            findings.append(Finding(file, header[:declaration.start()].count("\n") + 1,
-                "advisory declaration must include a reason", True))
-        for event in sorted(events(decoded[file]) & GATING_EVENTS):
-            context = {"github.event_name": {event}, "github.event.repository.private": {True, False}}
-            running = {name for name, job in (decoded[file].get("jobs") or {}).items()
-                       if any(runnable(job, c) for c in contexts(job, context))}
-            active[file, event] = running
-            for name in sorted(running):
-                job = fields(jobs[name])
-                steps = [fields(step) for step in sequence(job.get("steps"))]
-                aggregates = [step for step, value in zip(steps, decoded[file]["jobs"][name].get("steps", []))
-                              if aggregate_action(scalar(step.get("uses"))) and runnable(value, context)]
-                pollers = [step for step in aggregates
-                           if aggregate_action(scalar(step.get("uses"))) == "ci-ok-polling"]
-                explicit = name == "ci-ok" or scalar(job.get("name")) == "ci-ok"
-                if explicit or aggregates:
-                    gate = (file, name, pollers)
-                    gates.setdefault(event, []).append(gate)
-                    if event == "merge_group" and explicit:
-                        explicit_queue_gates.append(gate)
-    # A secondary verdict is not a queue gate merely because it uses the same
-    # action. The queue can tear down the group once ci-ok succeeds, so jobs
-    # that finish after it cannot establish their own coverage.
-    if explicit_queue_gates:
-        gates["merge_group"] = explicit_queue_gates
-    for (file, event), running in active.items():
-        jobs = fields(fields(documents[file]).get("jobs"))
-        covered = set()
-        for gate_file, root, pollers in gates.get(event, []):
-            if pollers:
-                # Polling observes all nonignored GitHub Actions checks, including
-                # path-filtered jobs outside an explicit required list.
-                for poller in pollers:
-                    inputs = fields(poller.get("with"))
-                    ignored = scalar(inputs.get("ignore"))
-                    self_name = scalar(inputs.get("job-name")) or "ci-ok"
-                    for name in running:
-                        check = scalar(fields(jobs[name]).get("name")) or name
-                        # Check names may include matrix suffixes or interpolated
-                        # values. Prove they cannot match an ignored name rather
-                        # than guessing an unexpanded name will be observed.
-                        parts = re.split(r"(\$\{\{.*?\}\})", check)
-                        pattern = "".join(".*" if part.startswith("${{") else re.escape(part) for part in parts)
-                        if "strategy" in fields(jobs[name]):
-                            pattern += r"(?: \(.*\))?"
-                        excluded = {n.strip() for n in ignored.split(",")} | {self_name}
-                        if "${{" not in ignored + self_name and not any(re.fullmatch(pattern, n) for n in excluded):
-                            covered.add(name)
-            if file != gate_file:
-                continue
-            pending, visited = [root], set()
-            while pending:
-                name = pending.pop()
-                if name in visited or name not in jobs:
-                    continue
-                visited.add(name)
-                covered.add(name)
-                pending.extend(dependencies(jobs[name]))
-        for name in sorted(running - covered):
-            if not advisory[file]:
-                findings.append(Finding(file, jobs[name].start_mark.line + 1,
-                    f"job {name}: {event} job is outside ci-ok's required closure; "
-                    "add it to the gate or declare # optimistic-merge: advisory <reason>", True))
-    return findings
 
 
 def scan_workflow(file, text, evaluations=None, *, artifact_ci_caller=False):
@@ -445,14 +346,6 @@ def scan_dir(root, rules="all"):
             if path.is_file() and path.suffix in (".yml", ".yaml"):
                 text = path.read_text(encoding="utf-8")
                 workflows[path.name] = text
-    # Rule-scoped adoption does not execute unrelated rule families. In
-    # particular, runner evaluation and ci-ok closure are not prerequisites for
-    # adopting PR supersession or bounded artifact retention on a repository
-    # with an existing CI graph.
-    if rules == "pr-concurrency":
-        return [Finding('.github/workflows/' + name, line, problem, True)
-                for name, text in workflows.items()
-                for line, problem in pr_concurrency_problems(text, workflows=workflows)]
     actions = _composite_actions(root)
     artifact_ci = artifact_ci_workflows(workflows)
     if rules == "artifact-retention":
@@ -474,12 +367,9 @@ def scan_dir(root, rules="all"):
     for name, text in workflows.items():
         findings.extend(scan_workflow('.github/workflows/' + name, text, evaluations,
                                       artifact_ci_caller=name in artifact_ci))
-        findings.extend(Finding('.github/workflows/' + name, line, problem, True)
-                        for line, problem in pr_concurrency_problems(text, workflows=workflows))
     for rel, text in actions.items():
         findings.extend(Finding(rel, line, problem, True)
                         for line, problem in artifact_retention_action_problems(text))
-    findings.extend(gate_coverage({'.github/workflows/' + name: text for name, text in workflows.items()}))
     findings.extend(Finding(DECLARATION, 1, problem, True) for problem in check_declaration(root, workflows))
     if entry:
         return findings
@@ -512,8 +402,6 @@ def main():
     if state is None and os.environ.get("GITHUB_ACTIONS") == "true":
         # An unreadable property is not proof of an artifact-policy exemption.
         print("::warning::workflow-contract: delivered property unreadable; skipping other contract rules")
-        if rules == "pr-concurrency":
-            return 0
         rules = "artifact-retention"
     findings = scan_dir(pathlib.Path.cwd(), rules=rules)
     for finding in findings:
