@@ -68,22 +68,6 @@ on:
       GIT_DEPS_APP_KEY:
         description: That App's private key.
         required: false
-      SYLPHX_CI_CACHE_ACCESS_KEY:
-        description: >
-          The organization's own cache user, used only on a runner without the
-          per-org credential the platform injects. Optional.
-        required: false
-      SYLPHX_CI_CACHE_SECRET_KEY:
-        description: Its secret key.
-        required: false
-      # Ignored, and declared only so a caller that still passes them does not
-      # fail: the platform's ci-sccache key is never a repository's cache.
-      RGW_S3_ACCESS_KEY:
-        description: Ignored.
-        required: false
-      RGW_S3_SECRET_KEY:
-        description: Ignored.
-        required: false
 
 permissions:
   contents: read
@@ -92,8 +76,7 @@ jobs:
   check:
     name: cargo check
     # id-token: the compile cache (BuildCache) knows the job by its GitHub OIDC
-    # identity. Without it the cache action falls back to the static secrets,
-    # then the Actions cache. The caller's job must grant it too.
+    # identity. The caller's job must grant the same permission.
     permissions:
       contents: read
       id-token: write
@@ -197,7 +180,8 @@ jobs:
           for owner in "${!repos[@]}"; do
             inst=$(api "$jwt" "$GITHUB_API_URL/orgs/$owner/installation" | jq -r .id) \
               || { echo "::error::the git-deps App has no installation on $owner"; exit 1; }
-            names=$(printf '%s\n' ${repos[$owner]} | jq -R . | jq -sc .)
+            read -ra list <<<"${repos[$owner]}"
+            names=$(printf '%s\n' "${list[@]}" | jq -R . | jq -sc .)
             token=$(api "$jwt" -X POST "$GITHUB_API_URL/app/installations/$inst/access_tokens" \
               -d "{\"repositories\":$names,\"permissions\":{\"contents\":\"read\"}}" | jq -r .token)
             echo "::add-mask::$token"
@@ -208,26 +192,32 @@ jobs:
           done
           # Cargo's own git client does not read insteadOf; the git CLI does.
           echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
+      # Use the action from the called workflow's exact revision rather than
+      # the caller tree or a separate pin that can lag behind the workflow.
+      - name: Checkout Rust cache action
+        id: sccache-source
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 2
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .rust-cache-source
+          sparse-checkout: |
+            .github/actions/rust-sccache
+            .github/actions/_shared
+          persist-credentials: false
       - name: Compile cache (sccache)
-        # The org's own compile cache, first that applies: BuildCache with the
-        # job's OIDC identity, else the organization's own cache user. Never
-        # the platform's ci-sccache key.
         id: sccache
-        uses: SylphxAI/.github/.github/actions/rust-sccache@b051405836fcc2346300b21bd5f3af9e8eae5419 # main
-        with:
-          s3-access-key: ${{ secrets.SYLPHX_CI_CACHE_ACCESS_KEY }}
-          s3-secret-key: ${{ secrets.SYLPHX_CI_CACHE_SECRET_KEY }}
-          key-prefix: rustc
-          actions-cache: 'false'
-      - name: Compile cache on GitHub Actions cache
-        # Only when no sccache backend is running.
-        if: steps.sccache.outputs.backend != 'buildcache' && steps.sccache.outputs.backend != 'static'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: ${{ inputs.workspace }}
-          shared-key: check-tests-${{ inputs.tests }}
-          cache-on-failure: true
-          save-if: true
+        if: steps.sccache-source.outcome == 'success'
+        continue-on-error: true
+        uses: ./.rust-cache-source/.github/actions/rust-sccache
+      - name: Compile without cache when unavailable
+        if: steps.sccache-source.outcome == 'failure' || steps.sccache.outcome == 'failure'
+        run: |
+          echo "::warning::sccache setup failed; compiling cold. Compiler and test failures remain blocking."
+          echo "RUSTC_WRAPPER=" >> "$GITHUB_ENV"
+          echo "### Rust compile cache unavailable: compiling cold" >> "$GITHUB_STEP_SUMMARY"
       - name: cargo check
         working-directory: ${{ inputs.workspace }}
         run: |
@@ -244,7 +234,7 @@ jobs:
           echo "@@sylphx-check-exit=$code"
           exit "$code"
       - name: sccache stats
-        if: always() && (steps.sccache.outputs.backend == 'buildcache' || steps.sccache.outputs.backend == 'static')
+        if: always() && steps.sccache.outputs.backend == 'buildcache'
         env:
           BACKEND: ${{ steps.sccache.outputs.backend }}
         run: |

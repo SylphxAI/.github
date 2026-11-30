@@ -44,7 +44,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: SylphxAI/.github/.github/workflows/rust-check.yml@46ec433892bca8693193049b5ee7441bb916a7ad # main after #258
+    uses: SylphxAI/.github/.github/workflows/rust-check.yml@PIN_MAIN_SHA # main; replace on adoption
     with:
       ref: ${{ inputs.ref }}
       packages: ${{ inputs.packages }}
@@ -54,9 +54,7 @@ jobs:
       # through your own reader App (GIT_DEPS_APP_ID / GIT_DEPS_APP_KEY below).
       # git-deps: |
       #   OWNER/REPO
-    # Only for a runner without the platform's per-org credential (optional).
-    secrets:
-      SYLPHX_CI_CACHE_ACCESS_KEY: ${{ secrets.SYLPHX_CI_CACHE_ACCESS_KEY }}
-      SYLPHX_CI_CACHE_SECRET_KEY: ${{ secrets.SYLPHX_CI_CACHE_SECRET_KEY }}
+    # Optional for private git dependencies.
+    # secrets:
       # GIT_DEPS_APP_ID: ${{ secrets.YOUR_READER_APP_ID }}
       # GIT_DEPS_APP_KEY: ${{ secrets.YOUR_READER_APP_KEY }}

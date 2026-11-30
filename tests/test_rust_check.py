@@ -42,23 +42,22 @@ class RustCheckWorkflow(unittest.TestCase):
         self.assertIn("Cache write errors", body)
         self.assertIn("::warning", body)
 
-    def test_sccache_through_the_action_then_rust_cache(self) -> None:
-        sccache = re.search(r"- name: Compile cache \(sccache\)\n((?:        .*\n)+)", self.text)
-        self.assertIsNotNone(sccache)
-        self.assertIn("uses: SylphxAI/.github/.github/actions/rust-sccache@b051405836fcc2346300b21bd5f3af9e8eae5419", sccache.group(1))
-        self.assertIn("actions-cache: 'false'", sccache.group(1))
-        self.assertIn("secrets.SYLPHX_CI_CACHE_ACCESS_KEY", sccache.group(1))
-        step = re.search(r"- name: Compile cache on GitHub Actions cache\n((?:        .*\n)+)", self.text)
-        self.assertIsNotNone(step)
-        body = step.group(1)
-        self.assertIn(
-            "if: steps.sccache.outputs.backend != 'buildcache' && steps.sccache.outputs.backend != 'static'", body
-        )
-        self.assertRegex(body, r"uses: Swatinem/rust-cache@[0-9a-f]{40} # v\d+\.\d+\.\d+")
-        self.assertIn("cache-on-failure: true", body)
-        self.assertLess(self.text.index("- name: Rust toolchain"), self.text.index("Compile cache (sccache)"))
-        self.assertLess(self.text.index("Compile cache (sccache)"), self.text.index("Compile cache on GitHub"))
-        self.assertLess(self.text.index("Compile cache on GitHub"), self.text.index("- name: cargo check"))
+    def test_optional_cache_uses_the_callee_revision_and_no_secrets(self) -> None:
+        spec = yaml.safe_load(self.text)
+        self.assertEqual(set(spec[True]["workflow_call"]["secrets"]), {"GIT_DEPS_APP_ID", "GIT_DEPS_APP_KEY"})
+        steps = {s.get("name"): s for s in spec["jobs"]["check"]["steps"]}
+        source = steps["Checkout Rust cache action"]
+        self.assertEqual(source["with"]["repository"], "${{ job.workflow_repository }}")
+        self.assertEqual(source["with"]["ref"], "${{ job.workflow_sha }}")
+        self.assertFalse(source["with"]["persist-credentials"])
+        cache = steps["Compile cache (sccache)"]
+        self.assertEqual(cache["uses"], f"./{source['with']['path']}/.github/actions/rust-sccache")
+        self.assertNotIn("with", cache)
+        for step in (source, cache):
+            self.assertIs(step["continue-on-error"], True)
+        self.assertEqual(cache["if"], "steps.sccache-source.outcome == 'success'")
+        self.assertNotIn("continue-on-error", steps["cargo check"])
+        self.assertNotIn("Swatinem", self.text)
 
     def test_unpinned_workspace_falls_back_to_stable(self) -> None:
         self.assertIn("rustup default stable", self.text)
@@ -70,14 +69,9 @@ class RustCheckWorkflow(unittest.TestCase):
         self.assertEqual(spec["jobs"]["check"]["permissions"], {"contents": "read", "id-token": "write"})
         self.assertNotRegex(self.text, r"(?m)^\s+(?!contents|id-token)[a-z-]+: write\s*$")
 
-    def test_remote_backend_conditions_name_buildcache_and_not_the_removed_org_backend(self) -> None:
+    def test_stats_only_run_with_buildcache(self) -> None:
         conditions = re.findall(r"^\s+if: (.*steps\.sccache\.outputs\.backend.*)$", self.text, re.M)
-        self.assertEqual(len(conditions), 2, conditions)
-        for condition in conditions:
-            self.assertIn("'buildcache'", condition)
-            self.assertIn("'static'", condition)
-            self.assertNotIn("'org'", condition)
-        self.assertNotIn("'org'", self.text)
+        self.assertEqual(conditions, ["always() && steps.sccache.outputs.backend == 'buildcache'"])
 
     def test_never_uses_the_platform_ci_sccache_key(self) -> None:
         job = "\n".join(
@@ -178,38 +172,16 @@ class GitDepsTest(unittest.TestCase):
 
 
 TEMPLATE = WORKFLOW.parents[2] / "workflow-templates" / "rust-check.yml"
-SCCACHE_PIN = re.compile(r"uses: SylphxAI/\.github/\.github/actions/rust-sccache@([0-9a-f]{40})")
-
 
 class StarterTemplate(unittest.TestCase):
-    """A repository copied from the starter must start: the caller grants what the
-    pinned reusable job requests, and the pin carries the current compile cache."""
-
     def setUp(self) -> None:
         self.spec = yaml.safe_load(TEMPLATE.read_text())
-
-    def pinned_sha(self) -> str:
-        uses = self.spec["jobs"]["check"]["uses"]
-        match = re.fullmatch(r"SylphxAI/\.github/\.github/workflows/rust-check\.yml@([0-9a-f]{40})", uses)
-        self.assertIsNotNone(match, uses)
-        return match.group(1)
 
     def test_check_job_grants_the_oidc_permission_the_reusable_job_requests(self) -> None:
         self.assertEqual(self.spec["permissions"], {"contents": "read"})
         self.assertEqual(self.spec["jobs"]["check"]["permissions"], {"contents": "read", "id-token": "write"})
 
-    def test_pinned_commit_uses_the_current_rust_sccache_pin(self) -> None:
-        sha = self.pinned_sha()
-        root = WORKFLOW.parents[2]
-        shown = subprocess.run(
-            ["git", "-C", str(root), "show", f"{sha}:.github/workflows/rust-check.yml"],
-            capture_output=True, text=True,
-        )
-        # Fails, never skips, when the commit is missing: CI checks out full
-        # history (project-control.yml), so a missing commit is a bad pin.
-        self.assertEqual(
-            shown.returncode, 0,
-            f"the starter pins {sha}, which is not in this clone's history (a pin must be a commit on main; "
-            "a shallow clone needs `git fetch --unshallow`)",
-        )
-        self.assertEqual(SCCACHE_PIN.findall(shown.stdout), SCCACHE_PIN.findall(WORKFLOW.read_text()))
+    def test_starter_requires_an_explicit_pin_and_no_cache_secrets(self) -> None:
+        job = self.spec["jobs"]["check"]
+        self.assertEqual(job["uses"], "SylphxAI/.github/.github/workflows/rust-check.yml@PIN_MAIN_SHA")
+        self.assertNotIn("secrets", job)

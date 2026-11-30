@@ -1,15 +1,11 @@
 #!/usr/bin/env python3
-"""The rust-sccache backend order: BuildCache (a short-lived run token the
-gateway mints for the job's GitHub OIDC identity), then the organization's own
-cache user, then the GitHub Actions cache; never the platform's ci-sccache
-bucket. Every test uses fake values and local servers on 127.0.0.1."""
+"""Prove the OIDC-only BuildCache path and cold fallback with local fixtures."""
 
 from __future__ import annotations
 
 import json
 import os
 import pathlib
-import shutil
 import subprocess
 import tempfile
 import threading
@@ -26,14 +22,13 @@ OIDC_REQUEST_TOKEN = "fake-oidc-request-token"
 MINTED = "fake-minted.run.token"
 SECRETS = (OIDC_JWT, OIDC_REQUEST_TOKEN, MINTED)
 
-# The cluster's object store by its fully qualified name, as a caller passes
-# it: the tests run on machines where that name may or may not resolve, so the
-# getent stub decides.
-CLUSTER_HOST = "rook-ceph-rgw-ceph-objectstore.rook-ceph.svc.cluster.local"
-STATIC = {
-    "S3_ACCESS_KEY": "STATICKEY",
-    "S3_SECRET_KEY": "static-secret",
-    "S3_ENDPOINT": f"http://{CLUSTER_HOST}:1",
+# Leftover runner settings must not select another backend.
+LEGACY_ENV = {
+    "S3_ACCESS_KEY": "retired-static-key",
+    "S3_SECRET_KEY": "retired-static-secret",
+    "S3_ENDPOINT": "http://127.0.0.1:1",
+    "SCCACHE_BUCKET": "retired-bucket",
+    "SCCACHE_GHA_ENABLED": "true",
 }
 FIELDS = [
     "backend",
@@ -158,36 +153,12 @@ class Fake:
         self.server.server_close()
 
 
-def in_cluster_resolver() -> pathlib.Path:
-    """A resolver that knows the cluster's object-store name, for tests on a
-    runner that is not inside the cluster."""
-    return stub_getent(True, CLUSTER_HOST)
-
-
 def base_env() -> dict[str, str]:
     return {
         "PATH": os.environ["PATH"],
         "KEY_PREFIX": "org-a/repo-a",
         "BUILD_CACHE_RETRY_DELAY": "0",
-        "GITHUB_REPOSITORY_OWNER": "Org-A",
-        # A job's own AWS_* must not leak into the static backend's server.
-        "AWS_SESSION_TOKEN": "",
     }
-
-
-def stub_getent(resolves: bool, host: str) -> pathlib.Path:
-    """A `getent` that answers only `host`, and only when `resolves`. The test
-    machine may be inside the cluster, where the real name resolves, so the
-    runner's DNS is never the test's own."""
-    d = pathlib.Path(tempfile.mkdtemp())
-    getent = d / "getent"
-    getent.write_text(
-        "#!/bin/sh\n"
-        f'[ "$1" = hosts ] && [ "$2" = {host!r} ] && {{ [ {int(resolves)} = 1 ] && {{ echo "10.0.0.9 $2"; exit 0; }}; }}\n'
-        "exit 2\n"
-    )
-    getent.chmod(0o755)
-    return d
 
 
 def choose(env: dict[str, str]) -> tuple[dict[str, str], str]:
@@ -203,28 +174,10 @@ def choose(env: dict[str, str]) -> tuple[dict[str, str], str]:
     return fields, out
 
 
-class resolved:
-    """The cluster's object-store name resolves while this guard is active: the
-    static backend's explicit endpoint, on a runner that is not inside the
-    cluster. Tests about resolution stub the resolver themselves."""
-
-    def __enter__(self):
-        self.dir = in_cluster_resolver()
-        self.saved = os.environ["PATH"]
-        os.environ["PATH"] = f"{self.dir}:{self.saved}"
-        return self
-
-    def __exit__(self, *exc) -> None:
-        os.environ["PATH"] = self.saved
-
-
 class RustSccacheBackend(unittest.TestCase):
     def setUp(self) -> None:
         self.fake = Fake()
         self.addCleanup(self.fake.close)
-        guard = resolved()
-        guard.__enter__()
-        self.addCleanup(guard.__exit__, None, None, None)
 
     def assertNoSecrets(self, text: str) -> None:
         for s in SECRETS:
@@ -247,8 +200,8 @@ class RustSccacheBackend(unittest.TestCase):
         self.assertNotIn("api-version=", result.stderr)
         self.assertNotIn("/oidc", result.stderr)
 
-    def test_buildcache_comes_first(self) -> None:
-        got, out = choose({**self.fake.oidc_env(), **STATIC})
+    def test_buildcache_ignores_retired_backend_settings(self) -> None:
+        got, out = choose({**self.fake.oidc_env(), **LEGACY_ENV})
         self.assertEqual(got["backend"], "buildcache")
         self.assertEqual(got["SCCACHE_WEBDAV_ENDPOINT"], self.fake.endpoint)
         self.assertEqual(got["SCCACHE_WEBDAV_TOKEN"], MINTED)
@@ -322,41 +275,31 @@ class RustSccacheBackend(unittest.TestCase):
 
     # --- fallbacks ---------------------------------------------------------
 
-    def test_no_id_token_permission_falls_to_static(self) -> None:
-        got, out = choose(STATIC)
-        self.assertEqual(got["backend"], "static")
-        self.assertEqual(got["SCCACHE_BUCKET"], "ci-sccache-org-a")
-        self.assertEqual(got["AWS_ACCESS_KEY_ID"], "STATICKEY")
-        self.assertEqual(got["SCCACHE_WEBDAV_TOKEN"], "")
-        self.assertIn("::warning::", out)
+    def test_no_oidc_compiles_cold_even_with_legacy_settings(self) -> None:
+        got, out = choose(LEGACY_ENV)
+        self.assertEqual(got["backend"], "none")
+        for field in FIELDS[1:]:
+            self.assertEqual(got[field], "", field)
         self.assertIn("id-token", out)
         self.assertEqual(self.fake.requests, [])
-
-    def test_no_id_token_permission_and_no_pair_falls_to_gha(self) -> None:
-        got, _ = choose({})
-        self.assertEqual(got["backend"], "gha")
-        self.assertEqual(got["SCCACHE_GHA_ENABLED"], "true")
 
     def test_only_the_request_url_is_not_enough(self) -> None:
         env = self.fake.oidc_env()
         del env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]
-        got, _ = choose({**env, **STATIC})
-        self.assertEqual(got["backend"], "static")
+        got, _ = choose({**env, **LEGACY_ENV})
+        self.assertEqual(got["backend"], "none")
         self.assertEqual(self.fake.requests, [])
 
     def _falls_back(self, mode: str, reason: str) -> None:
         self.fake.mode = mode
-        got, out = choose({**self.fake.oidc_env(), **STATIC})
-        self.assertEqual(got["backend"], "static", mode)
+        got, out = choose({**self.fake.oidc_env(), **LEGACY_ENV})
+        self.assertEqual(got["backend"], "none", mode)
         self.assertEqual(got["SCCACHE_WEBDAV_TOKEN"], "", mode)
         self.assertEqual(got["SCCACHE_WEBDAV_ENDPOINT"], "", mode)
         warnings = [l for l in out.splitlines() if l.startswith("::warning::")]
         self.assertEqual(len(warnings), 1, (mode, warnings))
         self.assertIn(reason, warnings[0], mode)
         self.assertNoSecrets(out)
-        # Without the static pair the Actions cache is next.
-        got, _ = choose(self.fake.oidc_env())
-        self.assertEqual(got["backend"], "gha", mode)
 
     def test_gateway_404_falls_back(self) -> None:
         self._falls_back("404", "HTTP 404")
@@ -375,33 +318,18 @@ class RustSccacheBackend(unittest.TestCase):
 
     def test_oidc_refusal_falls_back_without_calling_the_gateway(self) -> None:
         self.fake.mode = "oidc-401"
-        got, out = choose({**self.fake.oidc_env(), **STATIC})
-        self.assertEqual(got["backend"], "static")
+        got, out = choose({**self.fake.oidc_env(), **LEGACY_ENV})
+        self.assertEqual(got["backend"], "none")
         self.assertIn("HTTP 401", out)
         self.assertEqual(self.fake.gateway_calls(), [])
         self.assertNoSecrets(out)
 
     def test_unreachable_gateway_falls_back(self) -> None:
         env = {**self.fake.oidc_env(), "BUILD_CACHE_URL": "http://127.0.0.1:1"}
-        got, out = choose({**env, **STATIC})
-        self.assertEqual(got["backend"], "static")
+        got, out = choose({**env, **LEGACY_ENV})
+        self.assertEqual(got["backend"], "none")
         self.assertIn("curl exit 7", out)
         self.assertNoSecrets(out)
-
-    def test_build_cache_false_skips_it(self) -> None:
-        got, out = choose({**self.fake.oidc_env(), **STATIC, "BUILD_CACHE": "false"})
-        self.assertEqual(got["backend"], "static")
-        self.assertEqual(self.fake.requests, [])
-        self.assertNotIn("::warning::", out)
-
-    def test_a_skipped_backend_is_not_tried_again(self) -> None:
-        got, _ = choose({**self.fake.oidc_env(), **STATIC, "SKIP_BACKENDS": "buildcache"})
-        self.assertEqual(got["backend"], "static")
-        self.assertEqual(self.fake.requests, [])
-        got, _ = choose({**STATIC, "SKIP_BACKENDS": "buildcache static"})
-        self.assertEqual(got["backend"], "gha")
-        got, _ = choose({"SKIP_BACKENDS": "buildcache static gha"})
-        self.assertEqual(got["backend"], "none")
 
     # --- hostile inputs ----------------------------------------------------
 
@@ -420,8 +348,8 @@ class RustSccacheBackend(unittest.TestCase):
                 ("BUILD_CACHE_NETWORK", ""),
             ):
                 self.fake.requests.clear()
-                got, out = choose({**self.fake.oidc_env(), **STATIC, field: bad})
-                self.assertEqual(got["backend"], "static", (field, bad))
+                got, out = choose({**self.fake.oidc_env(), **LEGACY_ENV, field: bad})
+                self.assertEqual(got["backend"], "none", (field, bad))
                 self.assertFalse(marker.exists(), (field, bad))
                 self.assertEqual(self.fake.gateway_calls(), [], (field, bad))
                 self.assertEqual(len([l for l in out.splitlines() if l.startswith("::warning::")]), 1, (field, bad))
@@ -437,111 +365,19 @@ class RustSccacheBackend(unittest.TestCase):
 
     def test_the_gateway_cannot_inject_through_its_reply(self) -> None:
         self.fake.endpoint = "http://127.0.0.1:9/x\n::set-env name=A::b"
-        got, out = choose({**self.fake.oidc_env(), **STATIC})
-        self.assertEqual(got["backend"], "static")
+        got, out = choose({**self.fake.oidc_env(), **LEGACY_ENV})
+        self.assertEqual(got["backend"], "none")
         self.assertNotIn("::set-env", out)
 
-    # --- the old slots -----------------------------------------------------
-
-    def test_runner_carried_credential_is_gone(self) -> None:
-        org = {
-            "SYLPHX_SCCACHE_ACCESS_KEY_ID": "ORGKEY",
-            "SYLPHX_SCCACHE_SECRET_ACCESS_KEY": "org-secret",
-            "SYLPHX_SCCACHE_SESSION_TOKEN": "org-token",
-            "SYLPHX_SCCACHE_BUCKET": "ci-org-cache",
-            "SYLPHX_SCCACHE_ENDPOINT": "http://rgw.example:80",
-            "SYLPHX_SCCACHE_KEY_PREFIX": "sccache/1001",
-        }
-        got, _ = choose({**org, **STATIC})
-        self.assertEqual(got["backend"], "static")
-        self.assertEqual(got["AWS_ACCESS_KEY_ID"], "STATICKEY")
-        got, _ = choose(org)
-        self.assertEqual(got["backend"], "gha")
-
-    # --- the cluster's object store ----------------------------------------
-
-    def test_static_credentials_without_an_endpoint_never_try_dns(self) -> None:
-        # A job can inherit the org secrets in any cell. They are not consent
-        # to use another cell's Service, even if its name happens to resolve.
-        with tempfile.TemporaryDirectory() as d:
-            resolver = pathlib.Path(d, "getent")
-            calls = pathlib.Path(d, "dns-calls")
-            resolver.write_text(f'#!/bin/sh\necho called >> "{calls}"\nexit 0\n')
-            resolver.chmod(0o755)
-            for endpoint in (None, ""):
-                for actions_cache, expected in (("true", "gha"), ("false", "none")):
-                    with self.subTest(endpoint=endpoint, actions_cache=actions_cache):
-                        env = {k: v for k, v in STATIC.items() if k != "S3_ENDPOINT"}
-                        env.update(BUILD_CACHE="false", ACTIONS_CACHE=actions_cache,
-                                   PATH=f"{d}:{os.environ['PATH']}")
-                        if endpoint is not None:
-                            env["S3_ENDPOINT"] = endpoint
-                        got, out = choose(env)
-                        self.assertEqual(got["backend"], expected)
-                        self.assertEqual(got["SCCACHE_BUCKET"], "")
-                        self.assertEqual(got["AWS_ACCESS_KEY_ID"], "")
-                        self.assertNotIn(CLUSTER_HOST, out)
-                        self.assertFalse(calls.exists())
-
-    def test_buildcache_with_org_secrets_needs_no_static_endpoint(self) -> None:
-        env = {k: v for k, v in STATIC.items() if k != "S3_ENDPOINT"}
-        got, out = choose({**self.fake.oidc_env(), **env})
-        self.assertEqual(got["backend"], "buildcache")
-        self.assertNotIn(CLUSTER_HOST, out)
-
-    def test_unavailable_buildcache_with_org_secrets_and_no_endpoint_uses_gha(self) -> None:
-        self.fake.mode = "503"
-        env = {k: v for k, v in STATIC.items() if k != "S3_ENDPOINT"}
-        got, out = choose({**self.fake.oidc_env(), **env})
-        self.assertEqual(got["backend"], "gha")
-        self.assertIn("HTTP 503", out)
-        self.assertEqual(got["SCCACHE_ENDPOINT"], "")
-        self.assertNotIn(CLUSTER_HOST, out)
-        self.assertNoSecrets(out)
-
-    def test_explicit_public_endpoint_is_allowed_without_cluster_dns(self) -> None:
-        got, out = self.static_on("https://cache.example:443", resolves=False)
-        self.assertEqual(got["backend"], "static")
-        self.assertEqual(got["SCCACHE_ENDPOINT"], "https://cache.example:443")
-        self.assertEqual(got["SCCACHE_BUCKET"], "ci-sccache-org-a")
-        self.assertNotIn("::warning::", out)
-
-    def static_on(self, endpoint: str, resolves: bool) -> tuple[dict[str, str], str]:
-        host = (endpoint.split("//", 1)[1].split("/", 1)[0]).rsplit(":", 1)[0]
-        d = stub_getent(resolves, host)
-        return choose({**STATIC, "S3_ENDPOINT": endpoint, "PATH": f"{d}:{os.environ['PATH']}"} | {"BUILD_CACHE": "false"})
-
-    def test_a_cluster_endpoint_the_runner_cannot_resolve_skips_static(self) -> None:
-        # A hosted runner cannot resolve the cluster's own RGW name; sccache's
-        # server start then failed on it and the job compiled cold.
-        got, out = self.static_on(f"http://{CLUSTER_HOST}:80", resolves=False)
-        self.assertEqual(got["backend"], "gha")
-        self.assertEqual(len([l for l in out.splitlines() if l.startswith("::warning::")]), 1)
-        self.assertIn(CLUSTER_HOST, out)
-
-    def test_a_cluster_endpoint_the_runner_resolves_keeps_static(self) -> None:
-        got, _ = self.static_on(f"http://{CLUSTER_HOST}:80", resolves=True)
-        self.assertEqual(got["backend"], "static")
-        self.assertEqual(got["SCCACHE_BUCKET"], "ci-sccache-org-a")
-
-    def test_actions_cache_can_be_left_to_the_caller(self) -> None:
-        self.assertEqual(choose({"ACTIONS_CACHE": "false"})[0]["backend"], "none")
-
-    def test_never_the_platform_ci_sccache_bucket(self) -> None:
-        got, _ = choose({**STATIC, "S3_BUCKET": "ci-sccache"})
-        self.assertNotEqual(got["SCCACHE_BUCKET"], "ci-sccache")
-        self.assertEqual(got["backend"], "gha")
-
-    def test_the_action_documents_the_new_backends_only(self) -> None:
-        text = (ACTION / "action.yml").read_text()
-        self.assertNotIn("SYLPHX_SCCACHE", text)
-        self.assertNotIn("SYLPHX_SCCACHE", BACKEND.read_text())
-        self.assertIn("buildcache|static|gha|none", text)
+    def test_action_accepts_only_buildcache_inputs(self) -> None:
+        import yaml
+        action = yaml.safe_load((ACTION / "action.yml").read_text())
+        self.assertEqual(set(action["inputs"]), {"key-prefix", "build-cache-url", "build-cache-network"})
+        self.assertIn("buildcache|none", action["outputs"]["backend"]["description"])
 
 
 class RustSccacheStart(unittest.TestCase):
-    """start.sh: pick a backend, start the server, fall through when it will
-    not start, and keep the run token out of everything the job inherits."""
+    """Only a successful server start exports a compiler wrapper."""
 
     def setUp(self) -> None:
         self.fake = Fake()
@@ -557,27 +393,14 @@ class RustSccacheStart(unittest.TestCase):
             "#!/bin/sh\n"
             'case "$1" in\n'
             "  --start-server)\n"
-            '    kind=gha; [ -n "$SCCACHE_BUCKET" ] && kind=static; [ -n "$SCCACHE_WEBDAV_ENDPOINT" ] && kind=buildcache\n'
-            f'    echo "start $kind webdav_token=$([ -n "$SCCACHE_WEBDAV_TOKEN" ] && echo yes || echo no)'
-            ' bucket=${SCCACHE_BUCKET:-} gha=${SCCACHE_GHA_ENABLED:-}" >> "$FAKE_LOG"\n'
-            '    case " $FAKE_FAIL " in *" $kind "*) exit 1;; esac\n'
+            '    [ -n "$SCCACHE_WEBDAV_ENDPOINT" ] && [ -n "$SCCACHE_WEBDAV_TOKEN" ] || exit 2\n'
+            '    echo "start buildcache webdav_token=yes bucket=${SCCACHE_BUCKET:-} gha=${SCCACHE_GHA_ENABLED:-}" >> "$FAKE_LOG"\n'
+            '    [ -z "$FAKE_FAIL" ] || exit 1\n'
             "    exit 0;;\n"
             '  --stop-server) echo stop >> "$FAKE_LOG"; exit 0;;\n'
             "esac\n"
         )
         sccache.chmod(0o755)
-        # Static setup now probes write access and rejects failed creation;
-        # these start/fallback tests require a healthy fake object store.
-        curl = self.bin / "curl"
-        curl.write_text('#!/bin/sh\ncase "$*" in *:1/*) printf 200;; *) exec /usr/bin/curl "$@";; esac\n')
-        curl.chmod(0o755)
-        # The cluster's own cache endpoint resolves for these tests too: they
-        # exercise the server start and the fall-through, not resolution.
-        resolver = d / "resolver"
-        resolver.mkdir()
-        (resolver / "getent").write_text((in_cluster_resolver() / "getent").read_text())
-        (resolver / "getent").chmod(0o755)
-        self.resolver = str(resolver)
         self.out = {n: d / n for n in ("env", "output", "summary")}
         for p in self.out.values():
             p.touch()
@@ -585,7 +408,7 @@ class RustSccacheStart(unittest.TestCase):
     def start(self, env: dict[str, str], fail: str = "") -> subprocess.CompletedProcess:
         full = {
             **base_env(),
-            "PATH": f"{self.bin}:{self.resolver}:{os.environ['PATH']}",
+            "PATH": f"{self.bin}:{os.environ['PATH']}",
             "GITHUB_ACTION_PATH": str(ACTION),
             "GITHUB_ENV": str(self.out["env"]),
             "GITHUB_OUTPUT": str(self.out["output"]),
@@ -615,94 +438,25 @@ class RustSccacheStart(unittest.TestCase):
             self.assertNotIn(s, res.stderr)
             self.assertNotIn(s, res.stdout.replace(f"::add-mask::{s}", ""))
 
-    def test_server_that_will_not_start_on_buildcache_falls_to_static(self) -> None:
-        res = self.start({**self.fake.oidc_env(), **STATIC}, fail="buildcache")
-        self.assertIn("backend=static", self.read("output"))
-        log = self.log.read_text()
-        self.assertIn("start buildcache webdav_token=yes", log)
-        self.assertIn("start static webdav_token=no", log)
-        self.assertIn("AWS_ACCESS_KEY_ID=STATICKEY", self.read("env"))
-        self.assertNotIn(MINTED, self.read("env"))
-        self.assertIn("::warning::", res.stdout)
-        self.assertIn("static", self.read("summary"))
+    def test_server_start_failure_leaves_no_wrapper_and_stops_server(self) -> None:
+        self.start({**self.fake.oidc_env(), **LEGACY_ENV}, fail="1")
+        self.assertEqual(self.log.read_text(), "start buildcache webdav_token=yes bucket= gha=\nstop\n")
+        self.assertEqual(self.read("output"), "backend=none\n")
+        self.assertEqual(self.read("env"), "")
 
-    def test_static_that_will_not_start_falls_to_gha_without_s3_settings(self) -> None:
-        self.start({**STATIC}, fail="static")
-        self.assertIn("backend=gha", self.read("output"))
-        self.assertIn("start gha webdav_token=no bucket= gha=true", self.log.read_text())
-        self.assertNotIn("AWS_ACCESS_KEY_ID", self.read("env"))
-        self.assertIn("SCCACHE_GHA_ENABLED=true", self.read("env"))
-
-    def test_nothing_starts_ends_on_none_without_a_wrapper(self) -> None:
-        self.start({**self.fake.oidc_env(), **STATIC}, fail="buildcache static gha")
-        self.assertIn("backend=none", self.read("output"))
-        self.assertNotIn("RUSTC_WRAPPER", self.read("env"))
-        self.assertIn("none", self.read("summary"))
-
-    def test_no_backend_at_all_is_none(self) -> None:
-        self.start({"ACTIONS_CACHE": "false"})
-        self.assertIn("backend=none", self.read("output"))
-        self.assertEqual(self.log.exists(), False)
-
-    def test_default_s3_endpoint_is_empty_and_buildcache_inherits_runner_env(self) -> None:
-        import yaml
-
-        action = yaml.safe_load((ACTION / "action.yml").read_text())
-        self.assertEqual(action["inputs"]["s3-endpoint"]["default"], "")
-        self.assertEqual(action["inputs"]["build-cache-url"]["default"], "")
-        self.assertEqual(action["inputs"]["build-cache-network"]["default"], "")
-        step_env = next(step for step in action["runs"]["steps"] if step.get("id") == "sccache")["env"]
-        self.assertNotIn("BUILD_CACHE_URL", step_env)
-        self.assertNotIn("BUILD_CACHE_NETWORK", step_env)
-        self.assertEqual(step_env["INPUT_BUILD_CACHE_URL"], "${{ inputs.build-cache-url }}")
-        self.assertEqual(step_env["INPUT_BUILD_CACHE_NETWORK"], "${{ inputs.build-cache-network }}")
-        self.assertNotIn(CLUSTER_HOST, (ACTION / "action.yml").read_text())
-
-    def test_actions_cache_service_is_exported_for_static_fallback_too(self) -> None:
-        import yaml
-
-        action = yaml.safe_load((ACTION / "action.yml").read_text())
-        condition = next(step for step in action["runs"]["steps"]
-                         if step.get("name") == "Export the Actions cache service to sccache")["if"]
-        self.assertNotIn("inputs.s3-", condition)
-        self.assertIn("inputs.actions-cache != 'false'", condition)
-
-    def test_server_with_secrets_but_no_endpoint_starts_only_on_gha(self) -> None:
-        env = {k: v for k, v in STATIC.items() if k != "S3_ENDPOINT"}
-        self.start({**env, "BUILD_CACHE": "false"})
-        self.assertIn("backend=gha", self.read("output"))
-        self.assertEqual(self.log.read_text(), "start gha webdav_token=no bucket= gha=true\n")
-        self.assertNotIn("AWS_ACCESS_KEY_ID", self.read("env"))
+    def test_no_oidc_or_gateway_refusal_does_not_start_a_server(self) -> None:
+        self.start(LEGACY_ENV)
+        self.fake.mode = "404"
+        self.start({**self.fake.oidc_env(), **LEGACY_ENV})
+        self.assertFalse(self.log.exists())
+        self.assertEqual(self.read("output"), "backend=none\n" * 2)
+        self.assertEqual(self.read("env"), "")
 
     def test_action_never_exports_the_webdav_settings_to_the_job(self) -> None:
         for path in (ACTION / "action.yml", START):
             for line in path.read_text().splitlines():
                 if "GITHUB_ENV" in line:
                     self.assertNotIn("WEBDAV", line, path.name)
-
-    def test_static_applies_expiry_on_every_run_and_retires_the_repo_prefix(self) -> None:
-        curl = self.bin / "curl"
-        curl.write_text(
-            "#!/bin/sh\n"
-            'echo "$*" >> "$FAKE_CURL"\n'
-            'case "$*" in *-I*) printf 200;; esac\n'
-            "exit 0\n"
-        )
-        curl.chmod(0o755)
-        calls = pathlib.Path(self.tmp.name) / "curl.log"
-        self.start({**STATIC, "GITHUB_REPOSITORY_OWNER": "AcmeOrg", "FAKE_CURL": str(calls)})
-        text = calls.read_text()
-        # The bucket exists (HEAD answered 200), so it is not created again ...
-        self.assertNotIn("-X PUT http://127.0.0.1:1/ci-sccache-acmeorg -o", text)
-        # ... but its expiry is still written: the cache namespace after 14 days,
-        # the retired `<owner>/` namespace after 1.
-        life = [l for l in text.splitlines() if "?lifecycle" in l]
-        self.assertEqual(len(life), 1)
-        self.assertIn("<Prefix>org-a/repo-a/</Prefix>", life[0])
-        self.assertIn("<Days>14</Days>", life[0])
-        self.assertIn("<Prefix>AcmeOrg/</Prefix>", life[0])
-        self.assertIn("<Days>1</Days>", life[0])
-
 
 if __name__ == "__main__":
     unittest.main()

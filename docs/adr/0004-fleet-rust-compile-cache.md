@@ -2,8 +2,10 @@
 
 ## Status
 
-**Proposed** (2026-10-04). Applies to every repository in SylphxAI, Cubeage
-and EpiowAI whose CI compiles Rust.
+**Historical (2026-10-04).** The phased migration described below records
+what shipped originally; its static S3 and GitHub compile-cache backends are
+retired. The [Rust CI guide](../rust-ci.md#the-compile-cache-backend) documents
+the current BuildCache-only contract.
 
 ## Context
 
@@ -115,7 +117,7 @@ gateway:
 
 - **Phase 1 (now).** The organization's own object-store user and bucket
   (`ci-sccache-<org>`), passed as the organization secrets
-  `SYLPHX_CI_CACHE_ACCESS_KEY` / `SYLPHX_CI_CACHE_SECRET_KEY`. The users and
+  the legacy CI cache key pair. The users and
   their quotas already exist for SylphxAI, Cubeage, EpiowAI and OzyrixLtd.
   Each organization's secrets must exist and be visible to every repository
   that compiles Rust. The values are copied from the object-store user by the

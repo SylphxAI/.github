@@ -19,8 +19,6 @@ hits="${hits:-0}"; misses="${misses:-0}"; write_errors="${write_errors:-0}"
 # writes as expected when the selected backend was deliberately set read-only.
 case "${BACKEND:-}" in
   buildcache) configured="${SCCACHE_WEBDAV_RW_MODE:-}" ;;
-  static) configured="${SCCACHE_S3_RW_MODE:-}" ;;
-  gha) configured="${SCCACHE_GHA_RW_MODE:-}" ;;
   *) configured="" ;;
 esac
 

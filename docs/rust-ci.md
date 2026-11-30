@@ -24,13 +24,7 @@ the shard identifier is `rust:<workspace>` and the command begins with
    pull requests and the merge queue read.
 3. Nothing else is needed for the compile cache: the starter's `rust` job
    grants `id-token: write`, and the job exchanges its GitHub OIDC identity
-   for a short-lived BuildCache token (see below). Keep passing the
-   organization secrets `SYLPHX_CI_CACHE_ACCESS_KEY` and
-   `SYLPHX_CI_CACHE_SECRET_KEY` by name while a fallback is wanted: they
-   carry the job when BuildCache is not available to it and the action is
-   given an explicit, reachable `s3-endpoint`. Without an explicit endpoint the
-   action falls back to the repository's GitHub Actions cache, which works but
-   is slower and capped.
+   for a short-lived BuildCache token (see below).
 4. Make `ci-ok` the required check.
 
 A caller that moves its pin of `rust-ci.yml` (or `rust-check.yml`) to a commit
@@ -43,10 +37,8 @@ generated code) keeps its own jobs and uses the same cache directly: the
 `rust-sccache` step with `key-prefix: rustc`, after the toolchain and before
 the first cargo command, on every Rust job, with a `push: branches: [main]`
 run of those jobs. Add `permissions: id-token: write` (with `contents: read`)
-to each job that uses the action, or to the workflow. Without it the job has
-no OIDC identity, BuildCache is skipped with one warning, and the action falls
-back to the static secrets with an explicit `s3-endpoint` (`static`), then the Actions cache (`gha`). Pull
-requests from forks never get `id-token: write` and take the same fallback.
+to each job that uses the action, or to the workflow. If the job has no OIDC
+identity, it compiles without a cache.
 
 ## Free hosted runners for public repositories
 
@@ -70,47 +62,27 @@ for the GitHub source and enforced selector forms.
 
 ## The compile cache backend
 
-The `rust-sccache` action picks the first backend that works, and writes it to
-the job summary and to its `backend` output (`buildcache`, `static`, `gha` or
-`none`):
+The `rust-sccache` action reports `buildcache` or `none` in the job summary
+and its `backend` output. BuildCache is the only Rust compile cache backend.
+The job exchanges its GitHub OIDC token (audience `sylphx-build-cache`) for a
+short-lived run token. Empty `build-cache-url` and `build-cache-network`
+inputs inherit `BUILD_CACHE_URL` and `BUILD_CACHE_NETWORK` from the runner, or
+use `https://build-cache.sylphx.net` and `public` when unset.
 
-1. **`buildcache`.** The job requests a GitHub OIDC token (audience
-   `sylphx-build-cache`) and exchanges it at the BuildCache gateway
-   (`build-cache-url` and `build-cache-network` inherit the runner's
-   `BUILD_CACHE_URL` and `BUILD_CACHE_NETWORK` when empty — cluster LAN on
-   in-Cell runners — and fall back to `https://build-cache.sylphx.net` and
-   `public` otherwise) for a run token. The gateway
-   maps the repository's owner to the organization and scopes the token by
-   the event: `merge_group`, `schedule` and a push to `main` write the
-   protected scope (and read only it); every other event, pull requests
-   included, writes a dev scope and reads protected and dev. A pull request
-   therefore reads everything main wrote and can never poison it. The token
-   is masked, goes only to the sccache server, and is never written to
-   `$GITHUB_ENV`, an output or the summary. `build-cache: 'false'` skips this
-   backend.
-2. **`static`.** The organization's own object-store user, from both secrets
-   and an explicit `s3-endpoint`. No endpoint is assumed, even when the keys
-   are present: a cluster Service belongs to one cell, not the fleet. An
-   unresolvable explicit cluster Service name is skipped. The reusable
-   workflows omit an endpoint and therefore use BuildCache or their existing
-   fallback instead.
-3. **`gha`.** The repository's Actions cache.
-4. **`none`.** The job compiles cold.
+The gateway assigns the scope. A main push, scheduled run, or merge queue run
+writes protected entries. Other events write to a dev scope and can read
+protected entries. The run token is masked and goes to the sccache server,
+not to `$GITHUB_ENV`, the step output, or the summary.
 
-A failure at any step (no OIDC permission, the gateway answering 404 for an
-organization it does not know, 503, a timeout, an unusable reply, or the sccache
-server not starting) selects the next backend with one warning that names the
-HTTP status or the curl exit code, never a body or a token.
+If GitHub OIDC, BuildCache, or the server is unavailable, the job compiles
+cold. When moving an existing pin, remove the old static credential mappings
+from reusable workflow calls and any `s3-*` or backend-toggle inputs from
+standalone action calls.
 
 Add the [`rust-sccache-report`](../.github/actions/rust-sccache-report/action.yml)
-step last, with `if: always()` and `backend: ${{ steps.<id>.outputs.backend }}`:
-it prints the hit rate and warns (it never fails the job) when a cache expected
-to be writable fails or never writes. If the selected backend is explicitly
-read-only and the server confirms that mode, the report keeps the counters
-without warning about expected refused writes. On the `static` backend the
-`rust-sccache` step itself
-fails, with the HTTP status and S3 error code, when the cache bucket cannot be
-created, and warns when the bucket exists but refuses a write.
+step last, with `if: always()` and `backend: ${{ steps.<id>.outputs.backend }}`.
+It prints the hit rate and warns without failing the job if expected writes
+fail. Deliberate read-only operation is reported without that warning.
 
 ## Inputs
 
@@ -134,10 +106,8 @@ Every input is optional. The contract the rollout repositories adopt:
 | `git-deps` | empty | Private git dependencies, one `OWNER/REPO` per line, read through your own reader App; see [rust-check.md](rust-check.md) |
 | `timeout-minutes` | `45` | Job timeout |
 
-Secrets, passed by name: `SYLPHX_CI_CACHE_ACCESS_KEY` and
-`SYLPHX_CI_CACHE_SECRET_KEY` (the organization's cache user; optional, the
-fallback when BuildCache is not available), and
-`GIT_DEPS_APP_ID` / `GIT_DEPS_APP_KEY` with `git-deps`.
+For private git dependencies, pass `GIT_DEPS_APP_ID` and `GIT_DEPS_APP_KEY`
+with `git-deps`. BuildCache requires no workflow secrets.
 
 Fixed by the workflow, because they are part of the cache key: the checkout
 path, `CARGO_HOME` under the runner temp directory, `CARGO_INCREMENTAL=0`,
