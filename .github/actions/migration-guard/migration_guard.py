@@ -2383,16 +2383,16 @@ def pg_check_expands(previous: list[str], candidate: list[list[Token]]) -> set[i
     return set(allowed.values())
 
 
-class PgFiniteCheck(NamedTuple):
+class FiniteCheck(NamedTuple):
     column: str
     values: frozenset[str | int]
 
 
-def pg_finite_check(expr: list[Token]) -> PgFiniteCheck | None:
+def finite_check(expr: list[Token], dialect: str) -> FiniteCheck | None:
     """Parse exactly identifier IN (homogeneous literals), with no trailing expression."""
     if len(expr) < 4 or not kw(expr[1], "IN") or expr[2][:2] != ("(", "symbol"):
         return None
-    column = proof_name(expr[0], "postgres")
+    column = proof_name(expr[0], dialect)
     body, end = group(expr, 2)
     parts = split(body, ",")
     if end != len(expr) or not parts or len(body) != sum(map(len, parts)) + len(parts) - 1:
@@ -2415,7 +2415,7 @@ def pg_finite_check(expr: list[Token]) -> PgFiniteCheck | None:
         values.add(value)
     if len({type(value) for value in values}) != 1:
         return None
-    return PgFiniteCheck(column, frozenset(values))
+    return FiniteCheck(column, frozenset(values))
 
 
 def pg_finite_relation(stmt: list[Token], at: int) -> tuple[tuple[str, ...], int]:
@@ -2479,8 +2479,27 @@ def pg_create_checks(definitions: list[list[Token]]):
                 yield name, body, options
 
 
+def pg_multicolumn_check(expr: list[Token], columns: dict[str, list[Token]]) -> bool:
+    """Prove that a simple two-column invariant gets table_check, not table_column_check."""
+    if not expr or expr[0][:2] != ("(", "symbol"):
+        return False
+    left, at = group(expr, 0)
+    if not (at + 1 < len(expr) and expr[at][:2] == ("=", "symbol")
+            and expr[at + 1][:2] == ("(", "symbol") and (pin := equality_pin(left, "postgres"))):
+        return False
+    right, end = group(expr, at + 1)
+    if end != len(expr) or not (len(right) == 3 and starts(right[1:], "IS", "NULL")
+                               or len(right) == 4 and starts(right[1:], "IS", "NOT", "NULL")):
+        return False
+    refs = {pin[0]: left[0], proof_name(right[0], "postgres"): right[0]}
+    # Match the declaration's quoting as well, so an unquoted SQL keyword
+    # cannot be mistaken for a reference to a quoted column of the same name.
+    return len(refs) == 2 and all(name in columns and tok.kind == columns[name][0].kind
+                                  for name, tok in refs.items())
+
+
 def pg_prior_finite_check(prior: list[list[Token]], table: tuple[str, ...],
-                          name: str, check: PgFiniteCheck) -> PgFiniteCheck | None:
+                          name: str, check: FiniteCheck) -> FiniteCheck | None:
     """Replay the target relation's column type and enforced CHECK identity."""
     column = check.column
     generated = f"{table[-1]}_{column}_check"
@@ -2512,19 +2531,20 @@ def pg_prior_finite_check(prior: list[list[Token]], table: tuple[str, ...],
                 definitions = split(body, ",")
                 if stmt[end:] or any(starts(d, "LIKE") for d in definitions):
                     return None
-                for d in definitions:
-                    if not table_constraint(d, "postgres") and proof_name(d[0], "postgres") == column:
-                        sql_type = column_declared_type(d, 1, "postgres")[2]
+                columns = {proof_name(d[0], "postgres"): d for d in definitions
+                           if not table_constraint(d, "postgres")}
+                if column in columns:
+                    sql_type = column_declared_type(columns[column], 1, "postgres")[2]
                 checks = list(pg_create_checks(definitions))
                 # A second anonymous CHECK mentioning this column could have
                 # received the unsuffixed name. Do not infer a catalog suffix.
-                anonymous = [c for c in checks if c[0] is None and any(
+                anonymous = [c for c in checks if c[0] is None and not pg_multicolumn_check(c[1], columns) and any(
                     t.kind in {"word", "identifier"} and (t.value if t.kind == "identifier" else t.value.lower()) == column
                     for t in c[1])]
                 matched = [c for c in checks if c[0] == name]
                 if not matched and can_generate and not named and len(anonymous) == 1:
                     matched = anonymous
-                old = pg_finite_check(matched[0][1]) if len(matched) == 1 and not matched[0][2] else None
+                old = finite_check(matched[0][1], "postgres") if len(matched) == 1 and not matched[0][2] else None
             elif relation[0] == table[0] and generated.startswith(relation[-1] + "_"):
                 can_generate = False
         if starts(stmt, "DROP", "TABLE"):
@@ -2547,7 +2567,7 @@ def pg_prior_finite_check(prior: list[list[Token]], table: tuple[str, ...],
                     added = pg_finite_add(clause[1:]) if starts(clause, "ADD") else None
                     if added:
                         if added[0] == name:
-                            old = pg_finite_check(added[1]) if not added[2] else None
+                            old = finite_check(added[1], "postgres") if not added[2] else None
                     elif starts(clause, "ADD", "COLUMN") and not starts(clause[2:], "IF", "NOT", "EXISTS"):
                         if proof_name(clause[2], "postgres") == column or named and has(clause, "CHECK"):
                             return None
@@ -2565,7 +2585,7 @@ def pg_prior_finite_check(prior: list[list[Token]], table: tuple[str, ...],
 
 
 def pg_finite_check_expands(previous: list[str], candidate: list[list[Token]]) -> set[int]:
-    """Prove the exact DROP in one ALTER or two adjacent ALTERs."""
+    """Prove the exact DROP and strict replacement in the same ALTER."""
     prior = [stmt for body in previous for stmt in sql_statements(lex(body, "postgres")[0], "postgres")]
     if any(pg_finite_barrier(stmt) for stmt in [*prior, *candidate]):
         return set()
@@ -2578,35 +2598,49 @@ def pg_finite_check_expands(previous: list[str], candidate: list[list[Token]]) -
         name = pg_finite_drop(clauses[0]) if clauses else None
         if name is None:
             continue
-        end = i
-        if len(clauses) == 2:
-            replacement = clauses[1]
-        elif len(clauses) == 1 and i + 1 < len(alters) and alters[i + 1] and alters[i + 1][0] == table and len(alters[i + 1][1]) == 1:
-            end += 1
-            replacement = alters[end][1][0]
-        else:
+        if len(clauses) != 2 or starts(candidate[i][2:], "ONLY") or starts(candidate[i][4:], "ONLY"):
             continue
-        # Neither statement may change inheritance scope.
-        if any(starts(candidate[k][2:], "ONLY") or starts(candidate[k][4:], "ONLY") for k in range(i, end + 1)):
-            continue
+        replacement = clauses[1]
         parsed = pg_finite_add(replacement[1:]) if starts(replacement, "ADD") else None
-        if not parsed or parsed[2] or (check := pg_finite_check(parsed[1])) is None:
+        if not parsed or parsed[2] or (check := finite_check(parsed[1], "postgres")) is None:
             continue
         # No sibling ALTER on this table can add a second predicate. A plain
         # nullable built-in column does not constrain existing rows.
-        if any(other and other[0] == table and not i <= j <= end and not all(
-                starts(c, "ADD", "COLUMN") and len(c) >= 4 and scalar_type(type_signature(c[3:]), "postgres")
+        if any(other and other[0] == table and i != j and not all(
+                starts(c, "ADD", "COLUMN") and len(c) >= 4 and nullable_expand_column(c[3:], "postgres")
                 for c in other[1]) for j, other in enumerate(alters)):
             continue
         # A later opaque relation change can invalidate the same-table proof.
         if any(has(stmt, "INHERITS") or has(stmt, "PARTITION", "OF") or has(stmt, "ATTACH", "PARTITION")
                or has(stmt, "SET", "SCHEMA") or has(stmt, "RENAME", "TO")
-               for stmt in candidate[end + 1:]):
+               for stmt in candidate[i + 1:]):
             continue
         old = pg_prior_finite_check([*prior, *candidate[:i]], table, name, check)
         if old is not None and check.values > old.values:
             allowed.add(id(clauses[0][0]))
     return allowed
+
+
+def nullable_expand_column(body: list[Token], dialect: str) -> bool:
+    """A new column starts NULL on old rows, including a simple nullable FK."""
+    ref = next((i for i, t in enumerate(body) if kw(t, "REFERENCES")), len(body))
+    if dialect == "sqlite":
+        if ref != 1 or body[0].kind != "word" or not body[0].raw.isascii() or body[0].value not in {
+            "TEXT", "INTEGER", "BIGINT", "BLOB", "REAL", "NUMERIC"
+        }:
+            return False
+    elif not scalar_type(type_signature(body[:ref]), dialect):
+        return False
+    if ref == len(body):
+        return True
+    if ref + 3 >= len(body):
+        return False
+    _, at = snapshot_name(body, ref + 1, dialect)
+    if at >= len(body) or body[at][:2] != ("(", "symbol"):
+        return False
+    cols, end = group(body, at)
+    return (len(cols) == 1 and bool(proof_name(cols[0], dialect))
+            and (end == len(body) or len(body) == end + 4 and starts(body[end:], "ON", "DELETE", "SET", "NULL")))
 
 
 def sqlite_statements(sql: str) -> list[list[Token]]:
@@ -2632,16 +2666,23 @@ def sqlite_name_list(body: list[Token]) -> tuple[str, ...]:
 
 def sqlite_copy_plan(statements: list[list[Token]]):
     """Admit only consecutive CREATE / identity COPY / DROP / same-name RENAME."""
-    plans, additions = {}, set()
+    plans, additions, new_tables = {}, set(), set()
     i = 0
     while i < len(statements):
         stmt = statements[i]
-        if starts(stmt, "CREATE", "TABLE") and i + 3 < len(statements) and len(stmt) > 3:
+        if starts(stmt, "CREATE", "TABLE") and len(stmt) > 3:
             tmp = proof_name(stmt[2], "sqlite")
             _, end = group(stmt, 3)
-            if end != len(stmt) or has(stmt, "ON", "CONFLICT") or has(stmt, "AUTOINCREMENT"):
+            if end != len(stmt):
+                raise SqlError("SQLite rebuild requires explicit CREATE TABLE definitions")
+            following = statements[i + 1:i + 4]
+            if not following or not starts(following[0], "INSERT", "INTO"):
+                new_tables.add(tmp)
+                i += 1
+                continue
+            if len(following) != 3 or has(stmt, "ON", "CONFLICT") or has(stmt, "AUTOINCREMENT"):
                 raise SqlError("unsupported SQLite replacement table options")
-            copy, drop, rename = statements[i + 1:i + 4]
+            copy, drop, rename = following
             if not (starts(copy, "INSERT", "INTO") and len(copy) > 3 and proof_name(copy[2], "sqlite") == tmp
                     and len(drop) == 3 and starts(drop, "DROP", "TABLE")
                     and len(rename) == 6 and starts(rename, "ALTER", "TABLE")
@@ -2660,15 +2701,15 @@ def sqlite_copy_plan(statements: list[list[Token]]):
             plans[table] = tmp, columns
             i += 4
             continue
-        if starts(stmt, "ALTER", "TABLE") and len(stmt) == 7 and starts(stmt[3:], "ADD", "COLUMN"):
+        if starts(stmt, "ALTER", "TABLE") and len(stmt) >= 7 and starts(stmt[3:], "ADD", "COLUMN"):
             table, col = (proof_name(stmt[k], "sqlite") for k in (2, 5))
-            if stmt[6].kind != "word" or stmt[6].value not in {"TEXT", "INTEGER", "BIGINT", "BLOB", "REAL", "NUMERIC"}:
+            if not nullable_expand_column(stmt[6:], "sqlite"):
                 raise SqlError("SQLite rebuild additions must be nullable simple columns")
             additions.add((table, col))
         elif not any(starts(stmt, *w) for w in (("CREATE", "INDEX"), ("CREATE", "UNIQUE", "INDEX"), ("CREATE", "TRIGGER"))):
             raise SqlError("unsupported statement in SQLite rebuild")
         i += 1
-    return plans, additions
+    return plans, additions, new_tables
 
 
 def sqlite_ident(name: str) -> str:
@@ -2789,7 +2830,7 @@ def sqlite_replay(db, sql: str, *, rebuild: bool):
 
 def sqlite_rebuild_expands(sql: str, previous: list[str], scanned: list[list[Token]]) -> set[int]:
     statements = sqlite_statements(sql)
-    plans, additions = sqlite_copy_plan(statements)
+    plans, additions, new_tables = sqlite_copy_plan(statements)
     if not plans or not previous:
         return set()
     db = sqlite3.connect(":memory:")
@@ -2849,10 +2890,12 @@ def sqlite_rebuild_expands(sql: str, previous: list[str], scanned: list[list[Tok
             if (old_attrs != tuple(col for col in new_attrs if col[0] in old_names)
                     or set(hidden) & new_names or old_rows != rows(table, copy)):
                 raise SqlError("SQLite rebuild changed existing columns or row values")
-            if any((table, name) not in additions for name in new_names - old_names):
-                raise SqlError("SQLite rebuild supports additions only after the identity copy")
             old, prior_checks, pk, opts = sqlite_table_shape(schema["table", table][1])
             new, new_checks, pk2, opts2 = sqlite_table_shape(current["table", table][1])
+            added = new_names - old_names
+            if any(not nullable_expand_column(new[name], "sqlite") for name in added):
+                raise SqlError("SQLite rebuild additions must start NULL without a default")
+            additions.update((table, name) for name in added)
             if pk != pk2 or opts != opts2 or any(signature(cols) != signature(new[name]) for name, cols in old.items()):
                 raise SqlError("SQLite rebuild changed column or table semantics")
             pins = {}
@@ -2870,12 +2913,30 @@ def sqlite_rebuild_expands(sql: str, previous: list[str], scanned: list[list[Tok
                         and [t.value for t in old[column][:4]] == ["TEXT", "NOT", "NULL", "DEFAULT"]
                         and len(old[column]) == 5 and proof_literal(old[column][-1]) == pin[1]):
                     pins[column] = pin
-            for column, expr in new_checks - prior_checks:
+            removed_checks = prior_checks - new_checks
+            added_checks = new_checks - prior_checks
+            for key, count in list(removed_checks.items()):
+                column, expr = key
+                old_check = finite_check(expressions[expr], "sqlite")
+                if not old_check or old_check.column not in old:
+                    continue
+                matches = []
+                for new_key, new_count in added_checks.items():
+                    new_column, new_expr = new_key
+                    if new_column == column and new_count == count:
+                        new_check = finite_check(expressions[new_expr], "sqlite")
+                        if (new_check and new_check.column == old_check.column
+                                and old_check.values < new_check.values):
+                            matches.append(new_key)
+                if len(matches) == 1:
+                    del removed_checks[key]
+                    del added_checks[matches[0]]
+            for column, expr in added_checks:
                 if column not in pins or not admits_pin(expressions[expr], pins[column], "sqlite"):
                     raise SqlError("SQLite rebuild cannot prove a new CHECK accepts old values")
             if any(column not in pins or equality_pin(expressions[expr], "sqlite") != pins[column]
-                   for column, expr in prior_checks - new_checks):
-                raise SqlError("SQLite rebuild supports removal only of a defaulted TEXT pin")
+                   for column, expr in removed_checks):
+                raise SqlError("SQLite rebuild CHECK removal needs a strict widening or a defaulted TEXT pin")
             checked_pins[table] = pins
             new_fks = sqlite_foreign_keys(db, table)
             if old_fks - new_fks:
@@ -2884,6 +2945,9 @@ def sqlite_rebuild_expands(sql: str, previous: list[str], scanned: list[list[Tok
                 if len(fk) != 1:
                     raise SqlError("unsupported added composite foreign key")
                 _, parent, col, key_col, update, delete, match = fk[0]
+                if (col in added and key_col and update == "NO ACTION"
+                        and delete in {"SET NULL", "RESTRICT", "NO ACTION"} and match == "NONE"):
+                    continue  # The omitted nullable child column starts NULL on all copied rows.
                 if (col not in pins or not key_col or update != "NO ACTION" or delete not in {"RESTRICT", "NO ACTION"}
                         or match != "NONE" or ("table", parent) not in schema
                         or db.execute(f"SELECT 1 FROM main.{sqlite_ident(parent)} WHERE {sqlite_ident(key_col)}=?", (pins[col][1],)).fetchone() is None):
@@ -2917,7 +2981,7 @@ def sqlite_rebuild_expands(sql: str, previous: list[str], scanned: list[list[Tok
                 continue
             if kind == "trigger" and not sqlite_pin_trigger(ddl, checked_pins.get(table, {})):
                 raise SqlError("new SQLite trigger may change old writes")
-            if kind == "index" and table not in plans:
+            if kind == "index" and table not in plans and table not in new_tables:
                 if any(idx == name and not (all(col is not None for col, _, _ in key)
                         and any((table, col) in additions for col, _, _ in key))
                         for idx, _, _, key in sqlite_unique_keys(db, table)):

@@ -43,6 +43,12 @@ PG_WIDEN = """ALTER TABLE public.entries DROP CONSTRAINT entries_kind_check,
     ADD CONSTRAINT entries_kind_check CHECK (kind IN ('a', 'b', 'payment_card', 'identity'));
 """
 
+PG_WITH_ROW_INVARIANT = PG_FINITE.replace("other TEXT);", """other TEXT,
+    CHECK ((kind = 'b') = (other IS NOT NULL))
+);""")
+PG_NULLABLE_FK = """CREATE TABLE categories (id TEXT PRIMARY KEY);
+ALTER TABLE entries ADD COLUMN category_id TEXT REFERENCES categories (id) ON DELETE SET NULL;
+"""
 
 SQLITE_INDEX = """CREATE INDEX entries_open_by_rank ON entries (rank, slug) WHERE status = 'open';
 """
@@ -93,6 +99,33 @@ INSERT INTO entries (rowid, id, slug, rank) VALUES (47, 'b', 'second', 2);
 """)
 
 
+SQLITE_WIDEN = """CREATE TABLE categories (id TEXT PRIMARY KEY, label TEXT NOT NULL);
+CREATE UNIQUE INDEX categories_label_idx ON categories (label);
+CREATE TABLE entries_upgrade (
+    id TEXT PRIMARY KEY NOT NULL,
+    slug TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed', 'paused')),
+    notes TEXT,
+    rank INTEGER NOT NULL DEFAULT 1 CHECK (rank > 0),
+    details TEXT,
+    category_id TEXT REFERENCES categories (id) ON DELETE SET NULL,
+    resume_at_ms BIGINT,
+    UNIQUE (slug)
+);
+INSERT INTO entries_upgrade (rowid, id, slug, status, notes, rank, details)
+SELECT rowid, id, slug, status, notes, rank, details FROM entries;
+DROP TABLE entries;
+ALTER TABLE entries_upgrade RENAME TO entries;
+""" + SQLITE_INDEX + SQLITE_TRIGGER + """
+CREATE INDEX entries_category_idx ON entries (category_id) WHERE category_id IS NOT NULL;
+"""
+SQLITE_WIDEN_HISTORY = (SQLITE_CREATE, """
+ALTER TABLE entries ADD COLUMN details TEXT;
+INSERT INTO entries (rowid, id, slug, notes, details) VALUES (3, 'a', 'first', 'kept', 'more');
+INSERT INTO entries (rowid, id, slug, status, rank) VALUES (47, 'b', 'second', 'closed', 2);
+""")
+
+
 def change(sql, old, new):
     if sql.count(old) != 1:
         raise AssertionError(f"expected one occurrence of {old!r}")
@@ -121,11 +154,10 @@ class ExpandSqlTests(unittest.TestCase):
         self.assertEqual(self.check(PG_PIN + expand, "postgres", (PG_CREATE,)), [])
 
     def test_postgres_strict_finite_check_widenings(self):
-        drop_add = PG_WIDEN.replace(",\n    ADD", ";\nALTER TABLE entries ADD")
         for old, new in (
             (PG_FINITE, PG_WIDEN),
-            (PG_FINITE, drop_add),
-            (PG_FINITE, "BEGIN; " + drop_add + " COMMIT;"),
+            (PG_WITH_ROW_INVARIANT, PG_NULLABLE_FK + PG_WIDEN),
+            (PG_FINITE, "BEGIN; " + PG_WIDEN + " COMMIT;"),
             (PG_FINITE.replace("NOT NULL CHECK", "NOT NULL CONSTRAINT entries_kind_check CHECK"), PG_WIDEN),
             ("CREATE TABLE entries (kind TEXT, CHECK (kind IN ('b', 'a')));", PG_WIDEN),
             ("CREATE TABLE entries (kind TEXT); ALTER TABLE entries ADD CONSTRAINT entries_kind_check CHECK (kind IN ('a', 'b'));", PG_WIDEN),
@@ -151,6 +183,9 @@ class ExpandSqlTests(unittest.TestCase):
                 sql = PG_WIDEN.replace("kind IN ('a', 'b', 'payment_card', 'identity')", predicate)
                 self.assert_drop_at(sql, "postgres", "DROP CONSTRAINT", (PG_FINITE,))
         for sql in (
+            "ALTER TABLE entries DROP CONSTRAINT entries_kind_check;",
+            PG_WIDEN.replace(",\n    ADD", ";\nALTER TABLE entries ADD"),
+            PG_NULLABLE_FK.replace("category_id TEXT", "category_id TEXT NOT NULL") + PG_WIDEN,
             PG_WIDEN.rstrip().removesuffix(";") + ", ADD CHECK (kind <> 'a');",
             PG_WIDEN + "ALTER TABLE entries ADD CONSTRAINT extra CHECK (kind <> 'a');",
             PG_WIDEN.replace(",\n    ADD", ";\nALTER TABLE elsewhere.entries ADD"),
@@ -175,12 +210,31 @@ class ExpandSqlTests(unittest.TestCase):
             PG_FINITE + "ALTER TABLE entries DROP CONSTRAINT entries_kind_check, ADD CONSTRAINT entries_kind_check CHECK (kind IN ('a', 'b', 'c'));",
             PG_FINITE + "SET search_path = other, public;",
             PG_FINITE + "CREATE TEMP TABLE entries (kind TEXT);",
+            PG_WITH_ROW_INVARIANT.replace("other IS NOT NULL", "kind IS NOT NULL"),
+            PG_WITH_ROW_INVARIANT.replace("other TEXT", '"current_user" TEXT').replace("other IS", "current_user IS"),
         ):
             with self.subTest(old=old):
                 self.assert_drop_at(PG_WIDEN, "postgres", "DROP CONSTRAINT", (old,))
 
     def test_sqlite_in_place_rebuild_preserves_rows_and_schema(self):
         self.assertEqual(self.check(SQLITE_EXPAND, "sqlite", SQLITE_HISTORY), [])
+
+    def test_sqlite_widening_cannot_change_existing_columns_checks_or_copy(self):
+        for sql in (
+            SQLITE_WIDEN.replace("'open', 'closed', 'paused'", "'open', 'paused'"),
+            SQLITE_WIDEN.replace(", 'paused'", "").replace("CHECK (rank > 0)", "CHECK (rank > 1)"),
+            SQLITE_WIDEN.replace("CHECK (status IN", "CHECK (slug IN"),
+            SQLITE_WIDEN.replace("CHECK (rank > 0)", "CHECK (rank >= 0)"),
+            SQLITE_WIDEN.replace("notes TEXT,", "notes TEXT NOT NULL,"),
+            SQLITE_WIDEN.replace("notes TEXT,", "memo TEXT,").replace(", notes,", ", memo,"),
+            SQLITE_WIDEN.replace("    notes TEXT,\n", "").replace(", notes,", ","),
+            SQLITE_WIDEN.replace("details FROM entries;", "details FROM entries WHERE rank > 1;"),
+            SQLITE_WIDEN.replace("rank, details FROM entries;", "rank, NULL FROM entries;"),
+            SQLITE_WIDEN.replace("resume_at_ms BIGINT", "resume_at_ms BIGINT NOT NULL DEFAULT 0"),
+            SQLITE_WIDEN.replace("INSERT INTO entries_upgrade", "INSERT OR IGNORE INTO entries_upgrade"),
+        ):
+            with self.subTest(sql=sql):
+                self.assert_drop_at(sql, "sqlite", "DROP TABLE", SQLITE_WIDEN_HISTORY)
 
     def test_unphased_drop_is_not_exempt_in_either_dialect(self):
         for dialect, sql, history in (
@@ -353,6 +407,14 @@ class ExpandBaselineTests(unittest.TestCase):
         narrowed = PG_WIDEN.replace("'a', 'b',", "'a',")
         head = self.commit({migration: narrowed})
         self.assert_refused(base, head, migration, "DROP CONSTRAINT", narrowed, "ALTER TABLE DROP")
+
+    def test_both_finite_check_widenings_pass_against_committed_history(self):
+        self.commit({self.PG_DIR / "001_create.sql": PG_WITH_ROW_INVARIANT,
+                     self.SQLITE_DIR / "001_create.sql": SQLITE_WIDEN_HISTORY[0]})
+        base = self.commit({self.SQLITE_DIR / "002_add_details.sql": SQLITE_WIDEN_HISTORY[1]})
+        head = self.commit({self.PG_DIR / "003_widen.sql": PG_NULLABLE_FK + PG_WIDEN,
+                            self.SQLITE_DIR / "003_widen.sql": SQLITE_WIDEN})
+        self.assertEqual(self.check(base, head), [])
 
     def test_backdated_sqlite_rebuild_cannot_use_stale_shape(self):
         migration = self.SQLITE_DIR / "003_expand.sql"
