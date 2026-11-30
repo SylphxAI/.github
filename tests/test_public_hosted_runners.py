@@ -22,7 +22,8 @@ class PublicHostedRunners(unittest.TestCase):
         # Maintenance jobs with an explicit self-hosted-only requirement.
         if (route.file, route.job) == ('actions-cache-prune.yml', 'prune'):
             expected = 'sylphx-linux-standard'
-        if (route.file, route.job) == ('repository-baseline.yml', 'reconcile'):
+        if (route.file, route.job) in {('repository-baseline.yml', 'reconcile'),
+                                      ('circuit-breaker-audit.yml', 'audit')}:
             expected = 'sylphx-linux-control'
         self.assertEqual(route.values, {expected})
 

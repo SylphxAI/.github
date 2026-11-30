@@ -9,6 +9,7 @@ import tempfile
 import textwrap
 import threading
 import unittest
+from urllib.parse import urlunsplit
 
 import yaml
 
@@ -16,6 +17,10 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 ACTION = ROOT / ".github" / "actions" / "git-app-credentials" / "action.yml"
 TOKEN = "fake_registry_test_not_a_credential"
+
+
+def _credential_line(password):
+    return urlunsplit(("https", f"x-access-token:{password}@github.com", "", "", "")) + "\n"
 
 
 def _registry_script():
@@ -54,7 +59,7 @@ def test_job_credential_wins_over_inherited_helpers_and_preserves_command_config
         }
     )
     stale_file = tmp_path / "stale-credentials"
-    stale_file.write_text("https://x-access-token:stale-test-token@github.com\n")
+    stale_file.write_text(_credential_line("stale-test-token"))
     stale_file.chmod(0o600)
     for key, value in [
         ("credential.helper", f"store --file={stale_file}"),
@@ -67,7 +72,7 @@ def test_job_credential_wins_over_inherited_helpers_and_preserves_command_config
 
     credential_file = runner_temp / "git-app-credentials"
     assert stat.S_IMODE(credential_file.stat().st_mode) == 0o600
-    assert credential_file.read_text() == "https://x-access-token:fresh-test-token@github.com\n"
+    assert credential_file.read_text() == _credential_line("fresh-test-token")
 
     exported = dict(line.split("=", 1) for line in github_env.read_text().splitlines())
     env.update(exported)
