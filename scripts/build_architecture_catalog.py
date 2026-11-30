@@ -13,17 +13,26 @@ ORGANIZATIONS = {'SylphxAI', 'Cubeage', 'EpiowAI', 'OzyrixLtd'}
 
 # Architectural layers are decisions; consumer names come only from the census.
 LAYERS = {
-    **{name: sorted(ORGANIZATIONS)
-       for name in ['SylphxAI/spiron', 'SylphxAI/sylphx', 'SylphxAI/keel', 'SylphxAI/keel-engine']},
+    **{'SylphxAI/' + name: sorted(ORGANIZATIONS) for name in (
+        'anyagents', 'keel', 'keel-engine', 'solid-web', 'sylphx', 'sylphx-cell',
+        'sylphx-data', 'sylphx-fabric', 'sylphx-os', 'sylphx-vcs',
+    )},
     **{'Cubeage/' + name: ['Cubeage']
        for name in ['cubeage-platform', 'cubeage-kit', 'tycoon-engine']},
 }
+
+# The live census still reports these permanently retired repositories. Keep
+# their identities out of the generated policy, not out of the source counts.
+RETIRED = {'SylphxAI/' + name for name in (
+    'header-canary', 'longlived-proof', 'openclaw-sylphx', 'owner', 'rapier',
+    'skills', 'spiron', 'sylphx-cloud', 'temporal', 'work', 'work-e2e-fixture',
+)}
 
 
 def build(snapshot, products=None):
     if snapshot.get('version') != 1:
         raise ValueError('unsupported repository snapshot')
-    sources = [source for source in snapshot['sources'] if source['organization'] in ORGANIZATIONS]
+    sources = [dict(source) for source in snapshot['sources'] if source['organization'] in ORGANIZATIONS]
     repos = [row for row in snapshot['repositories'] if row['full_name'].split('/')[0] in ORGANIZATIONS]
     organizations = {s['organization'] for s in sources}
     if not ORGANIZATIONS <= organizations:
@@ -32,21 +41,35 @@ def build(snapshot, products=None):
         raise ValueError('repository IDs must be unique across the snapshot')
     if len({r['full_name'].casefold() for r in repos}) != len(repos):
         raise ValueError('repository names must be unique')
+    retained = []
     for source in sources:
         rows = [r for r in repos if r['full_name'].split('/')[0] == source['organization']]
-        if len(rows) != source['repository_count'] or sum(source['page_sizes']) != len(rows):
+        page_total = sum(source['page_sizes'])
+        omitted = source.get('omitted_retired_count', 0)
+        if len(rows) != source['repository_count'] or page_total != len(rows) + omitted:
             raise ValueError('repository population does not match paginated source counts')
-        if not source['read_at_utc'] or not source['query'] or source['page_sizes'][-1] >= 100:
+        if not source['read_at_utc'] or not source['query'] or not source['page_sizes'] or source['page_sizes'][-1] >= 100:
             raise ValueError('a dated, complete final page is required')
-    # Archived identities remain visible for history; they do not generate import
-    # rules. Numeric IDs retain canonical identity across names and organizations.
+        if any(not r['archived'] for r in rows if r['full_name'] in RETIRED):
+            raise ValueError('a retired repository is no longer archived')
+        kept = [r for r in rows if r['full_name'] not in RETIRED]
+        if len(kept) != len(rows):
+            source['repository_count'] = len(kept)
+            source['omitted_retired_count'] = page_total - len(kept)
+        retained.extend(kept)
+    by_id = {r['id']: r['full_name'] for r in retained}
+    by_name = {r['full_name']: r for r in retained}
+    if any(name not in by_name or by_name[name]['archived'] for name in LAYERS):
+        raise ValueError('shared layer is missing or archived in the repository census')
+    # Other archived rows remain visible as history and do not seed import rules.
+    # The display name must resolve to the exact canonical name for the ID.
     products = products or {'source': snapshot['product_source'], 'products': snapshot['products']}
     product_rows = [row for row in products['products'] if row['repository'].split('/')[0] in ORGANIZATIONS]
-    if any(row['repository_id'] not in {r['id'] for r in repos} for row in product_rows):
-        raise ValueError('product identity is outside the repository census')
+    if any(by_id.get(row['repository_id']) != row['repository'] for row in product_rows):
+        raise ValueError('product identity must match its canonical repository and ID in the census')
     return {'version': 1, 'sources': sources, 'shared_layers': LAYERS,
             'product_source': products['source'], 'products': product_rows,
-            'repositories': sorted(repos, key=lambda r: r['id'])}
+            'repositories': sorted(retained, key=lambda r: r['id'])}
 
 
 def render(data):

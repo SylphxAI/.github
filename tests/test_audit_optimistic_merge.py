@@ -605,22 +605,22 @@ class ExemptionTest(unittest.TestCase):
         self.assertEqual(report["repos"][0]["exemption"]["class"], "no-build")
 
     def test_suite_is_gate_keeps_the_queue_row(self) -> None:
-        facts = self.empty("Cubeage", "big2-tycoon")
+        facts = self.empty("Cubeage", "mobile-app")
         facts.update(merge_queue=True, rulesets=[{"enforcement": "ACTIVE", "target": "BRANCH", "include": ["~DEFAULT_BRANCH"],
                                                   "exclude": [], "rules": [{"type": "REQUIRED_STATUS_CHECKS", "contexts": ["pass"]}]}])
-        repo = self.by_repo(self.report([facts]))["Cubeage/big2-tycoon"]
+        repo = self.by_repo(self.report([facts]))["Cubeage/mobile-app"]
         self.assertEqual(repo["status"], "PASS", repo)
         self.assertEqual(repo["rows"]["R6"]["status"], "PASS")
         self.assertEqual(repo["rows"]["R3"]["status"], "EXEMPT")
         facts["merge_queue"] = False
-        repo = self.by_repo(self.report([facts]))["Cubeage/big2-tycoon"]
+        repo = self.by_repo(self.report([facts]))["Cubeage/mobile-app"]
         self.assertEqual((repo["status"], repo["failing"]), ("FAIL", ["R6"]))
 
     def test_suite_is_gate_still_forbids_requiring_verified(self) -> None:
-        facts = self.empty("Cubeage", "big2-tycoon")
+        facts = self.empty("Cubeage", "mobile-app")
         facts.update(merge_queue=True, rulesets=[{"enforcement": "ACTIVE", "target": "BRANCH", "include": ["~DEFAULT_BRANCH"],
                                                   "exclude": [], "rules": [{"type": "REQUIRED_STATUS_CHECKS", "contexts": ["verified"]}]}])
-        repo = self.by_repo(self.report([facts]))["Cubeage/big2-tycoon"]
+        repo = self.by_repo(self.report([facts]))["Cubeage/mobile-app"]
         self.assertEqual(repo["failing"], ["R6"])
 
     def test_row_scoped_exemption_waives_only_that_row(self) -> None:
@@ -686,13 +686,16 @@ class PolicyTest(unittest.TestCase):
                 self.assertIn(repo.split("/")[0], POLICY["orgs"], repo)
 
     def test_the_lead_named_exemptions_are_present(self) -> None:
-        today = datetime.date(2026, 10, 5)
-        for repo, kind in (("Cubeage/big2-tycoon", "suite-is-gate"), ("Cubeage/cubeage-studio", "suite-is-gate"),
+        today = datetime.date(2026, 12, 1)
+        for repo, kind in (("Cubeage/mobile-app", "suite-is-gate"), ("Cubeage/fun-server-kit", "suite-is-gate"),
+                           ("SylphxAI/desk-watchdog", "suite-is-gate"), ("SylphxAI/keel-engine", "no-build"),
                            ("Cubeage/fun-big2-hk", "on-red-notify"), ("Cubeage/fun-big2-tw", "on-red-notify"),
-                           ("SylphxAI/bgca", "hands-off"),
-                           ("Cubeage/Big2TycoonHk", "frozen-legacy"),
-                           ("SylphxAI/work-e2e-fixture", "suite-is-gate")):
+                           ("SylphxAI/bgca", "hands-off"), ("Cubeage/Big2TycoonHk", "frozen-legacy")):
             self.assertEqual(audit.exemption_for(POLICY, repo, today)[0]["class"], kind, repo)
+        for repo in ("Cubeage/big2-tycoon", "Cubeage/cubeage-studio", "Cubeage/cubeage-native-sdk",
+                     "Cubeage/cubeage-cs-agent", "SylphxAI/work", "SylphxAI/work-e2e-fixture",
+                     "SylphxAI/header-canary", "SylphxAI/openclaw-sylphx"):
+            self.assertEqual(audit.exemption_for(POLICY, repo, today), (None, None), repo)
 
     def test_actively_maintained_hkmt_is_not_hands_off(self) -> None:
         self.assertIsNone(audit.exemption_for(POLICY, "Cubeage/hk-mahjong-tycoon", datetime.date(2026, 11, 2))[0])

@@ -1,10 +1,16 @@
 {
   "product_source": {
+    "base_snapshot_blob": "3c65526da80eb69550763143d6ca91009d4990d9",
     "refresh_source": "org:architecture/architecture-map",
-    "snapshot_blob": "3c65526da80eb69550763143d6ca91009d4990d9",
-    "snapshot_read_at_utc": "2026-11-01T21:39:57.478735+00:00"
+    "repository_refresh_source": "GitHub repository metadata and the Org OS product and platform rulings",
+    "snapshot_read_at_utc": "2026-11-30T02:24:36Z"
   },
   "products": [
+    {
+      "product": "AnyAgents",
+      "repository": "SylphxAI/anyagents",
+      "repository_id": 1424221229
+    },
     {
       "product": "Epiow",
       "repository": "EpiowAI/epiow",
@@ -36,54 +42,64 @@
       "repository_id": 1100735834
     },
     {
-      "product": "Spiron",
-      "repository": "SylphxAI/spiron",
-      "repository_id": 1159310989
+      "product": "Pixzy",
+      "repository": "SylphxAI/pixzy",
+      "repository_id": 749128988
     },
     {
       "product": "Sylphx AI",
-      "repository": "SylphxAI/cloud",
+      "repository": "SylphxAI/sylphx",
       "repository_id": 1117000933
     },
     {
       "product": "Sylphx Auth",
-      "repository": "SylphxAI/cloud",
+      "repository": "SylphxAI/sylphx",
       "repository_id": 1117000933
     },
     {
       "product": "Sylphx Billing",
-      "repository": "SylphxAI/cloud",
+      "repository": "SylphxAI/sylphx",
       "repository_id": 1117000933
     },
     {
       "product": "Sylphx Cloud",
-      "repository": "SylphxAI/cloud",
+      "repository": "SylphxAI/sylphx",
       "repository_id": 1117000933
     },
     {
       "product": "Sylphx Data",
-      "repository": "SylphxAI/cloud",
+      "repository": "SylphxAI/sylphx",
       "repository_id": 1117000933
     },
     {
       "product": "Sylphx Money",
-      "repository": "SylphxAI/cloud",
+      "repository": "SylphxAI/sylphx",
       "repository_id": 1117000933
     },
     {
       "product": "Sylphx Notify",
-      "repository": "SylphxAI/cloud",
+      "repository": "SylphxAI/sylphx",
       "repository_id": 1117000933
     },
     {
+      "product": "Sylphx Partners",
+      "repository": "SylphxAI/partners",
+      "repository_id": 1476767088
+    },
+    {
       "product": "Sylphx Release",
-      "repository": "SylphxAI/cloud",
+      "repository": "SylphxAI/sylphx",
       "repository_id": 1117000933
     },
     {
       "product": "Sylphx Sandboxes",
-      "repository": "SylphxAI/cloud",
+      "repository": "SylphxAI/sylphx",
       "repository_id": 1117000933
+    },
+    {
+      "product": "Sylphx Suite",
+      "repository": "SylphxAI/suite",
+      "repository_id": 1471118437
     },
     {
       "product": "big2-tycoon",
@@ -301,14 +317,14 @@
       "repository_id": 1401959232
     },
     {
-      "product": "puzzled",
-      "repository": "SylphxAI/puzzled",
-      "repository_id": 1180846641
-    },
-    {
       "product": "rank-system",
       "repository": "Cubeage/rank-system",
       "repository_id": 1163591834
+    },
+    {
+      "product": "sunbreak-keel",
+      "repository": "Cubeage/sunbreak-keel",
+      "repository_id": 1471547438
     },
     {
       "product": "tachyn",
@@ -323,7 +339,7 @@
     {
       "product": "tryit",
       "repository": "SylphxAI/tryit",
-      "repository_id": 1152968983
+      "repository_id": 1180846641
     },
     {
       "product": "tycoon-engine",
@@ -361,6 +377,12 @@
     "Cubeage/tycoon-engine": [
       "Cubeage"
     ],
+    "SylphxAI/anyagents": [
+      "Cubeage",
+      "EpiowAI",
+      "OzyrixLtd",
+      "SylphxAI"
+    ],
     "SylphxAI/keel": [
       "Cubeage",
       "EpiowAI",
@@ -373,7 +395,7 @@
       "OzyrixLtd",
       "SylphxAI"
     ],
-    "SylphxAI/spiron": [
+    "SylphxAI/solid-web": [
       "Cubeage",
       "EpiowAI",
       "OzyrixLtd",
@@ -384,20 +406,50 @@
       "EpiowAI",
       "OzyrixLtd",
       "SylphxAI"
+    ],
+    "SylphxAI/sylphx-cell": [
+      "Cubeage",
+      "EpiowAI",
+      "OzyrixLtd",
+      "SylphxAI"
+    ],
+    "SylphxAI/sylphx-data": [
+      "Cubeage",
+      "EpiowAI",
+      "OzyrixLtd",
+      "SylphxAI"
+    ],
+    "SylphxAI/sylphx-fabric": [
+      "Cubeage",
+      "EpiowAI",
+      "OzyrixLtd",
+      "SylphxAI"
+    ],
+    "SylphxAI/sylphx-os": [
+      "Cubeage",
+      "EpiowAI",
+      "OzyrixLtd",
+      "SylphxAI"
+    ],
+    "SylphxAI/sylphx-vcs": [
+      "Cubeage",
+      "EpiowAI",
+      "OzyrixLtd",
+      "SylphxAI"
     ]
   },
   "sources": [
     {
+      "omitted_retired_count": 11,
       "organization": "SylphxAI",
       "page_sizes": [
         100,
         100,
-        47
+        71
       ],
       "query": "orgs/SylphxAI/repos?per_page=100&type=all",
-      "read_at_utc": "2026-11-01T21:36:04.386040+00:00",
-      "repository_count": 247,
-      "scope_note": "Counts describe the retained snapshot after removing the retired governance repository."
+      "read_at_utc": "2026-11-30T02:24:36Z",
+      "repository_count": 260
     },
     {
       "organization": "Cubeage",
@@ -405,11 +457,11 @@
         100,
         100,
         100,
-        88
+        89
       ],
       "query": "orgs/Cubeage/repos?per_page=100&type=all",
-      "read_at_utc": "2026-11-01T21:36:09.766158+00:00",
-      "repository_count": 388
+      "read_at_utc": "2026-11-30T02:24:36Z",
+      "repository_count": 389
     },
     {
       "organization": "EpiowAI",
@@ -417,7 +469,7 @@
         13
       ],
       "query": "orgs/EpiowAI/repos?per_page=100&type=all",
-      "read_at_utc": "2026-11-01T21:36:10.398193+00:00",
+      "read_at_utc": "2026-11-30T02:24:36Z",
       "repository_count": 13
     },
     {
@@ -426,7 +478,7 @@
         4
       ],
       "query": "orgs/OzyrixLtd/repos?per_page=100&type=all",
-      "read_at_utc": "2026-11-01T21:36:10.911504+00:00",
+      "read_at_utc": "2026-11-30T02:24:36Z",
       "repository_count": 4
     }
   ],
@@ -520,7 +572,7 @@
     {"archived": true, "full_name": "Cubeage/OopsDaily_API_CMS", "id": 172445872},
     {"archived": true, "full_name": "Cubeage/gameflask_web-legacy", "id": 176912023},
     {"archived": true, "full_name": "Cubeage/gameflask_backend", "id": 176912147},
-    {"archived": false, "full_name": "Cubeage/MahJongUnity", "id": 179024719},
+    {"archived": true, "full_name": "Cubeage/MahJongUnity", "id": 179024719},
     {"archived": true, "full_name": "Cubeage/MahJong_NodeJS", "id": 179024999},
     {"archived": true, "full_name": "Cubeage/gameflask_sdk_ios", "id": 180534217},
     {"archived": true, "full_name": "Cubeage/gameflask_sdk_android", "id": 180534485},
@@ -530,9 +582,9 @@
     {"archived": true, "full_name": "Cubeage/gameflask_java_mahjong", "id": 180748719},
     {"archived": true, "full_name": "Cubeage/mahjong-java", "id": 180888022},
     {"archived": true, "full_name": "Cubeage/MahJong3DArt", "id": 181413770},
-    {"archived": false, "full_name": "Cubeage/MahJong3DPublic", "id": 181413863},
+    {"archived": true, "full_name": "Cubeage/MahJong3DPublic", "id": 181413863},
     {"archived": true, "full_name": "Cubeage/MahJong3DPM", "id": 181415020},
-    {"archived": false, "full_name": "Cubeage/mahjong-xgmj-java", "id": 185906126},
+    {"archived": true, "full_name": "Cubeage/mahjong-xgmj-java", "id": 185906126},
     {"archived": true, "full_name": "Cubeage/CrazyCube_Admin", "id": 192259518},
     {"archived": true, "full_name": "Cubeage/google-compute-snapshot", "id": 193821241},
     {"archived": true, "full_name": "Cubeage/SeverMonitor-Android", "id": 200969798},
@@ -586,7 +638,7 @@
     {"archived": true, "full_name": "Cubeage/TWMahJong-CMS", "id": 362826348},
     {"archived": true, "full_name": "Cubeage/HKMahJong-CMS", "id": 362826431},
     {"archived": true, "full_name": "Cubeage/UnityWindowsDemo", "id": 374606597},
-    {"archived": false, "full_name": "Cubeage/MahJongAdminWeb", "id": 378116510},
+    {"archived": true, "full_name": "Cubeage/MahJongAdminWeb", "id": 378116510},
     {"archived": true, "full_name": "Cubeage/UnitySteamDemo", "id": 389863420},
     {"archived": true, "full_name": "Cubeage/UnityUWPDemo", "id": 389891913},
     {"archived": true, "full_name": "Cubeage/LandlordUnity", "id": 403527409},
@@ -640,7 +692,7 @@
     {"archived": true, "full_name": "Cubeage/2048Cocos", "id": 658595358},
     {"archived": true, "full_name": "Cubeage/2048Classic", "id": 661509597},
     {"archived": true, "full_name": "Cubeage/2048CocosBackend", "id": 664469225},
-    {"archived": false, "full_name": "SylphxAI/Google-Photos-Delete-Tool", "id": 749128988},
+    {"archived": false, "full_name": "SylphxAI/pixzy", "id": 749128988},
     {"archived": true, "full_name": "SylphxAI/media-curator", "id": 751018910},
     {"archived": true, "full_name": "Cubeage/SolitaireCocosBackend", "id": 770842915},
     {"archived": true, "full_name": "Cubeage/SolitaireCocos", "id": 793895535},
@@ -738,7 +790,7 @@
     {"archived": false, "full_name": "SylphxAI/luzzy", "id": 1109755059},
     {"archived": true, "full_name": "SylphxAI/rosetta", "id": 1111715554},
     {"archived": true, "full_name": "SylphxAI/photo-dedup", "id": 1114078600},
-    {"archived": false, "full_name": "SylphxAI/cloud", "id": 1117000933},
+    {"archived": false, "full_name": "SylphxAI/sylphx", "id": 1117000933},
     {"archived": false, "full_name": "EpiowAI/epiow", "id": 1126983394},
     {"archived": true, "full_name": "EpiowAI/hris-public", "id": 1131221692},
     {"archived": true, "full_name": "SylphxAI/video", "id": 1138178709},
@@ -746,7 +798,7 @@
     {"archived": true, "full_name": "SylphxAI/gphotos_to_icloud", "id": 1143786374},
     {"archived": true, "full_name": "SylphxAI/veo", "id": 1145167764},
     {"archived": true, "full_name": "SylphxAI/openclaw-deploy", "id": 1152506362},
-    {"archived": false, "full_name": "SylphxAI/tryit", "id": 1152968983},
+    {"archived": true, "full_name": "SylphxAI/tryit-legacy-archive", "id": 1152968983},
     {"archived": true, "full_name": "SylphxAI/openclaw-backups", "id": 1154687173},
     {"archived": true, "full_name": "SylphxAI/ai-team-playbook", "id": 1156226856},
     {"archived": true, "full_name": "Cubeage/review-js", "id": 1157089119},
@@ -776,7 +828,6 @@
     {"archived": false, "full_name": "Cubeage/cubeage-platform", "id": 1158091575},
     {"archived": true, "full_name": "EpiowAI/demo-taskboard", "id": 1158448507},
     {"archived": true, "full_name": "EpiowAI/demo-calendar-mobile", "id": 1158616642},
-    {"archived": false, "full_name": "SylphxAI/spiron", "id": 1159310989},
     {"archived": true, "full_name": "Cubeage/solar2d-ironsource-legacy", "id": 1161842714},
     {"archived": true, "full_name": "Cubeage/cubeage-cs-agent-legacy", "id": 1162564275},
     {"archived": true, "full_name": "SylphxAI/sdk-examples", "id": 1162716225},
@@ -802,7 +853,7 @@
     {"archived": true, "full_name": "Cubeage/big2-tycoon-tw-legacy", "id": 1178521491},
     {"archived": true, "full_name": "SylphxAI/data-edge", "id": 1179777281},
     {"archived": true, "full_name": "SylphxAI/talos-upgrade-controller", "id": 1180280706},
-    {"archived": false, "full_name": "SylphxAI/puzzled", "id": 1180846641},
+    {"archived": false, "full_name": "SylphxAI/tryit", "id": 1180846641},
     {"archived": true, "full_name": "Cubeage/oapi-gateway", "id": 1181006514},
     {"archived": true, "full_name": "Cubeage/.github-legacy", "id": 1181742633},
     {"archived": true, "full_name": "Cubeage/cubeage-platform-v2", "id": 1182760573},
@@ -825,7 +876,7 @@
     {"archived": true, "full_name": "SylphxAI/pkgs", "id": 1203768375},
     {"archived": true, "full_name": "SylphxAI/sylphx-testing-playbook", "id": 1208096135},
     {"archived": true, "full_name": "Cubeage/mahjong-verifier-legacy", "id": 1211437948},
-    {"archived": false, "full_name": "Cubeage/hkmj-analytics", "id": 1211458393},
+    {"archived": true, "full_name": "Cubeage/hkmj-analytics", "id": 1211458393},
     {"archived": true, "full_name": "EpiowAI/careops", "id": 1216876361},
     {"archived": true, "full_name": "Cubeage/jery-legacy", "id": 1223658726},
     {"archived": true, "full_name": "SylphxAI/doctrine", "id": 1265184361},
@@ -934,7 +985,6 @@
     {"archived": true, "full_name": "Cubeage/godot-template", "id": 1372931355},
     {"archived": true, "full_name": "Cubeage/crumple-keel-legacy", "id": 1373016442},
     {"archived": true, "full_name": "Cubeage/last-minute-keel-legacy", "id": 1373016501},
-    {"archived": false, "full_name": "SylphxAI/openclaw-sylphx", "id": 1375921711},
     {"archived": true, "full_name": "SylphxAI/hosting", "id": 1380408060},
     {"archived": true, "full_name": "SylphxAI/build", "id": 1380408168},
     {"archived": true, "full_name": "SylphxAI/runners", "id": 1380408286},
@@ -968,12 +1018,10 @@
     {"archived": true, "full_name": "Cubeage/cubeage-studio-legacy", "id": 1394801628},
     {"archived": true, "full_name": "SylphxAI/homebrew-core", "id": 1396720060},
     {"archived": true, "full_name": "Cubeage/2048-keel", "id": 1396740275},
-    {"archived": false, "full_name": "SylphxAI/rapier", "id": 1397554096},
     {"archived": true, "full_name": "Cubeage/block-sort-keel-legacy", "id": 1398753237},
     {"archived": false, "full_name": "SylphxAI/keel-engine", "id": 1398843601},
     {"archived": true, "full_name": "Cubeage/fun-server-kit-legacy", "id": 1398912618},
     {"archived": false, "full_name": "SylphxAI/puzzled-ghsa-j965-ffwx-7vxf", "id": 1399240913},
-    {"archived": false, "full_name": "SylphxAI/header-canary", "id": 1399546490},
     {"archived": false, "full_name": "Cubeage/opencity-keel", "id": 1399998166},
     {"archived": false, "full_name": "Cubeage/warden-keel", "id": 1400217766},
     {"archived": false, "full_name": "SylphxAI/ads-ops", "id": 1400560399},
@@ -1007,7 +1055,7 @@
     {"archived": false, "full_name": "Cubeage/big2-tycoon-keel", "id": 1401967107},
     {"archived": false, "full_name": "Cubeage/last-minute-keel", "id": 1401967996},
     {"archived": false, "full_name": "Cubeage/fun-server-kit", "id": 1401968847},
-    {"archived": false, "full_name": "Cubeage/cubeage-cs-agent", "id": 1401969557},
+    {"archived": true, "full_name": "Cubeage/cubeage-cs-agent", "id": 1401969557},
     {"archived": false, "full_name": "Cubeage/big2-tycoon-2", "id": 1401970807},
     {"archived": false, "full_name": "Cubeage/jery", "id": 1401971291},
     {"archived": false, "full_name": "Cubeage/crumple-keel", "id": 1401971749},
@@ -1028,18 +1076,14 @@
     {"archived": false, "full_name": "Cubeage/fun-texas-holdem-keel", "id": 1402532349},
     {"archived": false, "full_name": "Cubeage/fun-showhand-keel", "id": 1402532415},
     {"archived": false, "full_name": "SylphxAI/desk-tools", "id": 1402547684},
-    {"archived": true, "full_name": "SylphxAI/work", "id": 1402556792},
     {"archived": true, "full_name": "SylphxAI/redmain-drill", "id": 1404772078},
     {"archived": false, "full_name": "SylphxAI/build-bench", "id": 1408129047},
-    {"archived": true, "full_name": "SylphxAI/work-e2e-fixture", "id": 1408586889},
     {"archived": false, "full_name": "Cubeage/drop-rivals-keel", "id": 1409589281},
     {"archived": true, "full_name": "SylphxAI/oh-my-pi", "id": 1412584555},
     {"archived": true, "full_name": "SylphxAI/oh-my-pi-1", "id": 1412614669},
     {"archived": true, "full_name": "SylphxAI/talos", "id": 1413417570},
     {"archived": true, "full_name": "SylphxAI/awesome-ai-plugins", "id": 1414112240},
-    {"archived": false, "full_name": "SylphxAI/temporal", "id": 1414483643},
     {"archived": true, "full_name": "SylphxAI/topolvm", "id": 1414661755},
-    {"archived": false, "full_name": "SylphxAI/longlived-proof", "id": 1416350549},
     {"archived": false, "full_name": "EpiowAI/epiow-minutes", "id": 1416925519},
     {"archived": true, "full_name": "SylphxAI/metric-liveness-probe", "id": 1422155399},
     {"archived": false, "full_name": "Cubeage/mahjong-verifier", "id": 1422286907},
@@ -1080,9 +1124,31 @@
     {"archived": true, "full_name": "Cubeage/hk-mahjong-tycoon-sx", "id": 1422336462},
     {"archived": true, "full_name": "Cubeage/MahJongUnity-sx", "id": 1422343196},
     {"archived": false, "full_name": "SylphxAI/anyagents", "id": 1424221229},
-    {"archived": false, "full_name": "SylphxAI/skills", "id": 1427716146},
     {"archived": false, "full_name": "Cubeage/harbourpop-keel", "id": 1435335579},
     {"archived": false, "full_name": "Cubeage/cargo-index", "id": 1437747667},
-    {"archived": false, "full_name": "SylphxAI/release-proof-fixture", "id": 1441314085}
+    {"archived": false, "full_name": "SylphxAI/release-proof-fixture", "id": 1441314085},
+    {"archived": false, "full_name": "SylphxAI/wgpu", "id": 1448490922},
+    {"archived": true, "full_name": "SylphxAI/check-sequence-lab", "id": 1448658431},
+    {"archived": true, "full_name": "SylphxAI/check-sequence-lab-source", "id": 1448692978},
+    {"archived": true, "full_name": "SylphxAI/agent-tower", "id": 1450422534},
+    {"archived": false, "full_name": "SylphxAI/agent-workstation", "id": 1455027114},
+    {"archived": false, "full_name": "SylphxAI/sylphxai.github.io", "id": 1458561603},
+    {"archived": false, "full_name": "SylphxAI/agent-kit", "id": 1463582495},
+    {"archived": false, "full_name": "SylphxAI/handover-20261120", "id": 1465176036},
+    {"archived": true, "full_name": "SylphxAI/sylphx-pg", "id": 1466961988},
+    {"archived": true, "full_name": "SylphxAI/sylphx-cell-d", "id": 1467221778},
+    {"archived": true, "full_name": "SylphxAI/drive", "id": 1471078292},
+    {"archived": true, "full_name": "SylphxAI/mail", "id": 1471078743},
+    {"archived": false, "full_name": "SylphxAI/suite", "id": 1471118437},
+    {"archived": false, "full_name": "Cubeage/sunbreak-keel", "id": 1471547438},
+    {"archived": false, "full_name": "SylphxAI/sylphx-cell", "id": 1472137441},
+    {"archived": false, "full_name": "SylphxAI/sylphx-fabric", "id": 1472137454},
+    {"archived": false, "full_name": "SylphxAI/sylphx-data", "id": 1472137461},
+    {"archived": false, "full_name": "SylphxAI/sylphx-os", "id": 1472151754},
+    {"archived": false, "full_name": "SylphxAI/nutri", "id": 1472515111},
+    {"archived": false, "full_name": "SylphxAI/sylphx-vcs", "id": 1473073602},
+    {"archived": false, "full_name": "SylphxAI/sylphx-vcs-mirror-canary", "id": 1473198353},
+    {"archived": false, "full_name": "SylphxAI/solid-web", "id": 1473701321},
+    {"archived": false, "full_name": "SylphxAI/partners", "id": 1476767088}
   ]
 }

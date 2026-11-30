@@ -42,17 +42,24 @@
   "exemptions": [
     {
       "class": "suite-is-gate",
-      "repos": ["Cubeage/mobile-app", "Cubeage/cubeage-cs-agent", "Cubeage/fun-server-kit", "Cubeage/cubeage-native-sdk", "Cubeage/big2-tycoon", "Cubeage/cubeage-studio"],
-      "reason": "Measured pull-request CI p90 at or under about 5 minutes (jobs 1.2 minutes or less in big2-tycoon and cubeage-studio; the wall time is runner wait, not suite length). cubeage-native-sdk gates on release acceptance checks. cubeage-cs-agent: recheck at 20 runs.",
+      "repos": ["Cubeage/mobile-app"],
+      "reason": "2026-11-30 GitHub readback: queue 24374942 requires source-ci aggregate pass; migration-guard is also required by 26205100. In 16 successful first attempts per event, source-ci p90 job execution windows totaled 80 s on PRs and 89 s on merge groups, excluding idle gaps (latest runs 41082849404 and 41084338219). Recheck on active changes.",
       "owner": "Build",
-      "review": "2026-11-30"
+      "review": "2027-01-15"
     },
     {
       "class": "suite-is-gate",
-      "repos": ["SylphxAI/work", "SylphxAI/desk-watchdog", "SylphxAI/header-canary"],
-      "reason": "Measured job run time (lifecycle events, 14 days, read 2026-10-04): work `test` p50 207 s, p90 258 s, max 301 s over 72 runs (merge group p90 261 s) with `ci-ok` 17 s; desk-watchdog `check` p50 34 s, p90 150 s, max 348 s over 12 runs; header-canary install, build and test 10 s warm on the desk (no run history yet). The pull-request wall time above 5 minutes is runner wait (p90 382 s work, 1090 s desk-watchdog), not suite length, so the merge gate already is the full suite. R6 stays open until desk-watchdog has a merge queue with `ci-ok` required, and header-canary the same once its gate workflow lands.",
+      "repos": ["Cubeage/fun-server-kit"],
+      "reason": "2026-11-30 GitHub readback: queue 24375385 requires ci-ok, which depends on typecheck, test, rust, diff-check and chat-senders. The only successful first-attempt PR and merge-group runs took 74 s and 80 s (40873956878, 40874585060); recheck after new runs because the sample is small.",
       "owner": "Build",
-      "review": "2026-11-30"
+      "review": "2026-12-31"
+    },
+    {
+      "class": "suite-is-gate",
+      "repos": ["SylphxAI/desk-watchdog"],
+      "reason": "2026-11-30 GitHub readback: queue 24462181 has inherited ci-ok (25143064), aggregating check and stack. Successful first attempts had p90 job execution windows totaling 205 s across 12 PRs and 50 s across 4 merge groups, excluding idle gaps (latest runs 41088894117 and 41069602422).",
+      "owner": "Build",
+      "review": "2027-01-15"
     },
     {
       "class": "no-build",
@@ -67,9 +74,9 @@
     {
       "class": "no-build",
       "repos": ["SylphxAI/keel-engine"],
-      "reason": "Empty repository: no commits, no default-branch files and no workflows (git clone read 2026-10-06 19:58Z), so there is nothing to gate or verify. It adopts the contract with its first code.",
+      "reason": "2026-11-30 GitHub readback: repository size 0, the git refs API returns 409 (empty), the default branch returns 404, and no Actions workflows or runs exist. It adopts the contract with its first code.",
       "owner": "Build",
-      "review": "2026-11-30"
+      "review": "2026-12-31"
     },
     {
       "class": "frozen-legacy",
@@ -80,8 +87,8 @@
     },
     {
       "class": "hands-off",
-      "repos": ["SylphxAI/bgca", "SylphxAI/openclaw-sylphx"],
-      "reason": "Delivered customer repository (bgca) and the hosted stopgap (openclaw-sylphx): no work unless their owner asks.",
+      "repos": ["SylphxAI/bgca"],
+      "reason": "Delivered customer repository: no work unless the customer asks through Kyle.",
       "owner": "CEO",
       "review": "2027-04-04"
     },
@@ -98,13 +105,6 @@
       "reason": "Declare on_red revert, but the builder App does not reach the Cubeage organization, so the handler runs as notify (tenant organizations lack the writer App).",
       "owner": "Ops",
       "review": "2026-12-31"
-    },
-    {
-      "class": "suite-is-gate",
-      "repos": ["SylphxAI/work-e2e-fixture"],
-      "reason": "A fixture repository, not a product: sylphx.toml says nothing deploys from here. Its whole pull-request CI is one job that checks the fixture's files are present and that sylphx.toml parses, aggregated by the required `ci-ok`; the default branch already carries a merge queue with `ci-ok` required and `verified` is not one. The merge gate already is the full suite, so there is no post-merge verification to add.",
-      "owner": "Build",
-      "review": "2026-11-30"
     }
   ]
 }
