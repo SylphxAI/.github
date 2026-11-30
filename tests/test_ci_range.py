@@ -292,6 +292,13 @@ class MainTest(unittest.TestCase):
                 event_path.unlink(missing_ok=True)
                 out.unlink(missing_ok=True)
 
+    def test_non_ascii_sql_filename_still_selects_migration_guard(self) -> None:
+        out, _ = self.run_in_repo(
+            "pull_request", lambda base: {"pull_request": {"base": {"sha": base}}},
+            lanes="migration-guard: *.[sS][qQ][lL]", changes=("migrations/0001_商店.sql",),
+        )
+        self.assertEqual(json.loads(out["run"]), {"migration-guard": True})
+
     def test_lane_exclusions_through_entrypoint(self) -> None:
         lanes = "web: * !crates/* !Cargo.toml !Cargo.lock\nrust: crates/* Cargo.toml Cargo.lock"
         for changes, expected in (

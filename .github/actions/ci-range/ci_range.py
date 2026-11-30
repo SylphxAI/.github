@@ -58,11 +58,11 @@ VERIFY_CHECK = "verified"
 WALK_LIMIT = 200
 
 
-def git(*args: str, check: bool = True) -> str:
+def git(*args: str, check: bool = True, strip: bool = True) -> str:
     result = subprocess.run(["git", *args], capture_output=True, text=True)
     if check and result.returncode:
         raise RuntimeError(f"git {' '.join(args)}: {result.stderr.strip()}")
-    return result.stdout.strip() if result.returncode == 0 else ""
+    return (result.stdout.strip() if strip else result.stdout) if result.returncode == 0 else ""
 
 
 def parse_lanes(text: str) -> dict[str, list[str]]:
@@ -239,7 +239,12 @@ def main() -> int:
     if base and not git("cat-file", "-t", base, check=False):
         print(f"::warning::base {base} is not reachable; every lane runs")
         base = ""
-    changed = git("diff", "--name-only", "--no-renames", base, "HEAD").splitlines() if base else None
+    # Git otherwise quotes non-ASCII names and names with control characters.
+    # Parse NUL-delimited paths so a quoted SQL name cannot miss its lane.
+    changed = None
+    if base:
+        paths = git("diff", "--name-only", "--no-renames", "-z", base, "HEAD", strip=False)
+        changed = paths[:-1].split("\0") if paths else []
     run = select(lanes, changed, os.environ.get("ONLY", ""),
                  global_patterns=global_patterns)
     import queue_reuse
