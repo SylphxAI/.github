@@ -94,9 +94,9 @@ def main(argv=None):
     parser.add_argument("--extra-glob", action="append", help="add to the active globs; repeatable, case-insensitive")
     parser.add_argument("--regex", action="append", help="additional case-insensitive search pattern; repeatable")
     parser.add_argument("--markdown", type=Path, metavar="FILE", help="append Markdown to FILE instead of stderr")
-    parser.add_argument("--fail-on-trip", action="store_true", help="exit 1 on a trip (2 on scan errors)")
+    parser.add_argument("--fail-on-trip", action="store_true", help="exit 1 on a path trip or share breach (2 on scan errors)")
     parser.add_argument("--max-policy-share", type=float, metavar="PCT",
-                        help="exit 1 if any repository exceeds this percentage before rounding (default: disabled)")
+                        help="report if any repository exceeds this percentage before rounding (default: disabled)")
     args = parser.parse_args(argv)
     if args.days < 1 or args.max_touches < 0:
         parser.error("--days must be positive and --max-touches must be nonnegative")
@@ -142,8 +142,8 @@ def main(argv=None):
         else:
             sys.stderr.write(markdown(report))
         print(json.dumps(report, indent=2))
-        return int((report["tripped"] and args.fail_on_trip)
-                   or any(repo.get("policy_share_exceeded") for repo in repositories))
+        share_exceeded = any(repo.get("policy_share_exceeded") for repo in repositories)
+        return int(args.fail_on_trip and (report["tripped"] or share_exceeded))
     except subprocess.CalledProcessError as error:
         parser.exit(2, f"Git audit failed: {error.stderr.decode(errors='replace').strip()}\n")
     except re.error as error:

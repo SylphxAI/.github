@@ -9,10 +9,10 @@ inputs:
     description: Maximum commits per policy path before it trips.
     default: '2'
   fail-on-trip:
-    description: Fail when a policy path trips; false reports only.
+    description: Fail on a policy path trip or policy share breach; false reports only.
     default: 'false'
   max-policy-share:
-    description: Optional maximum policy commit percentage (0–100); fail when exceeded before rounding.
+    description: Optional maximum policy commit percentage (0–100), evaluated before rounding.
     default: ''
   extra-globs:
     description: Additional case-insensitive policy globs, one per line.
