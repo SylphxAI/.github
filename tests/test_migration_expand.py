@@ -38,6 +38,12 @@ PG_EXPAND = """ALTER TABLE public.entries
 PG_HISTORY = (PG_CREATE, PG_PIN)
 
 
+PG_FINITE = "CREATE TABLE entries (kind TEXT NOT NULL CHECK (kind IN ('a', 'b')), other TEXT);"
+PG_WIDEN = """ALTER TABLE public.entries DROP CONSTRAINT entries_kind_check,
+    ADD CONSTRAINT entries_kind_check CHECK (kind IN ('a', 'b', 'payment_card', 'identity'));
+"""
+
+
 SQLITE_INDEX = """CREATE INDEX entries_open_by_rank ON entries (rank, slug) WHERE status = 'open';
 """
 SQLITE_TRIGGER = """CREATE TRIGGER entries_clear_closed_notes AFTER UPDATE OF status ON entries
@@ -113,6 +119,65 @@ class ExpandSqlTests(unittest.TestCase):
                         "DROP CONSTRAINT IF EXISTS entries_default_scope")
         self.assertEqual(self.check(expand, "postgres", PG_HISTORY), [])
         self.assertEqual(self.check(PG_PIN + expand, "postgres", (PG_CREATE,)), [])
+
+    def test_postgres_strict_finite_check_widenings(self):
+        drop_add = PG_WIDEN.replace(",\n    ADD", ";\nALTER TABLE entries ADD")
+        for old, new in (
+            (PG_FINITE, PG_WIDEN),
+            (PG_FINITE, drop_add),
+            (PG_FINITE, "BEGIN; " + drop_add + " COMMIT;"),
+            (PG_FINITE.replace("NOT NULL CHECK", "NOT NULL CONSTRAINT entries_kind_check CHECK"), PG_WIDEN),
+            ("CREATE TABLE entries (kind TEXT, CHECK (kind IN ('b', 'a')));", PG_WIDEN),
+            ("CREATE TABLE entries (kind TEXT); ALTER TABLE entries ADD CONSTRAINT entries_kind_check CHECK (kind IN ('a', 'b'));", PG_WIDEN),
+            (PG_FINITE, PG_WIDEN.replace("ADD CONSTRAINT entries_kind_check CHECK", "ADD CHECK")),
+            (PG_FINITE.replace("TEXT NOT NULL", "INTEGER NOT NULL").replace("'a', 'b'", "-1, 2"),
+             PG_WIDEN.replace("'a', 'b', 'payment_card', 'identity'", "2, +42, -1")),
+            (PG_FINITE.replace("'a'", "'it''s'"), PG_WIDEN.replace("'a'", "'it''s'")),
+            ("CREATE TEMP TABLE scratch (id TEXT); " + PG_FINITE,
+             PG_WIDEN + "ALTER TABLE entries ADD COLUMN extra TEXT;"),
+        ):
+            with self.subTest(old=old, new=new):
+                self.assertEqual(self.check(new, "postgres", (old,)), [])
+
+    def test_postgres_finite_check_replacement_cannot_narrow(self):
+        for predicate in (
+            "kind IN ('a', 'c')", "kind IN ('a')", "kind IN ('b', 'b', 'a')",
+            "kind IN ('A', 'b', 'payment_card')", "other IN ('a', 'b', 'identity')",
+            "kind IN ('a', 'b', 'identity') AND kind <> 'a'", "kind NOT IN ('a', 'b', 'identity')",
+            "kind IN ('a', 'b', lower('IDENTITY'))", "kind IN ('a', 'b', NULL)",
+            "kind IN ('a', 'b', 5)", "kind IN ('a', 'b', 'identity'::TEXT)",
+        ):
+            with self.subTest(predicate=predicate):
+                sql = PG_WIDEN.replace("kind IN ('a', 'b', 'payment_card', 'identity')", predicate)
+                self.assert_drop_at(sql, "postgres", "DROP CONSTRAINT", (PG_FINITE,))
+        for sql in (
+            PG_WIDEN.rstrip().removesuffix(";") + ", ADD CHECK (kind <> 'a');",
+            PG_WIDEN + "ALTER TABLE entries ADD CONSTRAINT extra CHECK (kind <> 'a');",
+            PG_WIDEN.replace(",\n    ADD", ";\nALTER TABLE elsewhere.entries ADD"),
+            PG_WIDEN.replace("));", ")) NOT VALID;"),
+            PG_WIDEN.replace("entries_kind_check,", "entries_kind_check CASCADE,"),
+            PG_WIDEN.replace("ALTER TABLE public.entries", "ALTER TABLE ONLY public.entries"),
+            PG_WIDEN.replace(",\n    ADD", ";\nUPDATE entries SET kind = 'c' WHERE kind = 'a'; ALTER TABLE entries ADD"),
+        ):
+            with self.subTest(sql=sql):
+                self.assert_drop_at(sql, "postgres", "DROP CONSTRAINT", (PG_FINITE,))
+
+    def test_postgres_finite_check_requires_unambiguous_history(self):
+        for old in (
+            "", PG_FINITE.replace("kind IN ('a', 'b')", "length(kind) > 0"),
+            PG_FINITE.replace("kind IN ('a', 'b')", "kind IN ('a', 'b') OR other IS NULL"),
+            PG_FINITE.replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS"),
+            PG_FINITE.replace("kind TEXT", "kind custom_type"),
+            PG_FINITE.replace("CHECK (kind IN ('a', 'b'))", "CHECK (kind <> 'z') CHECK (kind IN ('a', 'b'))"),
+            "CREATE TABLE unrelated (col TEXT CONSTRAINT entries_kind_check CHECK (col <> 'z')); " + PG_FINITE,
+            PG_FINITE + "ALTER TABLE entries ALTER kind TYPE varchar(20);",
+            PG_FINITE + "ALTER TABLE entries RENAME CONSTRAINT entries_kind_check TO new_check;",
+            PG_FINITE + "ALTER TABLE entries DROP CONSTRAINT entries_kind_check, ADD CONSTRAINT entries_kind_check CHECK (kind IN ('a', 'b', 'c'));",
+            PG_FINITE + "SET search_path = other, public;",
+            PG_FINITE + "CREATE TEMP TABLE entries (kind TEXT);",
+        ):
+            with self.subTest(old=old):
+                self.assert_drop_at(PG_WIDEN, "postgres", "DROP CONSTRAINT", (old,))
 
     def test_sqlite_in_place_rebuild_preserves_rows_and_schema(self):
         self.assertEqual(self.check(SQLITE_EXPAND, "sqlite", SQLITE_HISTORY), [])
@@ -277,6 +342,17 @@ class ExpandBaselineTests(unittest.TestCase):
         self.write(self.PG_DIR / "002_pin.sql", PG_ADD_SCOPE)
         self.write(self.SQLITE_DIR / "003_expand.sql", "DROP TABLE entries;")
         self.assertEqual(self.check(base, head), [])
+
+    def test_postgres_finite_widening_uses_committed_inline_declaration(self):
+        initial = self.PG_DIR / "001_create.sql"
+        migration = self.PG_DIR / "002_widen.sql"
+        base = self.commit({initial: PG_FINITE})
+        head = self.commit({migration: PG_WIDEN})
+        self.write(initial, PG_FINITE.replace("'a', 'b'", "'a', 'b', 'c'"))
+        self.assertEqual(self.check(base, head), [])
+        narrowed = PG_WIDEN.replace("'a', 'b',", "'a',")
+        head = self.commit({migration: narrowed})
+        self.assert_refused(base, head, migration, "DROP CONSTRAINT", narrowed, "ALTER TABLE DROP")
 
     def test_backdated_sqlite_rebuild_cannot_use_stale_shape(self):
         migration = self.SQLITE_DIR / "003_expand.sql"

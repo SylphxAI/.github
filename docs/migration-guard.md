@@ -122,6 +122,15 @@ New migrations are refused for:
   changing these settings likewise cannot precede more migration SQL; a quoted
   body in a `CREATE` definition is not executed by that definition.
 
+The shared baseline drop-phase check accepts a PostgreSQL CHECK replacement
+without a release reference when committed migration history proves that the
+new IN list keeps every old literal and adds at least one. It supports
+column- or table-level CHECK declarations over a single built-in text or
+integer column. Replace the constraint in one ALTER TABLE or in adjacent DROP
+and ADD statements in the same migration. Changed columns, extra predicates,
+nonliteral expressions, and ambiguous constraint identities still require a
+release reference.
+
 Comments and string literals cannot manufacture SQL keywords or a contract
 marker. PostgreSQL dollar strings/nested comments and MySQL executable version
 comments are handled explicitly. This is a conservative SQL policy check, not a
