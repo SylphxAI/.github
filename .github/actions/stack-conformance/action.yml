@@ -49,7 +49,7 @@ inputs:
     description: Tracked auth departures file, relative to the repo root (full mode only).
     default: ""
   token:
-    description: Optional token to read caller custom properties. Not needed for the pin format check.
+    description: Token to read caller custom properties and fetch missing Git objects from the GitHub checkout.
     default: ${{ github.token }}
 
 outputs:
