@@ -1,0 +1,43 @@
+name: tree-verified-check
+description: Reuse a fresh, trusted PR check only for an identical merge-queue Git tree.
+inputs:
+  check-name:
+    description: Exact name of the trusted check that verifies the PR head tree.
+    default: ci-ok
+  app-id:
+    description: GitHub App ID that owns the check (15368 is GitHub Actions).
+    default: '15368'
+  max-age-minutes:
+    description: Maximum age in whole minutes of the successful check.
+    default: '120'
+  token:
+    description: Token with contents, pull-requests and checks read access.
+    default: ${{ github.token }}
+outputs:
+  short-circuit:
+    description: Whether the fresh exact-tree proof allows reuse.
+    value: ${{ steps.verify.outputs.short-circuit }}
+  matched-commit:
+    description: Verified PR head SHA, or empty on a miss.
+    value: ${{ steps.verify.outputs.matched-commit }}
+  tree-sha:
+    description: Verified Git tree SHA, or empty on a miss.
+    value: ${{ steps.verify.outputs.tree-sha }}
+  reason:
+    description: Machine-readable result of verification.
+    value: ${{ steps.verify.outputs.reason }}
+runs:
+  using: composite
+  steps:
+    - id: verify
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        CHECK_NAME: ${{ inputs.check-name }}
+        CHECK_APP_ID: ${{ inputs.app-id }}
+        CHECK_MAX_AGE: ${{ inputs.max-age-minutes }}
+        CHECK_TOKEN: ${{ inputs.token }}
+      run: |
+        if ! python3 -I "$ACTION_PATH/verify.py"; then
+          printf '%s\n' 'short-circuit=false' 'matched-commit=' 'tree-sha=' 'reason=verifier_unavailable' >> "$GITHUB_OUTPUT"
+        fi
