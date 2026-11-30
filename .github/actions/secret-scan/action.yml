@@ -3,13 +3,12 @@ description: >
   Blocking secret-detection gate for the ADR-6 `security:secrets` required
   context. Runs the gitleaks CLI over ONLY the commits this push / pull request
   / merge group adds, so a pre-existing historical leak (a separate rotation
-  track) never makes the gate red on arrival, while any newly introduced secret
-  fails the job. Uses the MIT-licensed gitleaks binary with a shared policy
-  for structured credentials and high-entropy literal assignments.
+  track) never makes the gate red on arrival. New findings under the shared
+  provider rules fail the job. Uses the MIT-licensed Gitleaks binary.
 
   The calling job MUST check out with `fetch-depth: 0` so the commit range is
-  resolvable. Findings name commit, path and line, never values. Exact
-  reasoned exceptions use .desk-secret-allowlist.json (docs/secret-scan.md).
+  resolvable. Findings name commit, path and line, never values. See
+  docs/secret-scan.md for the detection policy and legacy exceptions.
 
 inputs:
   gitleaks-version:

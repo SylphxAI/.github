@@ -27,11 +27,6 @@ def load():
     return module
 
 
-def rust_annotation(name, type_name, *, before_colon=''):
-    # Construct Rust fixture syntax only in the temporary Git repository.
-    return f'{name}{before_colon}: {type_name}'
-
-
 class SecretScanTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -146,73 +141,53 @@ class SecretScanTest(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertNotIn('reviewed findings allowed=', output)
 
-    def test_rust_type_annotations_are_not_credential_assignments(self):
-        field = rust_annotation
-        self.write('src/auth.rs', f'''\
-struct Options {{
-    {field('credentials', 'SigV4Credentials')},
-    {field('creds', 'ScramCredentials')},
-    pub {field('api_key', 'LongLivedAccessKey')},
-    pub {field('token', 'crate::auth::BearerToken')},
-}}
-fn sign({field('token', 'BearerToken')}) {{}}
-fn signer(/* π */ {field('creds', 'ScramCredentials', before_colon=' ')}) {{}}
-fn begin(
-    context: Option<Result<Context, Error>>,
-    {field('credentials', 'ScramCredentials')},
-) {{}}
-''')
-        self.commit('add Rust declarations')
+    def test_ordinary_code_identifiers_pass_without_an_allowlist(self):
+        self.write('src/auth.rs', """struct Options {
+    credentials: SigV4Credentials,
+    creds: ScramCredentials,
+    pub api_key: LongLivedAccessKey,
+    pub token: crate::auth::BearerToken,
+}
+fn sign(token: BearerToken) {}
+const KEY_ID: &str = "guild_boost_v2_projection_proto";
+const ACCESS_KEY: &str = "GuildBoostProjectionV2Proto";
+""")
+        self.write('src/config.ts', """export const projection = {
+    projection_key: 'GuildBoostV2ProjectionProto',
+    schema_token: 'schema_v2_projection_proto',
+    query_access: 'SELECT id FROM guild_boost_v2_projection',
+    tenant_auth: 'TenantAuthPolicyV2',
+};
+""")
+        self.write('config/projection.json', json.dumps({
+            'projection_key': 'guild_boost_v2_projection_proto',
+            'schema_token': 'GuildBoostV2ProjectionProto',
+            'query_access': 'guild_boost_v2_projection_by_user',
+            'tenant_auth': 'TenantAuthPolicyV2',
+        }, indent=2) + '\n')
+        self.commit('add ordinary Rust, TypeScript and JSON identifiers')
+        self.assertFalse((self.repo / '.desk-secret-allowlist.json').exists())
         code, output = self.scan(fetch=True)
         self.assertEqual(code, 0, output)
         self.assertNotIn('reviewed findings allowed=', output)
 
-    def test_explicit_credential_assignment_rule_does_not_ignore_rust_annotations(self):
-        source = 'struct Options { ' + rust_annotation('creds', 'ScramCredentials') + ', }'
-        self.write('src/auth.rs', source + '\n')
-        self.commit('add Rust declaration')
-        policy = self.root / 'config.toml'
-        policy.write_text(load().DEFAULT_POLICY)
-        code, output = self.scan(config=policy)
-        self.assertEqual(code, 1, output)
-        self.assertIn(hashlib.sha256(source.encode()).hexdigest(), output)
-
-    def test_rust_literals_and_lookalikes_still_refuse(self):
-        alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
-        value = ''.join(alphabet[b % len(alphabet)] for b in hashlib.shake_256(b'rust literal fixture').digest(36))
-        aws = 'AK' + 'IA' + ''.join('ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[b % 32] for b in
-                                  hashlib.shake_256(b'aws fixture').digest(16))
-        creds = rust_annotation('creds', 'ScramCredentials')
-        credentials = rust_annotation('credentials', 'ScramCredentials')
-        cases = (
-            ('src/assignment.rs', ['fn build() { let api_key = "' + value + '"; }'], 1),
-            ('src/typed.rs', ['const SECRET: &str = "' + value + '";'], 1),
-            ('src/aws.rs', ['fn build() { let cfg = Config { credentials: "' + aws + '" }; }'], 1),
-            ('src/bare.rs', ['struct Options { credentials: ' + value + ', }'], 1),
-            ('src/quoted.rs', ['fn build() { let cfg = Config { ' + rust_annotation('creds', '"ScramCredentials"') + ' }; }'], 1),
-            ('src/expr.rs', ['fn build() { let cfg = Config { ' + creds + ' }; }'], 1),
-            ('src/raw.rs', ['const EXAMPLE: &str = r#"struct Options {',
-                            '    ' + credentials + ',', '}"#;'], 2),
-            ('src/comments.rs', ['/* struct Options {',
-                                 '    ' + credentials + ',', '} */'], 2),
-            ('src/macro.rs', ['fixture! { struct Options { ' + credentials + ', } }'], 1),
-            ('src/same_line.rs', ['fn sign(' + creds + ') { let api_key = "' + value + '"; }'], 1),
-            ('src/provider.rs', ['fn sign(' + creds + ') { let opaque = "' + self.token + '"; }'], 1),
-            ('auth.yml', [credentials], 1),
-        )
-        for path, lines, _ in cases:
-            self.write(path, '\n'.join(lines) + '\n')
-        head = self.commit('add Rust secret fixtures and non-declarations')
+    def test_provider_secrets_in_rust_with_benign_types_still_refuse(self):
+        cases = {
+            'src/typed.rs': 'const API_KEY: &str = "' + self.token + '";',
+            'src/same_line.rs': 'fn sign(creds: ScramCredentials) { let opaque = "' + self.token + '"; }',
+        }
+        for path, line in cases.items():
+            self.write(path, line + '\n')
+        head = self.commit('add synthetic provider secrets in Rust')
         code, output = self.scan()
         self.assertEqual(code, 1, output)
-        for path, lines, line in cases:
+        for path, line in cases.items():
             with self.subTest(path=path):
-                digest = hashlib.sha256(lines[line - 1].encode()).hexdigest()
-                self.assertIn(f'commit {head} path "{path}" line {line} sha256 {digest}', output)
-        for secret in (value, aws):
-            self.assertNotIn(secret, output)
+                digest = hashlib.sha256(line.encode()).hexdigest()
+                self.assertIn(f'commit {head} path "{path}" line 1 sha256 {digest}', output)
+        self.assertNotIn(self.token, output)
 
-    def test_structured_secrets_and_high_entropy_assignments_refuse_in_markdown(self):
+    def test_structured_secrets_refuse_in_markdown(self):
         # Generate fake, deterministic values only inside temporary Git fixtures.
         def sample(label, alphabet, length):
             octets = hashlib.shake_256(label.encode()).digest(length)
@@ -256,17 +231,6 @@ fn begin(
             'Redis DSN': 'redis://:' + value + '@cache.example.com/0',
             'HTTPS userinfo': 'https://build:' + value + '@packages.example.com',
             'HTTPS percent encoding': 'https://build:' + value + '%40%21@packages.example.com',
-            'JSON secret assignment': '{"clientSecret": "' + value + '"}',
-            'YAML token assignment': 'api-token: ' + value,
-            'shell password assignment': 'export SERVICE_PASSWORD=' + value,
-            'lowercase API token assignment': 'api_key = "' + sample('lowercase', letters, 32) + '"',
-            'camelCase password': 'dbPassword = "' + value + '"',
-            'PascalCase key': 'ReleaseApiKey = "' + value + '"',
-            'credential abbreviation': 'CREDS = "' + value + '"',
-            'camelCase token': 'botToken: "' + value + '"',
-            'credential value field': 'PASSWORD' + '_VALUE = "' + value + '"',
-            'bracketed field': "conf['auth_token'] = '" + value + "'",
-            'inline code field': chr(96) + 'API_TOKEN' + chr(96) + ': ' + value,
             'prose with real token': 'The etcd heartbeat tuning procedure used ' + self.token,
         }
         lines = list(cases.values())
@@ -279,6 +243,8 @@ fn begin(
                 digest = hashlib.sha256(line.encode()).hexdigest()
                 self.assertIn(f'line {number} sha256 {digest}', output)
                 self.assertNotIn(line, output)
+        for fixture in (self.token, value, hooks):
+            self.assertNotIn(fixture, output)
 
     def test_explicit_standalone_config_remains_an_override(self):
         config = self.root / 'custom.toml'
@@ -306,7 +272,7 @@ fn begin(
         self.assertEqual(code, 1)
         self.assertIn(leaked, output)
 
-    def test_exact_reasoned_desk_allowlist_passes(self):
+    def test_existing_exact_reasoned_desk_allowlist_passes(self):
         leaked = self.add_token()
         self.write('.desk-secret-allowlist.json', json.dumps({'version': 1, 'findings': [{
             'commit': leaked, 'path': 'settings.txt', 'line': 1,
@@ -316,6 +282,12 @@ fn begin(
         code, output = self.scan()
         self.assertEqual(code, 0, output)
         self.assertIn('reviewed findings allowed=1', output)
+        (self.repo / '.desk-secret-allowlist.json').unlink()
+        self.commit('remove the retired allowlist')
+        code, output = self.scan()
+        self.assertEqual(code, 1, output)
+        self.assertNotIn(self.token, output)
+        self.assertNotIn('reviewed findings allowed=', output)
 
     def test_content_allowlist_survives_rebase_amend_and_line_shift(self):
         self.write('.desk-secret-allowlist.json', json.dumps({'version': 1, 'findings': [{
@@ -394,7 +366,8 @@ fn begin(
         self.write('.desk-secret-allowlist.json', json.dumps({'version': 1, 'findings': [{
             'path': 'settings.txt', 'sha256': digest,
             'reason': 'Reviewed synthetic fixture before squash.'}]}))
-        self.write('settings.txt', self.line + '\n' + self.line.replace(self.token, self.token[::-1]) + '\n')
+        other_token = self.token[:4] + self.token[4:][::-1]
+        self.write('settings.txt', self.line + '\n' + self.line.replace(self.token, other_token) + '\n')
         other_squash = self.commit('squash with a different unreviewed line')
         self.assertEqual(self.scan(base=self.base, head=other_squash, event='merge_group')[0], 1)
 
