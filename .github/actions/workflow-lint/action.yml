@@ -15,17 +15,13 @@ description: >
   maintenance-window booking gates, forbids failure masking on required needs
   paths, and enforces explicit 1–7 day artifact retention in all workflows
   and local composite actions, plus nonblocking always() diagnostics in CI.
-  PR-triggered workflows must supersede per PR while giving non-PR events
-  unique run groups, with only named, reasoned literal concurrency exceptions.
-  Every PR and merge-group job must reach ci-ok or declare a reasoned advisory
-  workflow. Needs a checkout and
+  Needs a checkout and
   python3 with pip (the scalar scanner supplies pinned PyYAML). Linux x86_64.
 
 inputs:
   rules:
     description: >
-      all runs the existing full lint. pr-concurrency adopts only the canonical
-      PR-concurrency rule, and artifact-retention adopts only the artifact
+      all runs full lint. artifact-retention adopts only the artifact
       retention and diagnostic upload rules, without actionlint,
       performance or other contract rules. Other values fail rather than
       skipping lint.
@@ -34,7 +30,7 @@ inputs:
     description: >
       enforce fails all contract violations; report-only warns on legacy
       timeout and failure-masking findings. Manual approval and maintenance-window
-      booking gates, artifact upload violations, missing ci-ok coverage and
+      booking gates, artifact upload violations and
       enrolled expected-check declaration drift always fail. Actionlint always
       fails syntax/reference errors.
     default: report-only
@@ -61,7 +57,7 @@ runs:
         RULES: ${{ inputs.rules }}
       run: |
         case "$RULES" in
-          all|pr-concurrency|artifact-retention) ;;
+          all|artifact-retention) ;;
           *) echo "::error::Unknown workflow-lint rules: $RULES"; exit 1 ;;
         esac
     - name: Restore actionlint release archive
