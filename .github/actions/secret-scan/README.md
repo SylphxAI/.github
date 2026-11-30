@@ -10,8 +10,8 @@ Replaces per-repo copies of the gitleaks lane (the pattern originated inline in
 - Installs the MIT-licensed `gitleaks` binary (no `GITLEAKS_LICENSE`).
 - Scans **only the commits this push / PR / merge group adds** — a pre-existing
   historical leak is a separate rotation track and must not make the gate red on
-  arrival; any **newly introduced** secret fails the job.
-- `--redact`s findings so secrets never reach logs.
+  arrival; a **new finding** under the shared policy fails the job.
+- Reports locations and line digests, never values or raw detector output.
 
 A verified-live reporter (TruffleHog `--only-verified`) and a dependency-vuln
 gate (`security:vuln-policy`) are separate lanes; this action is the blocking
@@ -40,10 +40,9 @@ ruleset), per ADR-6 §4.
 | input | default | purpose |
 |-------|---------|---------|
 | `gitleaks-version` | `8.30.1` | gitleaks release to install |
-| `config-path` | `""` | optional `.gitleaks.toml`; empty = gitleaks defaults |
+| `config-path` | `""` | optional `.gitleaks.toml`; empty = shared provider rules |
 
-## Proven false positives
+## Detection policy
 
-Per ADR-6, a secret finding fails the gate unless proven a false positive via a
-signed exception. Use a committed `.gitleaksignore` (fingerprints) or a repo
-`config-path` allowlist for that case — never disable the gate.
+See the [shared secret-scanning policy](../../../docs/secret-scan.md) for the
+pinned provider rules and retirement of per-commit exception ledgers.

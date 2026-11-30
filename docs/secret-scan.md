@@ -51,7 +51,7 @@ for merge groups it is `merge_group.base_sha..merge_group.head_sha`. Every commi
 in that range is checked, including a secret removed in a later commit. Only
 added lines produce findings; unchanged historical secrets need no baseline.
 Merge resolutions are checked, while lines inherited from a merge parent are
-excluded. An unreadable range, invalid allowlist or failed detector fails closed.
+excluded. An unreadable range, invalid legacy allowlist or failed detector fails closed.
 Other events retain the aggregate verdict without fetching or installing a scanner.
 
 A finding fails the action and names its commit, path, new-file line and SHA-256
@@ -62,61 +62,35 @@ removed when the scan exits, and never uploaded as an artifact.
 
 ## What blocks a change
 
-The shared policy keeps the pinned Gitleaks provider rules and replaces only
-its generic API-key heuristic. A keyword inside an identifier, or text after
-a comma in prose, is not in itself a credential. The replacement looks for a
-credential field, an assignment, and a high-entropy literal value. The policy
-also detects private-key headers, URLs containing literal passwords, Telegram
-bot tokens without a field name, Discord webhooks, and additional Resend,
-Supabase, Google OAuth, and Backblaze B2 credential formats.
+The shared policy uses the provider-specific default rules from pinned Gitleaks
+8.30.1. It disables only Gitleaks's generic API-key heuristic: a keyword in a
+field name or a high-entropy value does not by itself identify a credential.
+Focused rules still cover Discord webhooks, private-key headers, URLs containing
+literal passwords, Telegram bot tokens, and additional Resend, Supabase, Google
+OAuth, and Backblaze B2 formats.
 
-In Rust files, the shared policy checks each generic assignment finding against
-the committed source. It treats a bare PascalCase name in a recognized struct
-field or function parameter as a type, not a credential. Quoted values,
-credential assignments (including typed string bindings), and provider-rule
-findings still block. This is not a file or line exemption.
+Ordinary code identifiers and prose do not need exceptions. Provider-specific
+findings still block in scanned files, including Rust declarations and
+Markdown. Use runtime references or obvious placeholders in examples. Arbitrary
+unstructured secrets may not match a detector and must still stay out of Git.
 
-Plain prose such as “etcd heartbeat tuning” or “a capability row of prose”,
-ordinary identifiers, revision hashes in metadata, and file references do not
-need exceptions. Use a runtime reference or an obvious placeholder such as
-`<REDACTED>`, `your-token-here`, or `$TOKEN` in examples. This is not a Markdown
-or file-path exemption: a credential in the same document still blocks the scan.
+## Retired allowlist ledgers
 
-## Reviewed exceptions
+Per-commit `.desk-secret-allowlist.json` ledgers are retired. The scanner no longer
+requires maintaining a hash for ordinary code or prose. Existing files remain
+optional and are read only when present; an existing exception still matches
+only its exact path and added-line digest. After updating to the new action pin,
+it is safe to delete ledgers used for the retired generic rules. Before deleting
+a mixed ledger, check whether it also contains a reviewed provider-rule exception:
+removing that exception restores the block for any matching line added later.
+The aggregate gate still ignores repository-provided `.gitleaks.toml`,
+`.gitleaksignore`, and `gitleaks:allow` comments.
 
-The aggregate gate deliberately ignores `.gitleaks.toml`, `.gitleaksignore` and
-`gitleaks:allow` comments from the scanned repository. Use the same exact,
-reasoned format as the publication guard: `.desk-secret-allowlist.json` at the
-scanned head. Each entry identifies the exact content of one line at one path:
-
-```json
-{
-  "version": 1,
-  "findings": [
-    {
-      "path": "tests/example.txt",
-      "sha256": "<64 lowercase hex characters from the finding>",
-      "reason": "Nonfunctional provider example used by this detector test."
-    }
-  ]
-}
-```
-
-The reason must be nonempty. There are no wildcards, path-wide exceptions or
-value-wide exceptions: a different path or line content is a new finding.
-Commits and line numbers are not part of the identity, so a rebase, amend, line
-shift or queue squash keeps a reviewed exception valid, and the entry can be
-committed with the line it covers. Legacy `commit` and `line` fields are accepted
-and ignored. For a multiline finding each reported added line needs its own entry.
-Never copy the suspected credential into a reason, PR discussion or log. A real
-credential must be revoked and removed; an exception is for a reviewed false
-positive. Review changes to this file as security policy changes.
-
-The standalone `secret-scan` action uses this same detector and exact exceptions.
-Its existing explicit `config-path` input remains available for callers with a
-reviewed gitleaks policy; it never changes the default policy of the aggregate gates.
-The standalone action also retains push-range scanning and needs a checkout with
-full history. Both Linux x64 and arm64 release archives have pinned checksums.
+The standalone `secret-scan` action uses the same default policy. Its explicit
+`config-path` input remains available for callers with a reviewed Gitleaks
+policy; it never changes the aggregate gates' policy. The standalone action
+also retains push-range scanning and needs a checkout with full history. Both
+Linux x64 and arm64 release archives have pinned checksums.
 
 Repositories with their own scanner keep it. The shared scan runs alongside
 those checks without importing a second scanner's broader suppression rules.
