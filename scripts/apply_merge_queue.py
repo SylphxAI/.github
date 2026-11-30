@@ -28,8 +28,8 @@ App's), so it would hold every bot pull request for an approval `ci-ok` already
 made; the policy converges it to false. Empty `required_status_checks: []` rules
 inside a ruleset carrying another rule enforce nothing and are pruned. Non-empty
 required checks are additive: unrelated checks and every other ruleset field are
-preserved. `--audit-bypasses` reads REST ruleset details and fails closed when
-`bypass_actors` is missing/redacted or non-empty.
+preserved except for administrator break-glass convergence. `--audit-bypasses` reads REST ruleset details and fails closed when
+`bypass_actors` is missing/redacted or not the approved administrator list.
 Inherited organization or enterprise rulesets are reported and never written.
 The repository baseline can also update default-only approval parameters;
 serialize writes by these two tools (each PUT replaces the ruleset body).
@@ -41,8 +41,8 @@ recovery uses the saved before object and a supported ruleset update.
 
 Reads are one GraphQL query per 100 repositories of an organization, then one
 custom-property read per selected, non-excluded repository, and one ruleset-
-detail read per selected, non-excluded repository ruleset that carries a
-pull_request rule (its extra-approval flag is not in the GraphQL schema).
+detail read per selected, non-excluded repository ruleset (its bypass list and extra-approval flag are
+not in the GraphQL schema).
 Delivered repositories and unreadable delivery properties are excluded before
 planning, so they cost no detail read and no write. Writes are paced one second
 apart, are read back, and stop at the first HTTP 403.
@@ -77,6 +77,36 @@ PARAMS = {
 ENUMS = {"merge_method": {"MERGE", "SQUASH", "REBASE"}, "grouping_strategy": {"ALLGREEN", "HEADGREEN"}}
 PUT_KEYS = ("name", "target", "enforcement", "bypass_actors", "conditions", "rules")
 WRITE_PAUSE_SECONDS = 1.0
+ORG_ADMIN = {"actor_id": 1, "actor_type": "OrganizationAdmin", "bypass_mode": "always"}
+REPO_ADMIN = {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
+
+
+def desired_bypasses(policy: dict, source: str) -> list[dict]:
+    return [actor for actor in policy["bypass_actors"]
+            if actor["actor_type"] == "OrganizationAdmin" or source == "Repository"]
+
+
+def actor_key(actor: object) -> tuple | None:
+    if not isinstance(actor, dict) or actor.get("bypass_mode") != "always":
+        return None
+    kind, aid = actor.get("actor_type"), actor.get("actor_id")
+    # GitHub ignores OrganizationAdmin actor_id on input and returns null on GET.
+    if kind == "OrganizationAdmin" and (aid is None or type(aid) is int and aid == 1):
+        return (kind, 1)
+    if kind == "RepositoryRole" and type(aid) is int and aid == 5:
+        return (kind, 5)
+    return None
+
+
+def bypass_problem(actors: list, desired: list[dict]) -> str:
+    keys = [actor_key(actor) for actor in actors]
+    expected = {actor_key(actor) for actor in desired}
+    if set(keys) - expected or len(keys) != len(set(keys)):
+        return "unauthorized or duplicate bypass actor"
+    if expected - set(keys):
+        return "required administrator break-glass actor missing"
+    return ""
+
 
 
 class Forbidden(RuntimeError):
@@ -92,9 +122,9 @@ def load_policy(path: Path) -> dict:
     if not isinstance(settings, dict) or set(settings) != set(PARAMS):
         raise ValueError(f"settings must carry exactly {sorted(PARAMS)}")
     check_settings(settings, "settings")
-    for name, allowed in ENUMS.items():
-        if settings[name] not in allowed:
-            raise ValueError(f"settings.{name} must be one of {sorted(allowed)}")
+    if policy.get("bypass_actors") != [ORG_ADMIN, REPO_ADMIN] or any(
+            type(actor["actor_id"]) is not int for actor in policy["bypass_actors"]):
+        raise ValueError("bypass_actors must declare exactly OrganizationAdmin and repository Admin (always)")
     if not policy.get("orgs"):
         raise ValueError("orgs is empty")
     gate = policy.get("fast_gate", {})
@@ -113,7 +143,7 @@ def load_policy(path: Path) -> dict:
             if missing:
                 raise ValueError(f"{key} entry {entry.get('repo')!r} lacks {missing}")
     for entry in policy.get("overrides", []):
-        check_settings(entry["settings"], f"override {entry['repo']}")
+        check_settings(settings | entry["settings"], f"override {entry['repo']}")
     if policy.get("queue_required_status_checks", {}).get(STRICT_KEY) is not False:
         raise ValueError(f"queue_required_status_checks.{STRICT_KEY} must be false")
     targets = set()
@@ -163,6 +193,11 @@ def check_settings(values: dict, where: str) -> None:
                 raise ValueError(f"{where}.{key} must be one of {sorted(ENUMS[key])}")
         elif not isinstance(value, int) or isinstance(value, bool) or value < 0:
             raise ValueError(f"{where}.{key} must be a non-negative integer")
+    if not 1 <= values["min_entries_to_merge"] <= values["max_entries_to_merge"] <= values["max_entries_to_build"] <= 3:
+        raise ValueError(f"{where}: require 1 <= minimum merge <= maximum merge <= build concurrency <= 3")
+    if not 1 <= values["check_response_timeout_minutes"] <= 120:
+        raise ValueError(f"{where}: check response timeout must be 1–120 minutes")
+
 
 
 def hands_off_repos(path: Path = HANDS_OFF_POLICY) -> set[str]:
@@ -298,7 +333,7 @@ def read_org(gh, org: str) -> list[dict]:
                     "live": {k: queue["parameters"][g] for k, g in PARAMS.items()} if queue else None,
                     "review": (review.get("parameters") or {}).get("requiredApprovingReviewCount", 0) if review else None,
                     # require_extra_approval_for_unattributed_changes is not in the GraphQL schema, so it is
-                    # filled from the REST ruleset detail (enrich_extra_approval) before planning.
+                    # filled from the REST ruleset detail (enrich_ruleset_details) before planning.
                     "extra_approval": None,
                     "required": [c["context"] for c in cparams.get("requiredStatusChecks", [])] if checks else None,
                     "required_checks": [{"context": c["context"], "integration_id": c.get("integrationId")}
@@ -318,20 +353,17 @@ def extra_approval(ruleset: dict) -> bool | None:
     return bool((rule.get("parameters") or {}).get(EXTRA_APPROVAL_KEY, False)) if rule else None
 
 
-def enrich_extra_approval(gh, fleet: list[dict], skip: dict[str, str], only: set[str]) -> None:
-    """Fill each selected, non-excluded repository ruleset's extra-approval flag from its REST detail.
-
-    GraphQL's PullRequestParameters does not carry require_extra_approval_for_unattributed_changes, so the
-    flag is read from the REST ruleset detail. Only a repository ruleset with a pull_request rule is read
-    (`id` and `review` set), and only when it is selected and not excluded: a delivered, unselected or
-    inherited ruleset costs no detail read (and no write)."""
+def enrich_ruleset_details(gh, fleet: list[dict], skip: dict[str, str], only: set[str]) -> None:
+    """Read the extra-approval flag and bypass list missing from GraphQL."""
     for item in fleet:
-        if item["id"] is None or item["review"] is None:
+        if item["id"] is None:
             continue
         if item["repo"] in skip or (only and item["repo"] not in only):
             continue
         try:
-            item["extra_approval"] = extra_approval(gh.rest(f"repos/{item['repo']}/rulesets/{item['id']}"))
+            detail = gh.rest(f"repos/{item['repo']}/rulesets/{item['id']}")
+            item["extra_approval"] = extra_approval(detail)
+            item["bypass_actors"] = detail.get("bypass_actors")
         except Forbidden:
             raise
         except (RuntimeError, ValueError, OSError) as exc:
@@ -370,6 +402,15 @@ def plan(fleet: list[dict], policy: dict, skip: dict[str, str], only: set[str] |
         if item["live"] is not None:
             want = desired_settings(policy, item["repo"], item["ruleset"])
             changes = {k: [item["live"][k], want[k]] for k in PARAMS if item["live"][k] != want[k]}
+        if "bypass_actors" in item:
+            actors = item["bypass_actors"]
+            desired = desired_bypasses(policy, "Repository")
+            if not isinstance(actors, list):
+                row.update(status="UNREADABLE", reason="bypass_actors missing, redacted or invalid", changes={})
+                rows.append(row)
+                continue
+            if bypass_problem(actors, desired):
+                changes["bypass_actors"] = [actors, desired]
         count = policy["review"][REVIEW_KEY]
         if item["review"] is not None and item["review"] != count:
             changes[REVIEW_KEY] = [item["review"], count]
@@ -424,6 +465,8 @@ def render(rows: list[dict], skipped_orgs: list[str] | None = None) -> str:
         lines.append(head)
         if r["status"] == "EXCLUDED":
             lines.append(f"           excluded: {r['reason']}")
+        elif r["status"] == "UNREADABLE":
+            lines.append(f"           unreadable: {r['reason']}")
         elif r["status"] == "INHERITED":
             lines.append(f"           not managed: {r['reason']}")
         for key, (old, new) in r["changes"].items():
@@ -432,7 +475,7 @@ def render(rows: list[dict], skipped_orgs: list[str] | None = None) -> str:
             lines.append(f"           note: {note}")
     count = lambda s: sum(1 for r in rows if r["status"] == s)
     lines.append(f"rulesets {len(rows)}: drift {count('DRIFT')}, missing {count('MISSING')}, ok {count('OK')}, "
-                 f"excluded {count('EXCLUDED')}, inherited {count('INHERITED')}")
+                 f"excluded {count('EXCLUDED')}, inherited {count('INHERITED')}, unreadable {count('UNREADABLE')}")
     return "\n".join(lines)
 
 
@@ -440,6 +483,8 @@ def render(rows: list[dict], skipped_orgs: list[str] | None = None) -> str:
 
 
 def put_body(ruleset: dict) -> dict:
+    if not isinstance(ruleset.get("bypass_actors"), list):
+        raise ValueError("refusing ruleset PUT: bypass_actors missing, redacted or invalid")
     return {k: ruleset[k] for k in PUT_KEYS if k in ruleset}
 
 
@@ -526,10 +571,10 @@ def apply(gh, rows: list[dict], policy: dict, backup_dir: Path, pause: float | N
         # The first backup is the true "before"; a second apply must not replace it with a half-changed ruleset.
         raise ValueError(f"{backup_dir} already holds a backup for {', '.join(taken)}: use a new --backup-dir")
 
-    missing = [row for row in rows if row["status"] == "MISSING"]
+    missing = [row for row in rows if row["status"] in ("MISSING", "UNREADABLE")]
     if missing:
         return [{"repo": row["repo"], "id": row["id"], "ruleset": row["ruleset"],
-                 "result": "FAILED: declared required-check ruleset missing; no writes performed"}
+                 "result": "FAILED: missing or unreadable ruleset; no writes performed"}
                 for row in missing]
     backup_dir.mkdir(parents=True, exist_ok=True)
     results = []
@@ -547,14 +592,22 @@ def apply(gh, rows: list[dict], policy: dict, backup_dir: Path, pause: float | N
                     with_rules(before, settings, count, extra, checks, strict))
             # Narrow adoption verifies all fields, not just the usual managed subset.
             projection = put_body if check_context is not None else managed
+            desired = desired_bypasses(policy, "Repository")
+            if check_context is None and bypass_problem(body["bypass_actors"], desired):
+                body["bypass_actors"] = desired
             want = projection(body)
+
+            def matches(detail):
+                actors = detail.get("bypass_actors")
+                return (isinstance(actors, list) and projection(detail) == want
+                        and (check_context is not None or not bypass_problem(actors, desired)))
             # A backup marks a possible PUT attempt, not a rejected plan. Complete
             # local validation first so a no-write refusal leaves the directory reusable.
             backup_path(backup_dir, row).write_text(json.dumps(before, indent=2) + "\n")
             after = gh.rest(path, "PUT", body)
-            if projection(after) != want:
+            if not matches(after):
                 after = gh.rest(path)
-            if projection(after) != want:
+            if not matches(after):
                 outcome["result"] = "FAILED: read back differs"
             else:
                 outcome["result"] = "APPLIED"
@@ -583,7 +636,8 @@ def rollback(gh, backup_dir: Path, pause: float | None = None) -> list[dict]:
                 raise RuntimeError("the ruleset no longer has a merge_queue rule")
             body = with_queue(current, queue_params(saved)) if queue_params(saved) is not None else put_body(current)
             after = gh.rest(path, "PUT", body)
-            outcome["result"] = "RESTORED" if managed(after) == managed(body) else "FAILED: read back differs"
+            ok = managed(after) == managed(body) and after.get("bypass_actors") == current["bypass_actors"]
+            outcome["result"] = "RESTORED" if ok else "FAILED: read back differs"
         except Forbidden as exc:
             outcome["result"] = f"STOPPED: {exc}"
             results.append(outcome)
@@ -598,7 +652,7 @@ def rollback(gh, backup_dir: Path, pause: float | None = None) -> list[dict]:
 # --- bypass audit ---------------------------------------------------------------------
 
 
-def audit_bypass_actors(scope: str, ruleset: dict) -> dict:
+def audit_bypass_actors(scope: str, ruleset: dict, desired: list[dict]) -> dict:
     """Audit one REST ruleset detail for bypass_actors; fail closed when unreadable."""
     row = {
         "scope": scope,
@@ -616,17 +670,14 @@ def audit_bypass_actors(scope: str, ruleset: dict) -> dict:
         row.update(status="UNREADABLE", bypass_actors=None,
                    reason=f"unexpected bypass_actors type: {type(actors).__name__}")
         return row
-    if actors:
-        row.update(status="VIOLATION", bypass_actors=actors,
-                   reason=f"{len(actors)} bypass actor(s) configured")
-        return row
-    row.update(status="OK", bypass_actors=[], reason="")
+    problem = bypass_problem(actors, desired)
+    row.update(status="VIOLATION" if problem else "OK", bypass_actors=actors, reason=problem)
     return row
 
 
-def audit_bypasses(gh, fleet: list[dict], skip: dict[str, str], only: set[str],
+def audit_bypasses(gh, fleet: list[dict], skip: dict[str, str], only: set[str], policy: dict,
                    enterprises: list[str] | None = None, orgs: list[str] | None = None) -> list[dict]:
-    """Read REST ruleset details and fail closed on redacted or non-empty bypass_actors."""
+    """Read repository, organization and enterprise details without writing."""
     rows: list[dict] = []
 
     def inspect_detail(scope: str, path: str, rid: int | None, name: str | None, source_type: str | None) -> None:
@@ -641,7 +692,7 @@ def audit_bypasses(gh, fleet: list[dict], skip: dict[str, str], only: set[str],
                 "reason": f"ruleset detail unreadable: {exc}",
             })
             return
-        rows.append(audit_bypass_actors(scope, detail))
+        rows.append(audit_bypass_actors(scope, detail, desired_bypasses(policy, source_type)))
 
     for ent in enterprises or []:
         listing = gh.rest(f"enterprises/{ent}/rulesets")
@@ -668,7 +719,9 @@ def audit_bypasses(gh, fleet: list[dict], skip: dict[str, str], only: set[str],
     return rows
 
 
-def _format_bypass_actor(actor: dict) -> str:
+def _format_bypass_actor(actor: object) -> str:
+    if not isinstance(actor, dict):
+        return repr(actor)
     aid = actor.get("actor_id")
     suffix = "" if aid is None else f" {aid}"
     return f"{actor.get('actor_type')}{suffix} ({actor.get('bypass_mode') or 'always'})"
@@ -680,7 +733,7 @@ def render_bypass_audit(rows: list[dict]) -> str:
         lines.append(f"{r['status']:<10} {r['scope']} / {r['ruleset']} (#{r['id']})")
         if r["status"] == "VIOLATION":
             actors = ", ".join(_format_bypass_actor(a) for a in (r.get("bypass_actors") or []))
-            lines.append(f"             bypass_actors: {actors}")
+            lines.append(f"             {r['reason']}; bypass_actors: {actors or '[]'}")
         elif r["status"] == "UNREADABLE":
             lines.append(f"             unreadable: {r['reason']}")
     count = lambda s: sum(1 for r in rows if r["status"] == s)
@@ -701,9 +754,9 @@ def main(argv: list[str] | None = None, gh=None) -> int:
     mode.add_argument("--apply", action="store_true", help="write the drifted rulesets")
     mode.add_argument("--rollback", metavar="DIR", help="put the merge_queue parameters saved in DIR by --apply back")
     mode.add_argument("--audit-bypasses", action="store_true",
-                      help="audit bypass_actors via REST and fail closed if redacted or non-empty")
+                      help="audit exact administrator break-glass actors via REST")
     ap.add_argument("--enterprise", action="append", default=[], help="enterprise slug to include in --audit-bypasses (repeatable)")
-    ap.add_argument("--org", action="append", default=[], help="organization login to include in --audit-bypasses (repeatable)")
+    ap.add_argument("--org", action="append", default=[], help="limit repository discovery and include organization scope in bypass audit (repeatable)")
     ap.add_argument("--backup-dir", help="where --apply saves each ruleset before writing it (required with --apply)")
     ap.add_argument("--check", action="store_true", help="exit 1 when any ruleset drifts")
     ap.add_argument("--json", action="store_true")
@@ -722,7 +775,7 @@ def main(argv: list[str] | None = None, gh=None) -> int:
                 for entry in policy.get("required_checks", [])):
             raise ValueError("--only-check must name a declared check for the selected repository")
         skip = excluded(policy, hands_off_repos())
-        fleet = [item for org in policy["orgs"] for item in read_org(gh, org)]
+        fleet = [item for org in (args.org or policy["orgs"]) for item in read_org(gh, org)]
         only = set(args.repo)
         for repo in sorted({item["repo"] for item in fleet}):
             if repo in skip or (only and repo not in only):
@@ -737,10 +790,14 @@ def main(argv: list[str] | None = None, gh=None) -> int:
             except (RuntimeError, ValueError, OSError) as exc:
                 skip[repo] = f"delivery properties unreadable: {exc}"
         if args.audit_bypasses:
-            audit_rows = audit_bypasses(gh, fleet, skip, only, args.enterprise, args.org)
+            audit_rows = audit_bypasses(gh, fleet, skip, only, policy, args.enterprise, args.org)
             print(json.dumps(audit_rows, indent=2) if args.json else render_bypass_audit(audit_rows))
             return 1 if not audit_rows or any(r["status"] != "OK" for r in audit_rows) else 0
-        enrich_extra_approval(gh, fleet, skip, only)
+        if args.only_check is None:
+            enrich_ruleset_details(gh, fleet, skip, only)
+        if args.org:
+            policy = {**policy, "required_checks": [entry for entry in policy.get("required_checks", [])
+                      if any(repo.split("/", 1)[0] in args.org for repo in repository_names(entry))]}
         rows = plan(fleet, policy, skip, only or None, args.only_check)
         if args.apply:
             if not args.backup_dir:
@@ -750,7 +807,7 @@ def main(argv: list[str] | None = None, gh=None) -> int:
                 f"{r['result']:<9} {r['repo']} / {r['ruleset']} (#{r['id']})" for r in results))
             return 1 if any(not r["result"].startswith("APPLIED") for r in results) else 0
         print(json.dumps(rows, indent=2) if args.json else render(rows))
-        return 1 if args.check and any(r["status"] in ("DRIFT", "MISSING") for r in rows) else 0
+        return 1 if args.check and any(r["status"] in ("DRIFT", "MISSING", "UNREADABLE") for r in rows) else 0
     except Forbidden as exc:
         print(f"stopped at the first 403: {exc}", file=sys.stderr)
         return 2

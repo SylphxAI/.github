@@ -20,7 +20,7 @@ SPEC.loader.exec_module(amq)
 
 SHIPPED_POLICY = amq.load_policy(ROOT / "policy" / "merge-queue.json")
 POLICY = {**SHIPPED_POLICY, "required_checks": []}
-# The platform carries a per-repository override, so its converged state is the policy plus that override.
+# The high-volume platform uses the same defaults as the rest of the fleet.
 PLATFORM = amq.desired_settings(POLICY, "SylphxAI/sylphx", "sylphx-merge-queue")
 # Mechanism fixture: scoped targets binding an external App-published status.
 CHECK_POLICY = {**SHIPPED_POLICY, "required_checks": [
@@ -51,7 +51,7 @@ def ruleset(rid: int, name: str, params: dict | None, checks=("ci-ok",), reviews
             "require_extra_approval_for_unattributed_changes": extra}})
     return {
         "id": rid, "name": name, "target": "branch", "enforcement": "active", "source_type": "Repository",
-        "bypass_actors": [], "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+        "bypass_actors": [{**amq.ORG_ADMIN, "actor_id": None}, dict(amq.REPO_ADMIN)], "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
         "rules": rules,
     }
 
@@ -153,6 +153,10 @@ class PolicyTests(unittest.TestCase):
         for edit in (lambda p: p["settings"].pop("merge_method"),
                      lambda p: p["settings"].update(grouping_strategy="SOMEGREEN"),
                      lambda p: p["settings"].update(max_entries_to_build=-1),
+                     lambda p: p["settings"].update(max_entries_to_merge=4),
+                     lambda p: p["settings"].update(check_response_timeout_minutes=121),
+                     lambda p: p["overrides"][0]["settings"].update(max_entries_to_build=2),
+                     lambda p: p["bypass_actors"].append({"actor_id": 4, "actor_type": "Integration", "bypass_mode": "always"}),
                      lambda p: p["overrides"].append({"repo": "a/b", "ruleset": "r", "settings": {"max_entries_to_build": 1}}),
                      lambda p: p["exclude"].append({"repo": "a/b"}),
                      lambda p: p.pop("review"),
@@ -179,9 +183,9 @@ class PolicyTests(unittest.TestCase):
 
     def test_override_wins_for_its_ruleset_only(self):
         p = copy.deepcopy(POLICY)
-        p["overrides"] = [{"repo": "o/r", "ruleset": "q", "settings": {"max_entries_to_build": 2}, "reason": "x"}]
+        p["overrides"] = [{"repo": "o/r", "ruleset": "q", "settings": {"max_entries_to_build": 2, "max_entries_to_merge": 2}, "reason": "x"}]
         self.assertEqual(amq.desired_settings(p, "o/r", "q")["max_entries_to_build"], 2)
-        self.assertEqual(amq.desired_settings(p, "o/r", "other")["max_entries_to_build"], 5)
+        self.assertEqual(amq.desired_settings(p, "o/r", "other")["max_entries_to_build"], 3)
 
     def test_hands_off_repos_come_from_the_optimistic_merge_policy(self):
         self.assertIn("SylphxAI/bgca", amq.hands_off_repos())
@@ -239,7 +243,7 @@ class PlanTests(unittest.TestCase):
         row = self.rows()["SylphxAI/desk-tools"]
         self.assertEqual(row["status"], "DRIFT")
         self.assertEqual(row["changes"]["grouping_strategy"], ["ALLGREEN", "HEADGREEN"])
-        self.assertEqual(row["changes"]["max_entries_to_build"], [10, 5])
+        self.assertEqual(row["changes"]["max_entries_to_build"], [10, 3])
 
     def test_converged_ruleset_is_ok_and_hands_off_is_excluded(self):
         self.fleet = amq.read_org(FakeGh({
@@ -424,7 +428,6 @@ class ApplyTests(unittest.TestCase):
         names = {name for section in ("exclude", "overrides", "required_checks", "fast_gate_overrides")
                  for entry in data[section] for name in (entry["repo"], *entry.get("repo_aliases", []))}
         self.assertIn("SylphxAI/sylphx", names)
-        self.assertIn("SylphxAI/anyagents", names)
         self.assertFalse(names & {"SylphxAI/cloud", "SylphxAI/openclaw-sylphx", "SylphxAI/spiron", "SylphxAI/work"})
 
     def test_first_403_stops_the_run(self):
@@ -499,26 +502,18 @@ class RequiredCheckTests(unittest.TestCase):
                 expected = [{"context": "pr-metadata", "integration_id": 15368}]
             self.assertEqual(entry["checks"], expected)
 
-    def test_tier1_and_tier2_merge_queue_settings(self):
-        self.assertEqual(SHIPPED_POLICY["settings"], {
-            "merge_method": "SQUASH",
-            "grouping_strategy": "HEADGREEN",
-            "max_entries_to_build": 5,
-            "min_entries_to_merge": 2,
-            "max_entries_to_merge": 5,
-            "min_entries_to_merge_wait_minutes": 1,
-            "check_response_timeout_minutes": 20,
-        })
-        tier1 = {
-            "merge_method": "SQUASH",
-            "grouping_strategy": "HEADGREEN",
-            "max_entries_to_build": 8,
-            "min_entries_to_merge": 4,
-            "max_entries_to_merge": 8,
-            "min_entries_to_merge_wait_minutes": 2,
+    def test_busy_repositories_use_bounded_fleet_defaults(self):
+        defaults = {
+            "merge_method": "SQUASH", "grouping_strategy": "HEADGREEN",
+            "max_entries_to_build": 3, "max_entries_to_merge": 3,
+            "min_entries_to_merge": 1, "min_entries_to_merge_wait_minutes": 0,
             "check_response_timeout_minutes": 60,
         }
-        self.assertEqual(amq.desired_settings(SHIPPED_POLICY, "SylphxAI/sylphx", "sylphx-merge-queue"), tier1)
+        self.assertEqual(SHIPPED_POLICY["settings"], defaults)
+        for repo, name in (("sylphx", "sylphx-merge-queue"), ("infra", "infra-main-required-ci"),
+                           ("anyagents", "anyagents-merge-queue")):
+            self.assertEqual(amq.desired_settings(SHIPPED_POLICY, f"SylphxAI/{repo}", name), defaults)
+            self.assertEqual(amq.expected_gate(SHIPPED_POLICY, f"SylphxAI/{repo}", name), "ci-ok")
 
     def test_keel_caps_concurrent_builds_and_merges_without_waiting_for_a_batch(self):
         self.assertEqual(amq.desired_settings(SHIPPED_POLICY, "SylphxAI/keel", "sylphx-merge-queue"), {
@@ -531,41 +526,12 @@ class RequiredCheckTests(unittest.TestCase):
             "check_response_timeout_minutes": 120,
         })
 
-    def test_infra_merges_without_waiting_for_a_batch_at_existing_capacity(self):
-        repo = "SylphxAI/infra"
-        ruleset_name = "infra-main-required-ci"
-        self.assertEqual(amq.desired_settings(SHIPPED_POLICY, repo, ruleset_name), {
-            "merge_method": "SQUASH",
-            "grouping_strategy": "HEADGREEN",
-            "max_entries_to_build": 8,
-            "min_entries_to_merge": 1,
-            "max_entries_to_merge": 8,
-            "min_entries_to_merge_wait_minutes": 0,
-            "check_response_timeout_minutes": 60,
-        })
-        self.assertEqual(amq.expected_gate(SHIPPED_POLICY, repo, ruleset_name), "ci-ok")
-        self.assertEqual(SHIPPED_POLICY["fast_gate"]["integration_id"], 15368)
-
-    def test_anyagents_preserves_queue_capacity_with_a_longer_check_deadline(self):
-        repo = "SylphxAI/anyagents"
-        ruleset_name = "anyagents-merge-queue"
-        self.assertEqual(amq.desired_settings(SHIPPED_POLICY, repo, ruleset_name), {
-            "merge_method": "SQUASH",
-            "grouping_strategy": "HEADGREEN",
-            "max_entries_to_build": 12,
-            "min_entries_to_merge": 1,
-            "max_entries_to_merge": 12,
-            "min_entries_to_merge_wait_minutes": 0,
-            "check_response_timeout_minutes": 35,
-        })
-        self.assertEqual(amq.expected_gate(SHIPPED_POLICY, repo, ruleset_name), "ci-ok")
-
     def test_dotgithub_metadata_only_does_not_reintroduce_retired_gates(self):
         repo = "SylphxAI/.github"
         gh = FakeGh({repo: ruleset(20321046, "sylphx-merge-queue", CHECK_POLICY["settings"],
                                   checks=("pr-metadata",), reviews=0, extra=True)})
         fleet = [item for org in CHECK_POLICY["orgs"] for item in amq.read_org(gh, org)]
-        amq.enrich_extra_approval(gh, fleet, {}, {repo})
+        amq.enrich_ruleset_details(gh, fleet, {}, {repo})
         rows = amq.plan(fleet, CHECK_POLICY, {}, {repo})
         drift = [row for row in rows if row["status"] == "DRIFT"]
         self.assertEqual(len(drift), 1)
@@ -687,7 +653,8 @@ class FirstGateAdoptionTests(unittest.TestCase):
     repo = "Cubeage/solar2d-singular-sdk"
 
     def before(self):
-        body = ruleset(20321316, "sylphx-merge-queue", OLD, reviews=None)
+        body = ruleset(20321316, "sylphx-merge-queue",
+                       amq.desired_settings(SHIPPED_POLICY, self.repo, "sylphx-merge-queue"), reviews=None)
         body["rules"] = [r for r in body["rules"] if r["type"] != "required_status_checks"]
         return body
 
@@ -747,7 +714,7 @@ class ExtraApprovalTests(unittest.TestCase):
 
     def fleet(self, gh, skip=None, only=None):
         items = amq.read_org(gh, "SylphxAI")
-        amq.enrich_extra_approval(gh, items, skip if skip is not None else {}, only or set())
+        amq.enrich_ruleset_details(gh, items, skip if skip is not None else {}, only or set())
         return items
 
     def test_extra_approval_on_drifts_to_false(self):
@@ -766,10 +733,10 @@ class ExtraApprovalTests(unittest.TestCase):
         self.assertEqual((rows["SylphxAI/desk-tools"]["status"], rows["SylphxAI/desk-tools"]["changes"]),
                          ("OK", {}))
 
-    def test_a_ruleset_without_a_pull_request_rule_costs_no_detail_read(self):
+    def test_a_ruleset_without_a_pull_request_rule_is_read_for_bypasses(self):
         gh = FakeGh({"SylphxAI/janus": ruleset(12, "ci-must-pass", None, reviews=None)})
         self.fleet(gh)
-        self.assertEqual(gh.detail_reads, [])
+        self.assertEqual(gh.detail_reads, ["repos/SylphxAI/janus/rulesets/12"])
 
     def test_an_inherited_ruleset_costs_no_detail_read(self):
         gh = FakeGh({"SylphxAI/desk-tools": ruleset(10, "sylphx-merge-queue", POLICY["settings"], reviews=0)})
@@ -808,7 +775,7 @@ class StrictConvergenceTests(unittest.TestCase):
 
     def rows(self, gh, skip=None):
         fleet = amq.read_org(gh, "SylphxAI")
-        amq.enrich_extra_approval(gh, fleet, skip or {}, set())
+        amq.enrich_ruleset_details(gh, fleet, skip or {}, set())
         return amq.plan(fleet, POLICY, skip or {})
 
     def test_strict_only_drift_converges_and_is_idempotent(self):
@@ -986,7 +953,7 @@ class EmptyRequiredChecksPruningTests(unittest.TestCase):
         rs = ruleset(70, "sylphx-merge-queue", POLICY["settings"], checks=(), reviews=0)
         gh = FakeGh({"SylphxAI/example": rs})
         fleet = amq.read_org(gh, "SylphxAI")
-        amq.enrich_extra_approval(gh, fleet, {}, set())
+        amq.enrich_ruleset_details(gh, fleet, {}, set())
         rows = amq.plan(fleet, POLICY, {})
         row = next(r for r in rows if r["id"] == 70)
         self.assertEqual(row["status"], "DRIFT")
@@ -997,7 +964,7 @@ class EmptyRequiredChecksPruningTests(unittest.TestCase):
             self.assertEqual([r["type"] for r in gh.rulesets["SylphxAI/example"]["rules"]],
                              ["merge_queue", "pull_request"])
             fleet2 = amq.read_org(gh, "SylphxAI")
-            amq.enrich_extra_approval(gh, fleet2, {}, set())
+            amq.enrich_ruleset_details(gh, fleet2, {}, set())
             rows2 = amq.plan(fleet2, POLICY, {})
             self.assertEqual(next(r for r in rows2 if r["id"] == 70)["status"], "OK")
             self.assertEqual(amq.apply(gh, rows2, POLICY, pathlib.Path(directory), pause=0), [])
@@ -1036,13 +1003,13 @@ class BypassAuditTests(unittest.TestCase):
                 rc = amq.main(["--policy", policy_file.name, "--audit-bypasses", "--json", *extra], gh=gh)
         return rc, json.loads(out.getvalue()) if out.getvalue().strip() else []
 
-    def test_clean_bypass_actors_passes(self):
+    def test_exact_scope_admin_bypasses_pass(self):
         gh = self.AuditGh(
             {"SylphxAI/example": ruleset(10, "sylphx-merge-queue", POLICY["settings"], reviews=0)},
             enterprises={"acme": [{"id": 1, "name": "ent-base", "source_type": "Enterprise",
-                                   "enforcement": "active", "bypass_actors": []}]},
+                                   "enforcement": "active", "bypass_actors": [{**amq.ORG_ADMIN, "actor_id": None}]}]},
             org_rulesets={"SylphxAI": [{"id": 2, "name": "org-ci", "source_type": "Organization",
-                                        "enforcement": "active", "bypass_actors": []}]},
+                                        "enforcement": "active", "bypass_actors": [{**amq.ORG_ADMIN, "actor_id": None}]}]},
         )
         rc, rows = self.run_audit(gh, "--enterprise", "acme", "--org", "SylphxAI", "--repo", "SylphxAI/example")
         self.assertEqual(rc, 0)
@@ -1061,14 +1028,53 @@ class BypassAuditTests(unittest.TestCase):
                 self.assertEqual(rc, 1)
                 self.assertEqual(rows[0]["status"], "UNREADABLE")
 
-    def test_non_empty_bypass_actors_fails_closed(self):
+    def test_unapproved_bypass_actors_fail_even_alongside_admins(self):
+        for kind, aid, mode in (("Integration", 999, "always"), ("Team", 5, "always"),
+                                ("User", 1, "always"), ("RepositoryRole", 4, "always"),
+                                ("OrganizationAdmin", 1, "exempt")):
+            with self.subTest(kind=kind):
+                rs = ruleset(10, "sylphx-merge-queue", POLICY["settings"], reviews=0)
+                rs["bypass_actors"].append({"actor_id": aid, "actor_type": kind, "bypass_mode": mode})
+                rc, rows = self.run_audit(self.AuditGh({"SylphxAI/example": rs}), "--repo", "SylphxAI/example")
+                self.assertEqual((rc, rows[0]["status"]), (1, "VIOLATION"))
+                self.assertIn("unauthorized", rows[0]["reason"])
+
+    def test_missing_admin_is_distinct_from_unauthorized_bypass(self):
         rs = ruleset(10, "sylphx-merge-queue", POLICY["settings"], reviews=0)
-        rs["bypass_actors"] = [{"actor_id": 999, "actor_type": "Integration", "bypass_mode": "always"}]
-        gh = self.AuditGh({"SylphxAI/example": rs})
-        rc, rows = self.run_audit(gh, "--repo", "SylphxAI/example")
-        self.assertEqual(rc, 1)
-        self.assertEqual(rows[0]["status"], "VIOLATION")
-        self.assertIn("Integration 999 (always)", amq.render_bypass_audit(rows))
+        rs["bypass_actors"] = []
+        rc, rows = self.run_audit(self.AuditGh({"SylphxAI/example": rs}), "--repo", "SylphxAI/example")
+        self.assertEqual((rc, rows[0]["status"]), (1, "VIOLATION"))
+        self.assertIn("missing", rows[0]["reason"])
+
+    def test_bypass_only_drift_replaces_unapproved_role_and_adds_admin(self):
+        repo = "SylphxAI/example"
+        rs = ruleset(10, "sylphx-merge-queue", POLICY["settings"], reviews=0)
+        rs["bypass_actors"] = [{"actor_type": "Team", "actor_id": 5, "bypass_mode": "always"}]
+        gh = self.AuditGh({repo: rs})
+        fleet = amq.read_org(gh, "SylphxAI")
+        amq.enrich_ruleset_details(gh, fleet, {}, {repo})
+        rows = amq.plan(fleet, POLICY, {}, {repo})
+        drift = next(r for r in rows if r["status"] == "DRIFT")
+        self.assertEqual(set(drift["changes"]), {"bypass_actors"})
+        with tempfile.TemporaryDirectory() as d:
+            results = amq.apply(gh, rows, POLICY, pathlib.Path(d), pause=0)
+        self.assertEqual([r["result"] for r in results], ["APPLIED"])
+        self.assertEqual(gh.puts[0][1]["bypass_actors"], [amq.ORG_ADMIN, amq.REPO_ADMIN])
+        self.assertEqual(gh.puts[0][1]["rules"], rs["rules"])
+
+    def test_redacted_bypass_list_blocks_writes(self):
+        repo = "SylphxAI/example"
+        rs = ruleset(10, "sylphx-merge-queue", OLD, reviews=0)
+        rs.pop("bypass_actors")
+        gh = self.AuditGh({repo: rs})
+        fleet = amq.read_org(gh, "SylphxAI")
+        amq.enrich_ruleset_details(gh, fleet, {}, {repo})
+        rows = amq.plan(fleet, POLICY, {}, {repo})
+        self.assertIn("UNREADABLE", {r["status"] for r in rows})
+        with tempfile.TemporaryDirectory() as d:
+            results = amq.apply(gh, rows, POLICY, pathlib.Path(d), pause=0)
+        self.assertIn("no writes performed", results[0]["result"])
+        self.assertEqual(gh.puts, [])
 
     def test_empty_audit_population_fails_closed(self):
         gh = self.AuditGh({})
