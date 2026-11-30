@@ -58,13 +58,14 @@ def ruleset(rid: int, name: str, params: dict | None, checks=("ci-ok",), reviews
 
 class FakeGh:
     def __init__(self, repos: dict[str, dict], fail: dict[str, Exception] | None = None,
-                 properties: dict[str, list | Exception] | None = None):
+                 properties: dict[str, list | Exception] | None = None, archived: tuple[str, ...] = ()):
         self.rulesets = repos  # "org/name" -> ruleset body
         self.puts: list[tuple[str, dict]] = []
         self.queries = 0
         self.fail = fail or {}
         self.orgs = POLICY["orgs"]
         self.properties = properties or {}
+        self.archived = archived
         self.property_reads = []
         self.detail_reads = []
 
@@ -76,7 +77,7 @@ class FakeGh:
         org = next((o for o in self.orgs if f'login:"{o}"' in query), "")
         inherited = None  # one enterprise ruleset, listed under every repository, as GitHub does
         for repo, rs in self.rulesets.items():
-            if repo.split("/")[0] != org:
+            if repo.split("/")[0] != org or (repo in self.archived and "isArchived:false" in query):
                 continue
             check_rule = next((r for r in rs["rules"] if r["type"] == "required_status_checks"), None)
             checks = check_rule["parameters"] if check_rule else None
@@ -252,11 +253,10 @@ class PlanTests(unittest.TestCase):
 
     def test_archived_retired_repository_is_excluded_and_writes_nothing(self):
         gh = FakeGh({"SylphxAI/work": ruleset(11, "sylphx-merge-queue", OLD),
-                     "SylphxAI/sylphx": ruleset(12, "sylphx-merge-queue", OLD)})
+                     "SylphxAI/sylphx": ruleset(12, "sylphx-merge-queue", OLD)}, archived=("SylphxAI/work",))
         rows = {r["repo"]: r for r in amq.plan(amq.read_org(gh, "SylphxAI"), POLICY,
                                                amq.excluded(POLICY, amq.hands_off_repos()))}
-        self.assertEqual(rows["SylphxAI/work"]["status"], "EXCLUDED")
-        self.assertEqual(rows["SylphxAI/work"]["changes"], {})
+        self.assertNotIn("SylphxAI/work", rows)
         with tempfile.TemporaryDirectory() as directory:
             amq.apply(gh, list(rows.values()), POLICY, pathlib.Path(directory), pause=0)
         self.assertEqual([repo for repo, _ in gh.puts], ["SylphxAI/sylphx"])
@@ -276,7 +276,7 @@ class ApplyTests(unittest.TestCase):
     def fake(self, **kw):
         return FakeGh({"SylphxAI/desk-tools": ruleset(10, "sylphx-merge-queue", OLD, extra=True),
                        "SylphxAI/work": ruleset(11, "sylphx-merge-queue", OLD),
-                       "SylphxAI/janus": ruleset(12, "ci-must-pass", None)}, **kw)
+                       "SylphxAI/janus": ruleset(12, "ci-must-pass", None)}, archived=("SylphxAI/work",), **kw)
 
     def run_main(self, gh, *argv):
         out = io.StringIO()
@@ -414,10 +414,18 @@ class ApplyTests(unittest.TestCase):
     def test_all_four_organizations_and_the_platform_repo_are_covered(self):
         self.assertEqual(POLICY["orgs"], ["SylphxAI", "Cubeage", "EpiowAI", "OzyrixLtd"])
         skip = amq.excluded(POLICY, amq.hands_off_repos())
-        for repo in ("Cubeage/cubeage-platform", "SylphxAI/bgca", "SylphxAI/openclaw-sylphx"):
+        for repo in ("Cubeage/cubeage-platform", "SylphxAI/bgca"):
             self.assertIn(repo, skip)
 
         self.assertNotIn("Cubeage/hk-mahjong-tycoon", skip)
+
+    def test_shipped_policy_has_no_queue_entries_for_retired_or_renamed_repos(self):
+        data = json.loads((ROOT / "policy" / "merge-queue.json").read_text())
+        names = {name for section in ("exclude", "overrides", "required_checks", "fast_gate_overrides")
+                 for entry in data[section] for name in (entry["repo"], *entry.get("repo_aliases", []))}
+        self.assertIn("SylphxAI/sylphx", names)
+        self.assertIn("SylphxAI/anyagents", names)
+        self.assertFalse(names & {"SylphxAI/cloud", "SylphxAI/openclaw-sylphx", "SylphxAI/spiron", "SylphxAI/work"})
 
     def test_first_403_stops_the_run(self):
         # A 403 on the write stops the run: no ruleset after it is written.
@@ -511,7 +519,6 @@ class RequiredCheckTests(unittest.TestCase):
             "check_response_timeout_minutes": 60,
         }
         for repo, rs_name in (("SylphxAI/sylphx", "sylphx-merge-queue"),
-                              ("SylphxAI/spiron", "sylphx-merge-queue"),
                               ("SylphxAI/keel", "sylphx-merge-queue")):
             self.assertEqual(amq.desired_settings(SHIPPED_POLICY, repo, rs_name), tier1)
 

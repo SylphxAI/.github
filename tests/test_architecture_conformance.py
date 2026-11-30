@@ -60,7 +60,7 @@ class GitFixture:
         self.git('add', '.')
         self.git('commit', '-qm', 'fixture', '--allow-empty')
 
-    def check(self, base=None, repository='SylphxAI/spiron', today=TODAY):
+    def check(self, base=None, repository='SylphxAI/anyagents', today=TODAY):
         report = self.root.parent / (self.root.name + '-report.json')
         result = subprocess.run(['python3', str(ACTION / 'stack_conformance.py'), 'check',
             '--repo', str(self.root), '--base', base or self.base, '--head', 'HEAD',
@@ -84,7 +84,7 @@ class PublicEntryPointTests(unittest.TestCase):
                     self.assertEqual(bool([r for r in report['findings'] if r['class'] == cls]), bad)
                     self.assertEqual(report['commit'], f.git('rev-parse', 'HEAD').strip())
                     for row in report['findings']:
-                        self.assertEqual(row['repository'], 'SylphxAI/spiron')
+                        self.assertEqual(row['repository'], 'SylphxAI/anyagents')
                         self.assertEqual(row['commit'], report['commit'])
                         self.assertTrue(row['contract'].startswith('https://github.com/SylphxAI/skills/'))
                         self.assertIsInstance(row['line'], int)
@@ -179,7 +179,7 @@ class PublicEntryPointTests(unittest.TestCase):
 
 
 class StructuralBoundaryTests(unittest.TestCase):
-    def evaluate(self, files, repository='SylphxAI/spiron', changed=None):
+    def evaluate(self, files, repository='SylphxAI/anyagents', changed=None):
         return a.evaluate(sc.DictTree(files), repository, changed, TODAY)
 
     def test_docs_comments_strings_and_test_paths_are_negatives(self):
@@ -267,7 +267,7 @@ class StructuralBoundaryTests(unittest.TestCase):
 
     def decision(self, row):
         return {k: row[k] for k in ('path', 'line', 'class', 'rule', 'source_sha256')} | {
-            'repository': 'SylphxAI/spiron', 'owner': 'owner-infrastructure',
+            'repository': 'SylphxAI/anyagents', 'owner': 'owner-infrastructure',
             'reason': 'Required minimum for database quorum', 'contract': a.CONTRACT + '#scale',
             'authority': 'https://company.test/decision/1', 'evidence': 'https://company.test/proof/1',
             'reconsideration': 'When consensus storage supports scale to zero', 'expires': '2026-11-29'}
@@ -400,7 +400,7 @@ class BaselineEntryPointTests(unittest.TestCase):
                      'uses: SylphxAI/.github/.github/actions/stack-conformance@bc664ac7410c00d233fe4f729b6747969a4a9bed # main\n'})
             f.commit()
             existing = f.git('rev-parse', 'HEAD').strip()
-            row = a.evaluate(sc.DictTree({path: source}), 'SylphxAI/spiron', None, TODAY)['findings'][0]
+            row = a.evaluate(sc.DictTree({path: source}), 'SylphxAI/anyagents', None, TODAY)['findings'][0]
             record = a.baseline_key(row)
             f.write({'.github/stack-departures.txt': a.BASELINE_MARKER + '\n' +
                      sc.adoption.RULE_MARKER + 'architecture/C5/polling-loop\n' + record + '\n'})
@@ -423,7 +423,7 @@ class BaselineEntryPointTests(unittest.TestCase):
             f.write({path: source, '.github/stack-departures.txt': a.BASELINE_MARKER + '\n'})
             f.commit()
             base = f.git('rev-parse', 'HEAD').strip()
-            row = a.evaluate(sc.DictTree({path: source}), 'SylphxAI/spiron', None, TODAY)['findings'][0]
+            row = a.evaluate(sc.DictTree({path: source}), 'SylphxAI/anyagents', None, TODAY)['findings'][0]
             f.write({'.github/stack-departures.txt': a.BASELINE_MARKER + '\n' + a.baseline_key(row) + '\n'})
             f.commit()
             result, report = f.check(base=base)
@@ -462,7 +462,7 @@ class HistoricalDecisionTests(unittest.TestCase):
 
     def files(self):
         files = dict([VIOLATIONS['C5'], VIOLATIONS['C4']])
-        rows = a.evaluate(sc.DictTree(files), 'SylphxAI/spiron', None, self.TODAY)['findings']
+        rows = a.evaluate(sc.DictTree(files), 'SylphxAI/anyagents', None, self.TODAY)['findings']
         decision = self.decision(next(row for row in rows if row['class'] == 'C5'))
         decision['expires'] = '2026-11-06'
         files[self.DECISIONS] = json.dumps({'version': 1, 'decisions': [decision]})
@@ -475,7 +475,7 @@ class HistoricalDecisionTests(unittest.TestCase):
         files, expected = self.files()
         for today, exempt in [(datetime.date(2026, 11, 6), True), (self.TODAY, False)]:
             with self.subTest(today=today):
-                report = a.evaluate(sc.DictTree(files), 'SylphxAI/spiron', None, today,
+                report = a.evaluate(sc.DictTree(files), 'SylphxAI/anyagents', None, today,
                                     ignore_expired=True)
                 self.assertEqual(list(map(a.baseline_key, report['findings'])),
                                  list(map(a.baseline_key, expected)))
@@ -483,7 +483,7 @@ class HistoricalDecisionTests(unittest.TestCase):
                 self.assertEqual(bool(report['decisions']), exempt)
                 row = next(row for row in report['findings'] if row['class'] == 'C5')
                 self.assertEqual(bool(row['decision']), exempt)
-        report = a.evaluate(sc.DictTree(files), 'SylphxAI/spiron', None, self.TODAY)
+        report = a.evaluate(sc.DictTree(files), 'SylphxAI/anyagents', None, self.TODAY)
         self.assertEqual(len(report['decision_errors']), 1)
         self.assertEqual(len(report['findings']), len(expected))
         self.assertEqual(report['unreadable'], [])
@@ -497,7 +497,7 @@ class HistoricalDecisionTests(unittest.TestCase):
             with self.subTest(message=message):
                 files[self.DECISIONS] = json.dumps({'version': 1, 'decisions': rows})
                 with self.assertRaisesRegex(ValueError, message):
-                    a.evaluate(sc.DictTree(files), 'SylphxAI/spiron', None, self.TODAY,
+                    a.evaluate(sc.DictTree(files), 'SylphxAI/anyagents', None, self.TODAY,
                                ignore_expired=True)
 
     def test_removing_expired_decision_passes_but_new_debt_and_expired_head_fail(self):
@@ -536,12 +536,12 @@ class HistoricalDecisionTests(unittest.TestCase):
             'uses: SylphxAI/.github/.github/actions/stack-conformance@bc664ac7410c00d233fe4f729b6747969a4a9bed # main\n')
         head = {path: text for path, text in files.items() if path != self.DECISIONS}
         report = sc.adoption.plan_adoption(sc.DictTree(files), sc.DictTree(head),
-            'SylphxAI/spiron', shared_repo=str(ROOT), today=self.TODAY)
+            'SylphxAI/anyagents', shared_repo=str(ROOT), today=self.TODAY)
         self.assertEqual({line for line in sc.parse_baseline(report['baseline_text'])
                           if line.startswith('architecture ')}, {a.baseline_key(row) for row in expected})
         with self.assertRaisesRegex(ValueError, 'architecture decision expired:'):
             sc.adoption.plan_adoption(sc.DictTree(files), sc.DictTree(files),
-                'SylphxAI/spiron', shared_repo=str(ROOT), today=self.TODAY)
+                'SylphxAI/anyagents', shared_repo=str(ROOT), today=self.TODAY)
 
     def test_relocated_source_ignores_only_the_base_expiry(self):
         files, expected = self.files()
@@ -555,7 +555,7 @@ class HistoricalDecisionTests(unittest.TestCase):
         (fixture.root / prefix / self.DECISIONS).unlink()
         fixture.commit()
         current = sc.Tree(str(fixture.root), 'HEAD')
-        records = [{'prefix': prefix, 'base_tree': 'a' * 40, 'source_repository': 'SylphxAI/spiron',
+        records = [{'prefix': prefix, 'base_tree': 'a' * 40, 'source_repository': 'SylphxAI/anyagents',
                     'source_commit': 'b' * 40, 'source_tree': 'c' * 40, 'proof': 'exact-origin-tree'}]
         report, errors = sc.source_provenance.architecture_report(current, base, records,
             sc.BASELINE, None, self.TODAY, a, sc.parse_baseline)
@@ -579,7 +579,7 @@ class HistoricalDecisionTests(unittest.TestCase):
             f.commit()
             base = f.git('rev-parse', 'HEAD').strip()
             (f.root / self.DECISIONS).unlink()
-            row = a.evaluate(sc.DictTree({path: source}), 'SylphxAI/spiron', None, self.TODAY)['findings'][0]
+            row = a.evaluate(sc.DictTree({path: source}), 'SylphxAI/anyagents', None, self.TODAY)['findings'][0]
             f.write({sc.BASELINE: a.BASELINE_MARKER + '\n' + sc.adoption.RULE_MARKER +
                      'architecture/C5/polling-loop\n' + a.baseline_key(row) + '\n'})
             f.commit()
@@ -640,7 +640,7 @@ class HistoricalDecisionTests(unittest.TestCase):
         files, rows = self.files()
         decisions = [self.decision(row) | {'expires': '2026-11-06'} for row in rows]
         files[self.DECISIONS] = json.dumps({'version': 1, 'decisions': decisions})
-        reports = [a.evaluate(sc.DictTree(files), 'SylphxAI/spiron', None, day)
+        reports = [a.evaluate(sc.DictTree(files), 'SylphxAI/anyagents', None, day)
                    for day in (self.TODAY, self.TODAY + datetime.timedelta(days=1))]
         for report in reports:
             self.assertEqual(len(report['decision_errors']), len(decisions))
@@ -666,7 +666,7 @@ class HistoricalDecisionTests(unittest.TestCase):
                     sc.datetime, 'datetime') as clock:
                 clock.now.return_value.date.return_value = self.TODAY
                 with self.assertRaisesRegex(SystemExit, 'architecture decision expired:'):
-                    sc.cmd_scan(SimpleNamespace(repo=str(f.root), rev='HEAD', repository='SylphxAI/spiron'))
+                    sc.cmd_scan(SimpleNamespace(repo=str(f.root), rev='HEAD', repository='SylphxAI/anyagents'))
             for row in expected:
                 self.assertIn(a.baseline_key(row), output.getvalue())
 
@@ -808,6 +808,7 @@ class StandardFitRegressionTests(unittest.TestCase):
         build = runpy.run_path(str(ROOT / 'scripts/build_architecture_catalog.py'))['build']
         snapshot = json.loads((ROOT / 'policy/architecture-repositories.json').read_text())
         generated = build(snapshot)
+        self.assertEqual(generated, snapshot)
         self.assertEqual(len(generated['repositories']), sum(s['repository_count'] for s in generated['sources']))
         self.assertEqual({s['organization'] for s in generated['sources']}, {'SylphxAI', 'Cubeage', 'EpiowAI', 'OzyrixLtd'})
         snapshot['sources'].append({'organization': 'TseFamily'})
@@ -816,6 +817,45 @@ class StandardFitRegressionTests(unittest.TestCase):
         self.assertEqual(build(snapshot), generated)
         snapshot['sources'][0]['repository_count'] += 1
         with self.assertRaises(ValueError):
+            build(snapshot)
+
+    def test_catalog_uses_live_canonical_ids_and_preserves_protected_repo(self):
+        data = json.loads((ROOT / 'policy/architecture-repositories.json').read_text())
+        repos = {row['full_name']: row for row in data['repositories']}
+        for name, repo_id in {'SylphxAI/anyagents': 1424221229, 'SylphxAI/sylphx': 1117000933,
+                              'SylphxAI/tryit': 1180846641, 'EpiowAI/epiow-legacy': 1287699702}.items():
+            self.assertEqual(repos[name]['id'], repo_id)
+            self.assertIn((name, repo_id), {(r['repository'], r['repository_id']) for r in data['products']})
+        for name in ('anyagents', 'sylphx', 'sylphx-os', 'sylphx-fabric', 'sylphx-data',
+                     'sylphx-cell', 'sylphx-vcs', 'solid-web'):
+            self.assertIn('SylphxAI/' + name, data['shared_layers'])
+        for name in ('pixzy', 'tryit', 'suite', 'partners'):
+            self.assertIn('SylphxAI/' + name, {r['repository'] for r in data['products']})
+        self.assertNotIn('SylphxAI/cloud', repos)
+        self.assertFalse(any(name.startswith('Hypothesis-Idea/') for name in repos))
+
+    def test_catalog_regeneration_prunes_retired_repos_without_losing_raw_counts(self):
+        import runpy
+        build = runpy.run_path(str(ROOT / 'scripts/build_architecture_catalog.py'))['build']
+        path = ROOT / 'policy/architecture-repositories.json'
+        generated = json.loads(path.read_text())
+        snapshot = json.loads(path.read_text())
+        source = next(s for s in snapshot['sources'] if s['organization'] == 'SylphxAI')
+        source['omitted_retired_count'] -= 1
+        source['repository_count'] += 1
+        snapshot['repositories'].append({'full_name': 'SylphxAI/spiron', 'id': 1159310989, 'archived': True})
+        self.assertEqual(build(snapshot), generated)
+        snapshot['repositories'][-1]['archived'] = False
+        with self.assertRaisesRegex(ValueError, 'no longer archived'):
+            build(snapshot)
+
+    def test_catalog_rejects_a_product_name_that_disagrees_with_its_id(self):
+        import runpy
+        build = runpy.run_path(str(ROOT / 'scripts/build_architecture_catalog.py'))['build']
+        snapshot = json.loads((ROOT / 'policy/architecture-repositories.json').read_text())
+        tryit = next(r for r in snapshot['products'] if r['repository'] == 'SylphxAI/tryit')
+        tryit['repository_id'] = 1152968983  # the archived original, not the live renamed repository
+        with self.assertRaisesRegex(ValueError, 'canonical repository and ID'):
             build(snapshot)
 
 

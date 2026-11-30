@@ -821,9 +821,10 @@ resolved by numeric repository ID in `policy/architecture-repositories.json`;
 the checker contains no hand-maintained product list. Engine, service and tool
 repositories do not become downstream products merely because of their org. The dated paginated census
 covers SylphxAI, Cubeage, EpiowAI and OzyrixLtd
-(2026-11-01 snapshot, with the retired governance repository omitted). TseFamily is a
-personal organization and is excluded from company censuses, baselines and rollouts. Numeric IDs retain identity across canonical
-names. Archived rows remain visible as history and do not seed import rules.
+(2026-11-30 snapshot). Personal and external client organizations are excluded
+from the census. Numeric IDs retain identity across canonical names. Archived
+rows do not seed import rules. The generator omits permanently retired
+identities and records the omitted count separately from the fetched page sizes.
 The policy declares which layers are shared, including Cubeage's platform,
 kit and tycoon engine; Cubeage layers use their own title population.
 
