@@ -10,12 +10,16 @@
   "settings": {
     "merge_method": "SQUASH",
     "grouping_strategy": "HEADGREEN",
-    "max_entries_to_build": 5,
-    "min_entries_to_merge": 2,
-    "max_entries_to_merge": 5,
-    "min_entries_to_merge_wait_minutes": 1,
-    "check_response_timeout_minutes": 20
+    "max_entries_to_build": 3,
+    "min_entries_to_merge": 1,
+    "max_entries_to_merge": 3,
+    "min_entries_to_merge_wait_minutes": 0,
+    "check_response_timeout_minutes": 60
   },
+  "bypass_actors": [
+    {"actor_id": 1, "actor_type": "OrganizationAdmin", "bypass_mode": "always"},
+    {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
+  ],
   "queue_required_status_checks": {
     "strict_required_status_checks_policy": false,
     "note": "Merge queues test the combined head; do not require PR branches to be up to date. Applies only to repository rulesets carrying a merge_queue rule. Non-queue strict flags and all exclusions are preserved."
@@ -45,98 +49,37 @@
       "repo": "Cubeage/solar2d-singular-sdk",
       "ruleset": "sylphx-merge-queue",
       "settings": {
-        "grouping_strategy": "ALLGREEN",
-        "max_entries_to_build": 10,
-        "min_entries_to_merge": 1,
-        "max_entries_to_merge": 10,
-        "min_entries_to_merge_wait_minutes": 0,
-        "check_response_timeout_minutes": 60
+        "grouping_strategy": "ALLGREEN"
       },
-      "reason": "Preserve the existing queue settings read on 2026-11-02 while adopting the Android compilation and package gate; this rollout changes required checks, not queue capacity or grouping."
+      "reason": "Preserve ALLGREEN for the Android compilation and package gate."
     },
     {
       "repo": "Cubeage/hk-mahjong-tycoon-keel",
       "ruleset": "sylphx-merge-queue",
       "settings": {
-        "merge_method": "SQUASH",
         "grouping_strategy": "ALLGREEN",
-        "max_entries_to_build": 10,
-        "min_entries_to_merge": 1,
-        "max_entries_to_merge": 10,
-        "min_entries_to_merge_wait_minutes": 0,
         "check_response_timeout_minutes": 120
       },
-      "reason": "The passing native/browser merge-group gate completed 82 minutes after enqueue on 2026-11-02, beyond the 60-minute deadline. Allow 120 minutes with margin and preserve the repository's other existing queue settings and required checks."
+      "reason": "Keep ALLGREEN; the native/browser gate took 82 minutes on 2026-11-02."
     },
     {
       "repo": "Cubeage/hk-mahjong-tycoon",
       "ruleset": "sylphx-merge-queue",
       "settings": {
         "merge_method": "MERGE",
-        "grouping_strategy": "HEADGREEN",
-        "max_entries_to_build": 2,
-        "min_entries_to_merge": 1,
-        "max_entries_to_merge": 10,
-        "min_entries_to_merge_wait_minutes": 0,
-        "check_response_timeout_minutes": 240
+        "check_response_timeout_minutes": 120
       },
-      "reason": "Unity Android/iOS and backend merge-group gates run beyond the 20-minute Tier-2 deadline; preserve the game repository's live merge method, build concurrency and 240-minute deadline."
-    },
-    {
-      "repo": "Cubeage/cubeage-native-sdk",
-      "ruleset": "sylphx-merge-queue",
-      "settings": {
-        "check_response_timeout_minutes": 60
-      },
-      "reason": "Measured Android and iOS merge-group CI ran 20 to 34 minutes on attempt 1 (2026-11-18), above the 20-minute Tier-2 deadline. Keep a 60-minute deadline while adopting Tier-2 batching."
-    },
-    {
-      "repo": "SylphxAI/sylphx",
-      "ruleset": "sylphx-merge-queue",
-      "settings": {
-        "max_entries_to_build": 8,
-        "min_entries_to_merge": 4,
-        "max_entries_to_merge": 8,
-        "min_entries_to_merge_wait_minutes": 2,
-        "check_response_timeout_minutes": 60
-      },
-      "reason": "Tier-1 high-concurrency monorepo: batch 4 to 8 entries with a 2-minute collection window and 8 concurrent HEADGREEN builds. Keep a 60-minute transition deadline until p90 gate latency stays at or below 5 minutes."
+      "reason": "Preserve the Unity repository merge method and allow the extended native-check deadline."
     },
     {
       "repo": "SylphxAI/keel",
       "ruleset": "sylphx-merge-queue",
       "settings": {
+        "check_response_timeout_minutes": 120,
         "max_entries_to_build": 2,
-        "min_entries_to_merge": 1,
-        "max_entries_to_merge": 2,
-        "min_entries_to_merge_wait_minutes": 0,
-        "check_response_timeout_minutes": 120
+        "max_entries_to_merge": 2
       },
       "reason": "Cap speculative runner demand at two concurrent HEADGREEN builds, merge a single green entry without a collection wait, and give checks up to 120 minutes to complete."
-    },
-    {
-      "repo": "SylphxAI/infra",
-      "ruleset": "infra-main-required-ci",
-      "settings": {
-        "max_entries_to_build": 8,
-        "min_entries_to_merge": 1,
-        "max_entries_to_merge": 8,
-        "min_entries_to_merge_wait_minutes": 0,
-        "check_response_timeout_minutes": 60
-      },
-      "reason": "SylphxAI/infra#6081 measured 182s for merge-queue CI and 330s for PR CI (down from 943s). Remove the 2-minute collection wait so a green entry can merge alone. Keep 8 concurrent builds, up to 8 entries per merge, and the 60-minute deadline. Raise build concurrency from 8 to 16 only after measuring self-hosted runner headroom under concurrent merge-group and PR workloads."
-    },
-    {
-      "repo": "SylphxAI/anyagents",
-      "ruleset": "anyagents-merge-queue",
-      "settings": {
-        "max_entries_to_build": 12,
-        "min_entries_to_merge": 1,
-        "max_entries_to_merge": 12,
-        "min_entries_to_merge_wait_minutes": 0,
-        "check_response_timeout_minutes": 35
-      },
-      "reason": "Keep the existing build concurrency and batching. Use a 35-minute deadline to account for runner allocation and cold-build time in merge-group CI."
     }
   ],
   "required_checks": [
