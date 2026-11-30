@@ -1,4 +1,5 @@
 """Real sparse Git input, large negative inputs, and polling syntax witnesses."""
+import base64
 import datetime
 import importlib.util
 import json
@@ -239,6 +240,94 @@ class CompilerSourceScopeTests(unittest.TestCase):
                 architecture, models = self.reports({'src/policy_pb.ts': source})
                 self.assertEqual([row['rule'] for row in architecture['findings']], ['unexplained-suppression'])
                 self.assertEqual([row['model'] for row in models['findings']], ['gpt-9'])
+
+
+class GitFetchAuthTests(unittest.TestCase):
+    token = 'fixture-only'
+    header = 'AUTHORIZATION: basic ' + base64.b64encode(('x-access-token:' + token).encode()).decode()
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.repo = pathlib.Path(temp.name)
+        env = mock.patch.dict(os.environ, {
+            'GH_TOKEN': self.token, 'GITHUB_SERVER_URL': 'https://github.com',
+            'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_COUNT': '1',
+            'GIT_CONFIG_KEY_0': 'core.abbrev', 'GIT_CONFIG_VALUE_0': '12',
+        })
+        env.start()
+        self.addCleanup(env.stop)
+        self.git('init', '-q')
+        self.git('remote', 'add', 'origin', 'https://github.com/example/private.git')
+        self.git('config', 'remote.origin.promisor', 'true')
+        self.config = self.repo / '.git/config'
+
+    def git(self, *args):
+        subprocess.run(['git', '-C', self.repo, *args], check=True, capture_output=True)
+
+    def transport(self, *, authenticated, status=0, existing=False):
+        real_run = subprocess.run
+
+        def run(args, **kwargs):
+            if 'fetch' not in args:
+                return real_run(args, **kwargs)
+            env = kwargs['env']
+            settings = {env[f'GIT_CONFIG_KEY_{i}']: env[f'GIT_CONFIG_VALUE_{i}']
+                        for i in range(int(env['GIT_CONFIG_COUNT']))}
+            self.assertEqual(settings['core.abbrev'], '12')
+            self.assertNotIn('GH_TOKEN', env)
+            server = os.environ['GITHUB_SERVER_URL']
+            if authenticated and not existing:
+                self.assertEqual(settings[f'http.{server}/.extraHeader'], self.header)
+                self.assertEqual(settings[f'http.{server}/.followRedirects'], 'false')
+            else:
+                self.assertEqual(settings, {'core.abbrev': '12'})
+            self.assertNotIn(self.token, args)
+            self.assertNotIn(self.header, args)
+            self.assertEqual(kwargs['stderr'], subprocess.DEVNULL)
+            self.assertEqual(kwargs['stdout'], subprocess.DEVNULL)
+            return subprocess.CompletedProcess(args, status, stderr=self.header + ' ' + self.token)
+
+        return mock.patch.object(sc.subprocess, 'run', side_effect=run)
+
+    def test_github_fetch_uses_only_child_environment(self):
+        # Cover the public GitHub default and an Actions enterprise server.
+        for server in ('https://github.com', 'https://git.example.invalid:8443'):
+            with self.subTest(server=server), mock.patch.dict(os.environ, GITHUB_SERVER_URL=server):
+                self.git('remote', 'set-url', 'origin', server + '/example/private.git')
+                before = self.config.read_bytes()
+                with self.transport(authenticated=True):
+                    sc.fetch_objects(self.repo, 'origin', '--depth=1', '--filter=blob:none',
+                                     refs=('a' * 40,), failure='base fetch failed')
+                    sc.fetch_missing_blobs(self.repo, 'a' * 40, {'b' * 40})
+                self.assertEqual(self.config.read_bytes(), before)
+                self.assertEqual(os.environ['GIT_CONFIG_COUNT'], '1')
+
+    def test_off_host_and_rewritten_remotes_get_no_token(self):
+        for url in ('https://github.com.example.invalid/example/private.git',
+                    'http://github.com/example/private.git', 'git@github.com:example/private.git'):
+            with self.subTest(url=url):
+                self.git('remote', 'set-url', 'origin', url)
+                with self.transport(authenticated=False):
+                    sc.fetch_missing_blobs(self.repo, 'a' * 40, {'b' * 40})
+        self.git('remote', 'set-url', 'origin', 'https://github.com/example/private.git')
+        self.git('config', 'url.https://mirror.example.invalid/.insteadOf', 'https://github.com/')
+        with self.transport(authenticated=False):
+            sc.fetch_missing_blobs(self.repo, 'a' * 40, {'b' * 40})
+
+    def test_existing_auth_is_not_replaced(self):
+        self.git('config', 'http.https://github.com/.extraHeader', 'Authorization: Basic existing-fixture')
+        before = self.config.read_bytes()
+        with self.transport(authenticated=True, existing=True):
+            sc.fetch_missing_blobs(self.repo, 'a' * 40, {'b' * 40})
+        self.assertEqual(self.config.read_bytes(), before)
+
+    def test_fetch_failure_withholds_transport_diagnostics(self):
+        with self.transport(authenticated=True, status=128):
+            with self.assertRaisesRegex(sc.GitObjectFetchError, r'\(exit 128\); source was not reviewed') as error:
+                sc.fetch_missing_blobs(self.repo, 'a' * 40, {'b' * 40})
+        self.assertNotIn(self.token, str(error.exception))
+        self.assertNotIn(self.header, str(error.exception))
 
 
 class ScannerWalkTests(unittest.TestCase):
