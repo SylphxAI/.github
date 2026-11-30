@@ -51,9 +51,8 @@ class ContractTest(unittest.TestCase):
             folder = root / '.github/workflows'
             folder.mkdir(parents=True)
             (folder / 'invalid.yml').write_text('invalid: [')
-            for repo in ('SylphxAI/bgca', 'SylphxAI/openclaw-sylphx'):
-                with patch.dict(os.environ, {'GITHUB_REPOSITORY': repo}, clear=True):
-                    self.assertEqual(contract.scan_dir(root), [])
+            with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'SylphxAI/bgca'}, clear=True):
+                self.assertEqual(contract.scan_dir(root), [])
 
     def test_valid(self):
         self.assertEqual(self.scan(workflow()), [])

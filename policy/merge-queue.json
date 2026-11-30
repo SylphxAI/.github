@@ -36,16 +36,8 @@
       "reason": "Delivered customer repository: no work unless the customer asks through Kyle."
     },
     {
-      "repo": "SylphxAI/openclaw-sylphx",
-      "reason": "Hosted stopgap: no fixes."
-    },
-    {
       "repo": "Cubeage/cubeage-platform",
       "reason": "Platform repository of Cubeage: its merge queue is changed only by its own team."
-    },
-    {
-      "repo": "SylphxAI/work",
-      "reason": "Archived 2026-10-15: the retired work system. Read-only; its rulesets are left as they are."
     }
   ],
   "overrides": [
@@ -100,7 +92,6 @@
     },
     {
       "repo": "SylphxAI/sylphx",
-      "repo_aliases": ["SylphxAI/cloud"],
       "ruleset": "sylphx-merge-queue",
       "settings": {
         "max_entries_to_build": 8,
@@ -113,18 +104,6 @@
     },
     {
       "repo": "SylphxAI/keel",
-      "ruleset": "sylphx-merge-queue",
-      "settings": {
-        "max_entries_to_build": 8,
-        "min_entries_to_merge": 4,
-        "max_entries_to_merge": 8,
-        "min_entries_to_merge_wait_minutes": 2,
-        "check_response_timeout_minutes": 60
-      },
-      "reason": "Tier-1 high-concurrency monorepo: batch 4 to 8 entries with a 2-minute collection window and 8 concurrent HEADGREEN builds. Keep a 60-minute transition deadline until p90 gate latency stays at or below 5 minutes."
-    },
-    {
-      "repo": "SylphxAI/spiron",
       "ruleset": "sylphx-merge-queue",
       "settings": {
         "max_entries_to_build": 8,
@@ -183,7 +162,6 @@
   "fast_gate_overrides": [
     {
       "repo": "SylphxAI/sylphx",
-      "repo_aliases": ["SylphxAI/cloud"],
       "ruleset": "sylphx-deploy-pins",
       "context": "pin-ok",
       "reason": "The deploy/pins branch is gated by its own check, pin-ok, not by the code gate."

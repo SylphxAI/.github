@@ -42,8 +42,7 @@ another check (the platform's `deploy/pins` branch by `pin-ok`). `exclude` lists
 repositories never read or written; the hands-off repositories of
 `policy/optimistic-merge.json` are always excluded.
 
-Tier-1 high-concurrency monorepos (`SylphxAI/sylphx`, `SylphxAI/spiron`,
-`SylphxAI/keel`) override the default to batch 4 to 8 entries
+Tier-1 high-concurrency monorepos (`SylphxAI/sylphx`, `SylphxAI/keel`) override the default to batch 4 to 8 entries
 with a 2-minute collection window (`max_entries_to_build: 8`,
 `min_entries_to_merge: 4`, `max_entries_to_merge: 8`,
 `min_entries_to_merge_wait_minutes: 2`) and keep a 60-minute transition deadline
@@ -99,7 +98,8 @@ them blocked a merge the fast gate had already passed. A repository ruleset
 that has a `pull_request` rule but no queue (a tags or non-default-branch
 ruleset) is converged too, because the rule holds a review before every merge.
 The hands-off repositories of `policy/optimistic-merge.json` are excluded and
-keep their rule as it is: `SylphxAI/bgca` and `SylphxAI/openclaw-sylphx`.
+keep their rule as it is (currently `SylphxAI/bgca`). Archived repositories
+are not enumerated and do not need a policy exclusion.
 HK Mahjong Tycoon is under active development and is not in that class. Before
 planning, the tool also reads each selected,
 non-excluded repository's custom properties. It excludes `sylphx_delivery=delivered`
