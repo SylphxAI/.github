@@ -28,6 +28,7 @@ It reads git objects only, so base and head need no second checkout.
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime
 import importlib.util
 import json
@@ -213,6 +214,47 @@ class GitObjectFetchError(Exception):
     """A required source acquisition failed; stop instead of retrying other rules."""
 
 
+def fetch_objects(repo, remote, *options, refs=(), payload=None, failure):
+    env = dict(os.environ, GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0")
+    token = env.pop("GH_TOKEN", "")
+    server = env.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
+    if token and re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?", server):
+        # Inspect Git's effective fetch URL, including any insteadOf rewrite.
+        url = subprocess.run(["git", "-C", repo, "remote", "get-url", "--", remote],
+                             text=True, errors="surrogateescape", stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, env=env)
+        if url.returncode == 0 and url.stdout.lower().startswith(server.lower() + "/"):
+            existing = subprocess.run(["git", "-C", repo, "config", "--get-urlmatch", "http.extraHeader",
+                                       url.stdout.rstrip("\n")], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                      env=env)
+            # Use the action token only if checkout did not leave its own auth.
+            if not re.match(rb"\s*authorization\s*:", existing.stdout, re.I):
+                settings = {
+                    f"http.{server}/.extraHeader": "AUTHORIZATION: basic " +
+                        base64.b64encode(("x-access-token:" + token).encode()).decode("ascii"),
+                    f"http.{server}/.followRedirects": "false",
+                }
+                count = int(env.get("GIT_CONFIG_COUNT", "0"))
+                for i, (key, value) in enumerate(settings.items(), count):
+                    env[f"GIT_CONFIG_KEY_{i}"] = key
+                    env[f"GIT_CONFIG_VALUE_{i}"] = value
+                env["GIT_CONFIG_COUNT"] = str(count + len(settings))
+                env.pop("GIT_CURL_VERBOSE", None)
+                env.update(GIT_TRACE_CURL="0", GIT_TRACE_REDACT="1",
+                           GIT_TRACE2_CONFIG_PARAMS="", GIT_TRACE2_ENV_VARS="")
+    # Never emit transport diagnostics: Git can include authenticated URLs or
+    # header values in them. Both acquisition paths must fail closed.
+    try:
+        result = subprocess.run(["git", "-C", repo, "-c", "fetch.negotiationAlgorithm=noop",
+                                 "fetch", "--no-tags", "--recurse-submodules=no", *options,
+                                 "--", remote, *refs], input=payload, text=True,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, timeout=60)
+    except subprocess.TimeoutExpired:
+        raise GitObjectFetchError(f"{failure} (timed out after 60s); source was not reviewed") from None
+    if result.returncode:
+        raise GitObjectFetchError(f"{failure} (exit {result.returncode}); source was not reviewed")
+
+
 def fetch_missing_blobs(repo, rev, objects):
     """One explicit promisor fetch, never one automatic fetch per cat-file request."""
     config = subprocess.run(["git", "-C", repo, "config", "--get-regexp", r"^remote\..*\.promisor$"],
@@ -224,18 +266,10 @@ def fetch_missing_blobs(repo, rev, objects):
                          ": blob:none/partial checkout has no configured promisor remote; source was not reviewed")
     print(f"stack conformance: bulk-fetching {len(objects)} missing candidate Git blobs for {rev}",
           file=sys.stderr, flush=True)
-    try:
-        result = subprocess.run(["git", "-C", repo, "-c", "fetch.negotiationAlgorithm=noop", "fetch",
-            "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none",
-            remotes[0], "--stdin"], input="".join(oid + "\n" for oid in sorted(objects)),
-            text=True, capture_output=True, timeout=60,
-            env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"})
-    except subprocess.TimeoutExpired:
-        raise GitObjectFetchError("bulk-fetch of required Git blobs timed out after 60s for " + rev +
-                         "; blob:none/partial checkout source was not reviewed") from None
-    if result.returncode:
-        raise GitObjectFetchError("bulk-fetch of required Git blobs failed for " + rev +
-                         f" (exit {result.returncode}); blob:none/partial checkout source was not reviewed")
+    # Direct blob wants work with blob:none; the filter still excludes unrelated objects.
+    fetch_objects(repo, remotes[0], "--no-write-fetch-head", "--filter=blob:none", "--stdin",
+                  payload="".join(oid + "\n" for oid in sorted(objects)),
+                  failure="bulk-fetch of required Git blobs failed for " + rev)
 
 
 class Tree:
@@ -795,7 +829,7 @@ def decide(found: list[str], head_baseline: set[str] | None,
 
 def has_rev(repo: str, rev: str) -> bool:
     return subprocess.run(["git", "-C", repo, "cat-file", "-e", f"{rev}^{{commit}}"],
-                          capture_output=True).returncode == 0
+                          capture_output=True, env={**os.environ, "GIT_NO_LAZY_FETCH": "1"}).returncode == 0
 
 
 def added_lines(repo, base, head):
@@ -882,8 +916,8 @@ def cmd_check(args) -> int:
         if args.base:
             progress("reading the base Git tree")
             if not has_rev(args.repo, args.base):
-                subprocess.run(["git", "-C", args.repo, "fetch", "--quiet", "--no-tags",
-                                "--depth=1", "--filter=blob:none", "origin", args.base], check=False)
+                fetch_objects(args.repo, "origin", "--quiet", "--depth=1", "--filter=blob:none",
+                              refs=(args.base,), failure="base commit fetch failed for " + args.base)
             if not has_rev(args.repo, args.base):
                 raise SystemExit("base commit is unavailable; check did not review the change")
             base_tree = Tree(args.repo, args.base, progress=reads, blob_cache=blob_cache)
