@@ -64,11 +64,30 @@ the existing publisher's `pull,push` request.
 
 ## 3-Patch Circuit Breaker
 
-The [weekly audit](.github/workflows/circuit-breaker-audit.yml) flags policy and CI
+The [weekly audit](.github/workflows/circuit-breaker-audit.yml) reports policy and CI
 paths touched by more than two commits in 14 days. A trip calls for a root-boundary
-refactor, not another patch. It does not block the merge queue. Audit complete
-local worktrees (current HEAD) with `python3 scripts/circuit_breaker_audit.py . /path/to/another/repo`.
-JSON goes to stdout and Markdown to stderr; add `--fail-on-trip` for a nonzero exit on a trip.
+refactor, not another patch. The summary also shows what share of commits touched
+at least one matched path. A commit touching multiple policy files counts once
+in that share. This is a commit metric, not a count of pull requests.
+
+Call the workflow from a scheduled workflow or a CI job:
+
+```yaml
+jobs:
+  policy-churn:
+    uses: SylphxAI/.github/.github/workflows/circuit-breaker-audit.yml@main
+```
+
+Defaults are report-only. Use `with: {fail-on-trip: true, max-policy-share: '5.0'}`
+to fail if any path exceeds its touch limit or the repository exceeds 5% policy
+commits. The share limit compares the unrounded percentage; equality passes.
+Use `days`, `max-touches`, or newline-separated `extra-globs` to adjust the scan.
+In an existing job, the [composite action](.github/actions/circuit-breaker-audit/action.yml)
+takes the same inputs after a checkout with `fetch-depth: 0`.
+
+Audit complete local worktrees (their current HEADs) with
+`python3 scripts/circuit_breaker_audit.py . /path/to/another/repo`.
+JSON goes to stdout and Markdown to stderr unless redirected with `--markdown`.
 
 ## Repository settings
 
