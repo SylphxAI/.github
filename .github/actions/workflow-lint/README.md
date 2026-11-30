@@ -20,32 +20,12 @@ it exempts neither its job nor another step. Dependency audit policy is unchange
     contract-mode: enforce
 ```
 
-The default `rules: all` preserves the full lint. A caller adopting only PR
-supersession or bounded artifact retention can use one step in existing CI
-without enabling other rule families:
-
-```yaml
-- uses: SylphxAI/.github/.github/actions/workflow-lint@<commit>
-  with:
-    rules: pr-concurrency
-```
-
-```yaml
-- uses: SylphxAI/.github/.github/actions/workflow-lint@<commit>
-  with:
-    rules: artifact-retention
-```
-
-Each rule-scoped mode runs only its selected checker over checkout workflow
-files (and `.github/actions/**/action.y*ml` for `artifact-retention`). It does
-not run actionlint, performance, timeout, failure-masking, ci-ok closure,
-expected-check declaration or runner-routing checks. Existing findings in those
-families are separate debt, not exemptions to the selected rule. Invalid or
-empty `rules` values fail closed. `contract-mode` does not weaken a rule-scoped
-check. For an offline scoped check:
+The default `rules: all` runs full lint. To check only bounded artifact retention and
+diagnostic uploads (without actionlint or the other contract rules), use
+`rules: artifact-retention`. Existing findings are not exemptions to the selected
+rule. Invalid or empty `rules` values fail closed. For an offline scoped check:
 
 ```sh
-WORKFLOW_LINT_RULES=pr-concurrency python3 path/to/workflow-lint/contract.py
 WORKFLOW_LINT_RULES=artifact-retention python3 path/to/workflow-lint/contract.py
 ```
 
@@ -59,24 +39,14 @@ With full lint selected, the contract scans `.github/workflows/*.yml` and `*.yam
   except to literal `false`, at job or step level, or run `|| true`. The only
   step exception is a 3-day artifact upload that runs exclusively on `failure()`:
   ignoring an error in that upload cannot mask the failure that triggered it.
-- Every independently triggered `pull_request` or `merge_group` job must be
-  in that event's `ci-ok` transitive `needs` closure. The shared `ci-ok` action
-  is also recognized under a different job ID, including local action paths.
-  On `merge_group`, when a job has the explicit `ci-ok` ID or name, only
-  explicit `ci-ok` jobs anchor coverage. Another aggregate cannot cover
-  itself: the queue may remove membership as soon as the required check passes.
-  Legacy `ci-ok-polling` gates cover their nonignored observed checks across
-  workflows; ignored or unresolved check names are not assumed covered.
-- An intentionally nonblocking workflow declares a header comment with a reason:
-  `# optimistic-merge: advisory — Nonblocking diagnostic report.`
-  A bare marker, a comment in a run body or an independent reusable-workflow
-  run cannot establish coverage. A reusable call in the gate does not await a
-  separate PR-triggered run of that workflow; use `workflow_call` for required work.
 - Without an explicit aggregate graph, the legacy failure-masking check still
-  treats every job as required. Advisory jobs still need timeouts.
+  treats every job as required.
+
+Standalone workflows need no special comments or links to a local ci-ok.
+GitHub rulesets determine which checks are required for a merge.
 
 `contract-mode: report-only` emits warnings and a count for legacy timeout
-and failure-propagation findings. Gate coverage, enrolled declaration drift, manual approval/maintenance booking, `actions/upload-artifact` policy violations and
+and failure-propagation findings. Enrolled declaration drift, manual approval/maintenance booking, `actions/upload-artifact` policy violations and
 [R8 merge-lane routing](../../../docs/merge-lane.md) remain blocking in either
 mode. R8 follows all workflows in the checkout and their local reusable calls,
 including matrices, input defaults and job conditions, using the same core as
@@ -97,7 +67,7 @@ Delivered customer repositories are excluded via the same `sylphx_delivery`
 property check as the performance rule. In Actions, an unreadable property
 skips the rule rather than changing a customer's workflow.
 
-The runner needs Python 3 and pip. The action installs PyYAML 6.0.3 into a
+The runner needs Python 3 and pip. The action installs PyYAML 6.0.4 into a
 runner-temporary directory; it does not modify the runner's system packages.
 For an offline inventory after installing that dependency, run from the repo:
 
@@ -110,109 +80,13 @@ checkout's workflows. Python tests are `python -m unittest discover -s tests
 -p test_workflow_contract.py` from the shared action repository.
 
 
-## PR supersession
+## Concurrency
 
-PR-triggered workflows (`pull_request` or `pull_request_target`) require
-workflow-level concurrency that cancels superseded PR work without cancelling
-or evicting non-PR runs. This rule blocks even in `report-only` mode:
-
-```yaml
-concurrency:
-  group: ${{ (github.event_name == 'pull_request' || github.event_name == 'pull_request_target') && format('{0}-pr-{1}', github.workflow, github.event.pull_request.number) || format('{0}-run-{1}', github.workflow, github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'pull_request_target' }}
-```
-
-A `github.ref` fallback is not safe: even with `cancel-in-progress: false`,
-GitHub's default single pending slot replaces an older queued run. Non-PR
-runs therefore use `github.run_id`. Workflow names and the disjoint `-pr-` /
-`-run-` namespaces prevent cross-workflow and numeric-ID collisions.
-
-After YAML parsing, scalar values must match the literal canonical form above
-byte-for-byte. No normalization is applied: `$ {{` is a literal string, not an
-expression opener. YAML mapping layout is independent of scalar identity. The existing single-`pull_request`
-variant is accepted only without `pull_request_target` or `workflow_call`.
-Equivalent rewritten expressions, unknown selectors and arbitrary opt-outs are
-refused with `non-canonical concurrency expression; use the canonical form or
-add a named exception`. No event payload or caller input is assumed absent.
-Workflows without a PR trigger, including `workflow_call`-only definitions and
-`workflow_run` producers, are outside this rule. Mixed PR/reusable
-workflows require the two-PR-event canonical form because callers supply events.
-
-Named exceptions require a column-zero header before `jobs`, a specific reason,
-and an exact alternative declared in `pr_concurrency.py`:
-
-- `complete-evidence` accepts only the following run-isolated, noncancelling block:
-
-  ```yaml
-  # pr-concurrency: exception complete-evidence — Every qualification must finish.
-  concurrency:
-    group: ${{ github.workflow }}-run-${{ github.run_id }}
-    cancel-in-progress: false
-  ```
-
-- `independent-verdict` uses that same run-isolated, noncancelling workflow
-  block in a workflow without `workflow_call`, exactly one job with
-  `if: ${{ always() }}` (or `if: always()`) and no
-  job concurrency, and native locks on **every other job**, including reusable
-  callers. Each work job's group is its literal job ID plus `-` plus the
-  canonical two-PR-event group above; its cancellation expression is the
-  canonical two-PR-event guard. The verdict's `needs` must name every work job
-  exactly once. This keeps an unconditional required verdict outside the lock
-  its replacement needs for admission and cleanup; `github.job` is not used
-  as a concurrency-context value. Work-job IDs must also be distinct ignoring
-  case because GitHub concurrency groups are case insensitive. All caller jobs,
-  including the verdict and reusable callers, must be non-matrix: expanded work
-  siblings would share the same literal group and cancel or evict each other,
-  while a matrix verdict would no longer be a single emitted verdict. Matrices
-  inside an unlocked callee remain allowed. Work-job `if`
-  conditions must retain GitHub's implicit `success()` guard: omit the condition
-  or use expressions without explicit `always`, `success`, `failure` or
-  `cancelled` function calls. The rule conservatively refuses those tokens
-  rather than evaluating their boolean combinations; a surviving work job
-  could otherwise retain the lock needed by replacement cleanup. For example,
-  job `select` uses:
-
-  ```yaml
-  concurrency:
-    group: select-${{ (github.event_name == 'pull_request' || github.event_name == 'pull_request_target') && format('{0}-pr-{1}', github.workflow, github.event.pull_request.number) || format('{0}-run-{1}', github.workflow, github.run_id) }}
-    cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'pull_request_target' }}
-  ```
-
-  The rule establishes lock coverage, not verdict correctness or runner
-  availability. The consumer must retain non-passing cancellation evidence
-  and its independent cleanup path. The unlocked verdict is **not** natively
-  superseded by these work-job locks; any automated sweep's eligibility,
-  including whether same-head duplicates qualify, remains a separate contract.
-  Every reusable call (including a reusable verdict) must resolve from the
-  supplied workflow inventory to `./.github/workflows/<file>.yml` or `.yaml`.
-  The callee must declare `workflow_call`, contain jobs, and have
-  no workflow-level or job-level `concurrency` declarations and no nested
-  reusable calls. Step-level action uses remain allowed. Missing inventory,
-  missing or malformed callees, external references and any declared callee
-  lock are refused, rather than inferring whether another group can collide.
-  Both full and rule-scoped scans pass the same complete local inventory.
-
-- `base-retarget` admits only the literal `BASE_RETARGET` metadata routing form,
-  the `PR metadata` workflow name and the declared non-reusable trigger set.
-- `code-pr-association` admits only the literal `CODE_PR_ASSOCIATION` form,
-  the `Project control` workflow name, its non-reusable trigger set, and string
-  dispatch declarations for `code-pr` and `junit-producer-run`. Generic dispatch
-  and consumer qualification use unique run IDs; explicit code-PR dispatch joins
-  its named PR evidence group without cancelling it.
-
-- `reusable-regenerate` admits only the canonical two-PR form prefixed
-  `regenerate-`, workflow name `Regenerate`, and `workflow_call` declared. The
-  callee namespace prevents sharing its caller's inherited workflow/run group.
-
-The two metadata alternatives retain the existing base-edit and explicit PR-association contracts.
-A new alternative needs a named, tested literal entry, not a generic exemption
-or symbolic payload evaluator. Bare markers, missing reasons, run-body comments,
-advisory annotations and actionlint ignores grant no exception.
-Tests are
-`python -m unittest discover -s tests -p test_pr_concurrency.py`.
-
-Primary source: [GitHub workflow concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency),
-read 2026-11-07 UTC.
+Use native GitHub Actions concurrency for the workflow's needs. For mixed PR
+and deployment workflows, scope cancellation to superseded PR runs and use
+separate run groups for deployments that must finish. A shared group can evict
+older pending runs even when cancel-in-progress is false. See [GitHub workflow
+concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
 
 ## Resolved expected-check declaration
 

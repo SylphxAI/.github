@@ -407,10 +407,8 @@ class ArtifactRetentionContractIntegrationTests(unittest.TestCase):
             with patch.dict(os.environ, {}, clear=True), \
                     patch.object(contract, "runner_evaluations", side_effect=AssertionError("runner evaluation")), \
                     patch.object(contract, "scan_workflow", side_effect=AssertionError("job contracts")), \
-                    patch.object(contract, "gate_coverage", side_effect=AssertionError("ci-ok closure")), \
                     patch.object(contract, "check_declaration", side_effect=AssertionError("declarations")), \
-                    patch.object(contract, "merge_lane_findings", side_effect=AssertionError("runner routing")), \
-                    patch.object(contract, "pr_concurrency_problems", side_effect=AssertionError("pr concurrency")):
+                    patch.object(contract, "merge_lane_findings", side_effect=AssertionError("runner routing")):
                 self.assertEqual(contract.scan_dir(root, rules="artifact-retention"), [])
                 (act_dir / "action.yaml").write_text(
                     make_composite(upload_step(with_block=["name: nested", "retention-days: 0"]))
@@ -473,7 +471,7 @@ class ArtifactRetentionContractIntegrationTests(unittest.TestCase):
             ["Validate rule selection", "Required workflow contract"],
         )
         validator = action["runs"]["steps"][0]["run"]
-        for rules, expected in (("all", 0), ("pr-concurrency", 0), ("artifact-retention", 0), ("", 1), ("typo", 1)):
+        for rules, expected in (("all", 0), ("artifact-retention", 0), ("", 1), ("typo", 1)):
             checked = subprocess.run(
                 ["bash", "-euo", "pipefail", "-c", validator],
                 env={**os.environ, "RULES": rules},
