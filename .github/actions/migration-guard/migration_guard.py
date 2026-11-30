@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Expand/contract SQL guard, extracted from the shared product migration check.
 
-Read Git objects rather than working-tree files. Merged migrations are immutable;
-new contracting SQL needs a real line comment `-- contract: <released expand>`.
+Read Git objects rather than working-tree files. Merged migrations are immutable
+except for byte-identical directory moves; new contracting SQL needs a real line
+comment `-- contract: <released expand>`.
 The shared drop-phase check may replay SQLite SQL in a disposable memory database.
 """
 from __future__ import annotations
 
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 import hashlib
@@ -3021,6 +3022,80 @@ def tree_files(root: Path, ref: str) -> dict[str, tuple[str, str]]:
     return files
 
 
+REGULAR_FILE_MODES = {"100644", "100755"}
+SHARED_GUARD = "sylphxai/.github/.github/actions/migration-guard"
+
+
+def workflow_scope(env: dict[str, str]) -> tuple[str, str] | None:
+    ref = env.get("GITHUB_WORKFLOW_REF", "").partition("@")[0].split("/", 2)
+    job = env.get("GITHUB_JOB")
+    if len(ref) == 3 and re.fullmatch(r"\.github/workflows/[^/]+\.ya?ml", ref[2]) and job:
+        return ref[2], job
+    return None
+
+
+def base_workflow_directories(root: Path, old_tree: dict[str, tuple[str, str]],
+                              new_tree: dict[str, tuple[str, str]],
+                              workflow: tuple[str, str]) -> list[str] | None:
+    path, job = workflow
+    entry = old_tree.get(path)
+    if entry is None:
+        return None  # A new workflow cannot establish a historical scope.
+    if entry[0] not in REGULAR_FILE_MODES:
+        raise ValueError(f"{path}: base workflow must be a regular file")
+    try:
+        import yaml
+    except ImportError as exc:
+        raise ValueError("PyYAML is required to read the base migration workflow") from exc
+    try:
+        document = yaml.load(git(root, "cat-file", "blob", entry[1]), Loader=yaml.BaseLoader)
+    except yaml.YAMLError as exc:
+        raise ValueError(f"{path}: cannot read base migration workflow: {exc}") from exc
+    jobs = document.get("jobs") if isinstance(document, dict) else None
+    definition = jobs.get(job) if isinstance(jobs, dict) else None
+    steps = definition.get("steps") if isinstance(definition, dict) else None
+    guards = [step.get("with", {}) for step in (steps if isinstance(steps, list) else [])
+              if isinstance(step, dict) and str(step.get("uses", "")).partition("@")[0].lower() == SHARED_GUARD]
+    if not guards:
+        return None  # E.g. a reusable caller; don't infer a scope from other files.
+    if len(guards) == 1 and isinstance(guards[0], dict):
+        value = guards[0].get("migration-directories", "")
+        if isinstance(value, str) and "${{" not in value:
+            return directories(value, allow_empty=True)
+    if entry != new_tree.get(path):
+        raise ValueError(f"{path}: changing migration scope requires one guard step with literal base migration-directories")
+    return None
+
+
+def migration_relocations(root: Path, removed: dict[str, tuple[str, str]],
+                          added: dict[str, tuple[str, str]]) -> dict[str, str]:
+    """Pair only identical, equally numerous blobs with the same migration filename."""
+    if not removed or not added:
+        return {}
+    shared_names = ({PurePosixPath(path).name for path in removed}
+                    & {PurePosixPath(path).name for path in added})
+    digests: dict[str, bytes] = {}
+
+    def grouped(files):
+        groups = defaultdict(list)
+        for path, (mode, oid) in sorted(files.items()):
+            name = PurePosixPath(path).name
+            if name not in shared_names or mode not in REGULAR_FILE_MODES:
+                continue
+            if oid not in digests:
+                raw = subprocess.run(["git", "-C", str(root), "cat-file", "blob", oid],
+                                     capture_output=True, check=True).stdout
+                digests[oid] = hashlib.sha256(raw).digest()
+            groups[name, mode, digests[oid]].append(path)
+        return groups
+
+    sources, destinations = grouped(removed), grouped(added)
+    # A count mismatch is unproven; don't choose an arbitrary subset.
+    return {source: dest for key, paths in sources.items()
+            if len(paths) == len(destinations.get(key, ()))
+            for source, dest in zip(paths, destinations[key])}
+
+
 def version(path: str) -> int | None:
     match = re.match(r"(\d+)_", PurePosixPath(path).name)
     return int(match[1]) if match else None
@@ -3142,36 +3217,62 @@ def recorded_unapplied_withdrawal(root: Path, new_tree: dict[str, tuple[str, str
 def check_range(root: Path, base: str, head: str, dirs: list[str], dialect: str,
                 schemas: list[str] | None = None, concurrent_index_runtime: str = "", *,
                 repository: str = "", provenance_policy=source_provenance.POLICY,
-                dialect_from_suffix: bool = False) -> tuple[list[str], int]:
+                dialect_from_suffix: bool = False,
+                workflow: tuple[str, str] | None = None) -> tuple[list[str], int]:
     # PRs can be behind main. Only their changes since the common ancestor
     # count; merge groups and pushes already have an ancestral base.
     ancestor = git(root, "merge-base", base, head).strip()
     old_tree, new_tree = tree_files(root, ancestor), tree_files(root, head)
+    base_dirs = base_workflow_directories(root, old_tree, new_tree, workflow) if workflow else dirs
+
+    def migrations(tree, scope):
+        return {p: blob for p, blob in tree.items() if p.lower().endswith(".sql")
+                and any(d == "." or p.startswith(d + "/") for d in scope)}
+
+    new = migrations(new_tree, dirs)
+    moves = migration_relocations(
+        root,
+        {p: blob for p, blob in migrations(old_tree, base_dirs or []).items() if p not in new_tree},
+        {p: blob for p, blob in new.items() if p not in old_tree},
+    )
+    moved = {dest: new[dest] for dest in moves.values()}
     relocated = source_provenance.roots(root, ancestor, head, repository, provenance_policy)
-    # A registered exact-origin tree is already historical source, not new SQL.
-    # Its original immutable blobs become the comparison baseline, without
-    # changing migration files or applying anything to a database.
-    for record in relocated:
-        if record["proof"] == "exact-origin-tree":
-            old_tree.update({p: blob for p, blob in new_tree.items()
-                             if p.startswith(record["prefix"] + "/")})
-    def migrations(tree):
-        return {p: blob for p, blob in tree.items() if p.lower().endswith(".sql") and any(d == "." or p.startswith(d + "/") for d in dirs)}
+    # Registered exact-origin trees are already historical source, not new SQL.
+    imported = {p: blob for record in relocated if record["proof"] == "exact-origin-tree"
+                for p, blob in new_tree.items() if p.startswith(record["prefix"] + "/")}
+    old_tree.update(imported)
+
     def dialect_for(path):
         if dialect_from_suffix:
             for suffix, selected in ((".mysql.sql", "mysql"), (".postgresql.sql", "postgres")):
                 if path.lower().endswith(suffix):
                     return selected
         return dialect
-    old, new = migrations(old_tree), migrations(new_tree)
+    historical_dirs = dirs if base_dirs is None else base_dirs
+    old = {**migrations(old_tree, historical_dirs), **migrations(imported, dirs)}
+    # Keep immutability for tracked SQL in either scope, but don't grandfather
+    # previously unscoped head paths as historical SQL when adopting a directory.
     errors = []
-    for path, blob in old.items():
-        if new.get(path) != blob:
-            if path not in new and recorded_unapplied_withdrawal(root, new_tree, path, blob):
+    withdrawals = set()
+    for path, blob in {**migrations(old_tree, dirs), **old}.items():
+        if new_tree.get(path) != blob and path not in moves:
+            if path not in new_tree and recorded_unapplied_withdrawal(root, new_tree, path, blob):
+                withdrawals.add(path)
                 continue
             errors.append(f"{path}: merged migration was modified, deleted or renamed; append a new migration instead")
-    added = sorted(new.keys() - old.keys())
-    base_migrations = old if ancestor == base else {**old, **migrations(tree_files(root, base))}
+    added = sorted(new.keys() - old.keys() - moved.keys())
+    base_migrations = {**old, **moved}
+    if ancestor != base:
+        base_migrations.update(migrations(tree_files(root, base), [*dirs, *(base_dirs or [])]))
+
+    # Preserve the version floor when a directory move brings its history along.
+    def revision(path):
+        return str(PurePosixPath(path).parent), version(path)
+
+    historical_versions = Counter(revision(p) for p in base_migrations if version(p) is not None)
+    for path in moved:
+        if version(path) is not None and historical_versions[revision(path)] > 1:
+            errors.append(f"{path}: relocated migration version must be unique in its destination directory")
     tops: dict[str, int] = {}
     top_timestamps: dict[str, datetime] = {}
     for path in base_migrations:
@@ -3184,12 +3285,8 @@ def check_range(root: Path, base: str, head: str, dirs: list[str], dialect: str,
             top_timestamps[parent] = ts
     now_utc = datetime.now(timezone.utc)
     clock_parents = clock_store_parents(root, new_tree)
-    withdrawn_parents = {
-        str(PurePosixPath(p).parent)
-        for p, blob in old.items()
-        if p not in new and recorded_unapplied_withdrawal(root, new_tree, p, blob)
-    }
-    versions = Counter((str(PurePosixPath(p).parent), version(p)) for p in added if version(p) is not None)
+    withdrawn_parents = {str(PurePosixPath(p).parent) for p in withdrawals}
+    versions = Counter(revision(p) for p in added if version(p) is not None)
     for path in added:
         file_dialect = dialect_for(path)
         mode, oid = new[path]
@@ -3326,26 +3423,30 @@ def main(argv: list[str] | None = None, env: dict[str, str] | None = None) -> in
             raise ValueError("at least one migration directory or schema file is required")
         base, head = event_range({**env, "MIGRATION_BASE": args.base, "MIGRATION_HEAD": args.head})
         root = Path(env.get("GITHUB_WORKSPACE", "."))
+        workflow = workflow_scope(env)
         target_base = merge_group_target_base(root, {**env, "MIGRATION_BASE": args.base}, base)
         errors, count = check_range(root, base, head, dirs, args.dialect, schemas, args.concurrent_index_runtime,
-                                    repository=env.get("GITHUB_REPOSITORY", ""), dialect_from_suffix=dialect_from_suffix)
+                                    repository=env.get("GITHUB_REPOSITORY", ""), dialect_from_suffix=dialect_from_suffix,
+                                    workflow=workflow)
         if target_base:
             target_errors, target_count = check_range(root, target_base, head, dirs, args.dialect, schemas,
                                                       args.concurrent_index_runtime,
-                                                      repository=env.get("GITHUB_REPOSITORY", ""), dialect_from_suffix=dialect_from_suffix)
+                                                      repository=env.get("GITHUB_REPOSITORY", ""), dialect_from_suffix=dialect_from_suffix,
+                                                      workflow=workflow)
             errors = list(dict.fromkeys([*target_errors, *errors]))
             count = max(count, target_count)
         queue_parent = merge_group_queue_parent(root, {**env, "MIGRATION_BASE": args.base}, base, head)
         if queue_parent:
             queue_errors, _ = check_range(root, queue_parent, head, dirs, args.dialect, schemas,
                                           args.concurrent_index_runtime,
-                                          repository=env.get("GITHUB_REPOSITORY", ""), dialect_from_suffix=dialect_from_suffix)
+                                          repository=env.get("GITHUB_REPOSITORY", ""), dialect_from_suffix=dialect_from_suffix,
+                                          workflow=workflow)
             errors = list(dict.fromkeys([*queue_errors, *errors]))
         if errors:
             print("\n".join(errors))
             print("::error::Migration safety check failed:\n" + "\n".join(errors))
             return 1
-        print(f"Migration safety check passed ({count} new SQL migration file(s), {len(schemas)} schema snapshot(s) inspected; merged migrations unchanged).")
+        print(f"Migration safety check passed ({count} new SQL migration file(s), {len(schemas)} schema snapshot(s) inspected; merged migration contents unchanged).")
         return 0
     except (ValueError, OSError, UnicodeError, subprocess.CalledProcessError) as exc:
         print(f"::error::Migration safety check could not complete: {exc}")

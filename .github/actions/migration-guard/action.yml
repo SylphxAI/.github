@@ -9,7 +9,7 @@ inputs:
     description: Route .mysql.sql and .postgresql.sql migrations by filename; other migrations and schema snapshots use dialect.
     default: 'false'
   migration-directories:
-    description: Repository-relative migration directories, one per line; SQL files are read recursively.
+    description: Repository-relative migration directories at head, one per line; SQL files are read recursively.
     default: ''
   schema-files:
     description: Repository-relative CREATE TABLE schema snapshots to compare, one file per line. Configure this or migration-directories, or both.
@@ -37,4 +37,10 @@ runs:
         MIGRATION_BASE: ${{ inputs.base-ref }}
         MIGRATION_HEAD: ${{ inputs.head-ref }}
         MIGRATION_CONCURRENT_INDEX_RUNTIME: ${{ inputs.concurrent-index-runtime }}
-      run: python3 "$GITHUB_ACTION_PATH/migration_guard.py"
+      run: |
+        deps="$RUNNER_TEMP/migration-guard-pyyaml-6.0.4"
+        if ! PYTHONPATH="$deps" python3 -c 'import yaml; assert yaml.__version__ == "6.0.4"' 2>/dev/null; then
+          python3 -m pip install --disable-pip-version-check --no-input \
+            --only-binary=:all: --target "$deps" 'PyYAML==6.0.4'
+        fi
+        PYTHONPATH="$deps" python3 "$GITHUB_ACTION_PATH/migration_guard.py"
