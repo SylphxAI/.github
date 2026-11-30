@@ -1155,6 +1155,18 @@ def baseline_key(row):
                      row["span_sha256"], str(row["occurrence"])))
 
 
+def compare_base(findings, base_findings):
+    """Classify regressions by exact occurrence, including cross-file effects."""
+    previous = {baseline_key(row): row for row in base_findings}
+    for row in findings:
+        old = previous.get(baseline_key(row))
+        # Losing an active exception or a verified warning scope is new debt,
+        # even if the underlying source span did not change.
+        row["changed"] = (old is None
+                          or bool(old["decision"] and not row["decision"])
+                          or bool(old.get("scope_warning") and not row.get("scope_warning")))
+
+
 def adoption_eligible(row, introduced_rules):
     """One permission predicate for the offline helper and required ratchet.
 

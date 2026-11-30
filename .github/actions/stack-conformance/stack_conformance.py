@@ -3,7 +3,8 @@
 
 The default stack uses Rust for backend services, PostgreSQL for service state,
 SolidJS for web apps, and sylphx migrate for first-party schemas. Existing
-departures are recorded in a shrinking baseline (default .github/stack-departures.txt).
+departures are reported as notices in PRs; the optional shrinking baseline
+(default .github/stack-departures.txt) records debt for standalone audits.
 The checker reads committed manifests and config paths, not resolved build artifacts.
 
 Product source also refuses literal vendor model version ids. Omit the id for
@@ -14,10 +15,9 @@ first adoption can seed only pins independently present at the base.
 
 Subcommands:
 
-  check --base REV --head REV   the pull-request gate: fail on a departure the
-                                base's baseline does not list, on a baseline
-                                line the base did not have (it may only
-                                shrink), and report fixed departures as notices
+  check --base REV --head REV   the pull-request gate: fail on new departures or
+                                unauthorized baseline growth; unchanged
+                                base findings need no baseline entry
   scan [--rev REV]              print the departures of one tree, one per
                                 line, in baseline format (seeds a baseline)
   all DIR...                    scan each checkout at HEAD and print how many
@@ -691,8 +691,8 @@ def keel_game(tree) -> bool:
     return uses_keel
 
 
-def keel_departures(tree) -> list[str]:
-    """Hard boundaries for Keel game consumers; not seedable in a local baseline."""
+def keel_findings(tree):
+    """Keel boundaries keyed by stage and pack command, not line number."""
     if not keel_game(tree):
         return []
     found = []
@@ -703,9 +703,24 @@ def keel_departures(tree) -> list[str]:
     paths = set(tree.paths())
     for path in sorted(paths):
         if pack_source.dockerfile(path):
-            for _, line, stage in pack_source.missing_stages(tree.read(path) or "", path, paths, tree.read):
-                found.append(f"keel-pack-source {path}:{line} {stage}")
-    return sorted(found)
+            text = tree.read(path) or ""
+            missing = pack_source.missing_stages(text, path, paths, tree.read)
+            if not missing:
+                continue
+            stages, runs, occurrences = {}, {}, {}
+            for first, last, instruction, argument in pack_source.instructions(text):
+                if instruction == "FROM":
+                    occurrences[argument] = occurrences.get(argument, 0) + 1
+                    stages[last] = (argument, occurrences[argument])
+                elif instruction == "RUN":
+                    runs[first] = argument
+            for from_line, line, stage in missing:
+                found.append(((path, stages[from_line], runs[line]), f"keel-pack-source {path}:{line} {stage}"))
+    return found
+
+
+def keel_departures(tree) -> list[str]:
+    return sorted(label for _, label in keel_findings(tree))
 
 
 def decide_keel(found: list[str]) -> list[str]:
@@ -741,10 +756,10 @@ def stack_convergence_departure(line: str) -> bool:
 def decide(found: list[str], head_baseline: set[str] | None,
            base_baseline: set[str] | None, *, previous=None, allow_convergence_seed=False,
            notice=lambda _: None) -> list[str]:
-    """With a base tree, a record authorizes only a departure present there.
+    """Compare independently scanned findings; validate baseline growth separately.
 
-    New coverage requires rule-scoped adoption; older categories can seed an
-    initial baseline from inherited findings. Trunk audits its own records.
+    New records still require rule-scoped adoption (or initial seeding for
+    older categories). Without a base, audit against the committed records.
     """
     head = head_baseline or set()
     base = base_baseline or set()
@@ -765,7 +780,11 @@ def decide(found: list[str], head_baseline: set[str] | None,
             errors.append(f"baseline grew: '{line}' is not in the base's baseline; a recorded "
                           "departure may only be removed, never added")
     for line in found:
-        if line not in allowed:
+        if line in allowed:
+            continue
+        if previous is not None and line in previous:
+            notice(f"inherited departure from the default stack: '{line}' (already present at base)")
+        else:
             errors.append(f"new departure from the default stack: '{line}' ({STACK_STANDARD}; {CLEAN_CUT})")
     for line in sorted(head - present):
         notice(f"stale baseline line: '{line}' is no longer found; consider removing it")
@@ -926,7 +945,8 @@ def cmd_check(args) -> int:
         if base_models is not None:
             errors += model_pins.decide(models["findings"], head_model_baseline, base_model_baseline,
                                        base_models["findings"], head_model_adopted, base_model_adopted,
-                                       allow_seed="model-pin" in introduced, seed_rules=introduced, relocated=relocated, notice=notices.append)
+                                       allow_seed="model-pin" in introduced, seed_rules=introduced, relocated=relocated,
+                                       has_base=base_tree is not None, notice=notices.append)
         source_base = base_tree
         source_roots = source_provenance.roots(args.repo, args.base, args.head, args.repository,
             getattr(args, "source_provenance_policy", source_provenance.POLICY))
@@ -948,11 +968,15 @@ def cmd_check(args) -> int:
         base_force_pushes = no_force_push.scan(base_tree, cache=force_cache) if args.base else force_pushes
         errors += no_force_push.decide(force_pushes["findings"], head_force_baseline, base_force_baseline,
                                       base_force_pushes["findings"], head_force_adopted, base_force_adopted,
-                                      allow_seed="force-push" in introduced, notice=notices.append)
+                                      allow_seed="force-push" in introduced, has_base=base_tree is not None,
+                                      notice=notices.append)
         for row in force_pushes["unreadable"] + base_force_pushes["unreadable"]:
             errors.append("branch-update input not reviewed: " + row["path"] + ": " + row["reason"])
-        keel = keel_departures(head)
-        errors += decide_keel(keel)
+        keel = keel_findings(head)
+        base_keel = {key for key, _ in keel_findings(base_tree)} if base_tree is not None else set()
+        errors += decide_keel([label for key, label in keel if key not in base_keel])
+        notices.extend(f"inherited Keel game boundary: '{label}' (already present at base)"
+                       for key, label in keel if key in base_keel)
         today = datetime.date.fromisoformat(args.today) if args.today else datetime.datetime.now(
             datetime.timezone.utc).date()
         checker_commit = None
@@ -976,24 +1000,14 @@ def cmd_check(args) -> int:
             base_findings = []
             if introduced:
                 report["unreadable"].append({"path": "base architecture configuration", "reason": str(error)})
-        previous = {architecture.baseline_key(row): row for row in base_findings}
         if args.base and any(row["rule"] == "cache-economy" for row in report["findings"]):
             try:
                 if adoption.cache_adoption_requested(base_tree, head, base_text, head_text):
                     errors += adoption.cache_approval_errors(report["findings"], args.repository)
             except (OSError, ValueError, TypeError, KeyError) as error:
                 errors.append("cache rule adoption refused: " + str(error))
-        for row in report["findings"]:
-            old = previous.get(architecture.baseline_key(row))
-            if changed is not None:
-                if old and old["decision"] and not row["decision"]:
-                    row["changed"] = True
-                elif old:
-                    row["changed"] = False
-                elif row["path"] in changed:
-                    # An inserted identical span can shift the old occurrence onto
-                    # unchanged lines; the newly increased count must still fail.
-                    row["changed"] = True
+        if base_tree is not None:
+            architecture.compare_base(report["findings"], base_findings)
         if base_architecture_adopted and not head_architecture_adopted:
             errors.append("architecture ratchet marker cannot be removed")
         if head_architecture_baseline and not head_architecture_adopted:
@@ -1021,16 +1035,19 @@ def cmd_check(args) -> int:
                        "model_pins": models,
                        "force_pushes": force_pushes,
                        "legacy_departures": found, "legacy_errors": errors.copy(),
+                       "keel_departures": sorted(label for _, label in keel),
                        "notices": notices, "shared_pin_errors": pin_errors})
         for row in report["findings"]:
             row.update({"repository": report["repository"], "commit": report["commit"]})
-            if row["rule"] in {"tenant-read-functions", "deal-randomness", "project-portability"}:
-                row["changed"] = not row.get("source_root_baseline_recorded", architecture.baseline_key(row) in head_architecture_baseline)
             if row.get("scope_warning"):
                 row["changed"] = False
                 row["disposition"] = "warning"
                 continue
             row["disposition"] = "justified-exception" if row["decision"] else "regression" if row["changed"] else "inherited"
+            if (not row["changed"] and not row["decision"] and base_tree is not None
+                    and not row.get("baseline_recorded")):
+                notices.append(f"inherited architecture finding: {row['path']}:{row['line']}: "
+                               f"{row['class']} {row['rule']} (already present at base)")
             if row["changed"] and not row["decision"]:
                 message = f"{row['class']} {row['rule']}: {row['reason']} ({row['contract']})"
                 print(f"::error file={workflow_escape(row['path'], True)},line={row['line']}::{workflow_escape(message)}")

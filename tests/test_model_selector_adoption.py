@@ -79,8 +79,10 @@ class SelectorAdoptionTests(unittest.TestCase):
         self.assertEqual(result["introduced_rules"], ["architecture/C1/project-portability", "legacy/solar2d", "model-selector"])
         self.assertFalse(any("gpt-5.1" in row for row in result["evidence"]["added_records"]))
         f.commit({WORKFLOW: workflow(UNKNOWN), sc.BASELINE: result["baseline_text"]})
-        output, _ = f.check(base, 1)
-        self.assertIn("src/legacy.ts:1: vendor model id", output)
+        output, _ = f.check(base, 0)
+        self.assertIn("::notice::inherited vendor model pin: 'model-pin src/legacy.ts", output)
+        f.commit({sc.BASELINE: result["baseline_text"] + "model-pin src/legacy.ts gpt-5.1-2025-11-13 1\n"})
+        self.assertIn("model-pin baseline cannot grow", f.check(base, 1)[0])
 
     def test_new_head_selector_cannot_be_seeded(self):
         f = self.fixture()
