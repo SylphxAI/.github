@@ -663,9 +663,10 @@ def relocated_records(base_tree, head_tree, base_findings, findings, base_record
 
 
 def decide(findings, head_records, base_records, base_findings, head_adopted, base_adopted,
-           *, allow_seed=False, seed_rules=frozenset(), relocated=frozenset(), notice=lambda _: None):
+           *, allow_seed=False, seed_rules=frozenset(), relocated=frozenset(), has_base=True, notice=lambda _: None):
     actual = {baseline_key(row) for row in findings}
     inherited = {baseline_key(row) for row in base_findings}
+    prior = {(baseline_key(row), rule_id(row)) for row in base_findings}
     errors = []
     if base_adopted and not head_adopted:
         errors.append("model-alias ratchet marker cannot be removed")
@@ -681,7 +682,11 @@ def decide(findings, head_records, base_records, base_findings, head_adopted, ba
     for row in findings:
         key = baseline_key(row)
         row["baseline_recorded"] = key in head_records
-        if key not in head_records & allowed & (inherited | relocated):
+        if key in head_records & allowed and ((key, rule_id(row)) in prior or key in relocated):
+            continue
+        if has_base and (key, rule_id(row)) in prior:
+            notice(f"inherited vendor model pin: '{key}' (already present at base)")
+        else:
             errors.append(f"{row['path']}:{row['line']}: vendor model id {row['model']!r} is pinned in source; "
                           "omit the model id to use the organization's runtime default, or write an exact "
                           "Sylphx AI catalog alias of the form <provider>/<line>-latest (" + CONTRACT + ")")

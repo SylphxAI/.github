@@ -456,7 +456,7 @@ def baseline_key(row):
     return f"force-push {quote(row['path'], safe='/._-')} {row['command_sha256']} {row['occurrence']}"
 
 
-def decide(findings, head_records, base_records, base_findings, head_adopted, base_adopted, *, allow_seed=False, notice=lambda _: None):
+def decide(findings, head_records, base_records, base_findings, head_adopted, base_adopted, *, allow_seed=False, has_base=True, notice=lambda _: None):
     actual = {baseline_key(row) for row in findings}
     inherited = {baseline_key(row) for row in base_findings}
     allowed = base_records | (inherited if allow_seed and not base_adopted else set())
@@ -472,6 +472,10 @@ def decide(findings, head_records, base_records, base_findings, head_adopted, ba
     for row in findings:
         key = baseline_key(row)
         row["baseline_recorded"] = key in head_records
-        if key not in head_records & allowed & inherited:
+        if key in head_records & allowed & inherited:
+            continue
+        if has_base and key in inherited:
+            notice(f"inherited forced branch update: '{key}' (already present at base)")
+        else:
             errors.append(f"{row['path']}:{row['line']}: force push is forbidden ({row['reason']}); use a normal push and the merge queue ({CONTRACT})")
     return errors

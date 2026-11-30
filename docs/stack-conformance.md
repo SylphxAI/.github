@@ -429,10 +429,15 @@ The pack source check cannot be waived in a game's departures baseline.
 The check reads git objects at the base and the head; it needs no second
 checkout.
 
-- A departure in the head must exist and be recorded at the base, except for
-  the inherited-only adoption cases below.
-- After adoption, baseline records cannot be added. Each must be removed once
-  the departure is gone.
+- Both commits are scanned with the same checker. A finding already present
+  at the base is non-blocking and remains visible in notices or the JSON
+  report, even if a new shared rule found it and no baseline records it.
+- New findings fail, including copies, regressions in unchanged files caused
+  by changes elsewhere, and returns of previously removed findings. Existing
+  exception and trust-boundary checks are unchanged.
+- Baseline records remain shrink-only after adoption. Fixing inherited debt
+  does not require a baseline edit in the same PR. Without a base, the
+  standalone check still audits the head against its committed baseline.
 - Fixing a departure emits a stale-record or baseline-shrink notice. A stale
   record does not authorize restoring the departure after the fix lands.
 - For the Atlas engine and the four new categories above, a base without a
@@ -710,9 +715,9 @@ is still checked. There is no blanket platform-repository exemption.
 
 Use the existing rule-scoped `adoption.py adopt` pin-bump route above to record
 only base-existing, head-surviving findings in `.github/stack-departures.txt`.
-Every inherited portability occurrence needs its exact baseline record, even
-on an unrelated PR. After adoption the records can only shrink; copying,
-editing or resurrecting a removed occurrence fails. Architecture decisions
+Inherited portability occurrences do not need baseline records in PR checks.
+After adoption the records can only shrink; copying, editing or resurrecting a
+removed occurrence fails. Architecture decisions
 cannot exempt this rule. The capability profile binds the executable detector
 module, preserving historical profile identities when that module is absent.
 

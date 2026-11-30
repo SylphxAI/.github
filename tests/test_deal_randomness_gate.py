@@ -81,15 +81,17 @@ class DealRandomnessGateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "deal randomness checker source missing"):
             sc.adoption.source_profile(sc.DictTree(files))
 
-    def test_unbaselined_inherited_deal_fails_then_secure_source_passes(self):
+    def test_unrecorded_inherited_deal_is_a_notice_then_secure_source_passes(self):
         f = self.fixture()
         base = f.commit({WORKFLOW: workflow(OLD), SOURCE: BAD})
         f.commit({"README.md": "unrelated\n"})
-        output, report = f.check(base, 1)
-        self.assertIn("deal-randomness", output)
-        self.assertEqual([r["disposition"] for r in report["findings"] if r["rule"] == "deal-randomness"], ["regression"])
-        f.commit({SOURCE: SAFE})
+        output, report = f.check(base, 0)
+        self.assertIn(f"::notice::inherited architecture finding: {SOURCE}", output)
+        self.assertEqual([r["disposition"] for r in report["findings"] if r["rule"] == "deal-randomness"], ["inherited"])
+        fixed = f.commit({SOURCE: SAFE})
         f.check(base, 0)
+        f.commit({SOURCE: BAD})
+        f.check(fixed, 1)
 
     def test_inherited_adoption_can_only_shrink_and_duplicate_fails(self):
         f = self.fixture()
