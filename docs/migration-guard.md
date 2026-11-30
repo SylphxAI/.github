@@ -100,9 +100,14 @@ New migrations are refused for:
   actions still require a contract reference, even for a newly created table.
   `RESTRICT`, `NO ACTION`, and references without delete actions pass.
   Refusals name the delete action and offending statement.
-- Renames, PostgreSQL column type changes, and MySQL `MODIFY`/`CHANGE` columns.
-  Type changes are conservative: without the old definition, widening cannot
-  be established, so all require the contract marker.
+- Renames, MySQL `MODIFY`/`CHANGE` columns, and PostgreSQL column type changes
+  that the guard cannot prove lossless. A plain `ALTER COLUMN ... [SET DATA] TYPE`
+  needs no contract when earlier committed SQL in the same directory or earlier
+  statements establish the type and the whole value range fits. Examples:
+  `numeric(5,1) → numeric(6,2)`, `integer → bigint`, and `varchar(50) → text`.
+  A decimal widening must preserve both integral digit capacity and scale.
+  Unknown source types, narrowing, and explicit `USING` expressions still need
+  a contract. This proves value compatibility, not lock time or app compatibility.
 - Adding `NOT NULL` columns to existing tables without a default, or setting
   `NOT NULL` without an earlier default for that same table and column in the
   migration. Generated, identity, serial and auto-increment columns count as
@@ -300,11 +305,12 @@ The CLI equivalent is `--schema-file db/schema.sql`; repeat the flag for more
 files. The action passes the input through `MIGRATION_SCHEMA_FILES`.
 
 The check compares each base/head table and column declaration. It refuses
-removed or renamed tables and columns, changed column types, and new or
+removed or renamed tables and columns, unproven type changes, and new or
 tightened `NOT NULL` columns without a default. Primary keys count as required
-columns. Type comparison includes enum values and remains conservative: even a
-widening requires a contract reference. Table storage and collation options
-also require a reference when changed. MySQL table `AUTO_INCREMENT` counters
+columns. Snapshots apply the same lossless rules with dialect-specific semantics:
+MySQL's bare `DECIMAL` is `DECIMAL(10,0)`, not unconstrained. Unrecognized type
+changes (including enum values), storage and collation changes still require a
+contract reference. MySQL table `AUTO_INCREMENT` counters
 and table comments are ignored.
 
 New `ON DELETE CASCADE` and `ON DELETE SET NULL` actions require a reference
