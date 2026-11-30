@@ -23,6 +23,7 @@ CACHE_APPROVALS = HERE / "cache-safe-reads.json"
 CACHE_RULE = "architecture/C1/cache-economy"
 PORTABILITY_RULE = "architecture/C1/project-portability"
 RUST_LITERAL_COVERAGE = PORTABILITY_RULE + "-rust-literals"
+STACK_CONVERGENCE_RULE = "legacy/stack-convergence"
 # Reviewed frozen regex recognizer; no other source may reopen this coverage.
 LEGACY_PORTABILITY_SHA256 = "db21349c065cb1dee56d9b4aa4ce2c60de916d446efd30025f7be9752605f4cf"
 PREFIX = ".github/actions/stack-conformance/"
@@ -203,6 +204,9 @@ def source_profile(tree):
         if force_path not in sources:
             raise ValueError("force-push checker source missing")
         rules.add("force-push")
+    if any(isinstance(node, ast.keyword) and node.arg == "allow_convergence_seed"
+           for node in ast.walk(check)):
+        rules.add(STACK_CONVERGENCE_RULE)
     return {"sources": sources, "rules": sorted(rules)}
 
 
@@ -221,7 +225,7 @@ def model_rules(source):
 def current_rules():
     return (architecture_rules((HERE / "architecture.py").read_text())
             | model_rules((HERE / "model_pins.py").read_text())
-            | {"force-push", "legacy/solar2d", RUST_LITERAL_COVERAGE})
+            | {"force-push", "legacy/solar2d", RUST_LITERAL_COVERAGE, STACK_CONVERGENCE_RULE})
 
 
 def profile_id(profile):
@@ -417,6 +421,9 @@ def introduced_rules(base_tree, baseline_text, *, shared_repo=None, source_tree=
         adopted.add("model-pin")
     if "# force-push-ratchet-v1" in (baseline_text or "").splitlines():
         adopted.add("force-push")
+    if head_tree is None or not (set(checker_pins(head_tree, required=False))
+                                 - set(checker_pins(base_tree, required=False))):
+        enforced.add(STACK_CONVERGENCE_RULE)  # Only a checker pin bump can adopt it.
     return current_rules() - enforced - adopted, profiles
 
 
@@ -452,10 +459,8 @@ def seed_permissions(base_tree, head_text, base_text, grown_records, *, shared_r
                                      head_tree=head_tree)
     if requested - introduced:
         raise ValueError("cannot adopt rules already enforced by an old checker: " + ", ".join(sorted(requested - introduced)))
-    # This sub-capability shares the existing finding identity, so its marker
-    # must be explicit to consume the one-time permission in this very bump.
-    if RUST_LITERAL_COVERAGE not in requested:
-        introduced.discard(RUST_LITERAL_COVERAGE)
+    # These coverage changes require explicit markers in the adopting bump.
+    introduced -= {RUST_LITERAL_COVERAGE, STACK_CONVERGENCE_RULE} - requested
     return introduced
 
 
@@ -540,13 +545,18 @@ def plan_adoption(base_tree, head_tree, repository, *, shared_repo, today, basel
         if errors:
             raise ValueError("; ".join(errors))
     additions = set()
-    if not profiles and original is None:
-        inherited_departures = set(sc.departures(base_tree))
-        candidate_departures = set(sc.departures(head_tree))
-        if candidate_departures - inherited_departures:
-            raise ValueError("new head stack departure cannot be adopted: "
-                             + ", ".join(sorted(candidate_departures - inherited_departures)))
-        additions |= {line for line in candidate_departures if not line.startswith("solar2d ")}
+    initial = not profiles and original is None
+    if initial or STACK_CONVERGENCE_RULE in introduced:
+        existing = sc.parse_baseline(original) or set()
+        inherited = set(sc.departures(base_tree))
+        for line in sc.departures(head_tree):
+            if line.startswith("solar2d "):
+                continue  # Source-bound adoption is handled below.
+            if initial or sc.stack_convergence_departure(line):
+                if line not in inherited:
+                    raise ValueError("new head stack departure cannot be adopted: " + line)
+                if line not in existing:
+                    additions.add(line)
     for before, after, key, rule_id in (
             (base_arch, head_arch, sc.architecture.baseline_key,
              lambda row: "architecture/" + row["class"] + "/" + row["rule"]),

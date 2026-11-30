@@ -1,21 +1,10 @@
 #!/usr/bin/env python3
 """Stack conformance: a ratchet on departures from the company's default stack.
 
-The default stack (SylphxAI/skills skills/self-challenge/references/stack.md)
-puts every backend service in Rust and uses sylphx migrate for first-party
-schemas, with Atlas accepted during the transition. A repository lists its
-existing departures in a baseline file (default `.github/stack-departures.txt`).
-The baseline may only shrink. This script finds four kinds of departure in a
-git tree:
-
-  migrations <sylphx.toml> <engine>   [database.migrations] engine is neither sylphx nor atlas
-  ts-server <package.json> <package>  a TypeScript server framework is a
-                                      runtime dependency of a package
-  bun-node-service <Dockerfile>       a service built from sylphx.toml runs on
-                                      a Bun or Node image and its package is
-                                      not a web app
-  solar2d <build.settings>            a retired Solar2D / Corona game project
-                                      (build.settings with a sibling main.lua)
+The default stack uses Rust for backend services, PostgreSQL for service state,
+SolidJS for web apps, and sylphx migrate for first-party schemas. Existing
+departures are recorded in a shrinking baseline (default .github/stack-departures.txt).
+The checker reads committed manifests and config paths, not resolved build artifacts.
 
 Product source also refuses literal vendor model version ids. Omit the id for
 the organization's runtime default, or use a Sylphx AI
@@ -57,7 +46,9 @@ except ModuleNotFoundError:  # Python < 3.11: the regex reader below is enough.
     tomllib = None
 
 BASELINE = ".github/stack-departures.txt"
-DEFAULT_MIGRATION_ENGINES = frozenset({"sylphx", "atlas"})  # Atlas is transitional.
+STACK_STANDARD = "org:standards/universal-application-engineering-standard"
+CLEAN_CUT = "org:rulings/de-glue-clean-cut-mandate"
+CONVERGENCE_CATEGORIES = frozenset({"migration-config", "migration-package", "sqlite-runtime", "web-runtime"})
 
 
 def baseline_shard_dir(baseline: str) -> str:
@@ -124,8 +115,10 @@ SERVER_FRAMEWORKS = frozenset({
     "@nestjs/core", "@hapi/hapi", "h3",
 })
 
-# A package that depends on one of these is a web app, which the default stack
-# allows on TypeScript and Bun (a Next.js server, a static site).
+# Identify web containers separately from web stack conformance, so a legacy
+# web app isn't also misclassified as a TypeScript backend service.
+LEGACY_WEB_RUNTIME = frozenset({"next", "react"})
+DRIZZLE_PACKAGES = frozenset({"drizzle-orm", "drizzle-kit"})
 WEB_FRAMEWORKS = frozenset({
     "next", "astro", "nuxt", "@sveltejs/kit", "@remix-run/node",
     "@remix-run/react", "react-router", "@react-router/node", "vite",
@@ -487,6 +480,63 @@ def deps(pkg: dict, *fields: str) -> set[str]:
     return names
 
 
+def package_targets(pkg: dict, *fields: str) -> set[str]:
+    """Include the actual package when a manifest uses an npm alias."""
+    names = set()
+    for field in fields:
+        table = pkg.get(field)
+        if isinstance(table, dict):
+            for key, spec in table.items():
+                names.add(key)
+                if isinstance(spec, str) and spec.startswith("npm:"):
+                    names.add(spec[4:].split("@", 1)[0])
+    return names
+
+
+def migration_config(path: str) -> str | None:
+    name = posixpath.basename(path)
+    if name == "atlas.hcl":
+        return "atlas"
+    if name.startswith("drizzle.config."):
+        return "drizzle"
+    return None
+
+
+def cargo_runtime_tables(manifest: dict):
+    yield manifest.get("dependencies", {})
+    for target in manifest.get("target", {}).values():
+        yield target.get("dependencies", {})
+
+
+def cargo_workspace_deps(path: str, manifests: dict) -> dict:
+    manifest = manifests[path]
+    parent = posixpath.dirname(path)
+    workspace = manifest.get("package", {}).get("workspace")
+    if workspace is not None:
+        root = posixpath.normpath(posixpath.join(parent, workspace, "Cargo.toml"))
+        return manifests.get(root, {}).get("workspace", {}).get("dependencies", {})
+    while True:
+        candidate = manifests.get(posixpath.join(parent, "Cargo.toml"), {})
+        if "workspace" in candidate:
+            return candidate["workspace"].get("dependencies", {})
+        if not parent:
+            return {}
+        parent = posixpath.dirname(parent)
+
+
+def cargo_uses_sqlite(path: str, manifests: dict) -> bool:
+    for table in cargo_runtime_tables(manifests[path]):
+        for name, spec in table.items():
+            if isinstance(spec, dict) and spec.get("workspace") is True:
+                workspace = cargo_workspace_deps(path, manifests)
+                if name not in workspace:
+                    continue
+                spec = workspace[name]
+            if (spec.get("package", name) if isinstance(spec, dict) else name) == "rusqlite":
+                return True
+    return False
+
+
 def final_stage(text: str) -> tuple[str | None, list[str]]:
     """The base image of the last stage (following `FROM <stage>` aliases) and
     the words of its command: ENTRYPOINT then CMD, exec or shell form."""
@@ -563,11 +613,17 @@ def service_packages(tree, dockerfile: str, command: list[str]) -> list[str]:
 
 def departures(tree) -> list[str]:
     found: set[str] = set()
+    packages = {path: package(tree, path) for path in named(tree, "package.json")}
+    web_runtime = {path: package_targets(pkg, "dependencies", "optionalDependencies")
+                   & LEGACY_WEB_RUNTIME for path, pkg in packages.items()}
+    web_apps = {path for path, pkg in packages.items()
+                if web_runtime[path] or deps(pkg, "dependencies", "devDependencies") & WEB_FRAMEWORKS}
     for toml in named(tree, "sylphx.toml"):
         data = parse_toml(tree.read(toml) or "")
-        engine = (data.get("database", {}) or {}).get("migrations", {}) or {}
+        database = data.get("database", {})
+        engine = database.get("migrations", {}) if isinstance(database, dict) else {}
         engine = engine.get("engine") if isinstance(engine, dict) else None
-        if isinstance(engine, str) and engine and engine.lower() not in DEFAULT_MIGRATION_ENGINES:
+        if isinstance(engine, str) and engine and engine.lower() != "sylphx":
             found.add(f"migrations {toml} {engine}")
         base = posixpath.dirname(toml)
         for ref in dockerfiles(data):
@@ -583,14 +639,24 @@ def departures(tree) -> list[str]:
             if command and not command[0].endswith(".sh") and not any(
                     posixpath.basename(w) in JS_LAUNCHERS for w in command):
                 continue  # e.g. an atlas migrator image built on a Bun base
-            if any(deps(package(tree, pkg_path), "dependencies", "devDependencies") & WEB_FRAMEWORKS
-                   for pkg_path in service_packages(tree, path, command)):
+            if web_apps.intersection(service_packages(tree, path, command)):
                 continue
             found.add(f"bun-node-service {path}")
-    for pkg_path in named(tree, "package.json"):
-        for name in sorted(deps(package(tree, pkg_path), "dependencies") & SERVER_FRAMEWORKS):
-            found.add(f"ts-server {pkg_path} {name}")
+    for path, pkg in packages.items():
+        for name in deps(pkg, "dependencies") & SERVER_FRAMEWORKS:
+            found.add(f"ts-server {path} {name}")
+        for name in web_runtime[path]:
+            found.add(f"web-runtime {path} {name}")
+        for name in package_targets(pkg, "dependencies", "optionalDependencies", "devDependencies") & DRIZZLE_PACKAGES:
+            found.add(f"migration-package {path} {name}")
+    manifests = {path: parse_toml(tree.read(path) or "") for path in named(tree, "Cargo.toml")}
+    for path, manifest in manifests.items():
+        if "package" in manifest and cargo_uses_sqlite(path, manifests):
+            found.add(f"sqlite-runtime {path} rusqlite")
     all_paths = set(tree.paths())
+    for path in all_paths:
+        if not skipped(path) and (engine := migration_config(path)):
+            found.add(f"migration-config {path} {engine}")
     for bs_path in named(tree, "build.settings"):
         parent = posixpath.dirname(bs_path)
         main_lua = posixpath.join(parent, "main.lua") if parent else "main.lua"
@@ -666,31 +732,45 @@ def parse_baseline(text: str | None) -> set[str] | None:
     return entries
 
 
-def decide(found: list[str], head_baseline: set[str] | None,
-           base_baseline: set[str] | None, *, previous=None, notice=lambda _: None) -> list[str]:
-    """Return the errors; empty means the head conforms.
+def stack_convergence_departure(line: str) -> bool:
+    kind, _, detail = line.partition(" ")
+    return (kind in CONVERGENCE_CATEGORIES
+            or (kind == "migrations" and detail.lower().endswith(" atlas")))
 
-    A base without a baseline file (first adoption, or no base at all) accepts
-    the head's baseline as the seed; after that the baseline may only shrink.
-    With a base tree, a record authorizes only a departure still present there."""
+
+def decide(found: list[str], head_baseline: set[str] | None,
+           base_baseline: set[str] | None, *, previous=None, allow_convergence_seed=False,
+           notice=lambda _: None) -> list[str]:
+    """With a base tree, a record authorizes only a departure present there.
+
+    New coverage requires rule-scoped adoption; older categories can seed an
+    initial baseline from inherited findings. Trunk audits its own records.
+    """
     head = head_baseline or set()
+    base = base_baseline or set()
+    present = set(found)
+    allowed = head & base
+    if previous is not None:
+        allowed &= previous
     errors = []
-    if base_baseline is not None:
-        for line in sorted(head - base_baseline):
+    for line in sorted(head - base):
+        inherited = previous is None or line in previous
+        if stack_convergence_departure(line):
+            can_seed = allow_convergence_seed and previous is not None and line in present
+        else:
+            can_seed = base_baseline is None
+        if inherited and can_seed:
+            allowed.add(line)
+        else:
             errors.append(f"baseline grew: '{line}' is not in the base's baseline; a recorded "
                           "departure may only be removed, never added")
-        allowed = head & base_baseline
-        if previous is not None:
-            allowed &= previous
-    else:
-        allowed = head
     for line in found:
         if line not in allowed:
-            errors.append(f"new departure from the default stack: '{line}' (backend services are "
-                          "Rust and schema migrations use sylphx or transitional atlas, "
-                          "SylphxAI/skills skills/self-challenge/references/stack.md)")
-    for line in sorted(head - set(found)):
+            errors.append(f"new departure from the default stack: '{line}' ({STACK_STANDARD}; {CLEAN_CUT})")
+    for line in sorted(head - present):
         notice(f"stale baseline line: '{line}' is no longer found; consider removing it")
+    for line in sorted(base - head - present):
+        notice(f"baseline shrank: '{line}' is no longer found or recorded")
     return errors
 
 
@@ -765,7 +845,8 @@ def cmd_check(args) -> int:
         errors.extend(pin_errors)
 
         def legacy_decide(found, current, old, *, previous=None):
-            return decide(found, current, old, previous=previous, notice=notices.append)
+            return decide(found, current, old, previous=previous, notice=notices.append,
+                          allow_convergence_seed=adoption.STACK_CONVERGENCE_RULE in introduced)
 
         base_baseline = None
         base_architecture_baseline = set()
@@ -800,6 +881,7 @@ def cmd_check(args) -> int:
         introduced = set()
         if not args.base:
             # A base-less trunk run validates the committed ratchet against itself.
+            base_baseline = head_baseline
             base_architecture_baseline = head_architecture_baseline
             base_model_baseline = head_model_baseline
             base_model_adopted = head_model_adopted
@@ -978,7 +1060,7 @@ def cmd_check(args) -> int:
 
 
 def cmd_scan(args) -> int:
-    print("# Recorded departures from the default stack (SylphxAI/skills skills/self-challenge/references/stack.md).")
+    print(f"# Recorded departures from the default stack ({STACK_STANDARD}; {CLEAN_CUT}).")
     print("# This list may only shrink; the stack-conformance check enforces it.")
     tree = Tree(args.repo, args.rev)
     for line in departures(tree):

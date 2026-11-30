@@ -10,10 +10,12 @@ domain policy is included in the checker source fingerprint, and existing cache
 approval and shrinking-baseline checks still apply inside the economy domain.
 
 `.github/actions/stack-conformance` fails a change that adds a departure from
-the default stack in SylphxAI/skills `skills/self-challenge/references/stack.md`: backend services in
-Rust and first-party schema migrations with `sylphx migrate`. Atlas is accepted
-during the transition. A repository lists its existing departures in
-`.github/stack-departures.txt`, which may only shrink.
+the default stack defined in Org OS:
+`org:standards/universal-application-engineering-standard` and
+`org:rulings/de-glue-clean-cut-mandate`. The default is Rust backend services,
+PostgreSQL service state, SolidJS web apps, and first-party schema migrations
+with `sylphx migrate`. A repository lists its existing departures in
+`.github/stack-departures.txt`, which may only shrink after rule adoption.
 This is a ratchet in the style of Betterer, scoped like a Backstage Tech
 Insights check: existing debt is recorded once, and new debt fails at the pull
 request instead of being found by a later audit.
@@ -86,15 +88,24 @@ One line per departure, the same format in the baseline and in the output:
 
 | Line | Found when |
 | --- | --- |
-| `migrations <sylphx.toml> <engine>` | a `sylphx.toml` sets `[database.migrations] engine` to a non-empty string other than `sylphx` or `atlas` (case-insensitive) |
+| `migrations <sylphx.toml> <engine>` | a `sylphx.toml` sets `[database.migrations] engine` to a non-empty string other than `sylphx` (case-insensitive) |
+| `migration-config <path> <engine>` | a tracked config is named `atlas.hcl` (engine `atlas`) or matches `drizzle.config.*` (engine `drizzle`) |
+| `migration-package <package.json> <package>` | `drizzle-orm` or `drizzle-kit` is in `dependencies`, `optionalDependencies`, or `devDependencies` |
+| `sqlite-runtime <Cargo.toml> rusqlite` | a Cargo package declares `rusqlite` in its normal or target-specific runtime dependencies, including renamed and workspace-inherited dependencies |
+| `web-runtime <package.json> <package>` | `next` or `react` is in `dependencies` or `optionalDependencies` |
 | `ts-server <package.json> <package>` | a package's runtime `dependencies` include a TypeScript server framework (`hono`, `express`, `fastify`, `elysia`, `koa`, `@trpc/server`, `@nestjs/core`, `@hapi/hapi`, `h3`) |
 | `bun-node-service <Dockerfile>` | a `dockerfile` named in `sylphx.toml` ends on a Bun or Node image, its command starts Bun or Node (or a shell script), and neither its nearest package nor a package its command names is a web app (`next`, `astro`, `vite`, `@sveltejs/kit`, `@solidjs/start`, `solid-js`, `vinxi`, ...) |
 | `solar2d <build.settings>` | a retired Solar2D / Corona game project (`build.settings` defining a `settings = { ... }` table with a sibling `main.lua`) |
 
-Web apps, tools and scripts on TypeScript and Bun are the default stack, so a
-Next.js server, a SolidStart app served by Nitro, or a static site is not a
-`bun-node-service` departure. An explicit runtime dependency on a TypeScript
-server framework still counts as `ts-server`. For container commands that
+SolidStart apps served by Nitro and static sites are not `bun-node-service`
+departures. Legacy React and Next.js apps are still classified as web apps, so
+their runtime dependencies are reported as `web-runtime`, not as Bun/Node
+backend services. An explicit runtime dependency on a TypeScript server
+framework still counts as `ts-server`. The dependency checks use declarations,
+not transitive lockfile contents. Cargo dev/build dependencies and unused
+workspace dependency declarations do not count as runtime; inherited runtime
+use in CLI/local tool packages is tracked in the baseline, not exempt by name.
+For container commands that
 name a script under a generated directory, such as
 `apps/web/.output/server/index.mjs`, the closest tracked package owns the
 script. An inner package does not inherit a web dependency from its parent.
@@ -334,8 +345,8 @@ existing exclusion.
 
 The authority check (`C1/cache-economy`) flags a purchase, claim, grant, buy
 or redeem function that reads a cache. It also recognizes the Java recharge
-callback form. The contract is the [game economy
-rule](https://github.com/SylphxAI/skills/blob/main/skills/self-challenge/references/games.md#hard-lines):
+callback form. The contract is the game economy
+rule in Org OS (`org:standards/game-standard`):
 display caches never decide grants, and settlement honors the saved paid order
 even when a display template expires.
 
@@ -418,26 +429,29 @@ The pack source check cannot be waived in a game's departures baseline.
 The check reads git objects at the base and the head; it needs no second
 checkout.
 
-- A departure in the head that the base's baseline does not list fails.
-- A baseline line the base did not have fails: a recorded departure is only
-  ever removed. Recording a new one is a company decision, landed by the
-  repository's owner as its own change with the departure.
-- A baseline line whose departure is gone emits a notice. It does not
-  authorize restoring the departure after the fix lands.
-- A base with no baseline file (the adopting change) accepts the head's file
-  as the seed.
+- A departure in the head must exist and be recorded at the base, except for
+  the inherited-only adoption cases below.
+- After adoption, baseline records cannot be added. Each must be removed once
+  the departure is gone.
+- Fixing a departure emits a stale-record or baseline-shrink notice. A stale
+  record does not authorize restoring the departure after the fix lands.
+- For the Atlas engine and the four new categories above, a base without a
+  baseline does not allow a PR to add its own exceptions. The only seed
+  permitted is the rule-scoped pin adoption below, which requires the exact
+  finding to already be present at the base. Older stack categories can seed
+  a first baseline from findings already present at the base.
 
 ## Adopting
 
-1. Seed the baseline from the default branch:
-   `python3 stack_conformance.py scan > .github/stack-departures.txt`
-   (run from the repository root, with the script from this repository). A
-   repository with no departure needs no file.
-2. Add the `stack` lane and job from
+1. Add the `stack` lane and job from
    [`workflow-templates/optimistic-gate.yml`](../workflow-templates/optimistic-gate.yml)
    to the repository's gate, pinned by commit, and add `stack` to `ci-ok`'s
    `needs`. Require `stack` to succeed through `needs-pass`; the lane runs
    for every change, including documentation-only changes.
+2. Use [the adoption helper](#adopting-new-rules-with-a-pin-bump) to seed any
+   inherited baseline from the default branch. A clean repository needs no
+   baseline file. Use `python3 stack_conformance.py scan --rev BASE_SHA` to
+   inspect the departures already present in a Git revision.
 
 ## The portfolio number
 
@@ -635,6 +649,17 @@ and unapproved cache reads. Existing markers still prevent reseeding. The
 required CLI validates this initial adoption through the same rule permissions.
 When the base has no baseline file, the helper also seeds exact inherited stack
 departures; a new departure in the candidate is refused.
+
+### Legacy stack convergence
+
+When raising an immutable stack-checker pin, use the same adoption helper to
+record exact inherited Atlas, Drizzle, rusqlite, Next.js, and React findings.
+The `# stack-rule-adopted-v1 legacy/stack-convergence` marker is one-time: the
+pin must change and no old checker may already enforce this rule. The gate
+independently confirms every new record in both Git trees. New findings cannot
+be seeded, even when a PR also adds the first baseline or bumps the checker.
+Clean callers need no entries; already-recorded findings do not require a
+marker to stay valid.
 
 ### Project portability
 

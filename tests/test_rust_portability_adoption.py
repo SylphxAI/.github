@@ -47,7 +47,7 @@ class RustPortabilityAdoptionTests(unittest.TestCase):
             capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         receipt = json.loads(evidence.read_text())
-        self.assertEqual(receipt['introduced_rules'], [COVERAGE])
+        self.assertEqual(receipt['introduced_rules'], [COVERAGE, A.STACK_CONVERGENCE_RULE])
         self.assertEqual(receipt['added_records'], [ARCH.baseline_key(rows[0])])
         baseline = (f.root / sc.BASELINE).read_text()
         self.assertTrue(baseline.startswith(BASELINE))
