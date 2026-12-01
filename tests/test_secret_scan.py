@@ -18,6 +18,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCANNER = ROOT / '.github/actions/secret-scan/secret_scan.py'
+RETIRED_LEDGER = '.desk-secret-allowlist.json'
 
 
 def load():
@@ -139,7 +140,6 @@ class SecretScanTest(unittest.TestCase):
         self.commit('write operational notes')
         code, output = self.scan()
         self.assertEqual(code, 0, output)
-        self.assertNotIn('reviewed findings allowed=', output)
 
     def test_ordinary_code_identifiers_pass_without_an_allowlist(self):
         self.write('src/auth.rs', """struct Options {
@@ -166,10 +166,8 @@ const ACCESS_KEY: &str = "GuildBoostProjectionV2Proto";
             'tenant_auth': 'TenantAuthPolicyV2',
         }, indent=2) + '\n')
         self.commit('add ordinary Rust, TypeScript and JSON identifiers')
-        self.assertFalse((self.repo / '.desk-secret-allowlist.json').exists())
         code, output = self.scan(fetch=True)
         self.assertEqual(code, 0, output)
-        self.assertNotIn('reviewed findings allowed=', output)
 
     def test_provider_secrets_in_rust_with_benign_types_still_refuse(self):
         cases = {
@@ -272,75 +270,6 @@ const ACCESS_KEY: &str = "GuildBoostProjectionV2Proto";
         self.assertEqual(code, 1)
         self.assertIn(leaked, output)
 
-    def test_existing_exact_reasoned_desk_allowlist_passes(self):
-        self.write('.desk-secret-allowlist.json', json.dumps({'version': 1, 'findings': [{
-            'commit': self.base, 'path': 'settings.txt', 'line': 1,
-            'sha256': hashlib.sha256(self.line.encode()).hexdigest(),
-            'reason': 'Nonfunctional synthetic token used to test the detector.'}]}))
-        self.base = self.commit('record reviewed fixture on base')
-        self.add_token()
-        code, output = self.scan(fetch=True)
-        self.assertEqual(code, 0, output)
-        self.assertIn('reviewed findings allowed=1', output)
-        (self.repo / '.desk-secret-allowlist.json').unlink()
-        self.commit('remove the retired allowlist')
-        code, output = self.scan()
-        self.assertEqual(code, 1, output)
-        self.assertNotIn(self.token, output)
-        self.assertNotIn('reviewed findings allowed=', output)
-
-    def test_content_allowlist_survives_rebase_amend_and_line_shift(self):
-        self.write('.desk-secret-allowlist.json', json.dumps({'version': 1, 'findings': [{
-            'path': 'settings.txt', 'sha256': hashlib.sha256(self.line.encode()).hexdigest(),
-            'reason': 'Generated descriptor line, not a credential.'}]}))
-        self.base = self.commit('record legacy fixture review on base')
-        self.add_token()
-        self.assertEqual(self.scan()[0], 0)
-        # Amending changes every commit identity; a shifted line keeps its content.
-        self.write('settings.txt', 'header\n' + self.line + '\n')
-        self.git('add', '-A')
-        self.git('commit', '-q', '--amend', '-m', 'amended fixture')
-        code, output = self.scan()
-        self.assertEqual(code, 0, output)
-        self.assertIn('reviewed findings allowed=1', output)
-
-    def test_allowlist_does_not_cover_different_path_or_digest(self):
-        for field, value in [('path', 'elsewhere.txt'), ('sha256', '0' * 64)]:
-            self.git('reset', '--hard', '-q', self.base)
-            entry = {'path': 'settings.txt', 'sha256': hashlib.sha256(self.line.encode()).hexdigest(),
-                     'reason': 'Test fixture.'}
-            entry[field] = value
-            self.write('.desk-secret-allowlist.json', json.dumps({'version': 1, 'findings': [entry]}))
-            base = self.commit('mismatched review ' + field)
-            head = self.add_token()
-            code, output = self.scan(base=base)
-            self.assertEqual(code, 1, output)
-            self.assertIn(head, output)
-
-    def test_allowlist_schema_refuses_missing_reason_or_unknown_field(self):
-        self.write('.desk-secret-allowlist.json', json.dumps({'version': 1, 'findings': []}))
-        self.base = self.commit('empty legacy ledger')
-        digest = hashlib.sha256(self.line.encode()).hexdigest()
-        for entry in ({'path': 'settings.txt', 'sha256': digest},
-                      {'path': 'settings.txt', 'sha256': digest, 'reason': ' '},
-                      {'path': 'settings.txt', 'sha256': digest, 'reason': 'x', 'scope': 'all'},
-                      {'path': 'settings.txt', 'sha256': digest, 'reason': 'x', 'commit': 'main'}):
-            with self.subTest(entry=entry):
-                self.write('.desk-secret-allowlist.json', json.dumps({'version': 1, 'findings': [entry]}))
-                self.commit('invalid review')
-                code, output = self.scan()
-                self.assertEqual(code, 1)
-                self.assertIn('secret allowlist has invalid schema or review reason', output)
-
-    def test_malformed_allowlist_fails_without_echoing_contents(self):
-        self.ledger()
-        self.base = self.commit('legacy ledger')
-        self.write('.desk-secret-allowlist.json', self.token)
-        self.commit('invalid review')
-        code, output = self.scan()
-        self.assertEqual(code, 1)
-        self.assertIn('secret allowlist has invalid schema or review reason', output)
-
     def test_merge_group_range_and_fetch_without_checkout(self):
         head = self.add_token()
         code, output = self.scan(event='merge_group', fetch=True)
@@ -348,99 +277,54 @@ const ACCESS_KEY: &str = "GuildBoostProjectionV2Proto";
         self.assertIn(head, output)
         self.assertIn(self.base + '..' + head, output)
 
-    def test_merge_group_single_parent_squash_preserves_legacy_allowlist(self):
-        digest = hashlib.sha256(self.line.encode()).hexdigest()
-        self.write('.desk-secret-allowlist.json', json.dumps({'version': 1, 'findings': [{
-            'commit': self.base, 'path': 'settings.txt', 'line': 1,
-            'sha256': digest,
-            'reason': 'Reviewed synthetic fixture before squash.'}]}))
-        self.base = self.commit('record legacy fixture review on base')
-        self.git('checkout', '-qb', 'pr-branch')
-        self.add_token()
-        self.write('settings.txt', 'header 1\nheader 2\nheader 3\n' + self.line + '\n')
-        self.commit('shift fixture line later in PR')
-        self.assertEqual(self.scan(event='pull_request')[0], 0)
+    def assert_retired_ledger_rejected(self, code, output):
+        self.assertEqual(code, 1, output)
+        self.assertIn(RETIRED_LEDGER + ' is permanently retired', output)
+        self.assertIn('use synthetic test fixtures', output)
+        self.assertNotIn('phase changed-blob-acquisition', output)
+        self.assertNotIn('phase gitleaks-install', output)
+        self.assertEqual(output.count('::error::'), 1)
 
-        self.git('checkout', '-q', 'main')
-        self.git('merge', '--squash', '-q', 'pr-branch')
-        squash_head = self.commit('squash merge group candidate')
-        code, output = self.scan(base=self.base, head=squash_head, event='merge_group', fetch=True)
-        self.assertEqual(code, 0, output)
-        self.assertIn('reviewed findings allowed=1', output)
-
-        # A different, unreviewed secret line at the same path in the squash still fails.
-        self.git('reset', '--hard', '-q', self.base)
-        self.write('.desk-secret-allowlist.json', json.dumps({'version': 1, 'findings': [{
-            'path': 'settings.txt', 'sha256': digest,
-            'reason': 'Reviewed synthetic fixture before squash.'}]}))
-        other_token = self.token[:4] + self.token[4:][::-1]
-        self.write('settings.txt', self.line + '\n' + self.line.replace(self.token, other_token) + '\n')
-        other_squash = self.commit('squash with a different unreviewed line')
-        self.assertEqual(self.scan(base=self.base, head=other_squash, event='merge_group')[0], 1)
-
-    def ledger(self, *pairs):
-        self.write('.desk-secret-allowlist.json', json.dumps({'version': 1, 'findings': [
-            {'path': path, 'sha256': sha, 'reason': 'Legacy fixture.'} for path, sha in pairs]}))
-
-    def test_new_allowlist_even_empty_is_rejected(self):
-        self.ledger()
-        self.commit('add a ledger')
+    def test_new_retired_ledger_is_rejected_by_pr_and_merge_group(self):
+        self.write(RETIRED_LEDGER, '')
+        self.commit('add retired ledger')
         for event in ('pull_request', 'merge_group'):
             with self.subTest(event=event):
-                code, output = self.scan(event=event)
-                self.assertEqual(code, 1, output)
-                self.assertIn('adding .desk-secret-allowlist.json is forbidden; sanitize or fix the fixture instead', output)
+                self.assert_retired_ledger_rejected(*self.scan(event=event, fetch=True))
 
-    def test_new_pair_in_existing_allowlist_is_rejected_even_without_growth_in_size(self):
-        old = ('settings.txt', 'a' * 64)
-        self.ledger(old)
-        base = self.commit('legacy ledger')
-        self.ledger((old[0], 'b' * 64))
-        self.commit('replace digest')
-        for event in ('pull_request', 'merge_group'):
-            with self.subTest(event=event):
-                code, output = self.scan(base=base, event=event, fetch=True)
-                self.assertEqual(code, 1, output)
-                self.assertIn('adding new entries to .desk-secret-allowlist.json is forbidden; '
-                              'only shrinking or deleting the allowlist is permitted', output)
-                self.assertNotIn('b' * 64, output)
-
-    def test_divergent_base_policy_is_hydrated_and_prevents_restoring_removed_pair(self):
-        keep, remove = ('keep.txt', 'a' * 64), ('remove.txt', 'b' * 64)
+    def test_unchanged_retired_ledger_is_rejected_without_reading_its_contents(self):
         self.git('config', 'uploadpack.allowFilter', 'true')
-        self.ledger(keep, remove)
-        self.commit('fork point with legacy ledger')
-        self.git('checkout', '-qb', 'topic')
-        self.write('settings.txt', 'topic change')
-        head = self.commit('topic change leaves the older ledger untouched')
-        self.git('checkout', '-q', 'main')
-        self.ledger(keep)
-        base = self.commit('remove an entry from the current base')
-        code, output = self.scan(base=base, head=head, fetch=True)
-        self.assertEqual(code, 1, output)
-        self.assertIn('adding new entries to .desk-secret-allowlist.json is forbidden', output)
-
-    def test_unchanged_shrunk_deleted_pass_and_resurrection_fails(self):
-        keep, remove = ('keep.txt', 'a' * 64), ('remove.txt', 'b' * 64)
-        self.ledger(keep, remove)
-        legacy = self.commit('legacy ledger')
+        self.write(RETIRED_LEDGER, self.token)
+        base = self.commit('legacy ledger')
         self.write('settings.txt', 'safe change')
-        self.commit('unchanged ledger')
-        code, output = self.scan(base=legacy)
+        self.commit('leave ledger unchanged')
+        self.assert_retired_ledger_rejected(*self.scan(base=base, fetch=True))
+
+    def test_retired_ledger_added_and_removed_in_scanned_range_is_rejected(self):
+        self.write(RETIRED_LEDGER, '')
+        self.commit('temporarily add retired ledger')
+        (self.repo / RETIRED_LEDGER).unlink()
+        self.commit('remove it before head')
+        self.assert_retired_ledger_rejected(*self.scan())
+
+    def test_retired_ledger_predating_range_can_be_deleted(self):
+        self.write(RETIRED_LEDGER, '{}')
+        base = self.commit('legacy ledger')
+        (self.repo / RETIRED_LEDGER).unlink()
+        self.commit('delete legacy ledger')
+        code, output = self.scan(base=base, fetch=True)
         self.assertEqual(code, 0, output)
-        self.ledger(keep)
-        shrunk = self.commit('shrink ledger')
-        code, output = self.scan(base=legacy)
-        self.assertEqual(code, 0, output)
-        (self.repo / '.desk-secret-allowlist.json').unlink()
-        deleted = self.commit('delete ledger')
-        code, output = self.scan(base=shrunk, event='merge_group')
-        self.assertEqual(code, 0, output)
-        self.ledger(keep)
-        self.commit('restore deleted ledger')
-        code, output = self.scan(base=deleted)
-        self.assertEqual(code, 1, output)
-        self.assertIn('adding .desk-secret-allowlist.json is forbidden', output)
+
+    def test_retired_ledger_path_cannot_be_a_symlink_or_directory(self):
+        for entry in ('symlink', 'directory'):
+            with self.subTest(entry=entry):
+                self.git('reset', '--hard', '-q', self.base)
+                if entry == 'symlink':
+                    (self.repo / RETIRED_LEDGER).symlink_to('settings.txt')
+                else:
+                    self.write(RETIRED_LEDGER + '/placeholder', 'not an allowlist')
+                self.commit('add retired ledger path as ' + entry)
+                self.assert_retired_ledger_rejected(*self.scan())
 
     def test_missing_merge_group_range_fails_closed(self):
         code, _ = self.scan(base='0' * 40, event='merge_group')
@@ -527,8 +411,6 @@ const ACCESS_KEY: &str = "GuildBoostProjectionV2Proto";
 
     def test_partial_fetch_bulk_hydrates_all_parent_deltas_before_real_detection(self):
         self.git('config', 'uploadpack.allowFilter', 'true')
-        self.write('.desk-secret-allowlist.json', json.dumps({'version': 1, 'findings': []}))
-        self.base = self.commit('unchanged reviewed policy in scan base')
         for index in range(12):
             self.write(f'objects/{index}.txt', f'changed object {index}\n')
         self.write('objects/raw\nname\t.txt', 'path delimiters are not records\n')
@@ -548,8 +430,7 @@ const ACCESS_KEY: &str = "GuildBoostProjectionV2Proto";
         output = io.StringIO()
         with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(output):
             blobs = module.changed_blobs(bare, self.base, head)
-            for path in ('.desk-secret-allowlist.json', 'objects/binary.part'):
-                self.assertIn(self.git('rev-parse', head + ':' + path), blobs)
+            self.assertIn(self.git('rev-parse', head + ':objects/binary.part'), blobs)
             self.assertGreater(len(module.missing_blobs(bare, blobs, self.base, head)), 10)
             with mock.patch.object(module, 'command', wraps=module.command) as commands:
                 self.assertEqual(module.scan(bare, self.base, head, self.binary, directory), 1)

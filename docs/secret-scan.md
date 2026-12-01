@@ -51,7 +51,7 @@ for merge groups it is `merge_group.base_sha..merge_group.head_sha`. Every commi
 in that range is checked, including a secret removed in a later commit. Only
 added lines produce findings; unchanged historical secrets need no baseline.
 Merge resolutions are checked, while lines inherited from a merge parent are
-excluded. An unreadable range, invalid legacy allowlist or failed detector fails closed.
+excluded. An unreadable range or failed detector fails closed.
 Other events retain the aggregate verdict without fetching or installing a scanner.
 
 A finding fails the action and names its commit, path, new-file line and SHA-256
@@ -76,15 +76,12 @@ unstructured secrets may not match a detector and must still stay out of Git.
 
 ## Retired allowlist ledgers
 
-Per-commit `.desk-secret-allowlist.json` ledgers are retired. The scanner no longer
-requires maintaining a hash for ordinary code or prose. Existing files remain
-optional. The scanner compares the immutable base and head commits: the head
-may keep, shrink, or delete an existing ledger, but cannot create or restore
-one when the base has none, including when there is no base commit. It also
-cannot introduce any new (path, added-line digest) pair. Sanitize or fix a
-fixture instead of adding an exception. Before deleting a mixed ledger, check
-whether it contains a reviewed provider-rule exception:
-removing that exception restores the block for any matching line added later.
+The root `.desk-secret-allowlist.json` ledger is permanently retired. The scan
+rejects it if it exists at the scanned head or was added in any scanned commit,
+even if a later commit deleted it. Deleting a ledger that predates the scanned
+range is allowed. The scanner never reads the ledger or uses it to suppress
+findings. Keep real secrets out of Git and use synthetic fixtures instead.
+
 The aggregate gate still ignores repository-provided `.gitleaks.toml`,
 `.gitleaksignore`, and `gitleaks:allow` comments.
 

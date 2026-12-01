@@ -4,13 +4,13 @@ description: >
   context. Runs the gitleaks CLI over ONLY the commits this push / pull request
   / merge group adds, so a pre-existing historical leak (a separate rotation
   track) never makes the gate red on arrival. New findings under the shared
-  provider rules fail the job. The retired .desk-secret-allowlist.json may
-  only shrink or be deleted; adding the file or a new entry fails the job.
+  provider rules fail the job. The permanently retired .desk-secret-allowlist.json
+  is rejected if present at the scanned head or added in a scanned commit.
   Uses the MIT-licensed Gitleaks binary.
 
   The calling job MUST check out with `fetch-depth: 0` so the commit range is
   resolvable. Findings name commit, path and line, never values. See
-  docs/secret-scan.md for the detection policy and legacy exceptions.
+  docs/secret-scan.md for the detection policy.
 
 inputs:
   gitleaks-version:
