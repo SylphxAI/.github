@@ -21,6 +21,8 @@ description: >
   Rust source reachability also rejects disconnected .rs files beneath Cargo
   packages without compiling; exact reasoned template/vendor exceptions live in
   .rust-reachability.json. See docs/rust-source-reachability.md.
+  Rejects new tracked AGENTS.md and CLAUDE.md paths outside test fixtures.
+  Existing paths are advisory and cannot be added to the baseline.
   See docs/stack-conformance.md.
   The same action reports C1–C7 structural regressions with exact commit,
   file, line and contract, keeping inherited findings and recorded decisions
