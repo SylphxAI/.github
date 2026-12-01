@@ -40,7 +40,7 @@ BINARY_CHECKSUMS = {
     'aarch64': '00e91bbe655bd7c47753e8cfe61cb76ea1a5d7e7702fe161ee40102b46b3823b',
 }
 SHA = re.compile(r'(?:[0-9a-f]{40}|[0-9a-f]{64})\Z')
-ALLOWLIST = '.desk-secret-allowlist.json'
+RETIRED_LEDGER = '.desk-secret-allowlist.json'
 METADATA_TIMEOUT = 180
 OBJECT_FETCH_TIMEOUT = 600
 DETECTOR_TIMEOUT = 600
@@ -279,8 +279,7 @@ def fetch(repo, remote, base, head, token, *, filter_spec='blob:none', depth=Non
         header = 'AUTHORIZATION: basic ' + base64.b64encode(('x-access-token:' + token).encode()).decode()
         env.update(GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0=f'http.{server}/.extraheader', GIT_CONFIG_VALUE_0=header)
     # By default fetch complete ancestry; tree-only consumers can request depth=1.
-    # Defer unrelated blobs. The same
-    # environment authenticates lazy blob reads during detection and allowlisting.
+    # Defer unrelated blobs. The same environment authenticates bulk blob fetches.
     run('fetch', '--quiet', '--no-tags', '--filter=' + filter_spec,
         *(['--depth=' + str(depth)] if depth is not None else []),
         'origin', *([base] if base and base != head else []), head, env=env, timeout=timeout)
@@ -316,14 +315,6 @@ def changed_blobs(repo, base, head):
         for mode, oid in zip((fields[0][1:], fields[1]), fields[2:4]):
             if mode != b'160000' and set(oid) != {ord('0')}:
                 blobs.add(oid.decode('ascii'))
-    # A PR base need not be a parent in the scanned history. Hydrate its
-    # policy explicitly when there is a head ledger to compare against it.
-    policy = git(repo, 'ls-tree', '-z', head, '--', ALLOWLIST)
-    if policy:
-        for entry in (policy, git(repo, 'ls-tree', '-z', base, '--', ALLOWLIST) if base else b''):
-            fields = entry.split(b'\t', 1)[0].split()
-            if len(fields) == 3 and fields[1] == b'blob':
-                blobs.add(fields[2].decode('ascii'))
     return blobs
 
 
@@ -379,54 +370,6 @@ def hydrate_changed_blobs(repo, base, head):
         raise ScanError('secret scan required Git blobs remain missing after object fetch')
 
 
-def allowlist(repo, tree):
-    """Parse an existing policy as exact (path, line digest) exceptions."""
-    fields, _, name = tree.rstrip(b'\0').partition(b'\t')
-    mode, kind, blob = fields.split()
-    if mode != b'100644' or kind != b'blob' or name != ALLOWLIST.encode():
-        raise ScanError('secret allowlist must be a regular JSON file')
-    if int(git(repo, 'cat-file', '-s', blob.decode())) > 1024 * 1024:
-        raise ScanError('secret allowlist exceeds 1 MiB')
-    try:
-        data = json.loads(git(repo, 'cat-file', 'blob', blob.decode()))
-        if not isinstance(data, dict) or set(data) != {'version', 'findings'} or \
-                type(data['version']) is not int or data['version'] != 1 or not isinstance(data['findings'], list):
-            raise ValueError()
-        allowed = set()
-        for item in data['findings']:
-            # A finding is the exact content of one line at one path. Legacy
-            # commit/line fields are accepted and ignored, so a rebase, amend or
-            # queue squash never invalidates a reviewed exception.
-            if not isinstance(item, dict) or not {'path', 'sha256', 'reason'} <= set(item) <= \
-                    {'commit', 'path', 'line', 'sha256', 'reason'}:
-                raise ValueError()
-            path, digest, reason = item['path'], item['sha256'], item['reason']
-            if not isinstance(path, str) or not path or \
-                    not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest) or \
-                    not isinstance(reason, str) or not reason.strip() or \
-                    ('commit' in item and (not isinstance(item['commit'], str) or not SHA.fullmatch(item['commit']))) or \
-                    ('line' in item and (type(item['line']) is not int or item['line'] < 1)):
-                raise ValueError()
-            allowed.add((path, digest))
-        return allowed
-    except (ValueError, TypeError, KeyError):
-        raise ScanError('secret allowlist has invalid schema or review reason') from None
-
-
-def retained_allowlist(repo, base, head):
-    candidate = git(repo, 'ls-tree', '-z', head, '--', ALLOWLIST)
-    if not candidate:
-        return set()
-    baseline = git(repo, 'ls-tree', '-z', base, '--', ALLOWLIST) if base else b''
-    if not baseline:
-        raise ScanError('adding .desk-secret-allowlist.json is forbidden; sanitize or fix the fixture instead')
-    allowed = allowlist(repo, candidate)
-    if not allowed <= allowlist(repo, baseline):
-        raise ScanError('adding new entries to .desk-secret-allowlist.json is forbidden; '
-                        'only shrinking or deleting the allowlist is permitted')
-    return allowed
-
-
 def merge_additions(repo, commit):
     """Combined diffs identify resolution lines absent from every parent.
 
@@ -464,14 +407,24 @@ def merge_additions(repo, commit):
     return additions
 
 
-def scan(repo, base, head, binary, directory, config=''):
+def scan(repo, base, head, binary, directory, config='', *, version=VERSION):
     for rev in (base, head):
         if rev:
             git(repo, 'cat-file', '-e', rev + '^{commit}')
+    with phase('retired-secret-allowlist'):
+        # Inspect the head tree and additions in the range, without reading the ledger.
+        # A ledger present only in history before the range can still be deleted.
+        if git(repo, 'ls-tree', '-z', head, '--', RETIRED_LEDGER) or (base and git(
+                repo, 'log', '--format=%H', '--no-patch', '--full-history', '--root',
+                '--diff-merges=separate', '--no-renames', '--no-ext-diff', '--no-textconv',
+                '--diff-filter=A', '-1', f'{base}..{head}', '--', RETIRED_LEDGER)):
+            raise ScanError(f'{RETIRED_LEDGER} is permanently retired; remove it from the change. '
+                            'Keep real secrets out of Git and use synthetic test fixtures.',
+                            reason='retired-secret-allowlist')
+    with phase('gitleaks-install'):
+        binary = binary or install(directory, version)
     with phase('changed-blob-acquisition'):
         hydrate_changed_blobs(repo, base, head)
-    with phase('allowlist-ratchet'):
-        allowed = retained_allowlist(repo, base, head)
     if not config:
         policy = directory / 'gitleaks.toml'
         policy.write_text(DEFAULT_POLICY, encoding='utf-8')
@@ -498,7 +451,6 @@ def scan(repo, base, head, binary, directory, config=''):
     if not isinstance(findings, list) or (result.returncode == 1 and not findings):
         raise ScanError('gitleaks returned an invalid findings report')
     refused = set()
-    exempted = set()
     merges = {}
     secrets = {value for item in findings for value in
                [item.get('Secret', ''), *item.get('Secret', '').splitlines()] if value}
@@ -522,25 +474,17 @@ def scan(repo, base, head, binary, directory, config=''):
             if merges[commit] is not None and (path, number) not in merges[commit]:
                 continue
             digest = hashlib.sha256(lines[number - 1]).hexdigest()
-            key = commit, path, number, digest
-            if key in exempted or key in refused:
-                continue
-            if (path, digest) in allowed:
-                exempted.add(key)
-            else:
-                refused.add(key)
+            refused.add((commit, path, number, digest))
     for commit, path, line, digest in sorted(refused):
         # Paths can themselves contain a finding; escape control characters and
         # prevent a crafted filename from injecting another workflow command.
         location = '<withheld: path contains finding>' if any(s in path for s in secrets) else path
         location = json.dumps(location, ensure_ascii=True).replace('%', '%25')
         print(f'::error::Secret finding: commit {commit} path {location} line {line} sha256 {digest}')
-    if exempted:
-        print(f'reviewed findings allowed={len(exempted)}')
     if refused:
         print(f'Secret scan refused {len(refused)} added line(s); values are never printed.')
         return 1
-    print('Secret scan passed: no unreviewed findings in added commits.')
+    print('Secret scan passed: no findings in added commits.')
     return 0
 
 
@@ -580,9 +524,8 @@ def main():
                 with phase('commit-metadata-fetch'):
                     env = fetch(repo, remote, base, head, os.environ.get('SECRET_SCAN_TOKEN', ''))
                 os.environ.update(env)
-            with phase('gitleaks-install'):
-                binary = args.gitleaks or install(directory, args.version)
-            return scan(repo, base, head, binary, directory, str(Path(args.config).resolve()) if args.config else '')
+            config = str(Path(args.config).resolve()) if args.config else ''
+            return scan(repo, base, head, args.gitleaks, directory, config, version=args.version)
     except Exception as error:
         safe = safe_error(error)
         print(f'::error::Secret scan stage={safe.phase} class=ScanError reason={safe.reason}: {safe}')

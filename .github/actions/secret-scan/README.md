@@ -45,4 +45,4 @@ ruleset), per ADR-6 §4.
 ## Detection policy
 
 See the [shared secret-scanning policy](../../../docs/secret-scan.md) for the
-pinned provider rules and retirement of per-commit exception ledgers.
+pinned provider rules and why the old exception ledger is rejected.
