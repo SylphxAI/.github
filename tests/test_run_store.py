@@ -376,12 +376,13 @@ class RunStoreTest(unittest.TestCase):
     def test_oidc_deadline_does_not_change_mint_or_transfer_deadlines(self) -> None:
         source = self.dir / "upload.txt"
         source.write_text("payload")
-        for index, (overrides, oidc, mint, transfer, head, control_budget, data_budget, stall) in enumerate((
-            ({}, "30", "10", "180", "30", "120", "300", "30"),
-            ({"RUN_STORE_OIDC_MAX_TIME": "45"}, "45", "10", "180", "30", "120", "300", "30"),
+        for index, (overrides, oidc, mint, transfer, head, control_budget, put_budget, get_budget, stall) in enumerate((
+            ({}, "30", "10", "180", "30", "120", "300", "600", "30"),
+            ({"RUN_STORE_OIDC_MAX_TIME": "45"}, "45", "10", "180", "30", "120", "300", "600", "30"),
+            ({"BUILD_CACHE_NETWORK": "cluster"}, "30", "10", "180", "30", "120", "300", "300", "30"),
             ({"BUILD_CACHE_MAX_TIME": "7", "RUN_STORE_REQUEST_MAX_TIME": "17",
               "RUN_STORE_REQUEST_BUDGET": "42", "RUN_STORE_STALL_TIME": "3"},
-             "30", "7", "17", "17", "42", "42", "3"),
+             "30", "7", "17", "17", "42", "42", "42", "3"),
         )):
             with self.subTest(overrides=overrides):
                 trace = self.dir / f"trace-{index}"
@@ -391,7 +392,7 @@ class RunStoreTest(unittest.TestCase):
                 self.assertEqual(
                     trace.read_text().splitlines(),
                     [f"run-store-oidc:{oidc}:{control_budget}:-", f"run-store-mint:{mint}:{control_budget}:-",
-                     f"run-store-put:{transfer}:{data_budget}:-", f"run-store-head:{head}:{control_budget}:-"],
+                     f"run-store-put:{transfer}:{put_budget}:-", f"run-store-head:{head}:{control_budget}:-"],
                 )
                 trace.write_text("")
                 rc, log, out = self.run_store(
@@ -402,8 +403,8 @@ class RunStoreTest(unittest.TestCase):
                 self.assertEqual(
                     trace.read_text().splitlines(),
                     [f"run-store-oidc:{oidc}:{control_budget}:-", f"run-store-mint:{mint}:{control_budget}:-",
-                     f"run-store-get:{transfer}:{data_budget}:{stall}:1",
-                     f"run-store-get:{transfer}:{data_budget}:{stall}:1"],
+                     f"run-store-get:{transfer}:{get_budget}:{stall}:1",
+                     f"run-store-get:{transfer}:{get_budget}:{stall}:1"],
                 )
 
     def test_invalid_oidc_deadlines_fall_back_to_thirty_seconds(self) -> None:
