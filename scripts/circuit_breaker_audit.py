@@ -30,7 +30,7 @@ def git(repo, *args):
     return subprocess.run(
         ["git", "--no-replace-objects", "-C", repo, *args],
         check=True, capture_output=True,
-        env={key: value for key, value in os.environ.items() if key != "SPIRON_TOKEN"},
+        env={key: value for key, value in os.environ.items() if key != "PROJECT_TARGETS_TOKEN"},
     ).stdout
 
 
@@ -63,18 +63,18 @@ def push_target(args, report, token):
     if args.max_policy_share is None or len(report["repositories"]) != 1:
         return {"status": "skipped", "reason": "requires --max-policy-share and one repository"}
     try:
-        origin = urlsplit(args.spiron_url)
+        origin = urlsplit(args.target_api_url)
         port = origin.port
         if (not origin.hostname or origin.username is not None or origin.path not in ("", "/")
-                or any(c.isspace() or ord(c) < 32 or ord(c) == 127 or c in "\\?#" for c in args.spiron_url)
+                or any(c.isspace() or ord(c) < 32 or ord(c) == 127 or c in "\\?#" for c in args.target_api_url)
                 or not (origin.scheme == "https"
                         or origin.scheme == "http" and origin.hostname in ("localhost", "127.0.0.1"))):
             raise ValueError
     except ValueError:
         return {"status": "failed", "reason": "expected an HTTPS origin (HTTP only for localhost or 127.0.0.1)"}
-    if (not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", args.spiron_project)
-            or not re.fullmatch(r"[a-z0-9._-]{1,64}", args.spiron_target_key)
-            or args.spiron_target_key in (".", "..")):
+    if (not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", args.target_project)
+            or not re.fullmatch(r"[a-z0-9._-]{1,64}", args.target_key)
+            or args.target_key in (".", "..")):
         return {"status": "failed", "reason": "invalid project slug or target key"}
     if not re.fullmatch(r"[A-Za-z0-9._~+/=-]+", token):
         return {"status": "failed", "reason": "invalid bearer credential format"}
@@ -82,9 +82,9 @@ def push_target(args, report, token):
     repository = report["repositories"][0]
     server, slug, run = (os.environ.get(key) for key in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID"))
     name = slug or Path(os.path.abspath(repository["repo"])).name
-    path = f"/v1/projects/{args.spiron_project}/targets/{args.spiron_target_key}"
+    path = f"/v1/projects/{args.target_project}/targets/{args.target_key}"
     body = json.dumps({
-        "name": args.spiron_target_name or f"{args.days}d Policy Commit Share ({name})",
+        "name": args.target_name or f"{args.days}d Policy Commit Share ({name})",
         "phase_id": None,
         "current_value": repository["policy_commit_share_pct"],
         "target_value": args.max_policy_share,
@@ -105,7 +105,7 @@ def push_target(args, report, token):
                 with connection.getresponse() as response:
                     status = response.status
         except (OSError, http.client.HTTPException, ValueError):
-            result = {"status": "failed", "reason": "Spiron request failed"}
+            result = {"status": "failed", "reason": "project target request failed"}
         else:
             if 200 <= status < 300:
                 return {"status": "sent", "http_status": status}
@@ -136,9 +136,9 @@ def markdown(report):
     rows.append("")
     if "max_policy_share" in report:
         rows += [f"Maximum policy commit share: {report['max_policy_share']:g}% (before rounding).", ""]
-    if push := report.get("spiron_push"):
+    if push := report.get("target_push"):
         detail = f"HTTP {push['http_status']}" if "http_status" in push else push["reason"]
-        rows += [f"Spiron target push: **{push['status']}** ({detail}).", ""]
+        rows += [f"Project target push: **{push['status']}** ({detail}).", ""]
     if not report["tripped"]:
         return "\n".join([*rows, "No paths exceeded the threshold.", ""])
     rows += [f"**{TRIPPED}**", "", "| Repository | Path | Commits |", "| --- | --- | ---: |"]
@@ -165,10 +165,10 @@ def main(argv=None):
     parser.add_argument("--fail-on-trip", action="store_true", help="exit 1 on a path trip or share breach (2 on scan errors)")
     parser.add_argument("--max-policy-share", type=float, metavar="PCT",
                         help="report if any repository exceeds this percentage before rounding (default: disabled)")
-    parser.add_argument("--spiron-url", default="https://spiron.ai", help="Spiron API origin (default: https://spiron.ai)")
-    parser.add_argument("--spiron-project", help="publish to this project slug when SPIRON_TOKEN is set")
-    parser.add_argument("--spiron-target-key", default="policy_commit_share_pct", help="project target key")
-    parser.add_argument("--spiron-target-name", help="target display name (default: <days>d Policy Commit Share (<repo>))")
+    parser.add_argument("--target-api-url", default="https://spiron.ai", help="project targets API origin (default: https://spiron.ai)")
+    parser.add_argument("--target-project", help="publish to this project slug when PROJECT_TARGETS_TOKEN is set")
+    parser.add_argument("--target-key", default="policy_commit_share_pct", help="project target key")
+    parser.add_argument("--target-name", help="target display name (default: <days>d Policy Commit Share (<repo>))")
     args = parser.parse_args(argv)
     if args.days < 1 or args.max_touches < 0:
         parser.error("--days must be positive and --max-touches must be nonnegative")
@@ -208,8 +208,8 @@ def main(argv=None):
                   "tripped": any(repo["trips"] for repo in repositories)}
         if args.max_policy_share is not None:
             report["max_policy_share"] = args.max_policy_share
-        if args.spiron_project and (token := os.environ.get("SPIRON_TOKEN")):
-            report["spiron_push"] = push_target(args, report, token)
+        if args.target_project and (token := os.environ.get("PROJECT_TARGETS_TOKEN")):
+            report["target_push"] = push_target(args, report, token)
         if args.markdown:
             with args.markdown.open("a", encoding="utf-8") as output:
                 output.write(markdown(report))
