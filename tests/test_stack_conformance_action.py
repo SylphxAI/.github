@@ -100,6 +100,24 @@ class StackConformanceActionTest(unittest.TestCase):
                 self.assert_result(result, report, status=1, base=None)
                 self.assertIn("migration-config atlas.hcl atlas", result.stdout)
 
+    def test_full_tree_push_exempts_comparisons_but_rejects_product_react(self):
+        (self.repo / "atlas.hcl").unlink()
+        for directory in ("tools/bench/compare_radix", "benches/react", "web"):
+            path = self.repo / directory / "package.json"
+            path.parent.mkdir(parents=True)
+            path.write_text('{"dependencies":{"react":"19"}}')
+        self.head = self.commit()
+        result, report = self.run_action("push")
+        self.assert_result(result, report, status=1, base=None)
+        errors = [line for line in result.stdout.splitlines() if line.startswith("::error::")]
+        self.assertEqual(len(errors), 1, result.stdout)
+        self.assertIn("web-runtime web/package.json react", errors[0])
+
+        (self.repo / "web/package.json").unlink()
+        self.head = self.commit()
+        result, report = self.run_action("push")
+        self.assert_result(result, report, status=0, base=None)
+
     def test_pr_base_does_not_exempt_new_departures(self):
         (self.repo / "drizzle.config.ts").touch()
         self.commit()

@@ -205,6 +205,54 @@ class DeparturesTest(unittest.TestCase):
             "web-runtime apps/web/package.json react",
         ])
 
+    def test_competitor_web_runtime_in_benchmark_harnesses_is_not_a_departure(self):
+        t = sc.DictTree({
+            "tools/bench/compare_radix/package.json": '{"dependencies":{"react":"19"}}',
+            "benches/react/package.json": '{"dependencies":{"react":"19"}}',
+            "tools/benchmarks/nested/web/package.json": '{"optionalDependencies":{"ui":"npm:next@16"}}',
+        })
+        self.assertEqual(sc.departures(t), [])
+
+    def test_product_and_non_benchmark_packages_still_report_web_runtime(self):
+        for path in (
+            "package.json", "web/package.json", "apps/demo/package.json", "packages/ui/package.json",
+            "apps/bench/package.json", "web/benches/ui/package.json", "packages/benchmarks/package.json",
+            "monorepo/apps/bench/package.json", "tools/bench-utils/package.json",
+        ):
+            with self.subTest(path=path):
+                t = sc.DictTree({path: '{"dependencies":{"react":"19"},'
+                                       '"optionalDependencies":{"ui":"npm:next@16"}}'})
+                self.assertEqual(sc.departures(t), [f"web-runtime {path} next", f"web-runtime {path} react"])
+
+    def test_benchmark_scope_does_not_exempt_deployed_web_packages(self):
+        parent = "tools/bench/compare"
+        package = f"{parent}/package.json"
+        for deployment in (
+            {f"{parent}/sylphx.toml": 'version = "1"\n'},
+            {"sylphx.toml": TOML.format(engine="sylphx", dockerfile=f"{parent}/Dockerfile"),
+             f"{parent}/Dockerfile": 'FROM nginx:alpine\n'},
+            {"sylphx.toml": TOML.format(engine="sylphx", dockerfile="Dockerfile"),
+             "Dockerfile": f'FROM node:24\nCMD ["node", "/app/{parent}/dist/server.js"]\n'},
+        ):
+            with self.subTest(deployment=deployment):
+                t = sc.DictTree({**deployment, package: '{"dependencies":{"react":"19"}}',
+                                 "tools/bench/other/package.json": '{"dependencies":{"next":"16"}}'})
+                self.assertEqual(sc.departures(t), [f"web-runtime {package} react"])
+
+    def test_benchmark_web_exemption_does_not_change_other_departures(self):
+        parent = "benches/compare"
+        t = sc.DictTree({
+            f"{parent}/package.json": '{"dependencies":{"react":"19","hono":"4","drizzle-orm":"1"}}',
+            f"{parent}/Cargo.toml": "[package]\nname = 'compare'\n[dependencies]\nrusqlite = '0.38'\n",
+            f"{parent}/atlas.hcl": "",
+        })
+        self.assertEqual(sc.departures(t), [
+            f"migration-config {parent}/atlas.hcl atlas",
+            f"migration-package {parent}/package.json drizzle-orm",
+            f"sqlite-runtime {parent}/Cargo.toml rusqlite",
+            f"ts-server {parent}/package.json hono",
+        ])
+
     def test_only_runtime_react_and_sqlite_count(self):
         t = sc.DictTree({
             "apps/web/package.json": '{"devDependencies":{"react":"19","next":"16"},'
