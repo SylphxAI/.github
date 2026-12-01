@@ -162,6 +162,18 @@ architecture, SQL and other guards are unchanged and cannot be waived by this
 record. An exact source relocation carries a committed binding through its
 prefix-rooted view; it does not create permission to seed a new binding.
 
+## Repository-local agent instructions
+
+The required stack check rejects new tracked `AGENTS.md` and `CLAUDE.md` paths,
+regardless of filename case or directory depth. A rename to a path absent at
+the base counts as new. Put durable instructions in Workspace instructions or
+Org/Domain knowledge so they're available without loading a repository.
+
+An existing path is advisory: edits and deletions remain allowed. Test data
+under an exact `fixtures`, `__fixtures__`, or `testdata` directory segment is exempt.
+Without a base, the check reports matching paths as notices; `scan` lists them as
+comments. Do not add `shadow-instruction-file` records to the stack baseline.
+
 ## Shared workflow references
 
 The stack action checks SHA format from the caller's Git tree without a
