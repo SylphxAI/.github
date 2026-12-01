@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 import time
 
 import curl_retry
@@ -44,21 +45,19 @@ def download(destination, *, repository, tag, filename, asset_id, sha256, token,
         if remaining <= 0:
             raise ReleaseError('download-timeout')
         headers = () if primary else ('Accept: application/octet-stream', 'Authorization: Bearer ' + token)
-        return curl_retry.request(
-            url, part, label=label, headers=headers, curl_args=curl_retry.HTTP_REDIRECTS,
-            max_bytes=_MAX_ARCHIVE_BYTES,
-            policy=curl_retry.Policy(attempts=2 if primary else 5,
-                                     budget=min(30, remaining) if primary else remaining,
-                                     attempt_time=10 if primary else 30, base_delay=1))
+        with tempfile.TemporaryDirectory(prefix='release-headers-') as work:
+            return curl_retry.request(
+                url, part, label=label, headers=headers, curl_args=curl_retry.HTTP_REDIRECTS,
+                max_bytes=_MAX_ARCHIVE_BYTES, response_headers=Path(work) / 'headers',
+                policy=curl_retry.Policy(attempts=2 if primary else 5,
+                                         budget=min(30, remaining) if primary else remaining,
+                                         attempt_time=10 if primary else 30, base_delay=1))
 
     try:
         result = request(f'https://github.com/{repository}/releases/download/{tag}/{filename}',
                          'release-primary', primary=True)
         if result.returncode or not result.code.startswith('2'):
-            transient = result.code not in {'401', '403', '404'} and (
-                result.returncode in curl_retry.TRANSIENT if result.returncode else
-                result.code == '429' or result.code.startswith('5'))
-            if transient:
+            if result.retryable:
                 if not token:
                     raise ReleaseError('fallback-token-missing', result.code, result.returncode)
                 print('Release archive: authenticated API asset fallback.', flush=True)

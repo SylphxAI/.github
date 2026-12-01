@@ -50,6 +50,18 @@ class Policy:
 class Result:
     code: str
     returncode: int
+    rate_limited: bool = False
+
+    @property
+    def retryable(self):
+        status = int(self.code)
+        # A witnessed permanent refusal wins even if its body stalls. For
+        # retryable statuses, still reject non-transient local/curl failures.
+        if 400 <= status < 500 and status not in (408, 429) and not self.rate_limited:
+            return False
+        if self.returncode:
+            return self.returncode in TRANSIENT
+        return status in (0, 408, 429) or status >= 500 or self.rate_limited
 
     def require_success(self, label):
         if self.returncode or not self.code.startswith("2"):
@@ -119,9 +131,22 @@ def stream_curl(args, config, destination, max_bytes, timeout):
             return subprocess.CompletedProcess(args, forced_exit or process.returncode, timing.read(16384))
 
 
-def run(curl_args, *, config=b"", label, policy=Policy(), destination=None, max_bytes=None):
+def github_rate_limited(headers):
+    # Curl includes preceding redirects and proxy CONNECT headers. Only the
+    # final response can classify a 403; never forward raw header values.
+    raw = headers.read_bytes().replace(b"\r\n", b"\n").rstrip(b"\n")
+    final = raw.rsplit(b"\n\n", 1)[-1].partition(b"\n")[2]
+    parsed = BytesParser().parsebytes(final)
+    return (parsed.get("X-RateLimit-Remaining", "").strip() == "0" or
+            re.fullmatch(r"[0-9]+", parsed.get("Retry-After", "").strip()) is not None)
+
+
+def run(curl_args, *, config=b"", label, policy=Policy(), destination=None, max_bytes=None,
+        response_headers=None):
     if not re.fullmatch(r"[a-z][a-z0-9-]{0,47}", label):
         raise ValueError("invalid network diagnostic label")
+    if response_headers is not None:
+        curl_args = [*curl_args, "--dump-header", str(response_headers)]
     deadline = time.monotonic() + policy.budget
     result = Result("000", 28)
     for attempt in range(1, policy.attempts + 1):
@@ -142,18 +167,16 @@ def run(curl_args, *, config=b"", label, policy=Policy(), destination=None, max_
                      "--write-out", WRITE_OUT], input=config, stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL, timeout=remaining)
             diagnostic = metrics(process.stdout)
-            result = Result(diagnostic["http_code"], process.returncode)
+            code = diagnostic["http_code"]
+            rate_limited = code == "403" and response_headers is not None and github_rate_limited(response_headers)
+            result = Result(code, process.returncode, rate_limited)
         except subprocess.TimeoutExpired:
             diagnostic = metrics(b"")
             result = Result("000", 28)
         if result.returncode == 0 and result.code != "000" and int(result.code) < 400:
             return result
-        # A witnessed permanent refusal wins even if its body then stalls.
-        retryable = result.code not in {"401", "403", "404"} and (
-            result.returncode in TRANSIENT if result.returncode else
-            result.code == "429" or 500 <= int(result.code) <= 599)
         remaining = deadline - time.monotonic()
-        stop = ("permanent" if not retryable else "attempts-exhausted"
+        stop = ("permanent" if not result.retryable else "attempts-exhausted"
                 if attempt == policy.attempts else "budget-exhausted" if remaining <= 0 else "retry")
         delay = min(policy.base_delay * 2 ** (attempt - 1) * random.uniform(1, 1.25),
                     max(0, remaining)) if stop == "retry" else 0
@@ -175,12 +198,13 @@ def quote(value):
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def request(url, destination, *, label, headers=(), curl_args=(), policy=Policy(), max_bytes=None):
+def request(url, destination, *, label, headers=(), curl_args=(), policy=Policy(), max_bytes=None,
+            response_headers=None):
     config = "url = " + quote(url) + "\n"
     config += "".join("header = " + quote(header) + "\n" for header in headers)
     output = ["-o", str(destination)] if max_bytes is None else []
     return run(["-K", "-", *output, *curl_args], config=config.encode(), label=label,
-               policy=policy, destination=destination, max_bytes=max_bytes)
+               policy=policy, destination=destination, max_bytes=max_bytes, response_headers=response_headers)
 
 
 def read(url, *, label, headers=(), curl_args=(), policy=Policy()):

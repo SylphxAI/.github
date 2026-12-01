@@ -93,7 +93,7 @@ class CurlRetryTest(unittest.TestCase):
         self.assert_safe_diagnostic(log)
 
     def test_permanent_auth_and_missing_entries_are_not_retried(self):
-        for code in (401, 403, 404):
+        for code in (400, 401, 403, 404, 410, 422):
             with self.subTest(code=code):
                 result, log, endpoint, _, _ = self.fetch([code, 200])
                 self.assertEqual(result, net.Result(str(code), 0))
@@ -142,6 +142,16 @@ class CurlRetryTest(unittest.TestCase):
                     self.assertIn(SECRET.encode(), call.kwargs["input"])
                     self.assertIn(QUERY.encode(), call.kwargs["input"])
 
+    def test_missing_http_status_with_zero_curl_exit_retries(self):
+        missing = subprocess.CompletedProcess([], 0, b"")
+        success = subprocess.CompletedProcess([], 0, b"0.0\t0.0\t0.0\t0.0\t0.0\t127.0.0.1\t200")
+        with patch.object(net.subprocess, "run", side_effect=[missing, success]) as run, \
+                redirect_stderr(io.StringIO()) as log:
+            result = net.run(["-o", "/unused"], label="test-read", policy=net.Policy(base_delay=0))
+        self.assertEqual(result, net.Result("200", 0))
+        self.assertEqual(run.call_count, 2)
+        self.assertIn("http_code=000 stop=retry", log.getvalue())
+
     def test_http2_errors_replay_the_same_upload_until_success(self):
         for failures in ((16,), (92,), (28, 92)):
             with self.subTest(failures=failures):
@@ -162,7 +172,7 @@ class CurlRetryTest(unittest.TestCase):
                     self.assertEqual(attempt.kwargs["input"], config)
 
     def test_permanent_curl_failure_or_http_refusal_stops_on_first_attempt(self):
-        for code, status in ((22, "400"), (92, "403")):
+        for code, status in ((22, "400"), (92, "403"), (28, "404"), (56, "422"), (63, "618")):
             with self.subTest(code=code, status=status):
                 completed = subprocess.CompletedProcess([], code,
                     f"0.001\t0.002\t0.000\t0.003\t0.004\t127.0.0.1\t{status}".encode())

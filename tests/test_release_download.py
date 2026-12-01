@@ -42,6 +42,7 @@ class ReleaseDownloadTest(unittest.TestCase):
         self.digest = hashlib.sha256(self.archive).hexdigest()
         self.primary, self.fallback, self.body = 504, 200, self.archive
         self.calls = []
+        self.primary_headers = {}
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -55,6 +56,9 @@ class ReleaseDownloadTest(unittest.TestCase):
                 body = owner.body if status == 200 else owner.token.encode()
                 self.send_response(status)
                 self.send_header('Content-Length', str(len(body)))
+                if primary:
+                    for key, value in owner.primary_headers.items():
+                        self.send_header(key, value)
                 self.end_headers()
                 self.wfile.write(body)
 
@@ -190,7 +194,73 @@ class ReleaseDownloadTest(unittest.TestCase):
         code, output = self.scan()
         self.assertEqual(code, 1)
         self.assertIn('HTTP 403', output)
+        self.assertEqual(len(self.calls), 1)
         self.assertFalse(any('/releases/assets/' in path for path, _ in self.calls))
+
+    def download_sccache(self, destination):
+        output = io.StringIO()
+        argv = ['release_download.py', '--repository', 'mozilla/sccache', '--tag', 'v0.19.0',
+                '--filename', 'sccache-v0.19.0-x86_64-unknown-linux-musl.tar.gz',
+                '--asset-id', '671951070', '--sha256', self.digest, '--destination', str(destination)]
+        with mock.patch.object(sys, 'argv', argv), \
+                mock.patch.dict(os.environ, GITHUB_TOKEN=self.token), \
+                contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            code = RELEASE.main()
+        self.assertNotIn(self.token, output.getvalue())
+        return code, output.getvalue()
+
+    def test_primary_618_retries_then_uses_authenticated_api(self):
+        self.primary = 618
+        destination = self.root / 'sccache.tgz'
+        code, output = self.download_sccache(destination)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(destination.read_bytes(), self.archive)
+        primary, retry, api = self.calls
+        self.assertEqual(primary, retry)
+        self.assertTrue(primary[0].startswith('/mozilla/sccache/releases/download/v0.19.0/'))
+        self.assertNotIn('Authorization', primary[1])
+        self.assertEqual(api[0], '/repos/mozilla/sccache/releases/assets/671951070')
+        self.assertEqual(api[1]['Authorization'], 'Bearer ' + self.token)
+        self.assertEqual(api[1]['Accept'], 'application/octet-stream')
+        self.assertIn('http_code=618 stop=retry', output)
+        self.assertIn('authenticated API asset fallback', output)
+
+    def test_request_timeout_and_explicit_github_rate_limit_allow_fallback(self):
+        for status, headers in ((408, {}), (403, {'X-RateLimit-Remaining': '0'}),
+                                (403, {'Retry-After': '1'})):
+            with self.subTest(status=status, headers=headers):
+                self.primary, self.primary_headers = status, headers
+                self.calls.clear()
+                destination = self.root / 'sccache.tgz'
+                destination.unlink(missing_ok=True)
+                code, output = self.download_sccache(destination)
+                self.assertEqual(code, 0, output)
+                self.assertEqual(len(self.calls), 3)
+                self.assertIn(f'http_code={status} stop=retry', output)
+                self.assertIn('authenticated API asset fallback', output)
+
+    def test_persistent_618_exhausts_both_routes_without_publishing_archive(self):
+        self.primary = self.fallback = 618
+        destination = self.root / 'sccache.tgz'
+        code, output = self.download_sccache(destination)
+        self.assertEqual(code, 1, output)
+        self.assertEqual(sum('/releases/download/' in path for path, _ in self.calls), 2)
+        self.assertEqual(sum('/releases/assets/' in path for path, _ in self.calls), 5)
+        self.assertEqual(output.count('http_code=618 stop=attempts-exhausted'), 2)
+        self.assertIn('reason=download-http-error HTTP 618 curl_exit=0', output)
+        self.assertFalse(destination.exists())
+        self.assertFalse(destination.with_suffix('.tgz.part').exists())
+
+    def test_permanent_primary_404_never_retries_or_uses_api(self):
+        self.primary = 404
+        destination = self.root / 'sccache.tgz'
+        code, output = self.download_sccache(destination)
+        self.assertEqual(code, 1, output)
+        self.assertEqual(len(self.calls), 1)
+        self.assertIn('/releases/download/', self.calls[0][0])
+        self.assertIn('http_code=404 stop=permanent', output)
+        self.assertIn('reason=download-http-error HTTP 404 curl_exit=0', output)
+        self.assertFalse(destination.exists())
 
     def test_primary_success_does_not_need_fallback(self):
         self.primary = 200
