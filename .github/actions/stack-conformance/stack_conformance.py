@@ -50,6 +50,9 @@ BASELINE = ".github/stack-departures.txt"
 STACK_STANDARD = "org:standards/universal-application-engineering-standard"
 CLEAN_CUT = "org:rulings/de-glue-clean-cut-mandate"
 CONVERGENCE_CATEGORIES = frozenset({"migration-config", "migration-package", "sqlite-runtime", "web-runtime"})
+SHADOW_INSTRUCTION_CATEGORY = "shadow-instruction-file"
+SHADOW_INSTRUCTION_NAMES = {"agents.md", "claude.md"}
+SHADOW_INSTRUCTION_FIXTURE_DIRS = {"fixtures", "__fixtures__", "testdata"}
 
 
 def baseline_shard_dir(baseline: str) -> str:
@@ -432,10 +435,11 @@ class DictTree:
 
 
 def git(repo: str, *args: str) -> str:
-    r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, errors="surrogateescape")
+    r = subprocess.run(["git", "-C", repo, *args], capture_output=True)
     if r.returncode != 0:
-        raise SystemExit(f"git {' '.join(args)} failed in {repo}: {r.stderr.strip()}")
-    return r.stdout
+        raise SystemExit(f"git {' '.join(args)} failed in {repo}: {r.stderr.decode(errors='replace').strip()}")
+    # NUL-delimited tree and diff paths must preserve literal CR and LF bytes.
+    return r.stdout.decode(errors="surrogateescape")
 
 
 def skipped(path: str) -> bool:
@@ -718,6 +722,19 @@ def departures(tree) -> list[str]:
     return sorted(found)
 
 
+def shadow_instruction_paths(tree) -> set[str]:
+    paths = set()
+    for path in tree.paths():
+        *directories, name = path.split("/")
+        if name.lower() in SHADOW_INSTRUCTION_NAMES and SHADOW_INSTRUCTION_FIXTURE_DIRS.isdisjoint(directories):
+            paths.add(path)
+    return paths
+
+
+def shadow_instruction_records(baseline) -> set[str]:
+    return {entry for entry in baseline or () if entry.partition(" ")[0] == SHADOW_INSTRUCTION_CATEGORY}
+
+
 def keel_game(tree) -> bool:
     """Detect consumers from Cargo dependencies, including workspace/renamed/target deps.
 
@@ -954,6 +971,23 @@ def cmd_check(args) -> int:
                 base_force_adopted = no_force_push.BASELINE_MARKER in base_lines
                 base_baseline -= base_force_baseline
         errors += adoption.baseline_validation(head_text, base_text if args.base else head_text, architecture)
+        # Compare absolute Git paths before source relocation or baseline rules
+        # can reclassify them. A rename to a path absent at base is new debt.
+        shadow_paths = shadow_instruction_paths(head)
+        base_shadow_paths = shadow_instruction_paths(base_tree) if base_tree is not None else shadow_paths
+        remedy = "Put durable instructions in Workspace instructions and Org/Domain knowledge, not in repository files."
+        for path in sorted(shadow_paths - base_shadow_paths):
+            errors.append(f"new {SHADOW_INSTRUCTION_CATEGORY} {path!r}. {remedy}")
+        for path in sorted(shadow_paths & base_shadow_paths):
+            notices.append(f"{SHADOW_INSTRUCTION_CATEGORY} {path!r}: {remedy}")
+        shadow_records = shadow_instruction_records(head_baseline)
+        base_shadow_records = shadow_instruction_records(base_baseline) if base_tree is not None else shadow_records
+        for record in sorted(shadow_records - base_shadow_records):
+            errors.append(f"{SHADOW_INSTRUCTION_CATEGORY} baseline record cannot be added: {record!r}")
+        if head_baseline is not None:
+            head_baseline -= shadow_records
+        if base_baseline is not None:
+            base_baseline -= base_shadow_records
         introduced = set()
         if not args.base:
             # A base-less trunk run validates the committed ratchet against itself.
@@ -1089,6 +1123,7 @@ def cmd_check(args) -> int:
                        "force_pushes": force_pushes,
                        "legacy_departures": found, "legacy_errors": errors.copy(),
                        "keel_departures": sorted(label for _, label in keel),
+                       "shadow_instruction_files": sorted(shadow_paths),
                        "notices": notices, "shared_pin_errors": pin_errors})
         for row in report["findings"]:
             row.update({"repository": report["repository"], "commit": report["commit"]})
@@ -1162,6 +1197,8 @@ def cmd_scan(args) -> int:
         raise SystemExit("source unreadable; baseline scan incomplete")
     for line in keel_departures(tree):
         print(f"# not recordable in a local baseline: {line}")
+    for path in sorted(shadow_instruction_paths(tree)):
+        print(f"# not recordable in a local baseline: {SHADOW_INSTRUCTION_CATEGORY} {path!r}")
     return 0
 
 
@@ -1170,6 +1207,7 @@ def cmd_all(args) -> int:
     for repo in args.dirs:
         tree = Tree(repo, args.rev)
         found = departures(tree) + keel_departures(tree)
+        found += [f"{SHADOW_INSTRUCTION_CATEGORY} {path!r}" for path in sorted(shadow_instruction_paths(tree))]
         if not found:
             clean += 1
         print(f"{repo}\t{len(found)}\t{'; '.join(found)}")

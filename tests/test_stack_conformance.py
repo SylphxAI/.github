@@ -533,6 +533,93 @@ class GitTest(unittest.TestCase):
                           "--shared-source", str(ROOT), "--report", str(pathlib.Path(self.repo) / ".git" / "report.json")])
         return rc, out.getvalue()
 
+    def test_shadow_instruction_file_rejects_root_nested_and_mixed_case_additions(self):
+        base = self.commit({"README.md": "Project overview\n"})
+        paths = ("AGENTS.md", "services/foo/CLAUDE.md", "apps/bar/Agents.md",
+                 "vendor/claude.MD")
+        head = self.commit({path: "# Instructions\n" for path in paths})
+        rc, output = self.check(base, head)
+        self.assertEqual(rc, 1, output)
+        for path in paths:
+            self.assertIn(f"new shadow-instruction-file {path!r}", output)
+        self.assertIn("Workspace instructions and Org/Domain knowledge", output)
+
+    def test_shadow_instruction_file_rejects_renames(self):
+        base = self.commit({"CONTRIBUTING.md": "# Contributor guide\n",
+                            "service/CLAUDE.md": "# Legacy instructions\n"})
+        self.git("mv", "CONTRIBUTING.md", "AGENTS.md")
+        self.git("mv", "service/CLAUDE.md", "CLAUDE.md")
+        head = self.commit({})
+        rc, output = self.check(base, head)
+        self.assertEqual(rc, 1, output)
+        self.assertIn("new shadow-instruction-file 'AGENTS.md'", output)
+        self.assertIn("new shadow-instruction-file 'CLAUDE.md'", output)
+
+        # A Git path may contain a literal CR. It is not the same path as LF.
+        original, renamed = "line\rbreak/AGENTS.md", "line\nbreak/AGENTS.md"
+        base = self.commit({original: "# Legacy instructions\n"})
+        pathlib.Path(self.repo, renamed).parent.mkdir()
+        self.git("mv", original, renamed)
+        head = self.commit({})
+        rc, output = self.check(base, head)
+        self.assertEqual(rc, 1, output)
+        self.assertIn(f"new shadow-instruction-file {renamed!r}", output)
+
+    def test_shadow_instruction_file_advises_on_inherited_paths_even_when_edited(self):
+        base = self.commit({"AGENTS.md": "# Legacy instructions\nMore detail.\n",
+                            "services/foo/CLAUDE.md": "# Legacy instructions\n"})
+        head = self.commit({"README.md": "Project overview\n",
+                            "AGENTS.md": "# Legacy instructions\n"})
+        for check_base in (base, ""):
+            with self.subTest(base=check_base):
+                rc, output = self.check(check_base, head)
+                self.assertEqual(rc, 0, output)
+                self.assertIn("::notice::shadow-instruction-file 'AGENTS.md'", output)
+                self.assertIn("::notice::shadow-instruction-file 'services/foo/CLAUDE.md'", output)
+
+    def test_shadow_instruction_file_allows_deletion_but_not_reintroduction(self):
+        base = self.commit({"AGENTS.md": "# Legacy instructions\n"})
+        self.git("rm", "AGENTS.md")
+        head = self.commit({})
+        rc, output = self.check(base, head)
+        self.assertEqual(rc, 0, output)
+        self.assertNotIn("shadow-instruction-file", output)
+        readded = self.commit({"AGENTS.md": "# Legacy instructions\n"})
+        rc, output = self.check(head, readded)
+        self.assertEqual(rc, 1, output)
+        self.assertIn("new shadow-instruction-file 'AGENTS.md'", output)
+
+    def test_shadow_instruction_file_allows_fixture_subtrees(self):
+        base = self.commit({"README.md": "Project overview\n"})
+        head = self.commit({"tests/fixtures/AGENTS.md": "fixture\n",
+                            "test/fixtures/nested/CLAUDE.md": "fixture\n",
+                            "services/foo/__fixtures__/AGENTS.md": "fixture\n",
+                            "testdata/CLAUDE.md": "fixture\n",
+                            "fixtures/mixed/cLaUdE.md": "fixture\n",
+                            "fixtures-extra/AGENTS.txt": "ordinary file\n"})
+        rc, output = self.check(base, head)
+        self.assertEqual(rc, 0, output)
+        self.assertNotIn("shadow-instruction-file", output)
+        head = self.commit({"fixtures-extra/AGENTS.md": "not a fixture\n"})
+        rc, output = self.check(base, head)
+        self.assertEqual(rc, 1, output)
+        self.assertIn("new shadow-instruction-file 'fixtures-extra/AGENTS.md'", output)
+
+    def test_shadow_instruction_file_refuses_baseline_growth_even_for_inherited_paths(self):
+        root = self.commit({"README.md": "Project overview\n"})
+        for baseline in (sc.BASELINE, ".github/stack-departures.d/shadow.txt"):
+            for inherited in (False, True):
+                with self.subTest(baseline=baseline, inherited=inherited):
+                    self.git("reset", "--hard", root)
+                    base = self.commit({"AGENTS.md": "# Instructions\n"}) if inherited else root
+                    head = self.commit({baseline: "shadow-instruction-file AGENTS.md\n",
+                                        "AGENTS.md": "# Instructions\n"})
+                    rc, output = self.check(base, head)
+                    self.assertEqual(rc, 1, output)
+                    self.assertIn("shadow-instruction-file baseline record cannot be added", output)
+                    if not inherited:
+                        self.assertIn("new shadow-instruction-file 'AGENTS.md'", output)
+
     def test_ratchet_over_commits(self):
         base = self.commit({
             "sylphx.toml": TOML.format(engine="drizzle", dockerfile="none"),
