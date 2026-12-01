@@ -3,8 +3,8 @@ description: >
   Scans added commits for secrets on pull requests and merge groups and returns
   the aggregate job verdict. The scan fetches immutable Git
   objects into a temporary bare repository; no caller checkout is needed.
-  Requires contents and pull-requests: read. Exact reasoned exceptions use
-  .desk-secret-allowlist.json (see docs/secret-scan.md).
+  Requires contents and pull-requests: read. See docs/secret-scan.md for the
+  shared detection policy.
   The aggregate verdict of a workflow: pass when every needed job succeeded or
   was skipped (except `required` and, outside merge_group,
   `required-unless-merge-group`, which must succeed), fail on any failure,
