@@ -89,7 +89,7 @@ takes the same inputs after a checkout with `fetch-depth: 0`.
 Audit complete local worktrees (their current HEADs) with
 `python3 scripts/circuit_breaker_audit.py . /path/to/another/repo`.
 JSON goes to stdout and Markdown to stderr unless redirected with `--markdown`.
-To publish the policy share from CI, see [Spiron project targets](docs/circuit-breaker-audit.md).
+To publish the policy share from CI, see [publishing to project targets](docs/circuit-breaker-audit.md).
 
 ## Repository settings
 
