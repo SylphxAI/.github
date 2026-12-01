@@ -865,7 +865,7 @@ jobs:
         continue-on-error: true
         # 60s native + 2*180s stages + 2*65s OIDC/issuance + 6s exchange overrun = 556s; allow 600s.
         timeout-minutes: 10
-        uses: SylphxAI/.github/.github/actions/broker-write-token@7f697098177e2c4d4b2ca0c4ec94df2c7ac843f6 # main
+        uses: SylphxAI/.github/.github/actions/broker-write-token@main
         with:
           trust-policy: ${{ inputs.broker-trust-policy }}
           ci-name: ${{ inputs.broker-ci-name }}
@@ -1683,7 +1683,7 @@ jobs:
           && steps.broker-token.outputs.token != null
         # 60s native + 2*180s stages + 2*65s OIDC/issuance + 6s exchange overrun = 556s; allow 600s.
         timeout-minutes: 10
-        uses: SylphxAI/.github/.github/actions/broker-write-token@7f697098177e2c4d4b2ca0c4ec94df2c7ac843f6 # main
+        uses: SylphxAI/.github/.github/actions/broker-write-token@main
         with:
           trust-policy: ${{ inputs.broker-trust-policy }}
           ci-name: ${{ inputs.broker-ci-name }}

@@ -236,7 +236,7 @@ class IosRelease(unittest.TestCase):
         self.assertEqual(self.upload["needs"], ["prepare", "sign"])
         self.assertEqual(self.job["if"], "inputs.ipa-artifact == ''")
         self.assertIn("needs.sign.result == 'skipped'", self.upload["if"])
-        action = r"^SylphxAI/\.github/\.github/actions/run-store@[0-9a-f]{40}$"
+        action = "SylphxAI/.github/.github/actions/run-store@main"
         for job, name, mode in (
             (self.prepare, "Download Xcode", "get"),
             (self.prepare, "Upload prepared workspace", "put"),
@@ -245,7 +245,7 @@ class IosRelease(unittest.TestCase):
             (self.upload, "Download .ipa", "get"),
         ):
             step = self.step(name, job)
-            self.assertRegex(step["uses"], action)
+            self.assertEqual(step["uses"], action)
             self.assertEqual(step["with"]["mode"], mode)
             self.assertNotIn("retention-days", step["with"])
         self.assertEqual(self.doc["permissions"]["id-token"], "write")
