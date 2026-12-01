@@ -20,16 +20,16 @@ inputs:
   repository-path:
     description: Path to the caller checkout (fetch-depth 0), relative to the workspace.
     default: '.'
-  spiron-url:
-    description: Trusted Spiron API origin. HTTPS required except for loopback tests.
+  target-api-url:
+    description: Trusted project targets API origin. HTTPS required except for loopback tests.
     default: 'https://spiron.ai'
-  spiron-project:
-    description: Optional Spiron project slug. Set SPIRON_TOKEN in the calling step environment to publish.
+  target-project:
+    description: Optional project slug. Set PROJECT_TARGETS_TOKEN in the calling step environment to publish.
     default: ''
-  spiron-target-key:
-    description: Spiron project target key.
+  target-key:
+    description: Project target key.
     default: 'policy_commit_share_pct'
-  spiron-target-name:
+  target-name:
     description: Optional target name; defaults to the audit window and repository.
     default: ''
 
@@ -45,10 +45,10 @@ runs:
         MAX_POLICY_SHARE: ${{ inputs.max-policy-share }}
         EXTRA_GLOBS: ${{ inputs.extra-globs }}
         REPOSITORY_PATH: ${{ inputs.repository-path }}
-        SPIRON_URL: ${{ inputs.spiron-url }}
-        SPIRON_PROJECT: ${{ inputs.spiron-project }}
-        SPIRON_TARGET_KEY: ${{ inputs.spiron-target-key }}
-        SPIRON_TARGET_NAME: ${{ inputs.spiron-target-name }}
+        TARGET_API_URL: ${{ inputs.target-api-url }}
+        TARGET_PROJECT: ${{ inputs.target-project }}
+        TARGET_KEY: ${{ inputs.target-key }}
+        TARGET_NAME: ${{ inputs.target-name }}
       run: |
         args=(--days="$DAYS" --max-touches="$MAX_TOUCHES" --markdown "$GITHUB_STEP_SUMMARY")
         if [[ "$FAIL_ON_TRIP" == 'true' ]]; then args+=(--fail-on-trip); fi
@@ -57,8 +57,8 @@ runs:
           glob="${glob%$'\r'}"
           if [[ -n "$glob" ]]; then args+=(--extra-glob="$glob"); fi
         done <<< "$EXTRA_GLOBS"
-        if [[ -n "$SPIRON_PROJECT" ]]; then
-          args+=(--spiron-url="$SPIRON_URL" --spiron-project="$SPIRON_PROJECT"
-                 --spiron-target-key="$SPIRON_TARGET_KEY" --spiron-target-name="$SPIRON_TARGET_NAME")
+        if [[ -n "$TARGET_PROJECT" ]]; then
+          args+=(--target-api-url="$TARGET_API_URL" --target-project="$TARGET_PROJECT"
+                 --target-key="$TARGET_KEY" --target-name="$TARGET_NAME")
         fi
         python3 -I "$GITHUB_ACTION_PATH/../../../scripts/circuit_breaker_audit.py" "${args[@]}" -- "$REPOSITORY_PATH"

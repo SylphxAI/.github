@@ -90,7 +90,7 @@ class CircuitBreaker(unittest.TestCase):
 
     def audit(self, *flags, repos=None, env=None):
         clean_env = {key: value for key, value in os.environ.items()
-                     if key != "SPIRON_TOKEN" and key not in RUN_ENV}
+                     if key != "PROJECT_TARGETS_TOKEN" and key not in RUN_ENV}
         return subprocess.run(
             [sys.executable, str(SCRIPT), "--as-of", AS_OF, *flags, *(map(str, repos or [self.repo]))],
             capture_output=True, text=True, env={**clean_env, **(env or {})}, timeout=20,
@@ -235,13 +235,13 @@ class CircuitBreaker(unittest.TestCase):
                 self.assertEqual(result.stdout, "")
                 self.assertIn(reason, result.stderr)
 
-    def test_spiron_posts_exact_target_with_github_run_provenance(self):
+    def test_target_push_posts_exact_target_with_github_run_provenance(self):
         self.commit({"policy/rule.yml": "a"})
         self.commit({"README.md": "notes"})
         before = time.time_ns() // 1_000_000
         with receiver(200) as (url, calls):
-            result = self.audit("--spiron-url", url, "--spiron-project", "infra-cells",
-                                "--max-policy-share", "35", env={**RUN_ENV, "SPIRON_TOKEN": TEST_BEARER})
+            result = self.audit("--target-api-url", url, "--target-project", "infra-cells",
+                                "--max-policy-share", "35", env={**RUN_ENV, "PROJECT_TARGETS_TOKEN": TEST_BEARER})
             self.assertEqual(len(calls), 1)
             path, headers, body = calls[0]
         self.assertEqual(path, "/v1/projects/infra-cells/targets/policy_commit_share_pct")
@@ -258,16 +258,16 @@ class CircuitBreaker(unittest.TestCase):
             "observed_at_ms": observed,
         })
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["spiron_push"], {"status": "sent", "http_status": 200})
-        self.assertIn("Spiron target push: **sent** (HTTP 200)", result.stderr)
+        self.assertEqual(json.loads(result.stdout)["target_push"], {"status": "sent", "http_status": 200})
+        self.assertIn("Project target push: **sent** (HTTP 200)", result.stderr)
 
-    def test_spiron_retries_transient_statuses_with_same_observation(self):
+    def test_target_push_retries_transient_statuses_with_same_observation(self):
         self.commit({"policy/rule.yml": "a"})
         with receiver(503, 429, 201) as (url, calls):
-            result = self.audit("--spiron-url", url.replace("127.0.0.1", "localhost"),
-                                "--spiron-project", "infra-cells", "--spiron-target-key", "policy.weekly",
-                                "--spiron-target-name", "Weekly policy share", "--max-policy-share", "100",
-                                "--fail-on-trip", env={"SPIRON_TOKEN": TEST_BEARER})
+            result = self.audit("--target-api-url", url.replace("127.0.0.1", "localhost"),
+                                "--target-project", "infra-cells", "--target-key", "policy.weekly",
+                                "--target-name", "Weekly policy share", "--max-policy-share", "100",
+                                "--fail-on-trip", env={"PROJECT_TARGETS_TOKEN": TEST_BEARER})
             self.assertEqual(len(calls), 3)
             self.assertEqual([path for path, _, _ in calls], ["/v1/projects/infra-cells/targets/policy.weekly"] * 3)
             first = calls[0][2]
@@ -275,81 +275,87 @@ class CircuitBreaker(unittest.TestCase):
         self.assertEqual(first["name"], "Weekly policy share")
         self.assertIsNone(first["source_url"])
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["spiron_push"], {"status": "sent", "http_status": 201})
+        self.assertEqual(json.loads(result.stdout)["target_push"], {"status": "sent", "http_status": 201})
 
-    def test_spiron_failures_redact_echoes_and_preserve_verdict(self):
+    def test_target_push_failures_redact_echoes_and_preserve_verdict(self):
         self.commit({"policy/rule.yml": "a"})
         summary = self.root / "summary.md"
         for status, expected_calls, enforcement in [(401, 1, False), (503, 3, True)]:
             with self.subTest(status=status), receiver(status) as (url, calls):
                 summary.write_text("")
-                result = self.audit("--spiron-url", url, "--spiron-project", "infra-cells",
+                result = self.audit("--target-api-url", url, "--target-project", "infra-cells",
                                     "--max-policy-share", "0", "--markdown", str(summary),
                                     *(["--fail-on-trip"] if enforcement else []),
-                                    env={"SPIRON_TOKEN": TEST_BEARER})
+                                    env={"PROJECT_TARGETS_TOKEN": TEST_BEARER})
                 self.assertEqual(result.returncode, int(enforcement), result.stderr)
                 self.assertEqual(len(calls), expected_calls)
                 self.assertNotIn(TEST_BEARER, result.stdout + result.stderr + summary.read_text())
-                self.assertEqual(json.loads(result.stdout)["spiron_push"],
+                self.assertEqual(json.loads(result.stdout)["target_push"],
                                  {"status": "failed", "http_status": status})
-                self.assertIn(f"Spiron target push: **failed** (HTTP {status})", summary.read_text())
+                self.assertIn(f"Project target push: **failed** (HTTP {status})", summary.read_text())
 
-    def test_spiron_never_forwards_bearer_on_redirect(self):
+    def test_target_push_never_forwards_bearer_on_redirect(self):
         self.commit({"README.md": "notes"})
         with receiver(200) as (destination, forwarded), receiver(307, location=destination) as (url, incoming):
-            result = self.audit("--spiron-url", url, "--spiron-project", "infra-cells",
-                                "--max-policy-share", "35", env={"SPIRON_TOKEN": TEST_BEARER})
+            result = self.audit("--target-api-url", url, "--target-project", "infra-cells",
+                                "--max-policy-share", "35", env={"PROJECT_TARGETS_TOKEN": TEST_BEARER})
             self.assertEqual(len(incoming), 1)
             self.assertEqual(forwarded, [])
-        self.assertEqual(json.loads(result.stdout)["spiron_push"], {"status": "failed", "http_status": 307})
+        self.assertEqual(json.loads(result.stdout)["target_push"], {"status": "failed", "http_status": 307})
 
-    def test_spiron_rejects_non_tls_and_malformed_origins(self):
+    def test_target_push_rejects_non_tls_and_malformed_origins(self):
         self.commit({"README.md": "notes"})
         urls = ("ftp://127.0.0.1", "http://spiron.ai", "http://127.0.0.2", "https:///missing-host",
                 f"https://{TEST_BEARER}@spiron.ai", "https://spiron.ai/prefix", "https://spiron.ai:wrong")
         for url in urls:
             with self.subTest(url=url):
-                result = self.audit("--spiron-url", url, "--spiron-project", "infra-cells",
-                                    "--max-policy-share", "35", env={"SPIRON_TOKEN": TEST_BEARER})
+                result = self.audit("--target-api-url", url, "--target-project", "infra-cells",
+                                    "--max-policy-share", "35", env={"PROJECT_TARGETS_TOKEN": TEST_BEARER})
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertNotIn(TEST_BEARER, result.stdout + result.stderr)
-                self.assertIn("expected an HTTPS origin", json.loads(result.stdout)["spiron_push"]["reason"])
+                self.assertIn("expected an HTTPS origin", json.loads(result.stdout)["target_push"]["reason"])
 
-    def test_spiron_noop_without_project_or_token(self):
+    def test_target_push_noop_without_project_or_token(self):
         self.commit({"README.md": "notes"})
         baseline = self.audit("--max-policy-share", "0", "--fail-on-trip")
+        project = ("--target-project", "infra-cells")
         with receiver(200) as (url, calls):
-            for args, env in [((), {"SPIRON_TOKEN": TEST_BEARER}), (("--spiron-project", "infra-cells"), {})]:
-                with self.subTest(args=args):
-                    result = self.audit("--spiron-url", url, "--max-policy-share", "0", "--fail-on-trip",
+            for args, env in [((), {"PROJECT_TARGETS_TOKEN": TEST_BEARER}), (project, {}),
+                              (project, {"PROJECT_TARGETS_TOKEN": ""})]:
+                with self.subTest(args=args, token_is_set="PROJECT_TARGETS_TOKEN" in env):
+                    result = self.audit("--target-api-url", url, "--max-policy-share", "0", "--fail-on-trip",
                                         *args, env=env)
                     self.assertEqual((result.returncode, result.stdout, result.stderr),
                                      (baseline.returncode, baseline.stdout, baseline.stderr))
             self.assertEqual(calls, [])
 
-    def test_spiron_skips_without_numeric_goal_or_for_multiple_repositories(self):
+    def test_target_push_skips_without_numeric_goal_or_for_multiple_repositories(self):
         self.commit({"README.md": "notes"})
         other = self.root / "other"
         self.init(other)
         self.commit({"README.md": "other"}, repo=other)
         with receiver(200) as (url, calls):
             for flags, repos in [((), [self.repo]), (("--max-policy-share", "5"), [self.repo, other])]:
-                result = self.audit("--spiron-url", url, "--spiron-project", "infra-cells", *flags,
-                                    repos=repos, env={"SPIRON_TOKEN": TEST_BEARER})
+                result = self.audit("--target-api-url", url, "--target-project", "infra-cells", *flags,
+                                    repos=repos, env={"PROJECT_TARGETS_TOKEN": TEST_BEARER})
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(json.loads(result.stdout)["spiron_push"]["status"], "skipped")
+                self.assertEqual(json.loads(result.stdout)["target_push"]["status"], "skipped")
             self.assertEqual(calls, [])
 
     def test_reusable_workflow_passes_secret_in_step_environment_only(self):
         workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
         contract = workflow["on"]["workflow_call"]
-        self.assertEqual(contract["secrets"]["spiron-token"]["required"], "false")
+        self.assertEqual(contract["secrets"]["target-token"]["required"], "false")
         step = workflow["jobs"]["audit"]["steps"][-1]
-        self.assertEqual(step["env"]["SPIRON_TOKEN"], "${{ secrets.spiron-token }}")
-        for name in ("spiron-url", "spiron-project", "spiron-target-key", "spiron-target-name"):
+        self.assertEqual(step["env"]["PROJECT_TARGETS_TOKEN"], "${{ secrets.target-token }}")
+        for name in ("target-api-url", "target-project", "target-key", "target-name"):
             self.assertIn(name, contract["inputs"])
             self.assertEqual(step["with"][name], "${{ inputs." + name + " }}")
-        self.assertNotIn("spiron-token", step["with"])
+        self.assertNotIn("target-token", step["with"])
+        action = yaml.load(ACTION.read_text(), Loader=yaml.BaseLoader)
+        for source in (contract, action):
+            self.assertEqual(source["inputs"]["target-api-url"]["default"], "https://spiron.ai")
+            self.assertEqual(source["inputs"]["target-key"]["default"], "policy_commit_share_pct")
 
     def composite(self, inputs, summary, env=None):
         action = yaml.load(ACTION.read_text(), Loader=yaml.BaseLoader)
@@ -360,18 +366,18 @@ class CircuitBreaker(unittest.TestCase):
                     for key, expression in step["env"].items()}
         return subprocess.run(
             [step["shell"], "-euo", "pipefail", "-c", step["run"]], cwd=self.root,
-            env={**os.environ, "SPIRON_TOKEN": "", **(env or {}), **expanded,
+            env={**os.environ, "PROJECT_TARGETS_TOKEN": "", **(env or {}), **expanded,
                  "GITHUB_ACTION_PATH": str(ACTION.parent), "GITHUB_STEP_SUMMARY": str(summary)},
             capture_output=True, text=True, timeout=20,
         )
 
-    def test_composite_publishes_to_spiron_using_step_environment(self):
+    def test_composite_publishes_target_using_step_environment(self):
         self.commit({"policy/rule.yml": "a"}, date=datetime.now(timezone.utc).isoformat())
         summary = self.root / "summary.md"
         with receiver(200) as (url, calls):
-            result = self.composite({"max-policy-share": "5", "spiron-url": url, "spiron-project": "infra-cells",
-                                     "spiron-target-key": "policy.ci", "spiron-target-name": "Policy share from CI"},
-                                    summary, env={**RUN_ENV, "SPIRON_TOKEN": TEST_BEARER})
+            result = self.composite({"max-policy-share": "5", "target-api-url": url, "target-project": "infra-cells",
+                                     "target-key": "policy.ci", "target-name": "Policy share from CI"},
+                                    summary, env={**RUN_ENV, "PROJECT_TARGETS_TOKEN": TEST_BEARER})
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(len(calls), 1)
             path, headers, body = calls[0]
@@ -379,7 +385,7 @@ class CircuitBreaker(unittest.TestCase):
             self.assertEqual(headers["Authorization"], "Bearer " + TEST_BEARER)
             self.assertEqual(body["name"], "Policy share from CI")
             self.assertEqual((body["current_value"], body["target_value"]), (100.0, 5.0))
-        self.assertIn("Spiron target push: **sent** (HTTP 200)", summary.read_text())
+        self.assertIn("Project target push: **sent** (HTTP 200)", summary.read_text())
         self.assertNotIn(TEST_BEARER, result.stdout + result.stderr + summary.read_text())
 
     def test_composite_audits_caller_checkout_with_default_and_extra_globs(self):
