@@ -15,6 +15,7 @@ description: >
   maintenance-window booking gates, forbids failure masking on required needs
   paths, and enforces explicit 1–7 day artifact retention in all workflows
   and local composite actions, plus nonblocking always() diagnostics in CI.
+  New enterprise .github action and reusable-workflow uses must track @main.
   Needs a checkout and
   python3 with pip (the scalar scanner supplies pinned PyYAML). Linux x86_64.
 

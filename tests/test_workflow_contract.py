@@ -2,6 +2,8 @@
 
 import importlib.util
 import pathlib
+import json
+import subprocess
 import sys
 import tempfile
 import os
@@ -24,6 +26,94 @@ def workflow(build="", steps="      - run: pytest", extra=""):
         "  ci-ok:\n    needs: [build]\n    runs-on: ubuntu-latest\n"
         "    timeout-minutes: 1\n    steps:\n      - run: echo ok\n" + extra
     )
+
+
+class EnterprisePinTest(unittest.TestCase):
+    sha = "a" * 40
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = pathlib.Path(tmp.name)
+        self.event = self.root / "event.json"
+        self.git("init", "-q")
+        self.git("config", "user.name", "Workflow fixture")
+        self.git("config", "user.email", "fixture@example.com")
+
+    def git(self, *args):
+        return subprocess.check_output(["git", "-C", str(self.root), *args], text=True).strip()
+
+    def write(self, text, file=".github/workflows/ci.yml"):
+        path = self.root / file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def commit(self):
+        self.git("add", ".github")
+        self.git("commit", "-qm", "workflow fixture")
+        return self.git("rev-parse", "HEAD")
+
+    def scan(self, base="", event="pull_request"):
+        self.event.write_text(json.dumps({"pull_request": {"base": {"sha": base}},
+                                          "merge_group": {"base_sha": base}, "before": base}))
+        with patch.dict(os.environ, {"GITHUB_EVENT_NAME": event, "GITHUB_EVENT_PATH": str(self.event)}, clear=True):
+            return [f for f in contract.scan_dir(self.root) if f.problem.startswith("first-party")]
+
+    def test_enterprise_main_and_third_party_sha_pass(self):
+        self.write(workflow(steps=(f"      - uses: actions/checkout@{self.sha}\n" + "\n".join(
+            f"      - uses: {org}/.github/.github/actions/lint@main"
+            for org in ("SylphxAI", "Cubeage", "EpiowAI", "OzyrixLtd")))))
+        self.assertEqual(self.scan(), [])
+
+    def test_new_shared_pin_fails_in_workflow_call_step_and_composite(self):
+        self.write(workflow())
+        base = self.commit()
+        self.write(workflow(steps=f'      - {{uses: "sYlPhXaI/.github/.github/actions/lint@{self.sha}"}}',
+                            extra=f"  call:\n    uses: Cubeage/.github/.github/workflows/check.yml@{self.sha}\n"))
+        self.write(f"runs:\n  using: composite\n  steps:\n    - uses: OzyrixLtd/.github/a@{self.sha}\n",
+                   ".github/actions/setup/action.yaml")
+        for event in ("pull_request", "merge_group", "push"):
+            with self.subTest(event=event):
+                found = self.scan(base, event)
+                self.assertEqual(len(found), 3)
+                self.assertTrue(all(f.problem == "first-party enterprise .github refs must use @main, not a 40-hex SHA pin"
+                                    for f in found))
+                self.assertEqual(contract.exit_code(found, "report-only"), 1)
+
+    def test_legacy_pin_survives_unrelated_edits_but_not_repin_or_duplicate(self):
+        step = f"      - uses: SylphxAI/.github/.github/actions/lint@{self.sha}"
+        self.write(workflow(steps=step))
+        base = self.commit()
+        self.write(workflow(steps="      - run: echo ok\n" + step + " # review"))
+        self.assertEqual(self.scan(base), [])
+        self.assertEqual(len(self.scan()), 1, "no baseline is not an exemption")
+        self.write(workflow(steps=step.replace(self.sha, "b" * 40)))
+        self.assertEqual(len(self.scan(base)), 1)
+        self.write(workflow(steps=step + "\n" + step))
+        self.assertEqual(len(self.scan(base)), 1)
+        self.write(workflow(steps=step.replace(self.sha, "main")))
+        self.assertEqual(self.scan(base), [])
+        clean = self.commit()
+        self.write(workflow(steps=step))
+        self.assertEqual(len(self.scan(clean)), 1, "a removed pin cannot be restored")
+
+    def test_enterprise_non_main_tag_is_not_grandfathered(self):
+        self.write(workflow(steps="      - uses: EpiowAI/.github/lint@v1"))
+        self.assertEqual([f.problem for f in self.scan(self.commit())],
+                         ["first-party enterprise .github refs must use @main"])
+
+    def test_shallow_checkout_resolves_event_base_by_sha(self):
+        step = f"      - uses: Cubeage/.github/lint@{self.sha}"
+        self.write(workflow(steps=step))
+        base = self.commit()
+        self.write(workflow(steps=step + " # unchanged reference"))
+        self.commit()
+        shallow = self.root / "shallow"
+        self.git("clone", "-q", "--depth", "1", self.root.as_uri(), str(shallow))
+        self.root = shallow
+        self.assertIsNone(contract.git_output(shallow, "cat-file", "-e", base))
+        self.assertEqual(self.scan(base, "merge_group"), [])
+        self.assertIsNotNone(contract.git_output(shallow, "cat-file", "-e", base))
 
 
 class ContractTest(unittest.TestCase):
