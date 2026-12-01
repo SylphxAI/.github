@@ -7,10 +7,12 @@ backoff starts at 2 seconds and doubles (2, 4, 8, 16), with 0–25% added jitter
 Each attempt and wait is capped by the remaining budget. A slow operation can
 therefore exhaust the budget before its fifth attempt.
 
-Only curl exits 6, 7, 16, 28, 35, 52, 56 and 92, HTTP 429 and HTTP 5xx are
-retryable. Exits 16 and 92 are HTTP/2 framing and stream errors.
-HTTP 401, 403 and 404 are permanent, even when the response body then times
-out. There is no retry of a successful upload or an application-level refusal.
+Curl exits 6, 7, 16, 28, 35, 52, 56 and 92 are retryable transport errors.
+Exits 16 and 92 are HTTP/2 framing and stream errors. With a zero curl exit,
+HTTP 000 (no status), 408, 429 and statuses >=500 (including CDN 618) retry.
+Other 4xx responses are permanent even if the body then times out, except
+release-download 403s that carry an explicit GitHub rate-limit header.
+There is no retry of a successful upload or an application-level refusal.
 An uncertain upload reuses the same key, headers and bytes; the gateway's
 immutable-entry conflict is still handled by run-store. A retained-key miss
 can select the distinct legacy cache namespace once, not retry the same 404.
@@ -43,9 +45,11 @@ reads it. Redirect hops share the enclosing deadline. Other installers follow
 at most five HTTP(S) redirects through curl's ordinary `--location` policy,
 never `--location-trusted`; credentials are not forwarded across origins.
 
-The actionlint and sccache release-archive installers already have bounded curl
-retries and are unchanged. API-only clients and object-store bucket/lifecycle
-mutations are not download helpers and are outside this policy's consumers.
+The release-archive downloader used by the sccache and actionlint installers
+uses the same retry decision to select the authenticated GitHub API asset
+fallback after the primary CDN attempts are exhausted. The fallback stays
+within the original deadline and must pass the same pinned checksum.
+API-only clients and object-store bucket/lifecycle mutations are outside this policy.
 
 Run-store GET/PUT use a 180-second attempt cap and a 300-second budget per
 request, including retries and backoff. Curl aborts a transfer below 1
