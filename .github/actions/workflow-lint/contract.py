@@ -9,6 +9,7 @@ the executable jobs in the called workflow are checked instead.
 
 from __future__ import annotations
 
+import base64
 import datetime
 import json
 import os
@@ -362,7 +363,8 @@ def available_base(root, base):
             # Reset any persisted checkout header before adding the job token.
             args.extend(("-c", f"http.{server}/.extraheader=",
                          f"--config-env=http.{server}/.extraheader=WORKFLOW_LINT_AUTH"))
-            env["WORKFLOW_LINT_AUTH"] = f"AUTHORIZATION: bearer {token}"
+            credential = base64.b64encode(f"x-access-token:{token}".encode()).decode("ascii")
+            env["WORKFLOW_LINT_AUTH"] = "AUTHORIZATION: basic " + credential
         git_output(root, *args, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
                    "--depth=1", "origin", base, env=env)
     return base if git_output(root, "cat-file", "-e", f"{base}^{{commit}}") is not None else ""
