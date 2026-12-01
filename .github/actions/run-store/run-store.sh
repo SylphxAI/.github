@@ -8,7 +8,7 @@
 #      BUILD_CACHE_URL, BUILD_CACHE_NETWORK, BUILD_CACHE_MAX_TIME (seconds for
 #      each token attempt, default 10), RUN_STORE_MAX_BYTES (default 1 GiB, the
 #      gateway's largest entry), RUN_STORE_RETRY_DELAY (backoff base seconds, default 2),
-#      RUN_STORE_REQUEST_BUDGET (total seconds: 300 for GET/PUT, 120 otherwise),
+#      RUN_STORE_REQUEST_BUDGET (total seconds: 600 for public GET, 300 for other transfers, 120 otherwise),
 #      RUN_STORE_REQUEST_MAX_TIME (attempt seconds: 180 for GET/PUT, 30 for HEAD),
 #      RUN_STORE_STALL_TIME (GET low-speed window seconds, default 30),
 #      RUN_STORE_OIDC_MAX_TIME (OIDC attempt seconds, default 30),
@@ -153,6 +153,7 @@ exchange() {
     reason="build-cache-network must be public or cluster"
     return 2
   fi
+  transfer_network="$network"
   if [ "${RUN_STORE_MANUAL:-false}" != true ]; then
     echo "::notice::run-store $MODE $NAME: build-cache network=$network"
   fi
@@ -219,7 +220,13 @@ request_entry() {
     budget="${RUN_STORE_REQUEST_BUDGET:-120}"
   else
     max="${RUN_STORE_REQUEST_MAX_TIME:-180}"
-    budget="${RUN_STORE_REQUEST_BUDGET:-300}"
+    # Allow multiple full attempts on the public data path. With a 300s
+    # budget, one slow 180s attempt leaves under 120s for the next.
+    if [ "$method" = GET ] && [ "$transfer_network" = public ]; then
+      budget="${RUN_STORE_REQUEST_BUDGET:-600}"
+    else
+      budget="${RUN_STORE_REQUEST_BUDGET:-300}"
+    fi
   fi
   if [ "$method" = GET ]; then
     # Only streaming downloads should use the low-speed window. A PUT can
