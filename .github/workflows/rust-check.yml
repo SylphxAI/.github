@@ -146,7 +146,7 @@ jobs:
           cargo --version
       - name: Private Cargo registry
         if: inputs.registry != ''
-        uses: SylphxAI/.github/.github/actions/git-app-credentials@8fa6fbcb2289110ab4b713768db3e3e8faf3e1c9 # main
+        uses: SylphxAI/.github/.github/actions/git-app-credentials@main
         with:
           app-id: ${{ secrets.GIT_DEPS_APP_ID }}
           private-key: ${{ secrets.GIT_DEPS_APP_KEY }}
