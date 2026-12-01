@@ -334,7 +334,7 @@ jobs:
           cargo clippy "${locked[@]}" "${feat[@]}" "${args[@]}"
       - name: Require test execution
         if: inputs.test-args != ''
-        uses: SylphxAI/.github/.github/actions/setup-ci-test@90d88da2d60dcd6a3884899c273dd3a7f975be17 # main
+        uses: SylphxAI/.github/.github/actions/setup-ci-test@main
       - name: Test
         if: inputs.test-args != ''
         working-directory: ${{ inputs.workspace }}

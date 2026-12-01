@@ -210,7 +210,7 @@ jobs:
 
       - name: Download Xcode project entry
         if: inputs.ipa-artifact == '' && inputs.xcode-artifact != ''
-        uses: SylphxAI/.github/.github/actions/run-store@c46a1cd933a242b1471afb26850ff5d8f5d52800
+        uses: SylphxAI/.github/.github/actions/run-store@main
         timeout-minutes: 10
         with:
           mode: get
@@ -242,7 +242,7 @@ jobs:
 
       - name: Upload prepared workspace
         if: inputs.ipa-artifact == ''
-        uses: SylphxAI/.github/.github/actions/run-store@c46a1cd933a242b1471afb26850ff5d8f5d52800
+        uses: SylphxAI/.github/.github/actions/run-store@main
         timeout-minutes: 15
         with:
           mode: put
@@ -437,7 +437,7 @@ jobs:
           exit 1
 
       - name: Download prepared workspace
-        uses: SylphxAI/.github/.github/actions/run-store@c46a1cd933a242b1471afb26850ff5d8f5d52800
+        uses: SylphxAI/.github/.github/actions/run-store@main
         timeout-minutes: 15
         with:
           mode: get
@@ -606,7 +606,7 @@ jobs:
 
       - name: Upload exported .ipa
         timeout-minutes: 15
-        uses: SylphxAI/.github/.github/actions/run-store@c46a1cd933a242b1471afb26850ff5d8f5d52800
+        uses: SylphxAI/.github/.github/actions/run-store@main
         with:
           mode: put
           name: ios-ipa-${{ inputs.bundle-id }}
@@ -803,7 +803,7 @@ jobs:
           done
 
       - name: Download .ipa
-        uses: SylphxAI/.github/.github/actions/run-store@c46a1cd933a242b1471afb26850ff5d8f5d52800
+        uses: SylphxAI/.github/.github/actions/run-store@main
         timeout-minutes: 10
         with:
           mode: get

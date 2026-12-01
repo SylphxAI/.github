@@ -81,7 +81,7 @@ class RustCheckWorkflow(unittest.TestCase):
         self.assertNotIn("ci-sccache", job)
         self.assertNotIn("AWS_ACCESS_KEY_ID", job)
 
-    def test_private_cargo_registry_is_opt_in_and_uses_pinned_git_app_credentials(self) -> None:
+    def test_private_cargo_registry_is_opt_in_and_uses_shared_git_app_credentials_on_main(self) -> None:
         spec = yaml.safe_load(self.text)
         inputs = (spec.get("on") or spec[True])["workflow_call"]["inputs"]
         for name in ("registry", "registry-owner", "registry-repository"):
@@ -92,7 +92,7 @@ class RustCheckWorkflow(unittest.TestCase):
         self.assertEqual(step["if"], "inputs.registry != ''")
         self.assertEqual(
             step["uses"],
-            "SylphxAI/.github/.github/actions/git-app-credentials@8fa6fbcb2289110ab4b713768db3e3e8faf3e1c9",
+            "SylphxAI/.github/.github/actions/git-app-credentials@main",
         )
         self.assertEqual(
             step["with"],
