@@ -316,12 +316,14 @@ def changed_blobs(repo, base, head):
         for mode, oid in zip((fields[0][1:], fields[1]), fields[2:4]):
             if mode != b'160000' and set(oid) != {ord('0')}:
                 blobs.add(oid.decode('ascii'))
-    # The exact reviewed policy is read at head even when unchanged in the range.
+    # A PR base need not be a parent in the scanned history. Hydrate its
+    # policy explicitly when there is a head ledger to compare against it.
     policy = git(repo, 'ls-tree', '-z', head, '--', ALLOWLIST)
     if policy:
-        fields = policy.split(b'\t', 1)[0].split()
-        if len(fields) == 3 and fields[1] == b'blob':
-            blobs.add(fields[2].decode('ascii'))
+        for entry in (policy, git(repo, 'ls-tree', '-z', base, '--', ALLOWLIST) if base else b''):
+            fields = entry.split(b'\t', 1)[0].split()
+            if len(fields) == 3 and fields[1] == b'blob':
+                blobs.add(fields[2].decode('ascii'))
     return blobs
 
 
@@ -334,6 +336,8 @@ def missing_blobs(repo, blobs, base, head):
     # without requesting bodies. Include each parent tree for deleted/old blobs,
     # but never traverse unrelated ancestor history.
     roots = {head, *git(repo, 'rev-list', '--parents', *revisions).decode('ascii').split()}
+    if base:
+        roots.add(base)
     output = command(['git', '-C', str(repo), 'rev-list', '--objects', '--no-object-names',
                       '--missing=print', '--no-walk', '--stdin'],
                      input=''.join(oid + '\n' for oid in sorted(roots)).encode())
@@ -375,11 +379,8 @@ def hydrate_changed_blobs(repo, base, head):
         raise ScanError('secret scan required Git blobs remain missing after object fetch')
 
 
-def allowlist(repo, head):
-    """Read existing exact exceptions during retirement; no file is required."""
-    tree = git(repo, 'ls-tree', '-z', head, '--', ALLOWLIST)
-    if not tree:
-        return set()
+def allowlist(repo, tree):
+    """Parse an existing policy as exact (path, line digest) exceptions."""
     fields, _, name = tree.rstrip(b'\0').partition(b'\t')
     mode, kind, blob = fields.split()
     if mode != b'100644' or kind != b'blob' or name != ALLOWLIST.encode():
@@ -410,6 +411,20 @@ def allowlist(repo, head):
         return allowed
     except (ValueError, TypeError, KeyError):
         raise ScanError('secret allowlist has invalid schema or review reason') from None
+
+
+def retained_allowlist(repo, base, head):
+    candidate = git(repo, 'ls-tree', '-z', head, '--', ALLOWLIST)
+    if not candidate:
+        return set()
+    baseline = git(repo, 'ls-tree', '-z', base, '--', ALLOWLIST) if base else b''
+    if not baseline:
+        raise ScanError('adding .desk-secret-allowlist.json is forbidden; sanitize or fix the fixture instead')
+    allowed = allowlist(repo, candidate)
+    if not allowed <= allowlist(repo, baseline):
+        raise ScanError('adding new entries to .desk-secret-allowlist.json is forbidden; '
+                        'only shrinking or deleting the allowlist is permitted')
+    return allowed
 
 
 def merge_additions(repo, commit):
@@ -455,7 +470,8 @@ def scan(repo, base, head, binary, directory, config=''):
             git(repo, 'cat-file', '-e', rev + '^{commit}')
     with phase('changed-blob-acquisition'):
         hydrate_changed_blobs(repo, base, head)
-    allowed = allowlist(repo, head)
+    with phase('allowlist-ratchet'):
+        allowed = retained_allowlist(repo, base, head)
     if not config:
         policy = directory / 'gitleaks.toml'
         policy.write_text(DEFAULT_POLICY, encoding='utf-8')

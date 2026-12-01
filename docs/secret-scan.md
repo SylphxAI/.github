@@ -78,10 +78,12 @@ unstructured secrets may not match a detector and must still stay out of Git.
 
 Per-commit `.desk-secret-allowlist.json` ledgers are retired. The scanner no longer
 requires maintaining a hash for ordinary code or prose. Existing files remain
-optional and are read only when present; an existing exception still matches
-only its exact path and added-line digest. After updating to the new action pin,
-it is safe to delete ledgers used for the retired generic rules. Before deleting
-a mixed ledger, check whether it also contains a reviewed provider-rule exception:
+optional. The scanner compares the immutable base and head commits: the head
+may keep, shrink, or delete an existing ledger, but cannot create or restore
+one when the base has none, including when there is no base commit. It also
+cannot introduce any new (path, added-line digest) pair. Sanitize or fix a
+fixture instead of adding an exception. Before deleting a mixed ledger, check
+whether it contains a reviewed provider-rule exception:
 removing that exception restores the block for any matching line added later.
 The aggregate gate still ignores repository-provided `.gitleaks.toml`,
 `.gitleaksignore`, and `gitleaks:allow` comments.

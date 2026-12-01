@@ -16,7 +16,9 @@ import pathlib
 import posixpath
 import re
 import shlex
+import subprocess
 import sys
+from collections import Counter
 from typing import NamedTuple
 
 import yaml
@@ -27,7 +29,7 @@ from expected_checks import DECLARATION, check_declaration
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts"))
 from merge_lane import WorkflowLoader, merge_lane_findings, runner_evaluations
 from audit_optimistic_merge import load_policy, exemption_for, waived_rows
-from workflow_ref_policy import valid_ref
+from workflow_ref_policy import ENTERPRISE_SOURCES, FULL_SHA, GITHUB_REF, valid_ref
 from artifact_retention import (
     action_problems as artifact_retention_action_problems,
     ci_workflows as artifact_ci_workflows,
@@ -264,7 +266,7 @@ def scan_io_job(document, name, node, add, routes):
                     or not max(providers, key=lambda p: len(p[0]))[1]):
                 fail(action, "local action requires a preceding SylphxAI/.github checkout with a 40-hex ref")
         elif not valid_ref(target):
-            fail(action, "remote uses must be pinned to a 40-hex SHA (enterprise .github may use @main)")
+            fail(action, "remote uses must be pinned to a 40-hex SHA or be an enterprise .github @main reference")
         if target.lower().startswith("actions/checkout@"):
             options = fields(props.get("with"))
             base = posixpath.normpath(scalar(options.get("path")) or ".")
@@ -305,6 +307,99 @@ def scan_io_job(document, name, node, add, routes):
         if any(re.search(r"\bsecrets\b", expression, re.I)
                for expression in re.findall(r"\$\{\{(.*?)\}\}", text, re.S)):
             fail(scope, "repository secrets are forbidden on io jobs")
+
+
+def enterprise_refs(text, *, composite=False):
+    """Yield the workflow job (or composite), node and ref for each enterprise use."""
+    document = fields(yaml.compose(text, Loader=WorkflowLoader))
+    if composite:
+        runs = fields(document.get("runs"))
+        groups = [("", sequence(runs.get("steps")) if scalar(runs.get("using")) == "composite" else [])]
+    else:
+        groups = [(job, [node, *sequence(fields(node).get("steps"))])
+                  for job, node in fields(document.get("jobs")).items()]
+    for scope, nodes in groups:
+        for node in nodes:
+            action = fields(node).get("uses")
+            target = scalar(action)
+            ref = GITHUB_REF.fullmatch(target)
+            if ref and ref["repo"].lower() in ENTERPRISE_SOURCES:
+                yield scope, action, ref
+
+
+def event_base(name, event):
+    if name in {"pull_request", "pull_request_target"}:
+        base = event.get("pull_request", {}).get("base", {}).get("sha", "")
+    elif name == "merge_group":
+        base = event.get("merge_group", {}).get("base_sha", "")
+    elif name == "push":
+        base = event.get("before", "")
+    else:
+        base = ""
+    return base if isinstance(base, str) and FULL_SHA.fullmatch(base) and base != "0" * 40 else ""
+
+
+def git_output(root, *args, env=None):
+    try:
+        result = subprocess.run(["git", "-C", str(root), *args], env=env,
+                                capture_output=True, timeout=60, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
+def available_base(root, base):
+    if not base:
+        return ""
+    if git_output(root, "cat-file", "-e", f"{base}^{{commit}}") is None:
+        # A shallow caller may not have fetched the exact event base. Use the
+        # token only for the configured GitHub server, never for a PR URL.
+        server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
+        token = os.environ.get("GITHUB_TOKEN", "")
+        args = []
+        env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+        if token:
+            # Reset any persisted checkout header before adding the job token.
+            args.extend(("-c", f"http.{server}/.extraheader=",
+                         f"--config-env=http.{server}/.extraheader=WORKFLOW_LINT_AUTH"))
+            env["WORKFLOW_LINT_AUTH"] = f"AUTHORIZATION: bearer {token}"
+        git_output(root, *args, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
+                   "--depth=1", "origin", base, env=env)
+    return base if git_output(root, "cat-file", "-e", f"{base}^{{commit}}") is not None else ""
+
+
+def enterprise_pin_findings(root, workflows, actions, base):
+    """Grandfather only existing occurrences in the same file and job."""
+    base_checked = False
+    for composite, files in ((False, workflows), (True, actions)):
+        for file, text in files.items():
+            path = file if composite else ".github/workflows/" + file
+            invalid = [(scope, node, ref) for scope, node, ref in enterprise_refs(text, composite=composite)
+                       if ref["ref"] != "main"]
+            if not invalid:
+                continue
+            legacy = Counter()
+            if not base_checked:
+                base = available_base(root, base)
+                base_checked = True
+            if base:
+                old = git_output(root, "show", f"{base}:{path}")
+                if old is not None:
+                    try:
+                        legacy.update((scope, scalar(node)) for scope, node, ref in
+                                      enterprise_refs(old.decode("utf-8"), composite=composite)
+                                      if FULL_SHA.fullmatch(ref["ref"] or ""))
+                    except (UnicodeError, yaml.YAMLError):
+                        pass  # An unreadable baseline cannot grant an exception.
+            for scope, node, ref in invalid:
+                key = scope, scalar(node)
+                if legacy[key]:
+                    legacy[key] -= 1
+                    continue
+                problem = "first-party enterprise .github refs must use @main"
+                if FULL_SHA.fullmatch(ref["ref"] or ""):
+                    problem += ", not a 40-hex SHA pin"
+                yield Finding(path, node.start_mark.line + 1, problem, True)
 
 
 def _composite_actions(root):
@@ -357,11 +452,20 @@ def scan_dir(root, rules="all"):
                      for line, problem in artifact_retention_action_problems(text))
         return found
     private = None
+    event = {}
     try:
         event = json.loads(pathlib.Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
         private = event.get("repository", {}).get("private")
     except (KeyError, OSError, ValueError):
         pass
+    name = os.environ.get("GITHUB_EVENT_NAME", "")
+    baseline = event_base(name, event)
+    if name == "workflow_dispatch":
+        # A shallow checkout still records the first parent in the commit header.
+        commit = git_output(root, "cat-file", "commit", "HEAD")
+        parent = re.search(rb"^parent ([a-f0-9]{40})$", (commit or b"").split(b"\n\n", 1)[0], re.M)
+        baseline = parent[1].decode("ascii") if parent else ""
+    findings.extend(enterprise_pin_findings(root, workflows, actions, baseline))
     notes = []
     evaluations = runner_evaluations(workflows, private=private)
     for name, text in workflows.items():
