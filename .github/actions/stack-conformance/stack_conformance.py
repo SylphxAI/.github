@@ -119,6 +119,8 @@ SERVER_FRAMEWORKS = frozenset({
 # Identify web containers separately from web stack conformance, so a legacy
 # web app isn't also misclassified as a TypeScript backend service.
 LEGACY_WEB_RUNTIME = frozenset({"next", "react"})
+BENCHMARK_DIRS = frozenset({"bench", "benches", "benchmarks"})
+WEB_PRODUCT_DIRS = frozenset({"web", "apps", "packages"})
 DRIZZLE_PACKAGES = frozenset({"drizzle-orm", "drizzle-kit"})
 WEB_FRAMEWORKS = frozenset({
     "next", "astro", "nuxt", "@sveltejs/kit", "@remix-run/node",
@@ -622,14 +624,13 @@ def nearest_package(paths: set[str], start: str, *, include_root: bool = True) -
     return None
 
 
-def service_packages(tree, dockerfile: str, command: list[str]) -> list[str]:
+def service_packages(paths: set[str], dockerfile: str, command: list[str]) -> list[str]:
     """Find the Dockerfile package and the nearest package of each launch path.
 
     A launch path can include a container prefix and generated directories,
     as in /app/apps/web/.output/server/index.mjs. Try the longest path first
     and stop at the closest tracked manifest rather than inheriting its parent.
     """
-    paths = set(tree.paths())
     found = []
     nearest = nearest_package(paths, posixpath.dirname(dockerfile))
     if nearest:
@@ -645,13 +646,26 @@ def service_packages(tree, dockerfile: str, command: list[str]) -> list[str]:
     return found
 
 
+def benchmark_web_package(path: str) -> bool:
+    # The first scope wins: a web comparison inside a harness is not a
+    # product, but a product named "bench" under apps/ still ships.
+    for directory in path.split("/")[:-1]:
+        if directory in WEB_PRODUCT_DIRS:
+            return False
+        if directory in BENCHMARK_DIRS:
+            return True
+    return False
+
+
 def departures(tree) -> list[str]:
     found: set[str] = set()
+    all_paths = set(tree.paths())
     packages = {path: package(tree, path) for path in named(tree, "package.json")}
     web_runtime = {path: package_targets(pkg, "dependencies", "optionalDependencies")
                    & LEGACY_WEB_RUNTIME for path, pkg in packages.items()}
     web_apps = {path for path, pkg in packages.items()
                 if web_runtime[path] or deps(pkg, "dependencies", "devDependencies") & WEB_FRAMEWORKS}
+    deployed_packages: set[str] = set()
     for toml in named(tree, "sylphx.toml"):
         data = parse_toml(tree.read(toml) or "")
         database = data.get("database", {})
@@ -660,6 +674,9 @@ def departures(tree) -> list[str]:
         if isinstance(engine, str) and engine and engine.lower() != "sylphx":
             found.add(f"migrations {toml} {engine}")
         base = posixpath.dirname(toml)
+        manifest_package = posixpath.join(base, "package.json")
+        if manifest_package in packages:
+            deployed_packages.add(manifest_package)
         for ref in dockerfiles(data):
             path = posixpath.normpath(ref)
             if tree.read(path) is None and base:
@@ -668,26 +685,28 @@ def departures(tree) -> list[str]:
             if text is None:
                 continue
             image, command = final_stage(text)
+            service = service_packages(all_paths, path, command)
+            deployed_packages.update(service)
             if not image or not JS_RUNTIME_IMAGE.match(image_name(image)):
                 continue
             if command and not command[0].endswith(".sh") and not any(
                     posixpath.basename(w) in JS_LAUNCHERS for w in command):
                 continue  # e.g. an atlas migrator image built on a Bun base
-            if web_apps.intersection(service_packages(tree, path, command)):
+            if web_apps.intersection(service):
                 continue
             found.add(f"bun-node-service {path}")
     for path, pkg in packages.items():
         for name in deps(pkg, "dependencies") & SERVER_FRAMEWORKS:
             found.add(f"ts-server {path} {name}")
-        for name in web_runtime[path]:
-            found.add(f"web-runtime {path} {name}")
+        if path in deployed_packages or not benchmark_web_package(path):
+            for name in web_runtime[path]:
+                found.add(f"web-runtime {path} {name}")
         for name in package_targets(pkg, "dependencies", "optionalDependencies", "devDependencies") & DRIZZLE_PACKAGES:
             found.add(f"migration-package {path} {name}")
     manifests = {path: parse_toml(tree.read(path) or "") for path in named(tree, "Cargo.toml")}
     for path, manifest in manifests.items():
         if "package" in manifest and cargo_uses_sqlite(path, manifests):
             found.add(f"sqlite-runtime {path} rusqlite")
-    all_paths = set(tree.paths())
     for path in all_paths:
         if not skipped(path) and (engine := migration_config(path)):
             found.add(f"migration-config {path} {engine}")

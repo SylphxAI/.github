@@ -91,7 +91,7 @@ One line per departure, the same format in the baseline and in the output:
 | `migration-config <path> <engine>` | a tracked config is named `atlas.hcl` (engine `atlas`) or matches `drizzle.config.*` (engine `drizzle`) |
 | `migration-package <package.json> <package>` | `drizzle-orm` or `drizzle-kit` is in `dependencies`, `optionalDependencies`, or `devDependencies` |
 | `sqlite-runtime <Cargo.toml> rusqlite` | a Cargo package declares `rusqlite` in its normal or target-specific runtime dependencies, including renamed and workspace-inherited dependencies |
-| `web-runtime <package.json> <package>` | `next` or `react` is in `dependencies` or `optionalDependencies` |
+| `web-runtime <package.json> <package>` | An in-scope package declares `next` or `react` in `dependencies` or `optionalDependencies` (including npm aliases) |
 | `ts-server <package.json> <package>` | a package's runtime `dependencies` include a TypeScript server framework (`hono`, `express`, `fastify`, `elysia`, `koa`, `@trpc/server`, `@nestjs/core`, `@hapi/hapi`, `h3`) |
 | `bun-node-service <Dockerfile>` | a `dockerfile` named in `sylphx.toml` ends on a Bun or Node image, its command starts Bun or Node (or a shell script), and neither its nearest package nor a package its command names is a web app (`next`, `astro`, `vite`, `@sveltejs/kit`, `@solidjs/start`, `solid-js`, `vinxi`, ...) |
 | `solar2d <build.settings>` | a retired Solar2D / Corona game project (`build.settings` defining a `settings = { ... }` table with a sibling `main.lua`) |
@@ -99,9 +99,14 @@ One line per departure, the same format in the baseline and in the output:
 SolidStart apps served by Nitro and static sites are not `bun-node-service`
 departures. Legacy React and Next.js apps are still classified as web apps, so
 their runtime dependencies are reported as `web-runtime`, not as Bun/Node
-backend services. An explicit runtime dependency on a TypeScript server
-framework still counts as `ts-server`. The dependency checks use declarations,
-not transitive lockfile contents. Cargo dev/build dependencies and unused
+backend services. Non-shipping comparison packages under a `bench`, `benches`, or
+`benchmarks` directory segment are exempt from `web-runtime` only. A `web`,
+`apps`, or `packages` segment before the benchmark segment keeps the package in
+scope, as does a sibling `sylphx.toml` or a Dockerfile or launch path that the
+manifest associates with the package. Root manifests and all paths outside
+benchmark scopes remain in scope. TypeScript server, SQLite and migration
+checks are unchanged. The dependency checks use declarations, not transitive
+lockfile contents. Cargo dev/build dependencies and unused
 workspace dependency declarations do not count as runtime; inherited runtime
 use in CLI/local tool packages is tracked in the baseline, not exempt by name.
 For container commands that
