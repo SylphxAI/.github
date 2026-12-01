@@ -15,7 +15,7 @@ explicit step condition excluding `pull_request`, `pull_request_target` and
 it exempts neither its job nor another step. Dependency audit policy is unchanged.
 
 ```yaml
-- uses: SylphxAI/.github/.github/actions/workflow-lint@<commit>
+- uses: SylphxAI/.github/.github/actions/workflow-lint@main
   with:
     contract-mode: enforce
 ```
@@ -41,6 +41,13 @@ With full lint selected, the contract scans `.github/workflows/*.yml` and `*.yam
   ignoring an error in that upload cannot mask the failure that triggered it.
 - Without an explicit aggregate graph, the legacy failure-masking check still
   treats every job as required.
+- New remote `uses:` references to enterprise `.github` actions and reusable
+  workflows must use `@main`, including in local composite actions under
+  `.github/actions`. Full lint rejects new, changed or duplicated SHA pins
+  even in report-only mode. An existing SHA pin can remain only if the same
+  reference already occurs in the same file and job at the event base; without
+  a readable base, no SHA pins are grandfathered. This does not change checkout
+  provenance or the requirement to SHA-pin third-party actions.
 
 Standalone workflows need no special comments or links to a local ci-ok.
 GitHub rulesets determine which checks are required for a merge.
@@ -188,8 +195,9 @@ lists, label mappings and literal matrix choices) must meet these blocking rules
 in report-only mode. Publishing the checker does not activate this runner pool.
 
 1. No inline `run:` steps.
-2. Every remote action uses a full 40-hex commit SHA. Pinned remote composites
-   are trusted at that SHA; the checker does not fetch or recurse into them.
+2. Third-party remote actions use a full 40-hex commit SHA. Enterprise
+   `.github` remote actions track `@main`, subject to the shrinking SHA-pin
+   baseline described above. The checker does not fetch or recurse into them.
 3. Local actions require an identifiable preceding checkout of `SylphxAI/.github`
    with an explicit 40-hex `ref`. The checkout path must provide the action;
    conditional, PR-head, dynamic-ref and unrelated checkouts do not qualify.
@@ -249,14 +257,14 @@ skip the artifact rule.
 
 ### Consumer rollout
 
-Callers using `@main` receive updates when they merge. Callers that opt into
-immutable SHAs can use `# main` for Renovate updates.
+Callers using `@main` receive shared updates as they land. Replace existing
+enterprise SHA pins with `@main` instead of rotating them to another SHA.
 
 1. Inventory workflows and local composite actions offline with
    `WORKFLOW_LINT_RULES=artifact-retention python3 path/to/workflow-lint/contract.py`.
 2. Use [run-store](../../../docs/run-store.md) for large handoffs and apply the
    policy above to remaining uploads before advancing the pin.
-3. Update the repository's `workflow-lint` pin in the same PR (or add a
+3. Move the repository's `workflow-lint` reference to `@main` in the same PR (or add a
    rule-scoped `rules: artifact-retention` step in repositories not yet using
    full `workflow-lint`).
 
