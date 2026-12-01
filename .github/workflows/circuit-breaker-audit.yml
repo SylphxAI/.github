@@ -31,6 +31,26 @@ on:
         description: Additional case-insensitive policy globs, one per line.
         type: string
         default: ''
+      spiron-url:
+        description: Trusted Spiron API origin. HTTPS required except for loopback tests.
+        type: string
+        default: 'https://spiron.ai'
+      spiron-project:
+        description: Optional Spiron project slug. Set the spiron-token secret to publish.
+        type: string
+        default: ''
+      spiron-target-key:
+        description: Spiron project target key.
+        type: string
+        default: 'policy_commit_share_pct'
+      spiron-target-name:
+        description: Optional target name; defaults to the audit window and repository.
+        type: string
+        default: ''
+    secrets:
+      spiron-token:
+        description: Spiron Bearer credential authorized to set targets on the project.
+        required: false
 
 permissions:
   contents: read
@@ -57,6 +77,8 @@ jobs:
           persist-credentials: false
           path: circuit-breaker-target
       - uses: ./.github/actions/circuit-breaker-audit
+        env:
+          SPIRON_TOKEN: ${{ secrets.spiron-token }}
         with:
           repository-path: circuit-breaker-target
           days: ${{ format('{0}', inputs.days) || '14' }}
@@ -64,3 +86,7 @@ jobs:
           fail-on-trip: ${{ inputs.fail-on-trip && 'true' || 'false' }}
           max-policy-share: ${{ inputs.max-policy-share }}
           extra-globs: ${{ inputs.extra-globs }}
+          spiron-url: ${{ inputs.spiron-url }}
+          spiron-project: ${{ inputs.spiron-project }}
+          spiron-target-key: ${{ inputs.spiron-target-key }}
+          spiron-target-name: ${{ inputs.spiron-target-name }}
