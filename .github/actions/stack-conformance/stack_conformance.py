@@ -60,7 +60,12 @@ RETIRED_HOST_CATEGORY = "retired-split-api-hostname"
 RLS_CATEGORY = "rls-without-force"
 WHOLESALE_CATEGORY = "bespoke-partner-wholesale-route"
 REGULAR_FILE_MODES = {"100644", "100755"}
-TREE_RATCHET_CATEGORIES = {SHADOW_INSTRUCTION_CATEGORY, RETIRED_HOST_CATEGORY, RLS_CATEGORY, WHOLESALE_CATEGORY}
+ZK_PLUMBING = "zk-internal-api-plumbing-leak"
+ZK_DOCS = "zk-public-docs-split-brain-leak"
+ZK_WHITELABEL = "zk-cross-entity-whitelabel-leak"
+ZK_LEGAL = "zk-public-legal-vendor-leak"
+TREE_RATCHET_CATEGORIES = {SHADOW_INSTRUCTION_CATEGORY, RETIRED_HOST_CATEGORY, RLS_CATEGORY, WHOLESALE_CATEGORY,
+                          ZK_PLUMBING, ZK_DOCS, ZK_WHITELABEL, ZK_LEGAL}
 RETIRED_HOSTS = re.compile(
     r"(?<![a-z0-9_.-])(?:api\.(?:identity|commerce|compute|data|events|observability|sandboxes)\.sylphx\.com"
     r"|(?:api\.)?sandboxes\.sylphx\.net|(?:api\.)?models\.sylphx\.ai"
@@ -80,6 +85,100 @@ PARTNER_LITERAL = re.compile(
     r"(?P<path>/partner-api/v1(?:/[^\"'\x60\r\n]*)?)(?P=quote)"
 )
 ROUTER_SOURCE = {".rs", ".py", ".go", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".mts", ".cts"}
+
+
+# These are source boundaries, not a crawler or a semantic detector. Use exact
+# path components/token boundaries so e.g. docs/specs and apiary are not pages.
+ZK_PRIVATE_DIRS = (RATCHET_FIXTURE_DIRS - {"docs"}) | {
+    ".github", "adr", "adrs", "spec", "specs", "runbooks", "internal", "scripts", "tools", "tooling",
+    "ci", "policy", "policies", "vendor", "vendored", "node_modules", "bench", "benches",
+    "test-support", "test-utils", "__mocks__", "__snapshots__",
+}
+ZK_GUARD_PATH = re.compile(
+    r"(?:^|[._-])(?:stack[._-]conformance|deny[._-]?lists?|block[._-]?lists?|"
+    r"guards?|baselines?|departures|grandfather|scans?|scanners?|gitleaks|"
+    r"(?:audit|check)[._-](?:legacy|leaks?|secrets?))(?=$|[._-])",
+)
+ZK_BACKEND_DIRS = {"server", "backend", "api", "infra", "infrastructure", "deploy", "env"}
+ZK_SERVER_FILE = re.compile(r"(?:^|[._-])(?:server|backend|env|config|router)(?=$|[._-])")
+ZK_APP_DIRS = {"api", "app", "apps", "backend", "server", "services", "src", "web"}
+ZK_WEB_DIR = re.compile(r"^(?:web|site|website|frontend|storefront|console)(?:$|[-_])|(?:[-_])web$")
+ZK_WEB_DIRS = {"app", "pages", "routes", "public", "components", "layouts"}
+ZK_LEGAL_PATH = re.compile(r"^(?:legal|privacy|terms)(?=$|[._-])")
+ZK_CSP_PATH = re.compile(r"^(?:csp|content-security-policy)(?=$|[._-])")
+ZK_OTHER_ENTITIES = {"epiowai", "cubeage", "ozyrixltd"}
+ZK_WEB_SOURCE = {".ts", ".tsx", ".html", ".mdx"}
+
+
+def zk_literals(*terms):
+    alternatives = (re.escape(term) + (r"(?![@-]|\.[\w.-])" if term.endswith(".com") else "")
+                    for term in terms)
+    return re.compile(r"(?<!\w)(?:" + "|".join(alternatives) + r")(?!\w)", re.I)
+
+
+ZK_PATTERNS = {
+    ZK_PLUMBING: zk_literals("pure_crate", "native_postgres", "pureStatusSelfTransition",
+                            "sylphx-apps-api/mgmt_surface", "Sylphx-Upstream-Provider"),
+    ZK_DOCS: zk_literals("not routed at api.sylphx.com", "not served at api.sylphx.com",
+                        "write to hi@sylphx.com", "fenced holder", "The environment has no namespace yet"),
+    ZK_WHITELABEL: re.compile(
+        r"(?<![a-z0-9_.-])(?:https://(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?|\*)\.)+sylphx\.com"
+        r"|mark\.sylphx\.com)(?![a-z0-9_@-]|\.[a-z0-9_.-])"
+        r"|\btrading as Sylphx Money\b", re.I | re.ASCII,
+    ),
+    ZK_LEGAL: zk_literals("Hetzner Online GmbH", "OpenRouter"),
+}
+ZK_REMEDIES = {
+    ZK_PLUMBING: "Keep implementation details out of API/application contracts.",
+    ZK_DOCS: "Describe the supported public API and user-facing behavior.",
+    ZK_WHITELABEL: "Use the customer-facing entity's own domain and legal identity.",
+    ZK_LEGAL: "Use the approved recipient category in public legal copy.",
+}
+
+
+def zk_rules(path, separate_entity):
+    parts = path.lower().split("/")
+    *dirs, name = parts
+    stem, suffix = posixpath.splitext(name)
+    if (ZK_PRIVATE_DIRS.intersection(dirs) or TEST_FILENAME.search(name) or stem in {"test", "tests"}
+            or any(ZK_GUARD_PATH.search(part) for part in parts)):
+        return ()
+    documentation = "docs" in dirs
+    app_docs = parts[0] == "apps" and len(parts) >= 4 and parts[2] == "docs"
+    public_docs = parts[:3] == ["web", "content", "docs"] or app_docs
+    web = any(part in ZK_WEB_DIRS or ZK_WEB_DIR.search(part) for part in dirs)
+    backend = bool(ZK_BACKEND_DIRS.intersection(dirs))
+    config = bool({"config", "router"}.intersection(dirs) or ZK_SERVER_FILE.search(stem))
+    legal = any(ZK_LEGAL_PATH.match(part) for part in parts)
+    legal_content = (parts[:3] == ["packages", "content", "src"]
+                     or parts[:2] == ["src", "lib"] and "legal" in dirs)
+    rules = []
+    if (suffix in ROUTER_SOURCE and not documentation
+            and (ZK_APP_DIRS.intersection(dirs) or stem in {"api", "app", "server"})):
+        rules.append(ZK_PLUMBING)
+    web_copy = not (backend or config)
+    # Inside a documented public root, api/ is a documentation section,
+    # not a backend route. Only prose gets that more specific classification.
+    public_prose = public_docs and suffix in {".md", ".mdx"}
+    if public_prose or web_copy and (public_docs and suffix in ZK_WEB_SOURCE
+                                     or name == "page.tsx" or suffix == ".mdx"):
+        rules.append(ZK_DOCS)
+    if separate_entity:
+        web_source = public_prose or web_copy and (
+            web or public_docs or legal_content or suffix in {".tsx", ".html", ".mdx"})
+        csp = not backend and ZK_CSP_PATH.match(name)
+        if parts == ["profile", "readme.md"] or suffix in ZK_WEB_SOURCE and (web_source or csp):
+            rules.append(ZK_WHITELABEL)
+    if (web_copy and legal and (web or documentation or legal_content)
+            and (suffix in ZK_WEB_SOURCE | {".md", ".json"} or suffix == ".rs" and web)):
+        rules.append(ZK_LEGAL)
+    return rules
+
+
+def zk_matches(rule, text):
+    # Count by exact token (not one allowance for the entire category). Treat a
+    # bare mark host and the same HTTPS host as one occurrence, not two rules.
+    return Counter(match[0].lower().removeprefix("https://") for match in ZK_PATTERNS[rule].finditer(text))
 
 
 def baseline_shard_dir(baseline: str) -> str:
@@ -855,11 +954,18 @@ def retired_hosts(path, text):
     return Counter(host.lower() for host in RETIRED_HOSTS.findall(text))
 
 
-def clean_cut_errors(head, base, repository):
+def clean_cut_errors(head, base, repository, baseline=BASELINE):
     before, after = base.entries(), head.entries()
-    changed = {path for path in before.keys() | after.keys()
-               if before.get(path) != after.get(path) and ratchet_scope(path)}
-    current_files = {path for path in changed & after.keys() if after[path][0] in REGULAR_FILE_MODES}
+    delta = {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
+    changed = {path for path in delta if ratchet_scope(path)}
+    owner, _, repo = repository.lower().partition("/")
+    separate_entity = bool(repo and owner in ZK_OTHER_ENTITIES)
+    baseline = posixpath.normpath(baseline)
+    shards = baseline_shard_dir(baseline) + "/"
+    zk = {path: rules for path in delta & after.keys()
+          if path != baseline and not path.startswith(shards) and after[path][0] in REGULAR_FILE_MODES
+          and (rules := zk_rules(path, separate_entity))}
+    current_files = {path for path in changed & after.keys() if after[path][0] in REGULAR_FILE_MODES} | zk.keys()
     # Batch reads for changed files that are outside the other rules' static
     # prefetch domains; don't fetch unchanged assets just to scan literals.
     head._prefetch(current_files)
@@ -869,14 +975,15 @@ def clean_cut_errors(head, base, repository):
         current = head.read_model_source(path) or ""
         if "\0" in current:
             continue
-        hosts = retired_hosts(path, current)
-        routes = Counter() if platform else partner_routes(path, current)
-        if hosts or routes:
-            candidates[path] = hosts, routes
+        hosts = retired_hosts(path, current) if path in changed else Counter()
+        routes = partner_routes(path, current) if path in changed and not platform else Counter()
+        leaks = {rule: hits for rule in zk.get(path, ()) if (hits := zk_matches(rule, current))}
+        if hosts or routes or leaks:
+            candidates[path] = hosts, routes, leaks
     base_files = {path for path in candidates.keys() & before.keys() if before[path][0] in REGULAR_FILE_MODES}
     base._prefetch(base_files)
     errors = []
-    for path, (hosts, routes) in candidates.items():
+    for path, (hosts, routes, leaks) in candidates.items():
         previous = (base.read_model_source(path) or "") if path in base_files else ""
         if "\0" in previous:
             previous = ""
@@ -888,6 +995,9 @@ def clean_cut_errors(head, base, repository):
             for (method, route), count in sorted((routes - partner_routes(path, previous)).items()):
                 errors.append(f"new {WHOLESALE_CATEGORY} {path!r}: {method} {route!r} (+{count}). "
                               "Use native Sylphx Money Partner-Resold wholesale instead.")
+        for rule, hits in leaks.items():
+            for token, count in sorted((hits - zk_matches(rule, previous)).items()):
+                errors.append(f"new {rule} {path!r}: {token!r} (+{count}). {ZK_REMEDIES[rule]}")
     if any(rls_migration(path) for path in changed):
         # Reuse the migration guard's PostgreSQL tokenizer so comments, dollar
         # strings and quoted identifiers have exactly the same SQL boundaries.
@@ -1159,7 +1269,7 @@ def cmd_check(args) -> int:
         if base_baseline is not None:
             base_baseline -= old_records
         if base_tree is not None:
-            errors += clean_cut_errors(head, base_tree, args.repository)
+            errors += clean_cut_errors(head, base_tree, args.repository, args.baseline)
         introduced = set()
         if not args.base:
             # A base-less trunk run validates the committed ratchet against itself.

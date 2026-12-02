@@ -196,6 +196,28 @@ Test/fixture paths, Markdown, docs directories, and the checker itself are out
 of scope. The retired-host rule also exempts the dedicated audit scripts and
 the stack baseline. None of these rules can be waived by adding baseline records.
 
+## Public boundary (zero knowledge)
+
+The same Git-base ratchet checks new literal occurrences, not inherited copy or
+customer-visible output inferred from runtime behavior:
+
+- **API/app source:** Keep internal migration and control-plane field names,
+  statuses, and provider headers out of API/application contracts.
+- **Customer docs:** Describe the public API and supported workflows in
+  `web/content/docs/`, `apps/*/docs/`, `page.tsx`, and MDX, without retired
+  routing disclaimers or internal scheduler state.
+- **White-label surfaces:** In `EpiowAI`, `Cubeage`, and `OzyrixLtd`, public
+  source, CSP and the org profile must use the customer-facing entity’s own
+  domains and legal identity. Backend configuration is not public copy.
+- **Public legal copy:** Use approved recipient categories rather than named
+  infrastructure or AI-routing suppliers covered by this group policy. The
+  rule only checks legal/privacy/terms pages and their public content files.
+
+Tests, fixtures, CI, internal specs/ADRs/runbooks, guard code, and baseline files
+are excluded. The comparison is per literal and path: no baseline entries are
+needed; once removed, a literal cannot be reintroduced at that path. As with
+the retired-host ratchet, a check without a Git base does not enforce these rules.
+
 ## Shared workflow references
 
 The stack action checks SHA format from the caller's Git tree without a
