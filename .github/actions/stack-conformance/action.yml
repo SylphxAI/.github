@@ -23,6 +23,8 @@ description: >
   .rust-reachability.json. See docs/rust-source-reachability.md.
   Rejects new tracked AGENTS.md and CLAUDE.md paths outside test fixtures.
   Existing paths are advisory and cannot be added to the baseline.
+  Also ratchets retired split API hostnames, RLS without FORCE in migrations,
+  and bespoke partner wholesale route registrations against the Git base.
   See docs/stack-conformance.md.
   The same action reports C1–C7 structural regressions with exact commit,
   file, line and contract, keeping inherited findings and recorded decisions
