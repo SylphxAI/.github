@@ -174,6 +174,28 @@ under an exact `fixtures`, `__fixtures__`, or `testdata` directory segment is ex
 Without a base, the check reports matching paths as notices; `scan` lists them as
 comments. Do not add `shadow-instruction-file` records to the stack baseline.
 
+## Retired API hosts, FORCE RLS, and wholesale routes
+
+These rules compare committed Git trees, not a local baseline file. Existing
+debt can be edited in place or removed, but a new occurrence in a file (including
+a rename destination) is a regression. With no Git base these rules do not block.
+
+- **Retired split hosts:** Replace retired hostnames with `api.sylphx.com`,
+  `registry.sylphx.com`, or `sylphx.ai` as directed by the finding. The live
+  identity discovery hostname is not on the retired list.
+- **FORCE RLS:** In `migrations/` and `drizzle/` SQL, pair `ENABLE ROW LEVEL
+  SECURITY` with `FORCE ROW LEVEL SECURITY` on the same table. `FORCE` may be in
+  a separate migration; removing the last matching `FORCE` is also a regression.
+  The check recognizes direct PostgreSQL ALTER statements; it does not execute
+  dynamic SQL or infer the active search path. Qualify non-public schemas.
+- **Wholesale:** Outside `SylphxAI/sylphx`, use native Sylphx Money Partner-Resold
+  wholesale, not a new `/partner-api/v1` handler or router mount. The check
+  recognizes literal registration sites, not client calls or computed routes.
+
+Test/fixture paths, Markdown, docs directories, and the checker itself are out
+of scope. The retired-host rule also exempts the dedicated audit scripts and
+the stack baseline. None of these rules can be waived by adding baseline records.
+
 ## Shared workflow references
 
 The stack action checks SHA format from the caller's Git tree without a

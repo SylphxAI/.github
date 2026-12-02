@@ -526,11 +526,11 @@ class GitTest(unittest.TestCase):
         self.git("commit", "-q", "-m", "c")
         return self.git("rev-parse", "HEAD")
 
-    def check(self, base, head):
+    def check(self, base, head, repository=""):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             rc = sc.main(["check", "--repo", self.repo, "--base", base, "--head", head,
-                          "--shared-source", str(ROOT), "--report", str(pathlib.Path(self.repo) / ".git" / "report.json")])
+                          "--repository", repository, "--shared-source", str(ROOT), "--report", str(pathlib.Path(self.repo) / ".git" / "report.json")])
         return rc, out.getvalue()
 
     def test_shadow_instruction_file_rejects_root_nested_and_mixed_case_additions(self):
@@ -619,6 +619,190 @@ class GitTest(unittest.TestCase):
                     self.assertIn("shadow-instruction-file baseline record cannot be added", output)
                     if not inherited:
                         self.assertIn("new shadow-instruction-file 'AGENTS.md'", output)
+
+    def test_retired_hostname_exact_matches_and_replacements(self):
+        base = self.commit({"README.md": "Project overview\n"})
+        retired = {
+            "api.identity.sylphx.com": "api.sylphx.com", "api.commerce.sylphx.com": "api.sylphx.com",
+            "api.compute.sylphx.com": "api.sylphx.com", "api.data.sylphx.com": "api.sylphx.com",
+            "api.events.sylphx.com": "api.sylphx.com", "api.observability.sylphx.com": "api.sylphx.com",
+            "api.sandboxes.sylphx.com": "api.sylphx.com", "api.sandboxes.sylphx.net": "api.sylphx.com",
+            "sandboxes.sylphx.net": "api.sylphx.com", "models.sylphx.ai": "sylphx.ai",
+            "api.models.sylphx.ai": "sylphx.ai", "registry-v2.sylphx.com": "registry.sylphx.com",
+            "registry.sylphx.net": "registry.sylphx.com",
+        }
+        head = self.commit({"config/domains": "\n".join(f"https://{host.upper()}:443/v1" for host in retired)})
+        rc, output = self.check(base, head)
+        self.assertEqual(rc, 1, output)
+        self.assertEqual(output.count("new retired-split-api-hostname"), len(retired), output)
+        for host, replacement in retired.items():
+            self.assertIn(f"{host} (+1). Use {replacement} instead.", output)
+        head = self.commit({"config/domains": "\n".join(("https://accounts.identity.sylphx.com",
+                           "https://sub.api.data.sylphx.com", "https://api.data.sylphx.com.example",
+                           "https://not-api.data.sylphx.com", "https://api.data.sylphx.com-next"))})
+        rc, output = self.check(base, head)
+        self.assertEqual(rc, 0, output)
+
+    def test_retired_hostname_is_counted_per_host_and_file(self):
+        path = "service.env"
+        host = "api.identity.sylphx.com"
+        base = self.commit({path: f"URL=https://{host}/v1\n"})
+        head = self.commit({path: f"URL=https://{host}/v2\n", "README.md": "Project overview\n"})
+        self.assertEqual(self.check(base, head)[0], 0)
+        head = self.commit({path: f"PRIMARY={host}\nSECONDARY={host}\n"})
+        rc, output = self.check(base, head)
+        self.assertEqual(rc, 1, output)
+        self.assertIn(f"new retired-split-api-hostname {path!r}: {host} (+1)", output)
+        self.git("mv", path, "other.env")
+        moved = self.commit({})
+        rc, output = self.check(head, moved)
+        self.assertEqual(rc, 1, output)
+        self.assertIn(f"new retired-split-api-hostname 'other.env': {host} (+2)", output)
+        fixed = self.commit({"other.env": "PRIMARY=api.sylphx.com\n"})
+        self.assertEqual(self.check(moved, fixed)[0], 0)
+        self.assertEqual(self.check(fixed, moved)[0], 1)
+
+    def test_rls_new_enable_requires_force_on_the_same_table(self):
+        base = self.commit({"README.md": "Project overview\n"})
+        head = self.commit({
+            "migrations/01.sql": "ALTER TABLE IF EXISTS public.Foo ENABLE\nROW LEVEL SECURITY;\n",
+            "atlas/migrations/02.sql": 'alter table "inventory"."Foo" enable row level security;\n',
+            "services/store/drizzle/03.sql": 'ALTER TABLE ONLY public."foo" FORCE ROW LEVEL SECURITY;\n',
+            "drizzle/04.sql": "ALTER TABLE bar ENABLE ROW LEVEL SECURITY;\n",
+        })
+        rc, output = self.check(base, head)
+        self.assertEqual(rc, 1, output)
+        self.assertEqual(output.count("new rls-without-force"), 2, output)
+        self.assertIn('new rls-without-force \'atlas/migrations/02.sql\': "inventory"."Foo"', output)
+        self.assertIn('Add ALTER TABLE "public"."bar" FORCE ROW LEVEL SECURITY', output)
+        fixed = self.commit({
+            "atlas/migrations/03.sql": 'ALTER TABLE "inventory"."Foo" FORCE ROW LEVEL SECURITY;\n',
+            "drizzle/04.sql": "ALTER TABLE bar ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;\n",
+        })
+        rc, output = self.check(base, fixed)
+        self.assertEqual(rc, 0, output)
+
+    def test_rls_ignores_comments_and_literals_but_parses_real_multiline_actions(self):
+        base = self.commit({"README.md": "Project overview\n"})
+        path = "migrations/01.sql"
+        head = self.commit({path: """
+/* ALTER TABLE bogus ENABLE ROW LEVEL SECURITY; /* nested */ */
+SELECT $sql$ ALTER TABLE bogus ENABLE ROW LEVEL SECURITY; $sql$;
+SELECT 'ALTER TABLE bogus ENABLE ROW LEVEL SECURITY;';
+ALTER /* gap */ TABLE "a.b"."quoted""name" ENABLE ROW
+  LEVEL SECURITY;
+-- ALTER TABLE "a.b"."quoted""name" FORCE ROW LEVEL SECURITY;
+"""})
+        rc, output = self.check(base, head)
+        self.assertEqual(rc, 1, output)
+        self.assertEqual(output.count("new rls-without-force"), 1, output)
+        self.assertIn('"a.b"."quoted""name" has ENABLE', output)
+        self.assertNotIn("bogus", output)
+
+    def test_rls_inherits_only_exact_unforced_counts_and_detects_lost_force(self):
+        path, force = "migrations/01.sql", "migrations/02.sql"
+        enable = "ALTER TABLE foo ENABLE ROW LEVEL SECURITY;\n"
+        base = self.commit({path: enable})
+        unrelated = self.commit({"README.md": "Project overview\n"})
+        self.assertEqual(self.check(base, unrelated)[0], 0)
+        edited = self.commit({path: "-- Legacy migration\n" + enable})
+        self.assertEqual(self.check(base, edited)[0], 0)
+        duplicate = self.commit({path: enable * 2})
+        rc, output = self.check(base, duplicate)
+        self.assertEqual(rc, 1, output)
+        self.assertIn("without FORCE (+1)", output)
+        fixed = self.commit({force: "ALTER TABLE public.foo FORCE ROW LEVEL SECURITY;\n"})
+        self.assertEqual(self.check(base, fixed)[0], 0)
+        self.git("rm", force)
+        regressed = self.commit({})
+        rc, output = self.check(fixed, regressed)
+        self.assertEqual(rc, 1, output)
+        self.assertIn("without FORCE (+2)", output)
+        self.git("rm", path)
+        removed = self.commit({})
+        self.assertEqual(self.check(regressed, removed)[0], 0)
+        self.assertEqual(self.check(removed, base)[0], 1)
+
+    def test_wholesale_route_handler_mount_and_platform_scope(self):
+        base = self.commit({"README.md": "Project overview\n"})
+        head = self.commit({
+            "src/routes.rs": 'Router::new().route("/partner-api/v1/grant", post(grant));\n',
+            "src/server.ts": 'app.use("/partner-api/v1", partnerRouter);\n',
+            "src/server.py": '@app.post("/partner-api/v1/grant")\ndef grant():\n    pass\n',
+            "src/server.go": 'mux.HandleFunc("POST /partner-api/v1/grant", grant)\n',
+        })
+        rc, output = self.check(base, head, "EpiowAI/desk")
+        self.assertEqual(rc, 1, output)
+        self.assertEqual(output.count("new bespoke-partner-wholesale-route"), 4, output)
+        self.assertIn("Use native Sylphx Money Partner-Resold wholesale", output)
+        self.assertEqual(self.check(base, head, "sylphxai/Sylphx")[0], 0)
+        self.assertEqual(self.check(base, head, "EpiowAI/sylphx")[0], 1)
+
+    def test_wholesale_routes_do_not_match_client_calls_comments_or_version_prefixes(self):
+        base = self.commit({"README.md": "Project overview\n"})
+        head = self.commit({"src/server.ts": """
+const path = "/partner-api/v1/grant";
+const example = 'app.post("/partner-api/v1/demo", handler)';
+fetch("/partner-api/v1/grant");
+client.get("/partner-api/v1/grant", { headers });
+// app.get("/partner-api/v1/demo", handle)
+app.get("/partner-api/v10/demo", handle);
+app.get("/partner-api/v1-preview/demo", handle);
+"""})
+        rc, output = self.check(base, head)
+        self.assertEqual(rc, 0, output)
+        self.assertNotIn("bespoke-partner-wholesale-route", output)
+
+    def test_wholesale_route_count_shrinks_without_freezing_inherited_handlers(self):
+        path = "src/router.rs"
+        route = 'router.nest("/partner-api/v1", partner);\n'
+        base = self.commit({path: route})
+        inherited = self.commit({path: route.replace("partner);", "updated);"), "README.md": "Project overview\n"})
+        self.assertEqual(self.check(base, inherited)[0], 0)
+        duplicated = self.commit({path: route * 2})
+        rc, output = self.check(base, duplicated)
+        self.assertEqual(rc, 1, output)
+        self.assertIn("nest '/partner-api/v1' (+1)", output)
+        self.git("rm", path)
+        fixed = self.commit({})
+        self.assertEqual(self.check(duplicated, fixed)[0], 0)
+        self.assertEqual(self.check(fixed, base)[0], 1)
+
+    def test_clean_cut_ratchets_exempt_fixtures_docs_and_the_checker(self):
+        base = self.commit({"README.md": "Project overview\n"})
+        route = 'app.post("/partner-api/v1/demo", handle); // api.compute.sylphx.com\n'
+        enable = "ALTER TABLE foo ENABLE ROW LEVEL SECURITY;\n"
+        paths = ("tests", "nested/__tests__", "services/foo/fixtures", "__fixtures__", "testdata",
+                 "docs/nested", ".github/actions/stack-conformance")
+        files = {f"{root}/routes.ts": route for root in paths}
+        files.update({f"{root}/migrations/01.sql": enable for root in paths})
+        files.update({"DETAILS.MD": route, "src/app.test.ts": route, "src/queries/01.sql": enable,
+                      "scripts/audit-legacy-api-hostnames.sh": 'echo "api.compute.sylphx.com"\n',
+                      sc.BASELINE: "# Retired api.compute.sylphx.com\n"})
+        head = self.commit(files)
+        rc, output = self.check(base, head)
+        self.assertEqual(rc, 0, output)
+        head = self.commit({"fixtures-extra/routes.ts": route, "migrations/01.sql": enable})
+        rc, output = self.check(base, head)
+        self.assertEqual(rc, 1, output)
+        self.assertIn("new retired-split-api-hostname 'fixtures-extra/routes.ts'", output)
+        self.assertIn("new bespoke-partner-wholesale-route 'fixtures-extra/routes.ts'", output)
+        self.assertIn("new rls-without-force 'migrations/01.sql'", output)
+
+    def test_clean_cut_rules_are_diff_only_and_cannot_be_recorded(self):
+        base = self.commit({"README.md": "Project overview\n"})
+        debt = self.commit({"example.env": "API=api.data.sylphx.com\n",
+                            "migrations/01.sql": "ALTER TABLE t ENABLE ROW LEVEL SECURITY;\n",
+                            "server.py": 'app.add_route("/partner-api/v1", handler)\n'})
+        self.assertEqual(self.check("", debt)[0], 0)
+        records = {sc.RETIRED_HOST_CATEGORY: "example.env", sc.RLS_CATEGORY: "migrations/01.sql",
+                   sc.WHOLESALE_CATEGORY: "server.py"}
+        head = self.commit({sc.BASELINE: "\n".join(f"{rule} {path}" for rule, path in records.items())})
+        rc, output = self.check(base, head)
+        self.assertEqual(rc, 1, output)
+        for rule in records:
+            self.assertIn(f"{rule} baseline record cannot be added", output)
+            self.assertIn(f"new {rule}", output)
 
     def test_ratchet_over_commits(self):
         base = self.commit({

@@ -125,6 +125,29 @@ class StackConformanceActionTest(unittest.TestCase):
         self.assert_result(result, report, status=1, base=self.base)
         self.assertIn("new departure from the default stack: 'migration-config drizzle.config.ts drizzle'", result.stdout)
 
+    def test_tree_ratchets_take_inheritance_from_the_event_base(self):
+        (self.repo / "atlas.hcl").unlink()
+        settings = self.repo / "service.conf"
+        settings.write_text("api.compute.sylphx.com\n")
+        migrations = self.repo / "migrations"
+        migrations.mkdir()
+        (migrations / "01.sql").write_text("ALTER TABLE foo ENABLE ROW LEVEL SECURITY;\n")
+        server = self.repo / "src/server.py"
+        server.write_text('@app.post("/partner-api/v1")\ndef wholesale():\n    pass\n')
+        base = self.commit()
+        settings.write_text("api.compute.sylphx.com\n" * 2)
+        (migrations / "02.sql").write_text("ALTER TABLE bar ENABLE ROW LEVEL SECURITY;\n")
+        server.write_text(server.read_text() + 'app.add_route("/partner-api/v1/grant", grant)\n')
+        self.head = self.commit()
+        for event, refs in (("pull_request", {"pr_base": base}), ("merge_group", {"mq_base": base})):
+            with self.subTest(event=event):
+                result, report = self.run_action(event, **refs)
+                self.assert_result(result, report, status=1, base=base)
+                for rule in ("retired-split-api-hostname", "rls-without-force", "bespoke-partner-wholesale-route"):
+                    self.assertEqual(result.stdout.count(f"::error::new {rule}"), 1, result.stdout)
+        result, report = self.run_action("push")
+        self.assert_result(result, report, status=0, base=None)
+
     def test_stack_fetches_shallow_base_for_both_auth_modes(self):
         # First full-mode adoption can only record a finding inherited from the base.
         baseline = self.repo / ".github/auth-departures.txt"

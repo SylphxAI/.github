@@ -40,6 +40,7 @@ import subprocess
 import sys
 import time
 import weakref
+from collections import Counter
 
 try:
     import tomllib
@@ -53,6 +54,32 @@ CONVERGENCE_CATEGORIES = frozenset({"migration-config", "migration-package", "sq
 SHADOW_INSTRUCTION_CATEGORY = "shadow-instruction-file"
 SHADOW_INSTRUCTION_NAMES = {"agents.md", "claude.md"}
 SHADOW_INSTRUCTION_FIXTURE_DIRS = {"fixtures", "__fixtures__", "testdata"}
+RATCHET_FIXTURE_DIRS = SHADOW_INSTRUCTION_FIXTURE_DIRS | {"test", "tests", "__tests__", "docs"}
+TEST_FILENAME = re.compile(r"^test_|[._-](?:test|spec)\.", re.I)
+RETIRED_HOST_CATEGORY = "retired-split-api-hostname"
+RLS_CATEGORY = "rls-without-force"
+WHOLESALE_CATEGORY = "bespoke-partner-wholesale-route"
+REGULAR_FILE_MODES = {"100644", "100755"}
+TREE_RATCHET_CATEGORIES = {SHADOW_INSTRUCTION_CATEGORY, RETIRED_HOST_CATEGORY, RLS_CATEGORY, WHOLESALE_CATEGORY}
+RETIRED_HOSTS = re.compile(
+    r"(?<![a-z0-9_.-])(?:api\.(?:identity|commerce|compute|data|events|observability|sandboxes)\.sylphx\.com"
+    r"|(?:api\.)?sandboxes\.sylphx\.net|(?:api\.)?models\.sylphx\.ai"
+    r"|registry-v2\.sylphx\.com|registry\.sylphx\.net)(?![a-z0-9_-]|\.[a-z0-9_.-])",
+    re.I | re.ASCII,
+)
+PARTNER_PATH = "/partner-api/v1"
+PARTNER_REGISTRATION = re.compile(
+    r"\b(?P<register>route|route_service|nest|nest_service|add_route|add_api_route|path|HandleFunc|Handle|Group)"
+    r"\s*\(\s*"
+    r"|(?P<decorator>@)?\b(?:app|router|server|bp|blueprint|\w+(?:Router|_router))\s*\.\s*"
+    r"(?P<verb>get|post|put|patch|delete|options|head|all|use|mount|GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|Any)"
+    r"\s*\(\s*"
+)
+PARTNER_LITERAL = re.compile(
+    r"(?P<quote>[\"'\x60])(?:(?P<method>GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS) )?"
+    r"(?P<path>/partner-api/v1(?:/[^\"'\x60\r\n]*)?)(?P=quote)"
+)
+ROUTER_SOURCE = {".rs", ".py", ".go", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".mts", ".cts"}
 
 
 def baseline_shard_dir(baseline: str) -> str:
@@ -305,14 +332,14 @@ class Tree:
     def entries(self):
         return self._entries
 
-    def _prefetch(self, requested=None):
+    def _prefetch(self, requested=()):
         # Include every ordinary scan input in this tree in the same request.
         # An explicitly requested nonstandard baseline/Dockerfile is an input
         # too, independent of its extension. Missing assets need no download.
         if not self._missing:
             return
         objects = {oid for path, oid in self._blobs.items()
-                   if oid in self._missing and (blob_candidate(path) or path == requested)}
+                   if oid in self._missing and (blob_candidate(path) or path in requested)}
         if not objects:
             return
         fetch_missing_blobs(self.repo, self.rev, objects)
@@ -338,7 +365,7 @@ class Tree:
         if oid is None:
             return None
         if oid in self._missing:
-            self._prefetch(path)
+            self._prefetch({path})
         self._reads += 1
         now = time.monotonic()
         if self._progress is not None and now - self._last_progress >= 5:
@@ -731,8 +758,151 @@ def shadow_instruction_paths(tree) -> set[str]:
     return paths
 
 
-def shadow_instruction_records(baseline) -> set[str]:
-    return {entry for entry in baseline or () if entry.partition(" ")[0] == SHADOW_INSTRUCTION_CATEGORY}
+def tree_ratchet_records(baseline) -> set[str]:
+    return {entry for entry in baseline or () if entry.partition(" ")[0] in TREE_RATCHET_CATEGORIES}
+
+
+def ratchet_scope(path):
+    *directories, name = path.split("/")
+    return (RATCHET_FIXTURE_DIRS.isdisjoint(d.lower() for d in directories)
+            and not name.lower().endswith(".md") and not TEST_FILENAME.search(name)
+            and not path.startswith(".github/actions/stack-conformance/"))
+
+
+def partner_routes(path, text):
+    """Count explicit handler/mount registrations, not general references to the path."""
+    suffix = pathlib.PurePosixPath(path).suffix
+    found = Counter()
+    if PARTNER_PATH not in text or suffix not in ROUTER_SOURCE:
+        return found
+    try:
+        clean, code, _ = architecture.source_views(text, suffix)
+    except ValueError:
+        # The source checker owns syntax errors; do not infer routes from unparsed Python.
+        return found
+    for site in PARTNER_REGISTRATION.finditer(clean):
+        literal = PARTNER_LITERAL.match(clean, site.end())
+        if not literal or not code[site.start():site.end()].strip():
+            continue
+        tail = clean[literal.end():].lstrip()
+        if not (tail.startswith(",") or site["decorator"]
+                or (site["register"] in {"route", "Group"} and tail.startswith(")"))):
+            continue  # e.g. a one-argument client request, not handler registration
+        method = site["register"] or site["verb"]
+        if literal["method"]:
+            if method not in {"Handle", "HandleFunc"}:
+                continue
+            method += " " + literal["method"]
+        found[method, literal["path"]] += 1
+    return found
+
+
+def rls_migration(path):
+    return path.lower().endswith(".sql") and bool({"migrations", "drizzle"} & set(path.split("/")[:-1]))
+
+
+def rls_actions(text, sql):
+    enables, forces = Counter(), set()
+    upper = text.upper()
+    if "SECURITY" not in upper or "ALTER" not in upper:
+        return enables, forces
+    tokens, _ = sql.lex(text, "postgres")
+    for statement in sql.sql_statements(tokens, "postgres"):
+        if not sql.starts(statement, "ALTER", "TABLE"):
+            continue
+        at = 4 if sql.starts(statement[2:], "IF", "EXISTS") else 2
+        if sql.starts(statement[at:], "ONLY"):
+            at += 1
+        table, end = sql.snapshot_name(statement, at, "postgres")
+        if end < len(statement) and statement[end].kind == "symbol" and statement[end].value == "*":
+            end += 1
+        table = sql.relation_key(table, "postgres")
+        for action in sql.split(statement[end:], ","):
+            if len(action) != 4:
+                continue
+            if sql.starts(action, "ENABLE", "ROW", "LEVEL", "SECURITY"):
+                enables[table] += 1
+            elif sql.starts(action, "FORCE", "ROW", "LEVEL", "SECURITY"):
+                forces.add(table)
+    return enables, forces
+
+
+def rls_findings(tree, cache, sql):
+    paths = {path for path, (mode, _) in tree.entries().items()
+             if mode in REGULAR_FILE_MODES and rls_migration(path) and ratchet_scope(path)}
+    tree._prefetch(paths)
+    enables, forces = {}, set()
+    for path in sorted(paths):
+        oid = tree.blob_oid(path)
+        if oid not in cache:
+            try:
+                cache[oid] = rls_actions(tree.read_model_source(path) or "", sql)
+            except sql.SqlError:
+                # The migration guard owns SQL validity. A string we cannot
+                # recognize is neither evidence of ENABLE nor of FORCE.
+                cache[oid] = Counter(), set()
+        file_enables, file_forces = cache[oid]
+        if file_enables:
+            enables[path] = file_enables
+        forces.update(file_forces)
+    return Counter({(path, table): count for path, file_enables in enables.items()
+                    for table, count in file_enables.items() if table not in forces})
+
+
+def retired_hosts(path, text):
+    if path == BASELINE or path.startswith("scripts/audit-legacy-api-hostnames") or "sylphx." not in text.lower():
+        return Counter()
+    return Counter(host.lower() for host in RETIRED_HOSTS.findall(text))
+
+
+def clean_cut_errors(head, base, repository):
+    before, after = base.entries(), head.entries()
+    changed = {path for path in before.keys() | after.keys()
+               if before.get(path) != after.get(path) and ratchet_scope(path)}
+    current_files = {path for path in changed & after.keys() if after[path][0] in REGULAR_FILE_MODES}
+    # Batch reads for changed files that are outside the other rules' static
+    # prefetch domains; don't fetch unchanged assets just to scan literals.
+    head._prefetch(current_files)
+    platform = repository.lower() == "sylphxai/sylphx"
+    candidates = {}
+    for path in sorted(current_files):
+        current = head.read_model_source(path) or ""
+        if "\0" in current:
+            continue
+        hosts = retired_hosts(path, current)
+        routes = Counter() if platform else partner_routes(path, current)
+        if hosts or routes:
+            candidates[path] = hosts, routes
+    base_files = {path for path in candidates.keys() & before.keys() if before[path][0] in REGULAR_FILE_MODES}
+    base._prefetch(base_files)
+    errors = []
+    for path, (hosts, routes) in candidates.items():
+        previous = (base.read_model_source(path) or "") if path in base_files else ""
+        if "\0" in previous:
+            previous = ""
+        for host, count in sorted((hosts - retired_hosts(path, previous)).items()):
+            target = ("registry.sylphx.com" if host.startswith("registry") else
+                      "sylphx.ai" if host.endswith(".sylphx.ai") else "api.sylphx.com")
+            errors.append(f"new {RETIRED_HOST_CATEGORY} {path!r}: {host} (+{count}). Use {target} instead.")
+        if routes:
+            for (method, route), count in sorted((routes - partner_routes(path, previous)).items()):
+                errors.append(f"new {WHOLESALE_CATEGORY} {path!r}: {method} {route!r} (+{count}). "
+                              "Use native Sylphx Money Partner-Resold wholesale instead.")
+    if any(rls_migration(path) for path in changed):
+        # Reuse the migration guard's PostgreSQL tokenizer so comments, dollar
+        # strings and quoted identifiers have exactly the same SQL boundaries.
+        sql_path = pathlib.Path(__file__).resolve().parents[1] / "migration-guard" / "migration_guard.py"
+        spec = importlib.util.spec_from_file_location("stack_migration_guard", sql_path)
+        sql = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sql)
+        cache = {}
+        prior_rls = rls_findings(base, cache, sql)
+        current_rls = rls_findings(head, cache, sql)
+        for (path, table), count in sorted((current_rls - prior_rls).items()):
+            name = ".".join('"' + part.replace('"', '""') + '"' for part in table)
+            errors.append(f"new {RLS_CATEGORY} {path!r}: {name} has ENABLE ROW LEVEL SECURITY "
+                          f"without FORCE (+{count}). Add ALTER TABLE {name} FORCE ROW LEVEL SECURITY in a migration.")
+    return errors
 
 
 def keel_game(tree) -> bool:
@@ -980,14 +1150,16 @@ def cmd_check(args) -> int:
             errors.append(f"new {SHADOW_INSTRUCTION_CATEGORY} {path!r}. {remedy}")
         for path in sorted(shadow_paths & base_shadow_paths):
             notices.append(f"{SHADOW_INSTRUCTION_CATEGORY} {path!r}: {remedy}")
-        shadow_records = shadow_instruction_records(head_baseline)
-        base_shadow_records = shadow_instruction_records(base_baseline) if base_tree is not None else shadow_records
-        for record in sorted(shadow_records - base_shadow_records):
-            errors.append(f"{SHADOW_INSTRUCTION_CATEGORY} baseline record cannot be added: {record!r}")
+        current_records = tree_ratchet_records(head_baseline)
+        old_records = tree_ratchet_records(base_baseline) if base_tree is not None else current_records
+        for record in sorted(current_records - old_records):
+            errors.append(f"{record.partition(' ')[0]} baseline record cannot be added: {record!r}")
         if head_baseline is not None:
-            head_baseline -= shadow_records
+            head_baseline -= current_records
         if base_baseline is not None:
-            base_baseline -= base_shadow_records
+            base_baseline -= old_records
+        if base_tree is not None:
+            errors += clean_cut_errors(head, base_tree, args.repository)
         introduced = set()
         if not args.base:
             # A base-less trunk run validates the committed ratchet against itself.
