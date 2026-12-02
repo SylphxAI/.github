@@ -50,12 +50,17 @@ on:
   workflow_call:
     inputs:
       pull-probe-image:
-        description: "Bare registry host/repository to probe. Either probe input disables publishing."
+        description: "Bare registry host/repository to probe. Any probe input disables publishing."
         required: false
         type: string
         default: ""
       pull-probe-digest:
         description: "Exact lowercase SHA-256 manifest digest to verify with a pull-only OIDC grant."
+        required: false
+        type: string
+        default: ""
+      pull-probe-revision:
+        description: "Optional full OCI source revision; also copy and verify the Linux/amd64 child from the exact index."
         required: false
         type: string
         default: ""
@@ -208,7 +213,7 @@ on:
 
 jobs:
   pull-probe:
-    if: ${{ inputs.pull-probe-image != '' || inputs.pull-probe-digest != '' }}
+    if: ${{ inputs.pull-probe-image != '' || inputs.pull-probe-digest != '' || inputs.pull-probe-revision != '' }}
     runs-on: ${{ startsWith(inputs.runner-class, 'sylphx-linux-') && inputs.runner-class || 'sylphx-linux-standard' }}
     timeout-minutes: 6
     permissions:
@@ -224,12 +229,17 @@ jobs:
         env:
           IMAGE: ${{ inputs.pull-probe-image }}
           DIGEST: ${{ inputs.pull-probe-digest }}
+          REVISION: ${{ inputs.pull-probe-revision }}
           TOOL_REPOSITORY: ${{ job.workflow_repository }}
           TOOL_SHA: ${{ job.workflow_sha }}
         run: |
           set -euo pipefail
           if [[ -z "$IMAGE" || ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
             echo '::error::Pull probe requires both an image and a lowercase SHA-256 digest.'
+            exit 1
+          fi
+          if [[ -n "$REVISION" && ! "$REVISION" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::Pull probe revision must be a full lowercase commit SHA.'
             exit 1
           fi
           if [[ -z "$TOOL_REPOSITORY" || ! "$TOOL_SHA" =~ ^[0-9a-f]{40}$ ]]; then
@@ -243,12 +253,13 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .image-lane
           persist-credentials: false
-      - name: Verify manifest with a pull-only grant
+      - name: Verify image with a pull-only grant
         id: probe
         shell: bash
         env:
           IMAGE: ${{ inputs.pull-probe-image }}
           DIGEST: ${{ inputs.pull-probe-digest }}
+          REVISION: ${{ inputs.pull-probe-revision }}
         run: |
           set -euo pipefail
           # Send the OIDC credential only to the helper's configured registry.
@@ -264,6 +275,10 @@ jobs:
               sys.exit('Pull probe requires a bare repository on the configured registry.')
           PYTHON
 
+          if [[ -n "$REVISION" ]] && ! command -v skopeo >/dev/null 2>&1; then
+            sudo -n apt-get update -qq
+            sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -qq skopeo
+          fi
           umask 077
           scratch="$(mktemp -d "$RUNNER_TEMP/image-pull-probe.XXXXXX")"
           trap 'rm -rf -- "$scratch"' EXIT
@@ -280,10 +295,15 @@ jobs:
             echo '::error::Registry manifest digest did not match the requested digest.'
             exit 1
           fi
+          if [[ -n "$REVISION" ]]; then
+            python3 -I .image-lane/scripts/probe-registry-amd64.py \
+              --image "$IMAGE" --index "$scratch/manifest.json" --digest "$DIGEST" \
+              --revision "$REVISION" --auth-file "$scratch/auth/skopeo-auth.json" --layout "$scratch/oci"
+          fi
           printf 'run_id=%s\nsource_sha=%s\ndigest=%s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" "$actual" | tee -a "$GITHUB_OUTPUT"
 
   preflight:
-    if: ${{ inputs.pull-probe-image == '' && inputs.pull-probe-digest == '' }}
+    if: ${{ inputs.pull-probe-image == '' && inputs.pull-probe-digest == '' && inputs.pull-probe-revision == '' }}
     name: preflight
     runs-on: ${{ startsWith(inputs.runner-class, 'sylphx-linux-') && inputs.runner-class || 'sylphx-linux-standard' }}
     timeout-minutes: 6
@@ -337,7 +357,7 @@ jobs:
   # very bytes that get pushed, and the registry scopes the token to this one
   # image repository.
   publish:
-    if: ${{ inputs.pull-probe-image == '' && inputs.pull-probe-digest == '' }}
+    if: ${{ inputs.pull-probe-image == '' && inputs.pull-probe-digest == '' && inputs.pull-probe-revision == '' }}
     name: publish
     needs: preflight
     runs-on: ${{ startsWith(inputs.runner-class, 'sylphx-linux-') && inputs.runner-class || 'sylphx-linux-standard' }}

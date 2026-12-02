@@ -14,9 +14,17 @@ and `id-token: write`): GitHub checks permissions even on skipped jobs. The
 probe job itself uses only `contents: read` and `id-token: write`. Do not pass
 or inherit secrets. `image` and `tag` are still required by the workflow schema,
 but the probe does not use them.
-Supplying either probe input skips both publisher jobs, even if the probe input
+Supplying any probe input skips both publisher jobs, even if the probe input
 is invalid. On success the workflow returns `pull_probe_run_id`,
 `pull_probe_source_sha` (the caller's triggering commit), and `pull_probe_digest`.
+
+For a full Linux/amd64 copy, also supply `pull-probe-revision` with the full
+commit SHA from the producer's independent release receipt. In this mode,
+`pull-probe-digest` must identify an index. The lane uses the same pull-only
+identity to copy its exact amd64 child to a fresh OCI layout, checks the
+manifest, config and source revision, then deletes the layout and credential.
+A successful run logs the index, child, config and revision in
+`amd64_pull_ok` before emitting the normal probe receipt. It never publishes.
 
 For other pull consumers, check out this shared repository at a full commit SHA
 containing the helper, then run:
