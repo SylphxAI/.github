@@ -44,6 +44,7 @@ def load(module_name: str, relative: str):
 mint = load("image_lane_mint", "scripts/mint-registry-auth.py")
 pack = load("image_lane_pack", "scripts/pack-image-evidence.py")
 readback = load("image_lane_readback", "scripts/read-registry-manifest.py")
+probe_amd64 = load("image_lane_probe_amd64", "scripts/probe-registry-amd64.py")
 
 
 def jwt(claims: dict) -> str:
@@ -178,8 +179,9 @@ class PullProbeWorkflowTests(unittest.TestCase):
         self.jobs = self.workflow["jobs"]
         self.validate, self.checkout, self.verify = self.jobs["pull-probe"]["steps"]
 
-    def assert_route(self, image, digest, expected):
-        values = {"inputs.pull-probe-image": {image}, "inputs.pull-probe-digest": {digest}}
+    def assert_route(self, image, digest, expected, revision=""):
+        values = {"inputs.pull-probe-image": {image}, "inputs.pull-probe-digest": {digest},
+                  "inputs.pull-probe-revision": {revision}}
         enabled = set()
         for name, job in self.jobs.items():
             if "if" in job:
@@ -198,13 +200,14 @@ class PullProbeWorkflowTests(unittest.TestCase):
             item = self.call["inputs"][name]
             self.assertEqual((item["type"], item["required"], item["default"]), ("string", False, ""))
             defaults.append(item["default"])
+        self.assertEqual(self.call["inputs"]["pull-probe-revision"]["default"], "")
         self.assert_route(*defaults, {"preflight", "publish"})
         self.assertEqual(self.jobs["publish"]["needs"], "preflight")
 
     def run_step(self, step, root, image=IMAGE, digest=DIGEST, tool_sha=SOURCE, **extra):
         # Run the actual YAML shell program, without caller credentials or a network.
         env = {"PATH": os.environ["PATH"], "IMAGE": image, "DIGEST": digest,
-               "TOOL_REPOSITORY": "example/shared", "TOOL_SHA": tool_sha,
+               "TOOL_REPOSITORY": "example/shared", "TOOL_SHA": tool_sha, "REVISION": "",
                "GITHUB_RUN_ID": "42", "GITHUB_SHA": self.SOURCE,
                "GITHUB_OUTPUT": str(root / "output"), "RUNNER_TEMP": str(root), **extra}
         return subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]], cwd=root,
@@ -241,6 +244,14 @@ class PullProbeWorkflowTests(unittest.TestCase):
             result = self.run_step(self.validate, Path(directory), tool_sha="main")
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("immutable", result.stdout)
+
+    def test_revision_without_valid_exact_inputs_never_enables_publish(self):
+        for image, digest, revision in (("", "", self.SOURCE), (self.IMAGE, self.DIGEST, "main")):
+            with tempfile.TemporaryDirectory() as directory:
+                self.assert_route(image, digest, {"pull-probe"}, revision)
+                result = self.run_step(self.validate, Path(directory), image, digest, REVISION=revision)
+                self.assertNotEqual(result.returncode, 0)
+        self.assert_route(self.IMAGE, self.DIGEST, {"pull-probe"}, self.SOURCE)
 
     def install_helper_fixtures(self, root):
         tools = root / ".image-lane/scripts"
@@ -298,6 +309,58 @@ print(os.environ.get("ACTUAL_DIGEST", args[3]))
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("bare repository", result.stderr)
                 self.assertFalse((root / "output").exists())
+
+
+class ExactAmd64CopyTests(unittest.TestCase):
+    def test_index_child_config_and_revision_are_bound_to_actual_copy(self):
+        image = PullProbeWorkflowTests.IMAGE
+        revision = PullProbeWorkflowTests.SOURCE
+        index_type = "application/vnd.oci.image.index.v1+json"
+        manifest_type = "application/vnd.oci.image.manifest.v1+json"
+
+        def object_bytes(value):
+            raw = json.dumps(value).encode()
+            return raw, "sha256:" + hashlib.sha256(raw).hexdigest()
+
+        config, config_digest = object_bytes({"os": "linux", "architecture": "amd64", "config": {
+            "Labels": {"org.opencontainers.image.revision": revision}}})
+        manifest, child_digest = object_bytes({"schemaVersion": 2, "mediaType": manifest_type,
+                                               "config": {"digest": config_digest}})
+        child = {"digest": child_digest, "mediaType": manifest_type,
+                 "platform": {"os": "linux", "architecture": "amd64"}}
+        arm_child = child | {"digest": "sha256:" + "a" * 64, "platform": {"os": "linux", "architecture": "arm64"}}
+        for mode, failure in (("ok", None), ("bad-index", "object digest mismatch"),
+                              ("duplicate-child", "exactly one"), ("bad-config", "object digest mismatch"),
+                              ("wrong-revision", "expected revision")):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                layout = root / "layout"
+                index = root / "index.json"
+                auth_file = root / "pull.json"
+                descriptors = [arm_child, child] + ([child] if mode == "duplicate-child" else [])
+                index_raw, index_digest = object_bytes({"schemaVersion": 2, "mediaType": index_type,
+                                                        "manifests": descriptors})
+                index.write_bytes(index_raw + (b" " if mode == "bad-index" else b""))
+
+                def copy(args, **kwargs):
+                    self.assertEqual(args, ["skopeo", "copy", "--quiet", "--preserve-digests", "--src-authfile",
+                                            str(auth_file), f"docker://{image}@{child_digest}", f"oci:{layout}"])
+                    self.assertTrue(kwargs["check"])
+                    blobs = layout / "blobs/sha256"
+                    blobs.mkdir(parents=True)
+                    (layout / "index.json").write_text(json.dumps({"schemaVersion": 2, "manifests": [child]}))
+                    (blobs / child_digest[7:]).write_bytes(manifest)
+                    (blobs / config_digest[7:]).write_bytes(config + (b" " if mode == "bad-config" else b""))
+
+                args = (image, index, index_digest, "b" * 40 if mode == "wrong-revision" else revision,
+                        auth_file, layout)
+                with mock.patch.object(probe_amd64.subprocess, "run", side_effect=copy) as transfer:
+                    if failure:
+                        with self.assertRaisesRegex(ValueError, failure):
+                            probe_amd64.copy_and_verify(*args)
+                    else:
+                        self.assertEqual(probe_amd64.copy_and_verify(*args), (child_digest, config_digest))
+                    self.assertEqual(transfer.call_count, int(mode not in ("bad-index", "duplicate-child")))
 
 
 class SplitImageReferenceTests(unittest.TestCase):
