@@ -25,6 +25,7 @@ Use one from another repository with
 | [merge-lane](docs/merge-lane.md) | Workflow-lint and fleet-audit rule for same-size merge pools and local reusable call graphs |
 | [workflow-lint](.github/actions/workflow-lint/README.md) | Actionlint syntax/reference checks, pre-merge performance rules, and job timeout/required-path failure contracts (report-only inventory or enforce) |
 | [expected-checks](.github/actions/workflow-lint/README.md#resolved-expected-check-declaration) | Verifies canonical, evaluated-SHA expected-check JSON through a SHA-pinned organization-required workflow |
+| [extension-store-gate](docs/extension-store-gate.md) | Checks browser extension ZIP size, manifest permissions, and bundle contents before store submission |
 | [secret-scan](.github/actions/secret-scan/action.yml) | Runs gitleaks over added commits; reports locations without values and accepts exact reasoned exceptions |
 | [literal-address-guard](.github/actions/literal-address-guard/README.md) | Rejects newly added infrastructure-owned IP literals from a freshly generated inventory, with exact declaration-scalar authorizations |
 | [plain-language](.github/actions/plain-language/action.yml) | Warns about coined terms on the lines a pull request adds |

@@ -1,0 +1,56 @@
+name: Extension store gate
+description: Check packed browser extensions for size, permission changes, and files that should not ship.
+
+inputs:
+  zip-paths:
+    description: Newline-separated paths or globs for packed extension ZIPs, relative to the caller checkout.
+    required: true
+  max-zip-mib:
+    description: Maximum packed size per ZIP in MiB (1 MiB = 1,048,576 bytes).
+    default: "45"
+  manifest-path:
+    description: Optional unpacked manifest to check in addition to the manifests in the ZIPs.
+    default: ""
+  allowed-permissions-file:
+    description: Path to the committed JSON allowlist. Do not combine with inline allowlists.
+    default: ""
+  allowed-permissions:
+    description: JSON array of allowed required and optional permissions.
+    default: ""
+  allowed-host-permissions:
+    description: JSON array of allowed required and optional host permission patterns.
+    default: ""
+  allowed-content-script-matches:
+    description: JSON array of allowed content-script match patterns.
+    default: ""
+  allow-large-weights:
+    description: Allow embedded model weight files larger than 10 MiB.
+    default: "false"
+  forbidden-strings:
+    description: Newline-separated case-insensitive strings that must not appear in bundled text files.
+    default: ""
+  run-web-ext-lint:
+    description: Run an installed web-ext from PATH on the Firefox ZIPs.
+    default: "false"
+  firefox-zip-paths:
+    description: Newline-separated paths or globs for Firefox ZIPs. Required when web-ext lint is enabled.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Check extension store bundles
+      shell: bash
+      env:
+        ZIP_PATHS: ${{ inputs.zip-paths }}
+        MAX_ZIP_MIB: ${{ inputs.max-zip-mib }}
+        MANIFEST_PATH: ${{ inputs.manifest-path }}
+        ALLOWED_PERMISSIONS_FILE: ${{ inputs.allowed-permissions-file }}
+        ALLOWED_PERMISSIONS: ${{ inputs.allowed-permissions }}
+        ALLOWED_HOST_PERMISSIONS: ${{ inputs.allowed-host-permissions }}
+        ALLOWED_CONTENT_SCRIPT_MATCHES: ${{ inputs.allowed-content-script-matches }}
+        ALLOW_LARGE_WEIGHTS: ${{ inputs.allow-large-weights }}
+        FORBIDDEN_STRINGS: ${{ inputs.forbidden-strings }}
+        RUN_WEB_EXT_LINT: ${{ inputs.run-web-ext-lint }}
+        FIREFOX_ZIP_PATHS: ${{ inputs.firefox-zip-paths }}
+      run: python3 "$GITHUB_ACTION_PATH/extension_store_gate.py"
