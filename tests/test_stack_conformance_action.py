@@ -39,7 +39,7 @@ class StackConformanceActionTest(unittest.TestCase):
         self.git("commit", "-qm", "fixture")
         return self.git("rev-parse", "HEAD")
 
-    def run_action(self, event_name, *, pr_base="", mq_base="", repo=None, **overrides):
+    def run_action(self, event_name, *, pr_base="", mq_base="", repo=None, repository="example/app", **overrides):
         manifest = yaml.safe_load((ACTION / "action.yml").read_text())
         step, = manifest["runs"]["steps"]
         inputs = {name: metadata["default"] for name, metadata in manifest["inputs"].items()}
@@ -64,7 +64,7 @@ class StackConformanceActionTest(unittest.TestCase):
             return resolve(result)
 
         env = {**os.environ, **{key: resolve(value) for key, value in step["env"].items()}}
-        env.update(GITHUB_EVENT_NAME=event_name, GITHUB_ACTION_PATH=str(ACTION),
+        env.update(GITHUB_EVENT_NAME=event_name, GITHUB_REPOSITORY=repository, GITHUB_ACTION_PATH=str(ACTION),
                    RUNNER_TEMP=str(self.root), GITHUB_OUTPUT=str(self.root / "output"))
         result = subprocess.run(
             [step["shell"], "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
@@ -147,6 +147,35 @@ class StackConformanceActionTest(unittest.TestCase):
                     self.assertEqual(result.stdout.count(f"::error::new {rule}"), 1, result.stdout)
         result, report = self.run_action("push")
         self.assert_result(result, report, status=0, base=None)
+
+    def test_zk_ratchets_use_event_base_and_caller_org(self):
+        (self.repo / "atlas.hcl").unlink()
+        sources = {
+            "src/server.py": 'label = "native_postgres"\n',
+            "apps/compute/docs/help.mdx": "fenced holder\n",
+            "profile/README.md": "https://mark.sylphx.com\n",
+            "docs/privacy.md": "OpenRouter\n",
+        }
+        for path, text in sources.items():
+            file = self.repo / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(text)
+        base = self.commit()
+        for path, text in sources.items():
+            (self.repo / path).write_text(text * 2)
+        self.head = self.commit()
+        for event, refs in (("pull_request", {"pr_base": base}),
+                            ("merge_group", {"mq_base": base}),
+                            ("push", {"base": base})):
+            with self.subTest(event=event):
+                result, report = self.run_action(event, repository="Cubeage/cubeage-platform", **refs)
+                self.assert_result(result, report, status=1, base=base)
+                for rule in ("zk-internal-api-plumbing-leak", "zk-public-docs-split-brain-leak",
+                             "zk-cross-entity-whitelabel-leak", "zk-public-legal-vendor-leak"):
+                    self.assertEqual(result.stdout.count(f"::error::new {rule}"), 1, result.stdout)
+        result, report = self.run_action("push", repository="Cubeage/cubeage-platform")
+        self.assert_result(result, report, status=0, base=None)
+        self.assertNotIn("::error::new zk-", result.stdout)
 
     def test_stack_fetches_shallow_base_for_both_auth_modes(self):
         # First full-mode adoption can only record a finding inherited from the base.
