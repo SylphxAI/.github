@@ -157,11 +157,15 @@ def zk_rules(path, separate_entity):
             and (ZK_APP_DIRS.intersection(dirs) or stem in {"api", "app", "server"})):
         rules.append(ZK_PLUMBING)
     web_copy = not (backend or config)
-    if web_copy and (public_docs and suffix in ZK_WEB_SOURCE | {".md"}
-                     or name == "page.tsx" or suffix == ".mdx"):
+    # Inside a documented public root, api/ is a documentation section,
+    # not a backend route. Only prose gets that more specific classification.
+    public_prose = public_docs and suffix in {".md", ".mdx"}
+    if public_prose or web_copy and (public_docs and suffix in ZK_WEB_SOURCE
+                                     or name == "page.tsx" or suffix == ".mdx"):
         rules.append(ZK_DOCS)
     if separate_entity:
-        web_source = web_copy and (web or public_docs or legal_content or suffix in {".tsx", ".html", ".mdx"})
+        web_source = public_prose or web_copy and (
+            web or public_docs or legal_content or suffix in {".tsx", ".html", ".mdx"})
         csp = not backend and ZK_CSP_PATH.match(name)
         if parts == ["profile", "readme.md"] or suffix in ZK_WEB_SOURCE and (web_source or csp):
             rules.append(ZK_WHITELABEL)

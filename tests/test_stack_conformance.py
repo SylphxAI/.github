@@ -819,7 +819,7 @@ app.get("/partner-api/v1-preview/demo", handle);
     def test_zk_docs_catches_each_phrase_in_supported_customer_facing_paths(self):
         base = self.commit({"README.md": "Project"})
         files = {
-            "web/content/docs/compute.md": "Not routed at api.sylphx.com.",
+            "web/content/docs/api/access/compute.md": "Not routed at api.sylphx.com.",
             "apps/compute/docs/faq.md": "not served at api.sylphx.com",
             "apps/site/src/app/help/page.tsx": 'export const copy = "Write to hi@sylphx.com.";',
             "content/guides/help.mdx": "fenced holder",
