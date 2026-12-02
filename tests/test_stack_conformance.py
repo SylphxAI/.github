@@ -804,6 +804,139 @@ app.get("/partner-api/v1-preview/demo", handle);
             self.assertIn(f"{rule} baseline record cannot be added", output)
             self.assertIn(f"new {rule}", output)
 
+    def test_zk_plumbing_reports_each_token_on_the_api_or_app_boundary(self):
+        base = self.commit({"README.md": "Project"})
+        tokens = ("pure_crate", "native_postgres", "pureStatusSelfTransition",
+                  "sylphx-apps-api/mgmt_surface", "Sylphx-Upstream-Provider")
+        source = "crates/sylphx-apps-api/src/response.rs"
+        head = self.commit({source: "\n".join(f'const FIELD_{i}: &str = "{token}";'
+                                              for i, token in enumerate(tokens))})
+        rc, output = self.check(base, head, "SylphxAI/sylphx")
+        self.assertEqual(rc, 1, output)
+        for token in tokens:
+            self.assertIn(f"new zk-internal-api-plumbing-leak {source!r}: {token.lower()!r} (+1)", output)
+
+    def test_zk_docs_catches_each_phrase_in_supported_customer_facing_paths(self):
+        base = self.commit({"README.md": "Project"})
+        files = {
+            "web/content/docs/api/access/compute.md": "Not routed at api.sylphx.com.",
+            "apps/compute/docs/faq.md": "not served at api.sylphx.com",
+            "apps/site/src/app/help/page.tsx": 'export const copy = "Write to hi@sylphx.com.";',
+            "content/guides/help.mdx": "fenced holder",
+            "docs/getting-started.mdx": "The environment has no namespace yet",
+        }
+        head = self.commit(files)
+        rc, output = self.check(base, head, "SylphxAI/sylphx")
+        self.assertEqual(rc, 1, output)
+        for path in files:
+            self.assertIn(f"new zk-public-docs-split-brain-leak {path!r}", output)
+
+    def test_zk_whitelabel_only_catches_independent_owners_and_counts_hosts_once(self):
+        base = self.commit({"README.md": "Project"})
+        head = self.commit({
+            "profile/README.md": "https://mark.sylphx.com/path",
+            "src/routes/terms.tsx": 'export const legalName = "Example trading as Sylphx Money";',
+            "apps/web-public/native/lib/security/csp.ts": 'export const sources = "https://*.sylphx.com https://a.b.sylphx.com:443";',
+            "public/checkout.html": '<img src="//mark.sylphx.com/logo.svg">',
+        })
+        for repo in ("EpiowAI/epiow", "cUbEaGe/cubeage-platform", "OzyrixLtd/website",
+                     "SylphxAI/sylphx", "another/Cubeage", "Cubeage"):
+            with self.subTest(repository=repo):
+                rc, output = self.check(base, head, repo)
+                active = repo.partition("/")[0].lower() in {"epiowai", "cubeage", "ozyrixltd"} and "/" in repo
+                self.assertEqual(rc, 1 if active else 0, output)
+                self.assertEqual(output.count("new zk-cross-entity-whitelabel-leak"), 5 if active else 0, output)
+                if active:
+                    self.assertIn("'profile/README.md': 'mark.sylphx.com' (+1)", output)
+                    self.assertIn("'*.sylphx.com' (+1)", output)
+                    self.assertIn("'a.b.sylphx.com' (+1)", output)
+
+    def test_zk_legal_vendor_rule_uses_public_route_or_content_not_backend(self):
+        base = self.commit({"README.md": "Project"})
+        files = {
+            "web/src/app/(marketing)/legal/privacy/page.tsx": 'export const copy = "Hetzner Online GmbH";',
+            "apps/console/src/lib/legal/en.json": '{"recipient":"OpenRouter"}',
+            "packages/content/src/legal/en/terms.ts": 'export const copy = "OpenRouter";',
+            "services/auth/crates/account-portal/src/pages/legal.rs": 'const COPY: &str = "OpenRouter";',
+            "src/lib/legal/company.ts": 'export const copy = "OpenRouter";',
+            "docs/legal/privacy-policy.md": "Hetzner Online GmbH",
+            "public/terms.html": "OpenRouter",
+        }
+        head = self.commit(files)
+        for repo in ("SylphxAI/sylphx", "OzyrixLtd/website"):
+            with self.subTest(repository=repo):
+                rc, output = self.check(base, head, repo)
+                self.assertEqual(rc, 1, output)
+                for path in files:
+                    self.assertIn(f"new zk-public-legal-vendor-leak {path!r}", output)
+
+    def test_zk_excludes_nonpublic_sources_tests_and_own_denylist(self):
+        base = self.commit({"README.md": "Project"})
+        phrase = '"native_postgres; fenced holder; https://mark.sylphx.com; OpenRouter"\n'
+        ignored = (
+            ".github/actions/stack-conformance/stack_conformance.py", ".github/workflows/legal.ts",
+            "crates/api/src/tests.rs", "crates/test-support/src/lib.rs", "api/test_response.py",
+            "apps/web/docs/fixtures/privacy.mdx", "apps/web/tests/routes/legal/page.tsx",
+            "apps/web/app/terms/page.test.tsx", "apps/web/app/terms/page.spec.tsx",
+            "docs/specs/legal/privacy.mdx", "docs/adr/legal/privacy.mdx", "docs/runbooks/legal/privacy.mdx",
+            "web/content/docs/internal/privacy.mdx", "apps/web/docs/specs/api.mdx",
+            "scripts/check-leaks.ts", "src/security/leak-scanner.ts", "src/security/deny_list.ts",
+            "src/security/legacy-guard.ts", "src/security/token-baseline.ts", "src/baselines/network.ts",
+        )
+        head = self.commit({path: phrase for path in ignored} | {
+            "docs/legal/notes.ts": 'export const status = "native_postgres";',
+            "src/server/env.ts": 'export const origin = "https://auth.sylphx.com";',
+            "apps/web/src/env.server.ts": 'export const origin = "https://auth.sylphx.com";',
+            "apps/web/app/api/legal/route.ts": 'export const provider = "OpenRouter";',
+            "apps/web/src/lib/legal/router.ts": 'export const provider = "OpenRouter";',
+            "infra/legal/terms.html": "OpenRouter https://a.sylphx.com",
+            "services/router/src/privacy.ts": 'export const provider = "OpenRouter";',
+            "apps/web/src/app/page.tsx": 'export const provider = "OpenRouter";',
+            "apps/web/src/routes/privacy.tsx": 'export const provider = "OpenRouterCompatible";',
+            "apps/web/src/app/terms/page.tsx": 'export const copy = "native_postgresql preview_fenced holder";',
+            "web/content/docs/targets.md": "Not served at api.sylphx.com.example.test",
+            "public/example.html": '<a href="https://files.sylphx.com.example.test/mark-sylphx.com">External</a>',
+            "profile/README.md": "https://outside.test/?host=notmark.sylphx.com",
+        })
+        rc, output = self.check(base, head, "EpiowAI/epiow")
+        self.assertEqual(rc, 0, output)
+        self.assertNotIn("new zk-", output)
+
+    def test_zk_inherits_unchanged_counts_and_rejects_reintroduction_and_baseline_growth(self):
+        cases = {
+            "src/server.py": ('label = "native_postgres"\n', "zk-internal-api-plumbing-leak"),
+            "web/content/docs/page.mdx": ("fenced holder\n", "zk-public-docs-split-brain-leak"),
+            "profile/README.md": ("https://mark.sylphx.com\n", "zk-cross-entity-whitelabel-leak"),
+            "docs/privacy.md": ("OpenRouter\n", "zk-public-legal-vendor-leak"),
+        }
+        inherited = {path: text for path, (text, _) in cases.items()}
+        base = self.commit(inherited)
+        unchanged = self.commit({"README.md": "Unrelated change"})
+        self.assertEqual(self.check(base, unchanged, "OzyrixLtd/website")[0], 0)
+        edited = self.commit({path: "\n" + text + "\n" for path, text in inherited.items()})
+        self.assertEqual(self.check(base, edited, "OzyrixLtd/website")[0], 0)
+        clean = self.commit({path: "\n" for path in inherited})
+        self.assertEqual(self.check(edited, clean, "OzyrixLtd/website")[0], 0)
+        head = self.commit(inherited | {sc.BASELINE: "\n".join(f"{rule} {path}" for path, (_, rule) in cases.items())})
+        rc, output = self.check(clean, head, "OzyrixLtd/website")
+        self.assertEqual(rc, 1, output)
+        for path, (_, rule) in cases.items():
+            self.assertIn(f"new {rule} {path!r}", output)
+            self.assertIn(f"{rule} baseline record cannot be added", output)
+        rc, output = self.check("", head, "OzyrixLtd/website")
+        self.assertEqual(rc, 0, output)
+        self.assertNotIn("new zk-", output)
+
+    def test_zk_detects_new_tokens_and_duplicates_not_just_changed_files(self):
+        base = self.commit({"src/server.py": 'label = "native_postgres"\n',
+                            "profile/README.md": "https://login.sylphx.com\n"})
+        head = self.commit({"src/server.py": 'label = "pure_crate"\n',
+                            "profile/README.md": "https://login.sylphx.com\n" * 2})
+        rc, output = self.check(base, head, "OzyrixLtd/website")
+        self.assertEqual(rc, 1, output)
+        self.assertIn("'src/server.py': 'pure_crate' (+1)", output)
+        self.assertIn("'profile/README.md': 'login.sylphx.com' (+1)", output)
+
     def test_ratchet_over_commits(self):
         base = self.commit({
             "sylphx.toml": TOML.format(engine="drizzle", dockerfile="none"),
