@@ -1268,6 +1268,10 @@ RATCHETS = (
 
 def ratchets_for(repository):
     repository = repository.lower()
+    if repository == platform_ratchets.CRATON:
+        return (*RATCHETS, (platform_ratchets.craton_path, False,
+                            lambda path, text, _old, lines: platform_ratchets.craton_findings(
+                                path, text, lines, architecture)))
     if repository in platform_ratchets.ENGINES:
         scope, engine = platform_ratchets.engine_path, True
     elif platform_ratchets.product_repository(repository, architecture.CATALOG_DATA):
