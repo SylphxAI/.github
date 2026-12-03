@@ -10,12 +10,11 @@ YEAR_SECONDS = 31_536_000
 EXPORT_VALUE = re.compile(r"\bexport\s+const\s+(?P<name>dynamic|revalidate)\s*=\s*(?P<value>[^;\r\n]+)")
 STATIC_VALUE = re.compile(r"(['\"])force-static\1(?:\s+as\s+const)?")
 HEADER = r"['\"]cache-control['\"]\s*"
-RESPONSE_HEADERS = re.compile(
-    rf"\bheaders\s*:\s*\{{\s*(?:[^{{}};]*?,\s*)?{HEADER}:"
-    rf"|\.headers\s*\.\s*(?:set|append)\s*\(\s*{HEADER},"
-    rf"|\bnew\s+Headers\s*\(\s*\{{\s*(?:[^{{}};]*?,\s*)?{HEADER}:"
-    rf"|\bnew\s+Headers\s*\(\s*\[\s*\[\s*{HEADER},", re.I,
-)
+HEADER_SETTER = re.compile(rf"\.headers\s*\.\s*(?:set|append)\s*\(\s*{HEADER},", re.I)
+HEADER_OBJECT = re.compile(r"(?:\bheaders\s*:|\bnew\s+Headers\s*\()\s*\{", re.I)
+HEADER_KEY = re.compile(rf"{HEADER}(?P<colon>:)", re.I)
+HEADER_TUPLES = re.compile(r"\bnew\s+Headers\s*\(\s*\[", re.I)
+HEADER_TUPLE_ENTRY = re.compile(rf"\[\s*{HEADER}(?P<comma>,)", re.I)
 CALL = re.compile(r"(?<![\w$.])(?P<transport>(?:(?:window|globalThis)\s*\.\s*)?fetch"
                   r"|(?:window\s*\.\s*)?navigator\s*\.\s*sendBeacon|axios\s*\.\s*post)\s*\(\s*")
 ENDPOINT = re.compile(
@@ -51,6 +50,40 @@ def browser_scope(path):
             and dirs[:2] != ["pages", "api"])
 
 
+def has_cache_control_header(clean, code, lexical):
+    if any(code[m.start()] == "." for m in HEADER_SETTER.finditer(clean)):
+        return True
+    for m in HEADER_OBJECT.finditer(clean):
+        opening = m.end() - 1
+        if not code[m.start():m.start() + 1].strip() or code[opening] != "{":
+            continue
+        closing = lexical.balanced_end(code, opening + 1, "{", "}")
+        if closing is None:
+            continue
+        keys = [
+            k.start("colon") - opening
+            for k in HEADER_KEY.finditer(clean, opening + 1, closing - 1)
+            if code[k.start("colon")] == ":" and clean[opening:k.start()].rstrip()[-1:] in ("{", ",")
+        ]
+        if any(parent == 0 for _, parent in lexical.depths(code[opening:closing], keys)):
+            return True
+    for m in HEADER_TUPLES.finditer(clean):
+        opening = m.end() - 1
+        if not code[m.start():m.start() + 1].strip() or code[opening] != "[":
+            continue
+        closing = lexical.balanced_end(code, opening + 1, "[", "]")
+        if closing is None:
+            continue
+        entries = [
+            e.start() - opening
+            for e in HEADER_TUPLE_ENTRY.finditer(clean, opening + 1, closing - 1)
+            if code[e.start()] == "[" and code[e.start("comma")] == ","
+        ]
+        if any(parent == 0 for _, parent in lexical.depths(code[opening:closing], entries)):
+            return True
+    return False
+
+
 def static_cache(_path, text, previous, _added, architecture):
     if "force-static" not in text or text == previous:
         return
@@ -64,7 +97,7 @@ def static_cache(_path, text, previous, _added, architecture):
         value = m["value"].strip()
         if m["name"] == "revalidate" and re.fullmatch(r"(?:0|[1-9](?:_?[0-9]){0,7})", value) and int(value.replace("_", "")) < YEAR_SECONDS:
             return
-    if any(code[m.start():m.start() + 1].strip() for m in RESPONSE_HEADERS.finditer(clean)):
+    if has_cache_control_header(clean, code, architecture.source_scope):
         return
     yield text.count("\n", 0, static.start()) + 1, CACHE_RULE, (
         "Set an explicit response Cache-Control header or a finite revalidate below one year on this force-static route."

@@ -28,7 +28,11 @@ class WebRatchetsTest(unittest.TestCase):
                       'export const revalidate = 31_536_000;\n', 'export const revalidate = Infinity;\n',
                       'export const revalidate = 600 * 60;\n', 'export const revalidate = 30 + delay;\n',
                       '// Cache-Control: no-store\n', 'const label = "Cache-Control";\n',
-                      'const label = "headers: {\'Cache-Control\': \'no-store\'}";\n'):
+                      'const label = "headers: {\'Cache-Control\': \'no-store\'}";\n',
+                      'const fake = { headers: { nested: { "Cache-Control": "no-store" } } };\n',
+                      'const fake = { headers: { "Content-Type": "\'Cache-Control\': \'no-store\'" } };\n',
+                      'const fake = { headers: { "X-Note": cond ? "Cache-Control" : "other" } };\n',
+                      'const fake = { headers: { /* "Cache-Control": "no-store" */ "Content-Type": "text/plain" } };\n'):
             with self.subTest(extra=extra):
                 rows = self.cache(STATIC + extra + HANDLER)
                 self.assertEqual([(1, web.CACHE_RULE)], [(line, rule) for line, rule, _ in rows])
@@ -39,11 +43,31 @@ class WebRatchetsTest(unittest.TestCase):
                      STATIC + '''export function GET() {
                        return Response.json({}, {headers: {'Content-Type': 'application/json', 'Cache-Control': 'no-store'}});
                      }\n''', STATIC + '''export function GET() {
+                       return new Response('ok', {
+                         headers: {
+                           'Content-Type': 'text/plain; charset=utf-8',
+                           // Short cache so fixes propagate.
+                           'Cache-Control': PUBLIC_DOCUMENT_CACHE_CONTROL,
+                         },
+                       });
+                     }\n''', STATIC + '''export function GET() {
+                       const headers = new Headers({
+                         'content-type': 'text/css; charset=utf-8',
+                         'cache-control': PUBLIC_DOCUMENT_CACHE_CONTROL,
+                       });
+                       return new Response('', {headers});
+                     }\n''', STATIC + '''export function GET() {
                        const response = new Response();
                        response.headers.set('cache-control', 'max-age=20');
                        return response;
                      }\n''', STATIC + '''export function GET() {
                        const headers = new Headers([['Cache-Control', 'no-store']]);
+                       return new Response('', {headers});
+                     }\n''', STATIC + '''export function GET() {
+                       const headers = new Headers([
+                         ['Content-Type', 'text/plain; charset=utf-8'],
+                         ['Cache-Control', 'public, s-maxage=60'],
+                       ]);
                        return new Response('', {headers});
                      }\n''', '/* ' + STATIC + ' */\n' + HANDLER,
                      'const dynamic = "force-static";\n' + HANDLER,
