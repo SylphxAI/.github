@@ -5,12 +5,14 @@ action and its starter template (no network: http_get is replaced)."""
 from __future__ import annotations
 
 import contextlib
+import http.client
 import importlib.util
 import io
 import os
 import pathlib
 import tempfile
 import unittest
+from unittest.mock import Mock, call, patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ACTION = ROOT / ".github" / "actions" / "pages-publish-gate"
@@ -40,24 +42,25 @@ class Decide(unittest.TestCase):
     def test_ahead_publishes(self):
         self.check(SERVED, "ahead", True, "ahead")
 
-    def test_identical_behind_diverged_skip(self):
-        for status in ("identical", "behind", "diverged"):
+    def test_identical_and_behind_skip(self):
+        for status in ("identical", "behind"):
             with self.subTest(status):
                 self.check(SERVED, status, False, status)
 
     def test_nothing_served_publishes_without_comparing(self):
         self.check("", ppg.ReadError("must not be called"), True, "nothing served")
 
-    def test_the_served_commit_is_the_run_commit(self):
-        self.check(RUN, ppg.ReadError("must not be called"), False, "identical")
-        self.check(RUN[:12], ppg.ReadError("must not be called"), False, "identical")
+    def test_matching_sha_or_prefix_still_requires_verified_ancestry(self):
+        compare = Mock(return_value="identical")
+        for served in (RUN, RUN[:12]):
+            with self.subTest(served):
+                self.assertFalse(ppg.decide(RUN, served, compare)[0])
+                compare.assert_called_with(served, RUN)
 
-    def test_compare_error_skips_with_a_warning(self):
-        self.check(SERVED, ppg.ReadError("HTTP 500"), False, "WARN")
-
-    def test_unknown_compare_status_skips_with_a_warning(self):
-        self.check(SERVED, "", False, "WARN")
-        self.check(SERVED, "weird", False, "WARN")
+    def test_unverified_or_diverged_ancestry_raises(self):
+        for status in (ppg.ReadError("HTTP 500"), "diverged", "", "weird"):
+            with self.subTest(status=status), self.assertRaises(ppg.ReadError):
+                ppg.decide(RUN, SERVED, compare_returning(status))
 
 
 class ServedFromBody(unittest.TestCase):
@@ -81,24 +84,19 @@ class ServedFromBody(unittest.TestCase):
 
 class Main(unittest.TestCase):
     def run_main(self, argv, http, compare=None):
-        """Runs main() with http_get replaced; returns (exit code, stdout, GITHUB_OUTPUT text)."""
+        """Runs main() with a stand-in transport and returns code, log and output."""
         with tempfile.TemporaryDirectory() as tmp:
             out = pathlib.Path(tmp) / "out"
-            out.write_text("")
-            old_http, old_env = ppg.http_get, os.environ.get("GITHUB_OUTPUT")
-            ppg.http_get = http
-            os.environ["GITHUB_OUTPUT"] = str(out)
-            buf = io.StringIO()
-            try:
-                with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()):
-                    code = ppg.main(argv, compare=compare)
-            finally:
-                ppg.http_get = old_http
-                if old_env is None:
-                    os.environ.pop("GITHUB_OUTPUT", None)
-                else:
-                    os.environ["GITHUB_OUTPUT"] = old_env
-            return code, buf.getvalue(), out.read_text()
+            out.touch()
+            log = io.StringIO()
+            with (
+                patch.object(ppg, "http_get", http),
+                patch.dict(os.environ, GITHUB_OUTPUT=str(out)),
+                contextlib.redirect_stdout(log),
+                contextlib.redirect_stderr(log),
+            ):
+                code = ppg.main(argv, compare=compare)
+            return code, log.getvalue(), out.read_text()
 
     URL = "https://site.example/product.meta.json"
 
@@ -135,23 +133,66 @@ class Main(unittest.TestCase):
         _, _, out = self.run_main(self.argv(), http, compare_returning(ppg.ReadError("unused")))
         self.assertIn("publish=true\n", out)
 
-    def test_a_server_error_or_a_network_failure_skips_with_a_warning(self):
-        def down(url, headers=None):
-            raise ppg.ReadError("connection refused")
-
-        for http in (lambda url, headers=None: (503, ""), down):
-            with self.subTest():
-                code, stdout, out = self.run_main(self.argv(), http, compare_returning("ahead"))
-                self.assertEqual(code, 0)
+    def test_unreadable_served_commit_fails_closed(self):
+        for effect in ((503, ""), ppg.ReadError("connection refused")):
+            with self.subTest(effect=effect):
+                compare = Mock()
+                code, log, out = self.run_main(self.argv(), Mock(side_effect=[effect]), compare)
+                self.assertEqual(code, 1)
                 self.assertIn("publish=false\n", out)
-                self.assertIn("::warning::", stdout)
+                self.assertIn("::error::", log)
+                compare.assert_not_called()
 
-    def test_compare_error_skips_with_a_warning(self):
-        http = lambda url, headers=None: (200, SERVED)
-        code, stdout, out = self.run_main(self.argv(), http, compare_returning(ppg.ReadError("HTTP 404")))
-        self.assertEqual(code, 0)
+    def run_compare(self, *responses):
+        http = Mock(side_effect=responses)
+        with patch.object(ppg.time, "sleep") as sleep:
+            code, log, out = self.run_main(self.argv(served_sha=SERVED), http)
+        for request in http.call_args_list:
+            self.assertEqual(
+                request.args[0], f"{ppg.API}/repos/o/r/compare/{SERVED}...{RUN}?per_page=1&page=2"
+            )
+        return code, log, out, http.call_count, sleep.call_args_list
+
+    def test_transient_compare_failures_retry_and_publish(self):
+        code, log, out, attempts, delays = self.run_compare(
+            (200, "<html>temporary upstream error</html>"), (503, ""), (200, '{"status":"ahead"}')
+        )
+        self.assertEqual((code, attempts, delays), (0, 3, [call(1), call(2)]))
+        self.assertIn("publish=true\n", out)
+        self.assertNotIn("::error::", log)
+
+    def test_transport_timeout_then_verified_ancestry(self):
+        code, _, out, attempts, delays = self.run_compare(
+            ppg.ReadError("socket timed out"), (200, '{"status":"ahead"}')
+        )
+        self.assertEqual((code, attempts, delays), (0, 2, [call(1)]))
+        self.assertIn("publish=true\n", out)
+
+    def test_exhausted_compare_failures_are_red_not_successful_skips(self):
+        for effect in ((200, "<html>not JSON</html>"), (502, ""), ppg.ReadError("timed out"),
+                       ppg.ReadError("connection reset"), (200, "[]"), (200, '{"status":"unknown"}')):
+            with self.subTest(effect=effect):
+                code, log, out, attempts, delays = self.run_compare(effect, effect, effect)
+                self.assertEqual((code, attempts, delays), (1, 3, [call(1), call(2)]))
+                self.assertIn("::error::", log)
+                self.assertIn("after 3 attempts", log)
+                self.assertIn("publish=false\n", out)
+
+    def test_verified_json_ancestry_decisions(self):
+        for status, exit_code, publish in (("behind", 0, False), ("identical", 0, False),
+                                           ("ahead", 0, True), ("diverged", 1, False)):
+            with self.subTest(status=status):
+                code, log, out, attempts, delays = self.run_compare((200, '{"status":"%s"}' % status))
+                self.assertEqual((code, attempts, delays), (exit_code, 1, []))
+                self.assertIn(f"publish={str(publish).lower()}\n", out)
+                self.assertEqual("::error::" in log, exit_code == 1)
+
+    def test_nontransient_http_refusal_is_red_without_retry(self):
+        code, log, out, attempts, delays = self.run_compare((404, ""))
+        self.assertEqual((code, attempts, delays), (1, 1, []))
+        self.assertIn("::error::", log)
+        self.assertIn("HTTP 404", log)
         self.assertIn("publish=false\n", out)
-        self.assertIn("::warning::", stdout)
 
     def test_served_sha_input_wins_over_the_url(self):
         def no_http(url, headers=None):
@@ -214,6 +255,12 @@ class HttpGet(unittest.TestCase):
         finally:
             ppg.urllib.request.urlopen = old
         return seen[0]
+
+    def test_timeout_and_incomplete_body_are_transport_errors(self):
+        for err in (TimeoutError("socket timed out"), http.client.IncompleteRead(b"partial")):
+            with self.subTest(error=type(err)), patch.object(ppg.urllib.request, "urlopen", side_effect=err):
+                with self.assertRaises(ppg.ReadError):
+                    ppg.http_get("https://api.github.com/")
 
     def test_sends_an_explicit_user_agent(self):
         agent = self.capture().get_header("User-agent")
