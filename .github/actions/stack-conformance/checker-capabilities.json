@@ -113,7 +113,7 @@
     "ffc4f19f76fc5ab1ed34f97707321cd698be8019": "2c4da75821fe6685d540bb8800db9156b765fa8c2acc2a4c5b63547bd9e5e3df"
   },
   "profiles": {
-    "a99ba018b696c77a2dc37334a7a4cf49be4d733e16c570ccc0f0a2c4fefea454": {
+    "c270a45108c84837d26e3c697f5add6ebac8336aed7c8f2e0a38eabbc76ea4f3": {
       "rules": [
         "architecture/C1/cache-economy",
         "architecture/C1/deal-randomness",
@@ -142,7 +142,7 @@
       "sources": {
         ".github/actions/auth-surface-guard/check.py": "8f4c8eeeca04aad7e8c3d1ea1b4c4614e6f8e9f154123c811580747cbb06adf8",
         ".github/actions/stack-conformance/action.yml": "0ba90d996499da307f52482a4288cb0b7ae1efb65667ca79db466d7b596f4091",
-        ".github/actions/stack-conformance/architecture.py": "66933b480ae5c68f509cb86dd2018604ec636b8272cf7584dd638240c7bd0f65",
+        ".github/actions/stack-conformance/architecture.py": "47a5e6429c1a84b7946d9e5e1563e8c0fa73978788c0c007b923ee1445273dcf",
         ".github/actions/stack-conformance/cache-economy-profiles.json": "b8f542094ec0d3bfaf9a564ba92891fc68266c85fc6b6d9064b898854d762de6",
         ".github/actions/stack-conformance/deal_randomness.py": "b1e84ecdd7953550c7dd7311d7b413000de4daf62e2efff104ad3a70325b7f14",
         ".github/actions/stack-conformance/deployment_ratchets.py": "d4f8f41bbeaa3ce177b8e04cfac37311570cf3c0b61bdcef24afa36ce7a1d273",

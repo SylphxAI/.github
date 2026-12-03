@@ -453,7 +453,9 @@ Typed permission-grant handlers and claims with a `CacheKey` parameter and
 a typed `lease_*` parameter are excluded when their signature and body have no
 economic terms or grant call. Economic names, types or operations keep those
 handlers in scope. Recognition is structural; remaining ambiguous candidates
-need classification, not a claim that an exploit exists. Indirect helpers,
+need classification, not a claim that an exploit exists. Rust JWKS reads tied
+locally to a decoding key and its JWT verification call are not economy reads;
+other cache reads in the same function remain checked. Indirect helpers,
 renamed imports, computed routes and arbitrary data flow still need review.
 Java is supported by this cache rule; it does not gain the other C1–C7 rules.
 Legacy Java comment bytes are preserved when they are not UTF-8.

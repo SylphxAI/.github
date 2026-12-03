@@ -509,6 +509,42 @@ def named_bodies(clean, code, suffix, name_filter=None):
                 yield match["name"], match.start(), match.end(), brace_end(code, match.end())
 
 
+def jwks_cache_reads(body):
+    """Recognize individual key-cache reads, not a whole function or auth path."""
+    if "DecodingKey" not in body or "from_jwk" not in body:
+        return set()
+    offsets = set()
+    for binding in re.finditer(
+            r"\blet\s+(?:mut\s+)?(?P<cache>\w+)\s*=\s*(?P<owner>\w+)"
+            r"\s*\.\s*(?:keys|jwks_cache)\s*\.\s*lock\s*\(\s*\)\s*\.\s*await\s*;", body):
+        cache, owner = map(re.escape, binding.groups())
+        start = binding.end()
+        key = re.compile(
+            r"\blet\s+(?P<key>\w+)\s*=\s*(?:jsonwebtoken::)?DecodingKey\s*::\s*from_jwk"
+            r"\s*\(\s*(?P<read>" + cache + r")\s*\.\s*(?:as_ref\s*\(\s*\)\s*\.\s*and_then|find)\s*\(").search(body, start)
+        if not key:
+            continue
+        decode = re.compile(r"(?<![.\w])(?:jsonwebtoken::)?decode\s*::\s*<[^;()<>]+>\s*"
+                            r"\(\s*\w+\s*,\s*&\s*" + re.escape(key["key"]) + r"\s*,").search(body, key.end())
+        refresh_body = body[start:key.start()]
+        if not decode or not re.search(r"\b" + owner + r"\s*\.\s*jwks\b", refresh_body):
+            continue
+        # Do not reuse the proof across a different binding of either local.
+        if re.search(r"(?:\blet\s+(?:mut\s+)?|(?<![*\w.])\b)" + cache + r"\s*(?::|=(?!=|>))",
+                     refresh_body):
+            continue
+        if re.search(r"(?:\blet\s+(?:mut\s+)?|(?<![.\w])\b)" + re.escape(key["key"]) + r"\s*(?::|=(?!=|>))",
+                     body[key.end():decode.start()]):
+            continue
+        offsets.add(key.start("read"))
+        refresh = re.compile(r"(?<![.\w])" + cache + r"\s*\.\s*as_ref\s*\(\s*\)"
+                             r"\s*\.\s*(?:is_none|is_none_or)\s*\(")
+        offsets.update(match.start() for match in refresh.finditer(body, start, key.start()))
+        release = re.compile(r"\bdrop\s*\(\s*(" + cache + r")\s*\)")
+        offsets.update(match.start(1) for match in release.finditer(body, key.end(), decode.start()))
+    return offsets
+
+
 def economy_cache_reads(clean, code, suffix):
     if suffix not in {".java", ".rs", ".ts", ".tsx", ".js", ".mjs", ".cjs"}:
         return
@@ -522,6 +558,7 @@ def economy_cache_reads(clean, code, suffix):
         body = code[start:end]
         if non_economy_cache_context(name, code[header:start], body):
             continue
+        key_reads = jwks_cache_reads(body) if suffix == ".rs" else set()
         candidates = []
         # Java TemplateCache.getCache(), cached_price(), Cache::get(), etc.
         calls = r"\b([A-Za-z_$][\w$]*)\s*(?:(?:::|\.)\s*([A-Za-z_$][\w$]*))?\s*\("
@@ -555,7 +592,7 @@ def economy_cache_reads(clean, code, suffix):
         # two reads on one line as two ratcheted occurrences.
         seen = []
         for at, finish in sorted(candidates):
-            if not any(left <= at < right for left, right in seen):
+            if at - start not in key_reads and not any(left <= at < right for left, right in seen):
                 seen.append((at, finish))
                 yield at, finish
 

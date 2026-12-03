@@ -35,6 +35,36 @@ class CachePrecisionTests(unittest.TestCase):
             with self.subTest(body=body):
                 self.assertFalse(findings("src/store.rs", source))
 
+    def test_jwks_cache_is_not_player_authority(self):
+        source = """async fn claims(auth: &Auth, token: &str) -> Result<Claims> {
+    let mut cached = auth.keys.lock().await;
+    if cached.as_ref().is_none_or(|(at, set)| at.elapsed() > TTL) {
+        *cached = Some(load_keys(auth.jwks.clone()).await?);
+    }
+    let key = DecodingKey::from_jwk(
+        cached.as_ref().and_then(|(_, set)| set.find(&kid)).ok_or_else(unknown_key)?,
+    ).map_err(invalid_key)?;
+    drop(cached);
+    let result = decode::<Claims>(token, &key, &validation)?;
+    Ok(result.claims)
+}"""
+        path = "src/auth.rs"
+        self.assertFalse(findings(path, source))
+        mixed = source.replace("    drop(cached);", "    grant(redeem_cache.get(id)); drop(cached);")
+        reads = findings(path, mixed)
+        self.assertEqual(len(reads), 1)
+        self.assertIn("grant(redeem_cache", mixed.splitlines()[reads[0]["line"] - 1])
+        other_use = source.replace("    drop(cached);", "    grant(cached.get(id)); drop(cached);")
+        self.assertEqual(len(findings(path, other_use)), 1)
+        for broken in (source.replace("&key, &validation", "&other_key, &validation"),
+                       source.replace("auth.jwks.clone()", "auth.wallet.clone()"),
+                       source.replace("DecodingKey::from_jwk", "ClaimRecord::from_cache"),
+                       source.replace("cached.as_ref().and_then", "another.as_ref().and_then"),
+                       source.replace("let key =", "let cached = claim_cache.lock().await; let key ="),
+                       source.replace("drop(cached);", "drop(cached); let key = other_key;")):
+            with self.subTest(broken=broken):
+                self.assertTrue(findings(path, broken))
+
     def test_domain_boundaries_through_required_cli(self):
         cases = [
             ("ts", "function grantPermission(id: PermissionId) { return permissionCache.get(id); }",
