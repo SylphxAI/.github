@@ -69,7 +69,7 @@ TREE_RATCHET_CATEGORIES = {SHADOW_INSTRUCTION_CATEGORY, RETIRED_HOST_CATEGORY, R
                           ZK_PLUMBING, ZK_DOCS, ZK_WHITELABEL, ZK_LEGAL,
                           "strict-env-isolation-required", "ha-no-public-max-instances-one",
                           "ha-tier1-min-instances-floor", "ha-no-unwaived-recreate", "k8s-job-ttl-required",
-                          "hq510-ssr-auth-theme-flash"}
+                          "hq510-ssr-auth-theme-flash", "next-force-static-cache-bound", "client-ad-conversion-postback"}
 RETIRED_HOSTS = re.compile(
     r"(?<![a-z0-9_.-])(?:api\.(?:identity|commerce|compute|data|events|observability|sandboxes)\.sylphx\.com"
     r"|(?:api\.)?sandboxes\.sylphx\.net|(?:api\.)?models\.sylphx\.ai"
@@ -217,34 +217,21 @@ _architecture_spec = importlib.util.spec_from_file_location(
 architecture = importlib.util.module_from_spec(_architecture_spec)
 _architecture_spec.loader.exec_module(architecture)
 
-_ssr_spec = importlib.util.spec_from_file_location("ssr_flash", pathlib.Path(__file__).with_name("ssr_flash.py"))
-ssr_flash = importlib.util.module_from_spec(_ssr_spec)
-_ssr_spec.loader.exec_module(ssr_flash)
+ssr_flash = architecture.source_scope.load_sibling("ssr_flash")
+web_ratchets = architecture.source_scope.load_sibling("web_ratchets")
 
-_model_spec = importlib.util.spec_from_file_location(
-    "model_pins", pathlib.Path(__file__).with_name("model_pins.py"))
-model_pins = importlib.util.module_from_spec(_model_spec)
-_model_spec.loader.exec_module(model_pins)
+model_pins = architecture.source_scope.load_sibling("model_pins")
 
-_force_spec = importlib.util.spec_from_file_location(
-    "no_force_push", pathlib.Path(__file__).with_name("no_force_push.py"))
-no_force_push = importlib.util.module_from_spec(_force_spec)
-_force_spec.loader.exec_module(no_force_push)
+no_force_push = architecture.source_scope.load_sibling("no_force_push")
 
-_adoption_spec = importlib.util.spec_from_file_location(
-    "adoption", pathlib.Path(__file__).with_name("adoption.py"))
-adoption = importlib.util.module_from_spec(_adoption_spec)
-_adoption_spec.loader.exec_module(adoption)
+adoption = architecture.source_scope.load_sibling("adoption")
 
 _source_spec = importlib.util.spec_from_file_location(
     "source_provenance", pathlib.Path(__file__).resolve().parents[3] / "scripts/source_provenance.py")
 source_provenance = importlib.util.module_from_spec(_source_spec)
 _source_spec.loader.exec_module(source_provenance)
 
-_retirement_spec = importlib.util.spec_from_file_location(
-    "staged_retirement", pathlib.Path(__file__).with_name("staged_retirement.py"))
-staged_retirement = importlib.util.module_from_spec(_retirement_spec)
-_retirement_spec.loader.exec_module(staged_retirement)
+staged_retirement = architecture.source_scope.load_sibling("staged_retirement")
 
 # Server frameworks whose presence as a runtime dependency makes a package a
 # TypeScript backend.
@@ -951,8 +938,11 @@ def tree_ratchet_records(baseline) -> set[str]:
     return {entry for entry in baseline or () if entry.partition(" ")[0] in TREE_RATCHET_CATEGORIES}
 
 
-def ratchet_scope(path):
+def ratchet_scope(path, *, route_docs=False):
     *directories, name = path.split("/")
+    if route_docs and "app" in directories:
+        start = directories.index("app") + 1
+        directories = directories[:start] + [part for part in directories[start:] if part.lower() != "docs"]
     return (RATCHET_FIXTURE_DIRS.isdisjoint(d.lower() for d in directories)
             and not name.lower().endswith(".md") and not TEST_FILENAME.search(name)
             and not path.startswith(".github/actions/stack-conformance/"))
@@ -1044,6 +1034,10 @@ def retired_hosts(path, text):
     return Counter(host.lower() for host in RETIRED_HOSTS.findall(text))
 
 
+def regular_paths(entries, paths):
+    return {path for path in paths if path in entries and entries[path][0] in REGULAR_FILE_MODES}
+
+
 def clean_cut_errors(head, base, repository, baseline=BASELINE):
     before, after = base.entries(), head.entries()
     delta = {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
@@ -1055,7 +1049,7 @@ def clean_cut_errors(head, base, repository, baseline=BASELINE):
     zk = {path: rules for path in delta & after.keys()
           if path != baseline and not path.startswith(shards) and after[path][0] in REGULAR_FILE_MODES
           and (rules := zk_rules(path, separate_entity))}
-    current_files = {path for path in changed & after.keys() if after[path][0] in REGULAR_FILE_MODES} | zk.keys()
+    current_files = regular_paths(after, changed) | zk.keys()
     # Batch reads for changed files that are outside the other rules' static
     # prefetch domains; don't fetch unchanged assets just to scan literals.
     head._prefetch(current_files)
@@ -1070,7 +1064,7 @@ def clean_cut_errors(head, base, repository, baseline=BASELINE):
         leaks = {rule: hits for rule in zk.get(path, ()) if (hits := zk_matches(rule, current))}
         if hosts or routes or leaks:
             candidates[path] = hosts, routes, leaks
-    base_files = {path for path in candidates.keys() & before.keys() if before[path][0] in REGULAR_FILE_MODES}
+    base_files = regular_paths(before, candidates)
     base._prefetch(base_files)
     errors = []
     for path, (hosts, routes, leaks) in candidates.items():
@@ -1239,41 +1233,55 @@ def has_rev(repo: str, rev: str) -> bool:
 
 
 
-def ratchet_kind(path):
+def ssr_scope(path):
     p = pathlib.PurePosixPath(path)
-    if not ratchet_scope(path) or architecture.excluded(path):
-        return None
-    if p.name == "sylphx.toml":
-        return "services"
-    if p.suffix in {".yaml", ".yml"} and ".github" not in p.parts:
-        return "kubernetes"
-    if (p.suffix in {".tsx", ".jsx"} and not re.search(r"[._-](?:story|stories)\.", p.name, re.I)
-            and {"stories", "__stories__", ".storybook"}.isdisjoint(part.lower() for part in p.parts)):
-        return "ssr"
-    return None
+    return (p.suffix in {".tsx", ".jsx"} and not re.search(r"[._-](?:story|stories)\.", p.name, re.I)
+            and {"stories", "__stories__", ".storybook"}.isdisjoint(part.lower() for part in p.parts))
+
+
+# A file can match multiple scopes. Text-only rules also see deletion-only
+# changes; existing added-line rules keep their original trigger semantics.
+def config_ratchet(scan):
+    return lambda _path, text, old, lines: scan(text, old, lines)
+
+
+RATCHETS = (
+    (lambda path: posixpath.basename(path) == "sylphx.toml", True,
+     config_ratchet(architecture.deployment_ratchets.service_findings)),
+    (lambda path: path.endswith((".yaml", ".yml")) and ".github" not in path.split("/"), True,
+     config_ratchet(architecture.deployment_ratchets.kubernetes_findings)),
+    (ssr_scope, True, lambda path, text, old, lines: ssr_flash.findings(
+        text, old, pathlib.PurePosixPath(path).suffix, lines, architecture)),
+    (lambda path: web_ratchets.route_scope(path) and ratchet_scope(path, route_docs=True), False, lambda path, text, old, lines: web_ratchets.static_cache(
+        path, text, old, lines, architecture)),
+    (lambda path: web_ratchets.browser_scope(path) and ratchet_scope(path) and not architecture.excluded(path), False, lambda path, text, old, lines: web_ratchets.client_postbacks(
+        path, text, old, lines, architecture)),
+)
 
 
 def new_line_findings(head, base, changed):
-    """The HQ checks have no full-tree/baseline mode or unrelated file reads."""
+    """Read changed regular blobs once and dispatch every applicable rule."""
     before, after = base.entries(), head.entries()
-    candidates = [(path, kind, lines) for path, lines in sorted(changed.items())
-                  if lines and path in after and after[path][0] in REGULAR_FILE_MODES
-                  and (kind := ratchet_kind(path))]
-    head._prefetch({path for path, _, _ in candidates})
-    base._prefetch({path for path, _, _ in candidates if path in before and before[path][0] in REGULAR_FILE_MODES})
-    for path, kind, lines in candidates:
-        text = head.read_model_source(path) or ""
-        old = base.read_model_source(path) if path in before and before[path][0] in REGULAR_FILE_MODES else ""
-        if "\0" in text:
+    candidates = {}
+    for path in sorted(regular_paths(after, changed)):
+        if before.get(path) == after[path]:
             continue
-        if kind == "services":
-            hits = architecture.deployment_ratchets.service_findings(text, old or "", lines)
-        elif kind == "kubernetes":
-            hits = architecture.deployment_ratchets.kubernetes_findings(text, old or "", lines)
-        else:
-            hits = ssr_flash.findings(text, old or "", pathlib.PurePosixPath(path).suffix, lines, architecture)
-        for line, rule, reason in hits:
-            yield {"path": path, "line": line, "rule": rule, "reason": reason}
+        lines = changed[path]
+        line_scope = lines and ratchet_scope(path) and not architecture.excluded(path)
+        checks = [check for scope, needs_lines, check in RATCHETS if (line_scope or not needs_lines) and scope(path)]
+        if checks:
+            candidates[path] = lines, checks
+    head._prefetch(candidates)
+    old_paths = regular_paths(before, candidates)
+    base._prefetch(old_paths)
+    for path, (lines, checks) in candidates.items():
+        text = head.read_model_source(path) or ""
+        old = (base.read_model_source(path) or "") if path in old_paths else ""
+        if "\0" not in text:
+            for check in checks:
+                for line, rule, reason in check(path, text, old, lines):
+                    yield {"path": path, "line": line, "rule": rule, "reason": reason}
+
 
 def added_lines(repo, base, head):
     """NUL-delimited names and hunk line numbers; source text is never logged."""
@@ -1285,11 +1293,13 @@ def added_lines(repo, base, head):
         # Only structural source/configuration consumes line hunks. Retain
         # other changed names for contract/schema rescan triggers, but never
         # materialize an unrelated binary asset just to calculate its diff.
-        if (not ratchet_kind(path) and (architecture.excluded(path)
-                or pathlib.PurePosixPath(path).suffix not in architecture.SOURCE | architecture.CONFIG)):
+        line_scope = ratchet_scope(path) and not architecture.excluded(path)
+        if (not (line_scope and any(needs_lines and scope(path) for scope, needs_lines, _ in RATCHETS))
+                and (architecture.excluded(path)
+                     or pathlib.PurePosixPath(path).suffix not in architecture.SOURCE | architecture.CONFIG)):
             changed[path] = set()
             continue
-        diff = git(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--unified=0", base, head, "--", path)
+        diff = git(repo, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--unified=0", base, head, "--", path)
         lines = set()
         for match in re.finditer(r"(?m)^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", diff):
             start, count = int(match[1]), int(match[2] if match[2] is not None else 1)

@@ -30,27 +30,6 @@ IF_WINDOW = re.compile(r"\bif\s*\(\s*typeof\s+window\s*!==?\s*(['\"])undefined\1
 IF_BLOCK = re.compile(r"\b(?:if|else\s+if)\s*\(")
 
 
-def lines_in(added, text, start, end):
-    first = text.count("\n", 0, start) + 1
-    last = first + text.count("\n", start, end)
-    return first, any(n in added for n in range(first, last + 1))
-
-
-def depths(code, positions):
-    """Innermost lexical delimiters at selected offsets; strings are masked."""
-    stack = []
-    start = 0
-    for pos in sorted(positions):
-        for match in re.finditer(r"[{}()\[\]]", code[start:pos]):
-            c = match.group()
-            if c in "{([":
-                stack.append((c, start + match.start()))
-            elif stack and stack[-1][0] == {"}": "{", ")": "(", "]": "["}[c]:
-                stack.pop()
-        yield pos, (stack[-1][1] if stack else -1)
-        start = pos
-
-
 def candidates(text, suffix, architecture):
     if "localStorage" not in text and not ("props" in text and ("createEffect" in text or "useEffect" in text)):
         return
@@ -61,7 +40,7 @@ def candidates(text, suffix, architecture):
     states = list(AUTH_STATE.finditer(code))
     effects = list(EFFECT.finditer(code))
     themes = [m for m in THEME.finditer(clean) if code[m.start():m.end("head")] == m["head"]]
-    scopes = dict(depths(code, {m.start() for m in (*states, *effects, *themes)}))
+    scopes = dict(architecture.source_scope.depths(code, {m.start() for m in (*states, *effects, *themes)}))
     auth = {}
     for match in states:
         scope = scopes[match.start()]
@@ -90,7 +69,7 @@ def candidates(text, suffix, architecture):
         brace = re.match(r"\s*\{", code[end:])
         if brace:
             if_blocks.add(end + brace.end() - 1)
-    parents = dict(depths(code, if_blocks))
+    parents = dict(architecture.source_scope.depths(code, if_blocks))
     for match in themes:
         start = match.start()
         if any(a <= start < b for a, b in scripts):
@@ -120,7 +99,7 @@ def findings(text, previous, suffix, added, architecture):
     for key, spans in current:
         if not growth[key]:
             continue
-        locations = [lines_in(added, text, start, end) for start, end in spans]
+        locations = [architecture.source_scope.lines_in(added, text, start, end) for start, end in spans]
         if not all(new for _, new in locations):
             continue
         growth[key] -= 1

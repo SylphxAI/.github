@@ -5,9 +5,14 @@ Offsets refer to the original source; findings never expose source values.
 """
 from __future__ import annotations
 
+import importlib.util
 import pathlib
 import re
 import unicodedata
+
+_scope_spec = importlib.util.spec_from_file_location("source_scope", pathlib.Path(__file__).with_name("source_scope.py"))
+source_scope = importlib.util.module_from_spec(_scope_spec)
+_scope_spec.loader.exec_module(source_scope)
 
 SOURCE = {'.rs', '.py', '.go', '.ts', '.tsx', '.jsx', '.js', '.mjs', '.cjs',
           '.sh', '.bash', '.java', '.lua', '.cs', '.kt', '.kts', '.swift', '.dart',
@@ -62,12 +67,6 @@ _VIEW_TOKENS = {
     '.php': re.compile(LITERAL.pattern + r'|\#[^\n]*|//[^\n]*|/\*[\s\S]*?\*/'),
     'default': re.compile(LITERAL.pattern + r'|\#[^\n]*'),
 }
-
-
-def _blank_preserving_newlines(text):
-    if '\n' not in text:
-        return ' ' * len(text)
-    return '\n'.join(' ' * len(part) for part in text.split('\n'))
 
 
 def rust_tokens(text):
@@ -381,7 +380,7 @@ def views(text, suffix, source_views):
         last_clean = last_code = 0
         for match in tokens.finditer(text):
             start, end = match.start(), match.end()
-            masked = _blank_preserving_newlines(match.group())
+            masked = source_scope.blank(match.group())
             code_parts.append(text[last_code:start])
             code_parts.append(masked)
             last_code = end
