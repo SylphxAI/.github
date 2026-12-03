@@ -174,7 +174,7 @@ def source_profile(tree):
     if any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
            and node.func.id == "new_line_findings" for node in ast.walk(check)):
         for name, declarations in (("web_ratchets", {"CACHE_RULE", "CONVERSION_RULE"}),
-                                    ("platform_ratchets", {"APP_RULE", "ENGINE_RULE"})):
+                                    ("platform_ratchets", {"APP_RULE", "ENGINE_RULE", "CRATON_RULE"})):
             if name in line_sources:
                 rules |= {node.value.value for node in ast.parse(line_sources[name]).body
                           if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
