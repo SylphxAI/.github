@@ -567,7 +567,7 @@ def economy_cache_reads(clean, code, suffix):
             token = method or receiver
             if cache_key_name(token):
                 continue
-            if re.match(r"(?:invalidate|evict|clear|remove|delete|put|set|insert|refresh|save|write)", token, re.I):
+            if token == "prepare_cached" or re.match(r"(?:invalidate|evict|clear|remove|delete|retain|put|set|insert|refresh|save|write)", token, re.I):
                 continue
             if (re.search("cache", token, re.I)
                     or method and (re.search("cache|redis|valkey", receiver, re.I) or receiver in aliases)):
@@ -584,9 +584,15 @@ def economy_cache_reads(clean, code, suffix):
                 continue
             if re.match(r"(?:\s*\.\s*\w+|\s*\[[^\[\]]*\])+\s*=(?!=|>)", tail):
                 continue
-            if re.match(r"\s*\.(?:invalidate|evict|clear|remove|delete|put|set|insert|refresh|save|write)\s*\(", tail):
+            before = body[max(0, match.start() - 32):match.start()]
+            if match.group() == "prepare_cached":
                 continue
-            if not re.match(r"(?:invalidate|evict|clear|remove|delete|put|set|insert|refresh|save|write)", match.group(), re.I):
+            # Rust lock/pattern binding (`if let Ok(mut cache) = ...`) is a binding, not a read.
+            if suffix == ".rs" and re.search(r"\blet\s+(?:Ok|Some)?\s*\(\s*(?:mut\s+)?$", before) and re.match(r"\s*\)\s*=(?!=|>)", tail):
+                continue
+            if re.match(r"\s*\.(?:invalidate|evict|clear|remove|delete|retain|put|set|insert|refresh|save|write)\s*\(", tail):
+                continue
+            if not re.match(r"(?:invalidate|evict|clear|remove|delete|retain|put|set|insert|refresh|save|write)", match.group(), re.I):
                 candidates.append((start + match.start(), start + match.end()))
         # Collapse the receiver/token already covered by a call, while keeping
         # two reads on one line as two ratcheted occurrences.

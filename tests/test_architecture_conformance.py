@@ -923,5 +923,39 @@ class CatalogAndDeclarationCorrections(unittest.TestCase):
         self.assertEqual([f['path'] for f in findings], ['crates/keel-example-services/src/lib.rs'])
 
 
+    def test_prepare_cached_and_rust_retain_eviction_are_not_economy_cache_reads(self):
+        files = {
+            'crates/mail-core/src/storage/offline/replay.rs': (
+                'fn claim_due(db: &Connection, now_ms: i64) -> Result<(), Error> {\n'
+                '    let mut stmt = db.prepare_cached("SELECT 1 FROM pending_mutations")?;\n'
+                '    let _ = stmt;\n'
+                '    Ok(())\n'
+                '}\n'
+            ),
+            'crates/puzzled-server/src/money/entitlements.rs': (
+                'pub fn refresh_grants(&self, user_id: &str) {\n'
+                '    if let Ok(mut cache) = self.grants.lock() {\n'
+                '        cache.retain(|(subject, _), _| subject != user_id);\n'
+                '    }\n'
+                '}\n'
+            ),
+        }
+        findings = self.evaluate(files)['findings']
+        self.assertEqual([f for f in findings if f['rule'] == 'cache-economy'], [])
+
+        bad = {
+            'crates/puzzled-server/src/money/entitlements.rs': (
+                'pub fn refresh_grants(&self, user_id: &str) -> Option<Grant> {\n'
+                '    if let Ok(cache) = self.grants.lock() {\n'
+                '        return cache.get(user_id).cloned();\n'
+                '    }\n'
+                '    None\n'
+                '}\n'
+            ),
+        }
+        bad_findings = self.evaluate(bad)['findings']
+        self.assertTrue(any(f['rule'] == 'cache-economy' for f in bad_findings))
+
+
 if __name__ == '__main__':
     unittest.main()
