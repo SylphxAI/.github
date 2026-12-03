@@ -271,3 +271,29 @@ def test_git_new_service_header_only(repo):
     head = repo.commit({'sylphx.toml': SERVICE + 'max_instances = 1\n\n[[services]]\nname = "worker"\n'})
     status, stdout = repo.check(base, head)
     assert status == 1 and f'new {STRICT}' in stdout and MAX not in stdout, stdout
+
+
+def test_web_ratchets_exact_diff_and_deletion_only_regressions(repo):
+    from test_web_ratchets import CLIENT, HANDLER, META, ROUTE, STATIC, TIKTOK, post, web
+
+    base = repo.commit({ROUTE: STATIC + 'export const revalidate = 60;\n' + HANDLER,
+                        CLIENT: '"use server";\n' + post(META),
+                        'apps/shop/src/old.ts': post(TIKTOK),
+                        'assets/logo.71e1cf09.js': STATIC})
+    route_x = 'apps/shop/src/app/(docs)/[slug]/route.tsx'
+    head = repo.commit({ROUTE: STATIC + HANDLER, CLIENT: post(META),
+                        route_x: STATIC + HANDLER,
+                        'web/src/app/docs/helpers.ts': STATIC,
+                        'web/src/docs/testdata/app/route.ts': STATIC,
+                        'web/src/components/postback.test.ts': post(TIKTOK),
+                        'web/src/server/postback.ts': post(META),
+                        'apps/shop/src/old.ts': '// unrelated edit\n' + post(TIKTOK)})
+    status, stdout = repo.check(base, head)
+    report = json.loads((Path(repo.repo) / '.git/report.json').read_text())
+    assert status == 1, stdout
+    assert [(r['path'], r['line'], r['rule']) for r in report['new_line_ratchets']] == [
+        (route_x, 1, web.CACHE_RULE), (ROUTE, 1, web.CACHE_RULE), (CLIENT, 1, web.CONVERSION_RULE)]
+    assert f'::error file={ROUTE},line=1::' in stdout
+    assert f'::error file={CLIENT},line=1::' in stdout
+    assert repo.check('', head)[0] == 0
+    assert repo.check(head, repo.commit({'README.md': '# unrelated\n'}))[0] == 0

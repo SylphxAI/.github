@@ -96,97 +96,48 @@ def architecture_rules(source):
 def source_profile(tree):
     """Reviewable capability evidence from immutable git blobs, without execution."""
     sources = {}
-    texts = {}
-    for name in ("action.yml", "stack_conformance.py", "architecture.py", "model_pins.py"):
-        path = PREFIX + name
+    paths = set(tree.paths())
+
+    def bind(path, parse=None, *, required=None):
         value = tree.read(path)
-        if value is None and path in tree.paths():
-            raise ValueError("unreadable checker source: " + path)
-        sources[path] = hashlib.sha256(value.encode()).hexdigest() if value is not None else None
-        texts[name] = value
-    # Keep historical profile identities exact when the new module is absent.
-    tenant_path = PREFIX + "tenant_reads.py"
-    if tenant_path in tree.paths():
-        value = tree.read(tenant_path)
-        if value is None:
-            raise ValueError("unreadable checker source: " + tenant_path)
-        ast.parse(value)
-        sources[tenant_path] = hashlib.sha256(value.encode()).hexdigest()
-    force_path = PREFIX + "no_force_push.py"
-    if force_path in tree.paths():
-        value = tree.read(force_path)
-        if value is None:
-            raise ValueError("unreadable checker source: " + force_path)
-        ast.parse(value)
-        sources[force_path] = hashlib.sha256(value.encode()).hexdigest()
-    domain_path = PREFIX + "cache-economy-profiles.json"
-    if domain_path in tree.paths():
-        value = tree.read(domain_path)
-        if value is None:
-            raise ValueError("unreadable checker source: " + domain_path)
-        json.loads(value)
-        sources[domain_path] = hashlib.sha256(value.encode()).hexdigest()
-    deal_path = PREFIX + "deal_randomness.py"
-    if deal_path in tree.paths():
-        value = tree.read(deal_path)
-        if value is None:
-            raise ValueError("unreadable checker source: " + deal_path)
-        ast.parse(value)
-        sources[deal_path] = hashlib.sha256(value.encode()).hexdigest()
-    portable_path = PREFIX + "project_portability.py"
-    if portable_path in tree.paths():
-        value = tree.read(portable_path)
-        if value is None:
-            raise ValueError("unreadable checker source: " + portable_path)
-        ast.parse(value)
-        sources[portable_path] = hashlib.sha256(value.encode()).hexdigest()
-    rust_path = PREFIX + "rust_reachability.py"
-    if "rust_reachability.py" in (texts["action.yml"] or ""):
-        value = tree.read(rust_path)
-        if value is None:
-            raise ValueError("Rust reachability checker source missing")
-        ast.parse(value)
-        sources[rust_path] = hashlib.sha256(value.encode()).hexdigest()
-    auth_path = ".github/actions/auth-surface-guard/check.py"
-    if "../auth-surface-guard/check.py" in (texts["action.yml"] or ""):
-        value = tree.read(auth_path)
-        if value is None:
-            raise ValueError("auth surface checker source missing")
-        ast.parse(value)
-        sources[auth_path] = hashlib.sha256(value.encode()).hexdigest()
-        # Auth is conditional on caller inputs and has its own exact baseline.
-        # Do not represent it as an unconditional stack-departures rule.
-    scope_path = "policy/deal-randomness-scope.json"
-    if deal_path in sources:
-        value = tree.read(scope_path)
-        if value is None:
-            raise ValueError("deal randomness scope policy missing")
-        json.loads(value)
-        sources[scope_path] = hashlib.sha256(value.encode()).hexdigest()
-    if "source_provenance" in (texts["stack_conformance.py"] or ""):
-        for path, parse in (("scripts/source_provenance.py", ast.parse),
-                            ("policy/source-relocations.json", json.loads)):
-            value = tree.read(path)
-            if value is None:
-                raise ValueError("source-relocation checker dependency missing: " + path)
+        if value is None and (required or path in paths):
+            raise ValueError((required or "unreadable checker source") + ": " + path)
+        if value is not None and parse is not None:
             parse(value)
-            sources[path] = hashlib.sha256(value.encode()).hexdigest()
-    if "staged_retirement" in (texts["stack_conformance.py"] or ""):
-        path = PREFIX + "staged_retirement.py"
-        value = tree.read(path)
-        if value is None:
-            raise ValueError("staged-retirement checker dependency missing")
-        ast.parse(value)
-        sources[path] = hashlib.sha256(value.encode()).hexdigest()
+        sources[path] = hashlib.sha256(value.encode()).hexdigest() if value is not None else None
+        return value
+
+    texts = {name: bind(PREFIX + name)
+             for name in ("action.yml", "stack_conformance.py", "architecture.py", "model_pins.py")}
+    # Absent optional inputs must not change historical profile identities.
+    tenant_path, force_path, deal_path, portable_path = (
+        PREFIX + name for name in ("tenant_reads.py", "no_force_push.py", "deal_randomness.py", "project_portability.py"))
+    domain_path = PREFIX + "cache-economy-profiles.json"
+    for path in (tenant_path, force_path, domain_path, deal_path, portable_path):
+        if path in paths:
+            bind(path, json.loads if path == domain_path else ast.parse)
+
+    action, stack, architecture = (texts[name] or "" for name in ("action.yml", "stack_conformance.py", "architecture.py"))
+    if "rust_reachability.py" in action:
+        bind(PREFIX + "rust_reachability.py", ast.parse, required="Rust reachability checker source missing")
+    if "../auth-surface-guard/check.py" in action:
+        # Auth is conditional on caller inputs; bind source, not a rule entitlement.
+        bind(".github/actions/auth-surface-guard/check.py", ast.parse, required="auth surface checker source missing")
+    if deal_path in sources:
+        bind("policy/deal-randomness-scope.json", json.loads, required="deal randomness scope policy missing")
+    if "source_provenance" in stack:
+        for path, parse in (("scripts/source_provenance.py", ast.parse), ("policy/source-relocations.json", json.loads)):
+            bind(path, parse, required="source-relocation checker dependency missing")
+    if "staged_retirement" in stack:
+        bind(PREFIX + "staged_retirement.py", ast.parse, required="staged-retirement checker dependency missing")
     for name in ("deployment_ratchets", "ssr_flash"):
-        if name not in (texts["architecture.py"] or "") and name not in (texts["stack_conformance.py"] or ""):
-            continue
-        path = PREFIX + name + ".py"
-        value = tree.read(path)
-        if value is None:
-            raise ValueError("line ratchet checker dependency missing: " + path)
-        ast.parse(value)
-        sources[path] = hashlib.sha256(value.encode()).hexdigest()
+        if name in architecture or name in stack:
+            bind(PREFIX + name + ".py", ast.parse, required="line ratchet checker dependency missing")
+    web_source = None
+    if "web_ratchets" in stack:
+        missing = "web ratchet checker dependency missing"
+        bind(PREFIX + "source_scope.py", ast.parse, required=missing)
+        web_source = bind(PREFIX + "web_ratchets.py", ast.parse, required=missing)
     if texts["stack_conformance.py"] is None or "stack_conformance.py" not in (texts["action.yml"] or ""):
         raise ValueError("unrecognized stack checker entrypoint")
     module = ast.parse(texts["stack_conformance.py"])
@@ -216,6 +167,12 @@ def source_profile(tree):
     if any(isinstance(node, ast.keyword) and node.arg == "allow_convergence_seed"
            for node in ast.walk(check)):
         rules.add(STACK_CONVERGENCE_RULE)
+    if web_source is not None and any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                                      and node.func.id == "new_line_findings" for node in ast.walk(check)):
+        rules |= {node.value.value for node in ast.parse(web_source).body
+                  if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
+                  and isinstance(node.value.value, str) and any(isinstance(target, ast.Name)
+                  and target.id in {"CACHE_RULE", "CONVERSION_RULE"} for target in node.targets)}
     return {"sources": sources, "rules": sorted(rules)}
 
 

@@ -204,7 +204,7 @@ Test/fixture paths, Markdown, docs directories, and the checker itself are out
 of scope. The retired-host rule also exempts the dedicated audit scripts and
 the stack baseline. None of these rules can be waived by adding baseline records.
 
-## New deployment and first-frame regressions
+## New deployment and web regressions
 
 With a Git base, the checker refuses these new lines/blocks; it does not
 require cleaning up inherited manifests or seed a baseline for these checks.
@@ -219,6 +219,8 @@ Results identify the rule, file and line in the annotations and under
 | `strict-env-isolation-required` | Adding a service block to a v2 manifest without `env_isolation = "strict"`. Editing an existing service does not trigger it. |
 | `k8s-job-ttl-required` | Adding a standalone `batch/v1` Job without `spec.ttlSecondsAfterFinished`. A CronJob or embedded template is not a standalone Job. |
 | `hq510-ssr-auth-theme-flash` | Adding both a null-initialized user/session hook and an effect that copies SSR props into its setter, or adding a literal theme-storage read at module/render scope. A `typeof window` branch in render still diverges at hydration. |
+| `next-force-static-cache-bound` | Adding or changing an App Router `route.ts`/`route.tsx` that exports `dynamic = 'force-static'` without an explicit response `Cache-Control` header or a literal `revalidate` below one year. |
+| `client-ad-conversion-postback` | Adding a direct browser POST/beacon to the Meta Graph conversion events or TikTok Business Events endpoint in `web/src/` or `apps/*/src/`. Attribute from the authoritative backend instead. |
 
 Use a reasoned `# ha-singleton-fenced:`, `# ha-tier1-downgrade-approved:`,
 or `# ha-recreate-fenced:` comment on or immediately above the affected
@@ -231,6 +233,12 @@ The checks recognize literal service blocks, Kubernetes block mappings and
 ordinary TSX/JSX declarations; they do not render Helm, resolve YAML aliases,
 or infer hydration behavior through arbitrary helper calls. Test fixtures,
 GitHub workflow YAML, and UI tests and stories are out of scope.
+
+The web checks also cover deletion-only changes that drop cache controls or
+server-only boundaries. The conversion check recognizes literal endpoint calls
+(including Meta IDs interpolated in templates); it is not a bundler or a data-flow
+analysis. Server-only modules, framework API handlers, ordinary browser pixels,
+first-party telemetry, and plain URL references are not conversion postbacks.
 
 ## Public boundary (zero knowledge)
 

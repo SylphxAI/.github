@@ -192,11 +192,13 @@ class RelocationTests(unittest.TestCase):
         # The test edits only the in-memory source view of an immutable tree.
         class CurrentSources:
             def paths(self):
-                return tree.paths() + ['scripts/source_provenance.py', 'policy/source-relocations.json']
+                return tree.paths() + ['scripts/source_provenance.py', 'policy/source-relocations.json',
+                                       '.github/actions/stack-conformance/web_ratchets.py']
             def read(self, path):
                 if path in ('.github/actions/stack-conformance/stack_conformance.py',
                             'scripts/source_provenance.py', 'policy/source-relocations.json',
-                            '.github/actions/stack-conformance/staged_retirement.py'):
+                            '.github/actions/stack-conformance/staged_retirement.py',
+                            '.github/actions/stack-conformance/web_ratchets.py'):
                     return (ROOT / path).read_text()
                 return tree.read(path)
         profile = sc.adoption.source_profile(CurrentSources())
