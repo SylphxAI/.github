@@ -675,6 +675,23 @@ class GitTest(unittest.TestCase):
         self.assertEqual(self.check(moved, fixed)[0], 0)
         self.assertEqual(self.check(fixed, moved)[0], 1)
 
+    def test_retired_hostname_allows_sql_backfill_migrations_but_blocks_other_sql(self):
+        base = self.commit({"README.md": "Project overview\n"})
+        backfill = (
+            "UPDATE images SET url = replace(url, 'https://api.data.sylphx.com/v1/objects/', "
+            "'https://api.sylphx.com/v1/objects/');\n"
+        )
+        ok_head = self.commit({
+            "drizzle/0037_canonical_data_object_urls.sql": backfill,
+            "crates/db/migrations/0042_backfill.sql": backfill,
+        })
+        rc, output = self.check(base, ok_head)
+        self.assertEqual(rc, 0, output)
+        bad_head = self.commit({"scripts/seed.sql": backfill})
+        rc, output = self.check(base, bad_head)
+        self.assertEqual(rc, 1, output)
+        self.assertIn("new retired-split-api-hostname 'scripts/seed.sql': api.data.sylphx.com (+1)", output)
+
     def test_rls_new_enable_requires_force_on_the_same_table(self):
         base = self.commit({"README.md": "Project overview\n"})
         head = self.commit({
