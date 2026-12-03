@@ -24,18 +24,10 @@ CONTRACT = "org:standards/universal-application-engineering-standard"
 _scope_spec = importlib.util.spec_from_file_location("source_scope", pathlib.Path(__file__).with_name("source_scope.py"))
 source_scope = importlib.util.module_from_spec(_scope_spec)
 _scope_spec.loader.exec_module(source_scope)
-_tenant_spec = importlib.util.spec_from_file_location("tenant_reads", pathlib.Path(__file__).with_name("tenant_reads.py"))
-tenant_reads = importlib.util.module_from_spec(_tenant_spec)
-_tenant_spec.loader.exec_module(tenant_reads)
-_deal_spec = importlib.util.spec_from_file_location("deal_randomness", pathlib.Path(__file__).with_name("deal_randomness.py"))
-deal_randomness = importlib.util.module_from_spec(_deal_spec)
-_deal_spec.loader.exec_module(deal_randomness)
-_portable_spec = importlib.util.spec_from_file_location("project_portability", pathlib.Path(__file__).with_name("project_portability.py"))
-project_portability = importlib.util.module_from_spec(_portable_spec)
-_portable_spec.loader.exec_module(project_portability)
-_deploy_spec = importlib.util.spec_from_file_location("deployment_ratchets", pathlib.Path(__file__).with_name("deployment_ratchets.py"))
-deployment_ratchets = importlib.util.module_from_spec(_deploy_spec)
-_deploy_spec.loader.exec_module(deployment_ratchets)
+tenant_reads = source_scope.load_sibling("tenant_reads")
+deal_randomness = source_scope.load_sibling("deal_randomness")
+project_portability = source_scope.load_sibling("project_portability")
+deployment_ratchets = source_scope.load_sibling("deployment_ratchets")
 BASELINE_MARKER = "# architecture-ratchet-v2"
 LEGACY_BASELINE_MARKER = "# architecture-ratchet-v1"
 SKIP = {"tests", "test", "fixtures", "__fixtures__", "__tests__", "examples", "docs",
@@ -156,10 +148,7 @@ def downstream_pattern(repository):
     return "(?:" + "|".join(re.escape(n).replace(r"\-", "[_-]") for n in sorted(tokens, key=lambda n: (-len(n), n))) + ")"
 
 
-def blank(text):
-    if "\n" not in text:
-        return " " * len(text)
-    return "\n".join(" " * len(part) for part in text.split("\n"))
+blank = source_scope.blank
 
 
 def _apply_spans(text, spans):
@@ -260,26 +249,10 @@ def brace_end(code, start):
 
 
 def matching_end(code, start, opening, closing):
-    size = len(code)
-    if start >= size:
+    if start >= len(code):
         return start
-    depth = 1
-    pos = start
-    find = code.find
-    next_open = find(opening, pos)
-    next_close = find(closing, pos)
-    while depth:
-        if next_close < 0:
-            return size
-        if 0 <= next_open < next_close:
-            depth += 1
-            pos = next_open + 1
-            next_open = find(opening, pos)
-        else:
-            depth -= 1
-            pos = next_close + 1
-            next_close = find(closing, pos)
-    return pos
+    end = source_scope.balanced_end(code, start, opening, closing)
+    return len(code) if end is None else end
 
 
 def loops(clean, code, suffix):

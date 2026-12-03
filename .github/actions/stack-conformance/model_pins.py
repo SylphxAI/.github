@@ -121,12 +121,6 @@ _SKIP_EXTENSIONS = SOURCE | {
 }
 
 
-def _blank_preserving_newlines(text):
-    if "\n" not in text:
-        return " " * len(text)
-    return "\n".join(" " * len(part) for part in text.split("\n"))
-
-
 def load_aliases(path=None):
     if path is None:
         return None  # Default: the product-facing <provider>/<line>-latest contract.
@@ -183,7 +177,7 @@ def config_view(text, suffix):
         group = m.group()
         if group.startswith(("#", "--", "//", "/*")):
             parts.append(text[last:m.start()])
-            parts.append(_blank_preserving_newlines(group))
+            parts.append(source_scope.blank(group))
             last = m.end()
     if not parts:
         return text
@@ -375,27 +369,7 @@ def metadata_ranges(clean, suffix, original=None):
     return ranges
 
 
-def balanced_end(code, start, opening, closing):
-    size = len(code)
-    if start >= size:
-        return None
-    depth = 1
-    pos = start
-    find = code.find
-    next_open = find(opening, pos)
-    next_close = find(closing, pos)
-    while depth:
-        if next_close < 0:
-            return None
-        if 0 <= next_open < next_close:
-            depth += 1
-            pos = next_open + 1
-            next_open = find(opening, pos)
-        else:
-            depth -= 1
-            pos = next_close + 1
-            next_close = find(closing, pos)
-    return pos
+balanced_end = source_scope.balanced_end
 
 
 def diagnostic_ranges(repository, path, clean, code):

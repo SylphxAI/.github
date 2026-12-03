@@ -6,6 +6,7 @@ flow remains part of the source inventory. Cosmetic functions are outside scope.
 """
 from __future__ import annotations
 
+import importlib.util
 import pathlib
 import posixpath
 import re
@@ -13,6 +14,10 @@ import tomllib
 import weakref
 import hashlib
 import json
+
+_scope_spec = importlib.util.spec_from_file_location("source_scope", pathlib.Path(__file__).with_name("source_scope.py"))
+source_scope = importlib.util.module_from_spec(_scope_spec)
+_scope_spec.loader.exec_module(source_scope)
 
 SOURCE = {".rs", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".java", ".lua", ".cs"}
 IDENT = r"[A-Za-z_$][\w$]*"
@@ -35,12 +40,6 @@ SCOPE_POLICY = pathlib.Path(__file__).resolve().parents[3] / "policy/deal-random
 _EXCLUDED_NAME = re.compile(r"(?:[._-](?:test|spec)|_test)\.")
 _DEAD_BRANCH = re.compile(r"\bif\s*\(\s*false\s*\)\s*\{")
 _USE_RNG = re.compile(r"\buse\s+[^;]*(?:rng|Rng|Random)")
-
-
-def _blank_preserving_newlines(text):
-    if "\n" not in text:
-        return " " * len(text)
-    return "\n".join(" " * len(part) for part in text.split("\n"))
 
 
 def excluded(path):
@@ -318,7 +317,7 @@ def dead_braced_branches(code, matching_end):
         stop = max(start, end - 1)
         if stop > last:
             parts.append(code[last:start])
-            parts.append(_blank_preserving_newlines(code[start:stop]))
+            parts.append(source_scope.blank(code[start:stop]))
             last = stop
     if not parts:
         return code
