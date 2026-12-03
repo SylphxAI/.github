@@ -19,12 +19,16 @@ finishes late is a no-op.
 | --- | --- |
 | the run's commit is `ahead` of the served one | `true` |
 | nothing served: the URL is 404/410, or the body holds no sha | `true` |
-| `identical`, `behind` or `diverged` | `false` |
-| the served sha or the comparison cannot be read (network, HTTP error, unknown commit) | `false`, with a `::warning::` |
+| verified `identical` or `behind` | `false` (successful skip) |
+| `diverged`, served read failure or comparison failure | `false` (job fails) |
 
-An undecidable case skips instead of publishing: the next passing run corrects it, while a regress puts
-an older build in front of whoever uses the link. The gate never fails the job over a decision; it fails
-only for a malformed `run-sha` or a GitHub-hosted runner (our own runners only).
+GitHub compare is attempted up to three times on a transport error, HTTP 5xx or an unusable JSON
+response, with delays of one and two seconds before the retries. Other HTTP errors fail immediately.
+A failed decision cannot publish or turn a skipped deployment into a successful job. The gate reads
+page 2 with one commit per page: GitHub returns the ancestry status without the first page’s
+changed-file patches. The compare response is capped at 64 MiB; served metadata stays capped at
+1 MiB. An oversized response is detected before parsing and fails explicitly instead of being
+truncated or retried.
 
 ## Inputs and outputs
 
@@ -63,8 +67,6 @@ placeholder with the reviewed commit of this repository.
 
 ## Tests
 
-`tests/test_pages_publish_gate.py` covers every row of the table with a stand-in compare call (ahead,
-identical, behind, diverged, compare error, unknown status), reading the served commit from JSON and
-plain text, the 404 and server-error paths, the outputs written to `$GITHUB_OUTPUT`, the token header of
-the compare request, the runner guard, and that the starter deploys from `workflow_run` with
-`cancel-in-progress: false`. Run them with `python -m unittest discover -s tests`.
+`tests/test_pages_publish_gate.py` covers the decision table, the exact retry budget, malformed and
+unavailable comparisons, served metadata, workflow outputs and the runner guard. Run it with
+`python3 -m unittest discover -s tests -p test_pages_publish_gate.py`.

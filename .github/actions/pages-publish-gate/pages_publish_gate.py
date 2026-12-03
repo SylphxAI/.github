@@ -5,20 +5,21 @@ Publish a commit only when it is ahead of the commit the preview serves.
 
   served sha missing, 404/410, or not a sha   publish  (nothing to protect)
   ahead                                       publish
-  identical, behind, diverged                 skip
-  served read or compare failed               skip + ::warning:: (the next run corrects it)
+  identical, behind                          skip
+  diverged, served read or compare failed    fail closed (exit 1)
 
-The token is read from GATE_TOKEN, never from an argument. The script exits 0 for every decision and
-2 only for a malformed run sha, so a gate that cannot decide never turns a green deploy red.
+The token is read from GATE_TOKEN, never from an argument. Invalid invocation exits 2.
 """
 
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -26,6 +27,10 @@ SHA = re.compile(r"^[0-9a-f]{7,40}$")
 FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 API = "https://api.github.com"
 TIMEOUT = 30
+SERVED_MAX_BYTES = 1 << 20
+COMPARE_MAX_BYTES = 64 << 20
+COMPARE_BACKOFF = (0, 1, 2)  # Initial attempt, then two bounded retries.
+COMPARE_STATUSES = ("ahead", "identical", "behind", "diverged")
 # Cloudflare Pages (*.pages.dev) answers urllib's default "Python-urllib/3.x" with HTTP 403.
 USER_AGENT = "sylphx-pages-publish-gate/1 (+https://github.com/SylphxAI/.github)"
 
@@ -34,15 +39,24 @@ class ReadError(Exception):
     """A request failed in a way that says nothing about what is served."""
 
 
-def http_get(url: str, headers: dict[str, str] | None = None) -> tuple[int, str]:
+class ResponseTooLarge(ReadError):
+    """The response exceeded its request-specific read limit."""
+
+
+def http_get(
+    url: str, headers: dict[str, str] | None = None, *, max_bytes: int = SERVED_MAX_BYTES
+) -> tuple[int, str]:
     """(status, body). An HTTP error status is returned; a network failure raises ReadError."""
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **(headers or {})})
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:  # noqa: S310 - https URLs from the caller
-            return resp.status, resp.read(1 << 20).decode("utf-8", "replace")
+            body = resp.read(max_bytes + 1)
+            if len(body) > max_bytes:
+                raise ResponseTooLarge(f"response exceeds {max_bytes:,}-byte limit")
+            return resp.status, body.decode("utf-8", "replace")
     except urllib.error.HTTPError as err:
         return err.code, ""
-    except (urllib.error.URLError, OSError, ValueError) as err:
+    except (OSError, ValueError, http.client.HTTPException) as err:
         raise ReadError(str(err)) from err
 
 
@@ -64,31 +78,52 @@ def decide(run_sha: str, served: str, compare) -> tuple[bool, str]:
     """(publish, reason). `compare(served, run_sha)` returns the compare API status or raises ReadError."""
     if not served:
         return True, "nothing served"
-    if run_sha.startswith(served):
-        return False, f"identical: the preview already serves {served}"
-    try:
-        status = compare(served, run_sha)
-    except ReadError as err:
-        return False, f"WARN could not compare {run_sha} with {served} ({err}); not publishing blind"
+    status = compare(served, run_sha)
     if status == "ahead":
         return True, f"ahead of {served}"
-    if status in ("identical", "behind", "diverged"):
+    if status in ("identical", "behind"):
         return False, f"{status}: the preview serves {served}"
-    return False, f"WARN could not compare {run_sha} with {served} (status '{status}'); not publishing blind"
+    if status == "diverged":
+        raise ReadError("the commits diverged; the run is not ahead of the served commit")
+    raise ReadError("compare did not establish ancestry")
 
 
 def github_compare(repository: str, token: str):
     def compare(served: str, run_sha: str) -> str:
-        code, body = http_get(
-            f"{API}/repos/{repository}/compare/{served}...{run_sha}?per_page=1",
-            {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
-        )
-        if code != 200:
-            raise ReadError(f"compare answered HTTP {code}")
-        try:
-            return str(json.loads(body).get("status", ""))
-        except (ValueError, AttributeError) as err:
-            raise ReadError("compare answered a body that is not JSON") from err
+        # GitHub includes changed-file patches only on the first page. The
+        # ancestry status is on later pages too, without the large patch list.
+        url = f"{API}/repos/{repository}/compare/{served}...{run_sha}?per_page=1&page=2"
+        last_error = ""
+        for delay in COMPARE_BACKOFF:
+            if delay:
+                time.sleep(delay)
+            try:
+                code, body = http_get(
+                    url,
+                    {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+                    max_bytes=COMPARE_MAX_BYTES,
+                )
+            except ResponseTooLarge:
+                # A deterministic overflow is not a transient JSON failure.
+                raise
+            except ReadError:
+                last_error = "compare request failed in transport"
+                continue
+            if 500 <= code < 600:
+                last_error = f"compare answered HTTP {code}"
+                continue
+            if code != 200:
+                raise ReadError(f"compare answered HTTP {code}")
+            try:
+                data = json.loads(body)
+            except ValueError:
+                last_error = "compare answered a body that is not JSON"
+                continue
+            status = data.get("status") if isinstance(data, dict) else None
+            if status in COMPARE_STATUSES:
+                return status
+            last_error = "compare returned JSON without a recognized ancestry status"
+        raise ReadError(f"{last_error} after {len(COMPARE_BACKOFF)} attempts")
 
     return compare
 
@@ -107,16 +142,18 @@ def read_served(url: str, key: str) -> tuple[str, str]:
 
 
 def emit(publish: bool, reason: str, served: str) -> None:
-    warn = reason.startswith("WARN ")
-    reason = reason.removeprefix("WARN ")
-    if warn:
-        print(f"::warning::preview publish skipped: {reason}")
-    else:
-        print(f"publish={str(publish).lower()}: {reason}")
+    print(f"publish={str(publish).lower()}: {reason}")
     out = os.environ.get("GITHUB_OUTPUT")
     if out:
         with open(out, "a", encoding="utf-8") as fh:
             fh.write(f"publish={str(publish).lower()}\nreason={reason}\nserved-sha={served}\n")
+
+
+def refuse(reason: str, served: str) -> int:
+    reason = " ".join(reason.splitlines()) + "; not publishing blind"
+    emit(False, reason, served)
+    print(f"::error::{reason}", file=sys.stderr)
+    return 1
 
 
 def main(argv: list[str] | None = None, compare=None) -> int:
@@ -140,15 +177,17 @@ def main(argv: list[str] | None = None, compare=None) -> int:
     if not served and args.served_sha_url:
         served, problem = read_served(args.served_sha_url, args.served_sha_key or "git_sha")
     if problem:
-        emit(False, f"WARN {problem}; not publishing blind", "")
-        return 0
+        return refuse(problem, "")
 
     if compare is None:
         if not args.repository:
             print("::error::repository is required", file=sys.stderr)
             return 2
         compare = github_compare(args.repository, os.environ.get("GATE_TOKEN", ""))
-    publish, reason = decide(run_sha, served, compare)
+    try:
+        publish, reason = decide(run_sha, served, compare)
+    except ReadError as err:
+        return refuse(f"could not compare {run_sha} with {served} ({err})", served)
     emit(publish, reason, served)
     return 0
 
