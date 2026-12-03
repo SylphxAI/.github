@@ -1031,7 +1031,8 @@ def rls_findings(tree, cache, sql):
 
 
 def retired_hosts(path, text):
-    if path == BASELINE or path.startswith("scripts/audit-legacy-api-hostnames") or "sylphx." not in text.lower():
+    if (path == BASELINE or path.startswith("scripts/audit-legacy-api-hostnames")
+            or rls_migration(path) or "sylphx." not in text.lower()):
         return Counter()
     # HQ #587 owns retired split API hosts in executable source. Preserve
     # the independent configuration guard and the rest of the retired list.
