@@ -33,6 +33,9 @@ _deal_spec.loader.exec_module(deal_randomness)
 _portable_spec = importlib.util.spec_from_file_location("project_portability", pathlib.Path(__file__).with_name("project_portability.py"))
 project_portability = importlib.util.module_from_spec(_portable_spec)
 _portable_spec.loader.exec_module(project_portability)
+_deploy_spec = importlib.util.spec_from_file_location("deployment_ratchets", pathlib.Path(__file__).with_name("deployment_ratchets.py"))
+deployment_ratchets = importlib.util.module_from_spec(_deploy_spec)
+_deploy_spec.loader.exec_module(deployment_ratchets)
 BASELINE_MARKER = "# architecture-ratchet-v2"
 LEGACY_BASELINE_MARKER = "# architecture-ratchet-v1"
 SKIP = {"tests", "test", "fixtures", "__fixtures__", "__tests__", "examples", "docs",
@@ -506,6 +509,42 @@ def named_bodies(clean, code, suffix, name_filter=None):
                 yield match["name"], match.start(), match.end(), brace_end(code, match.end())
 
 
+def jwks_cache_reads(body):
+    """Recognize individual key-cache reads, not a whole function or auth path."""
+    if "DecodingKey" not in body or "from_jwk" not in body:
+        return set()
+    offsets = set()
+    for binding in re.finditer(
+            r"\blet\s+(?:mut\s+)?(?P<cache>\w+)\s*=\s*(?P<owner>\w+)"
+            r"\s*\.\s*(?:keys|jwks_cache)\s*\.\s*lock\s*\(\s*\)\s*\.\s*await\s*;", body):
+        cache, owner = map(re.escape, binding.groups())
+        start = binding.end()
+        key = re.compile(
+            r"\blet\s+(?P<key>\w+)\s*=\s*(?:jsonwebtoken::)?DecodingKey\s*::\s*from_jwk"
+            r"\s*\(\s*(?P<read>" + cache + r")\s*\.\s*(?:as_ref\s*\(\s*\)\s*\.\s*and_then|find)\s*\(").search(body, start)
+        if not key:
+            continue
+        decode = re.compile(r"(?<![.\w])(?:jsonwebtoken::)?decode\s*::\s*<[^;()<>]+>\s*"
+                            r"\(\s*\w+\s*,\s*&\s*" + re.escape(key["key"]) + r"\s*,").search(body, key.end())
+        refresh_body = body[start:key.start()]
+        if not decode or not re.search(r"\b" + owner + r"\s*\.\s*jwks\b", refresh_body):
+            continue
+        # Do not reuse the proof across a different binding of either local.
+        if re.search(r"(?:\blet\s+(?:mut\s+)?|(?<![*\w.])\b)" + cache + r"\s*(?::|=(?!=|>))",
+                     refresh_body):
+            continue
+        if re.search(r"(?:\blet\s+(?:mut\s+)?|(?<![.\w])\b)" + re.escape(key["key"]) + r"\s*(?::|=(?!=|>))",
+                     body[key.end():decode.start()]):
+            continue
+        offsets.add(key.start("read"))
+        refresh = re.compile(r"(?<![.\w])" + cache + r"\s*\.\s*as_ref\s*\(\s*\)"
+                             r"\s*\.\s*(?:is_none|is_none_or)\s*\(")
+        offsets.update(match.start() for match in refresh.finditer(body, start, key.start()))
+        release = re.compile(r"\bdrop\s*\(\s*(" + cache + r")\s*\)")
+        offsets.update(match.start(1) for match in release.finditer(body, key.end(), decode.start()))
+    return offsets
+
+
 def economy_cache_reads(clean, code, suffix):
     if suffix not in {".java", ".rs", ".ts", ".tsx", ".js", ".mjs", ".cjs"}:
         return
@@ -519,6 +558,7 @@ def economy_cache_reads(clean, code, suffix):
         body = code[start:end]
         if non_economy_cache_context(name, code[header:start], body):
             continue
+        key_reads = jwks_cache_reads(body) if suffix == ".rs" else set()
         candidates = []
         # Java TemplateCache.getCache(), cached_price(), Cache::get(), etc.
         calls = r"\b([A-Za-z_$][\w$]*)\s*(?:(?:::|\.)\s*([A-Za-z_$][\w$]*))?\s*\("
@@ -552,7 +592,7 @@ def economy_cache_reads(clean, code, suffix):
         # two reads on one line as two ratcheted occurrences.
         seen = []
         for at, finish in sorted(candidates):
-            if not any(left <= at < right for left, right in seen):
+            if at - start not in key_reads and not any(left <= at < right for left, right in seen):
                 seen.append((at, finish))
                 yield at, finish
 
@@ -728,7 +768,7 @@ def scan_file(path, text, repository, declared, retired_routes, *, tree=None, _v
         return with_occurrences(out)
     if suffix == ".toml":
         try:
-            tomllib.loads(text)
+            data = tomllib.loads(text)
         except ValueError:
             raise ValueError("TOML could not be parsed; this file is not reviewed clean") from None
         if pathlib.PurePosixPath(path).name == "sylphx.toml":
@@ -741,10 +781,23 @@ def scan_file(path, text, repository, declared, retired_routes, *, tree=None, _v
                 out[-1]["span_sha256"] = hashlib.sha256(("production-database:" + path).encode()).hexdigest()
             if "min_instances" in text:
                 masked = _apply_spans(text, [(m.start(), m.end()) for m in _TOML_MASK_RE.finditer(text)])
+                _, blocks, (comments, comment_only) = deployment_ratchets.services(text, data)
+                intentional = set()
+                for block in blocks:
+                    line, floor = block.fields.get("min_instances"), block.data.get("min_instances")
+                    if line and type(floor) is int and (
+                            block.tier1 and floor >= 2 or floor == 1 and deployment_ratchets.permitted(
+                                comments, comment_only, line, deployment_ratchets.MIN_WAIVER)):
+                        intentional.add(line)
                 for m in _TOML_IDLE_FLOOR_RE.finditer(masked):
+                    if text.count("\n", 0, m.start()) + 1 in intentional:
+                        continue
                     add(m.start(), "C5", "idle-floor", "Positive service idle floor requires a recorded always-on decision with its reason")
         return with_occurrences(out)
     if suffix in CONFIG:
+        intentional = set(deployment_ratchets.ha_autoscalers(list(deployment_ratchets.yaml_documents(text)))) if (
+            ("minReplicas" in text or "minReplicaCount" in text) and
+            any(marker in text for marker in ("ha-tier", "always-on", "PodDisruptionBudget"))) else set()
         boundaries = [0] + [m.end() for m in re.finditer(r"(?m)^---[^\S\n]*\n", text)] + [len(text)]
         for offset, finish in zip(boundaries, boundaries[1:]):
             document = text[offset:finish]
@@ -758,6 +811,8 @@ def scan_file(path, text, repository, declared, retired_routes, *, tree=None, _v
                 add(offset + m.start(), "C5", "idle-floor", "Positive idle floor requires a recorded always-on decision with its reason")
             if request_driven and kind and kind.group(1) in {"HorizontalPodAutoscaler", "ScaledObject"}:
                 for m in re.finditer(r'(?m)^[^\S\n]*(?:minReplicas|minReplicaCount):\s*["\x27]?([1-9]\d*)', document):
+                    if int(m[1]) >= 2 and text.count("\n", 0, offset + m.start()) + 1 in intentional:
+                        continue
                     add(offset + m.start(), "C5", "idle-floor", "Request-driven autoscaler retains idle replicas without an always-on decision")
             if kind and kind.group(1) == "CronJob":
                 for m in re.finditer(r"(?m)^\s*schedule:\s*.+", document):

@@ -196,6 +196,34 @@ Test/fixture paths, Markdown, docs directories, and the checker itself are out
 of scope. The retired-host rule also exempts the dedicated audit scripts and
 the stack baseline. None of these rules can be waived by adding baseline records.
 
+## New deployment and first-frame regressions
+
+With a Git base, the checker refuses these new lines/blocks; it does not
+require cleaning up inherited manifests or seed a baseline for these checks.
+Results identify the rule, file and line in the annotations and under
+`new_line_ratchets` in the JSON report.
+
+| Rule | Refusal |
+| --- | --- |
+| `ha-no-public-max-instances-one` | Adding `max_instances = 1` to a public `[[services]]` entry in `sylphx.toml`. |
+| `ha-tier1-min-instances-floor` | Adding a floor below two on a service marked `# ha-tier: 1` or `# always-on: <reason>`, including lowering a previously marked floor of two or more. |
+| `ha-no-unwaived-recreate` | Adding `spec.strategy.type: Recreate` to an `apps/v1` Deployment. |
+| `strict-env-isolation-required` | Adding a service block to a v2 manifest without `env_isolation = "strict"`. Editing an existing service does not trigger it. |
+| `k8s-job-ttl-required` | Adding a standalone `batch/v1` Job without `spec.ttlSecondsAfterFinished`. A CronJob or embedded template is not a standalone Job. |
+| `hq510-ssr-auth-theme-flash` | Adding both a null-initialized user/session hook and an effect that copies SSR props into its setter, or adding a literal theme-storage read at module/render scope. A `typeof window` branch in render still diverges at hydration. |
+
+Use a reasoned `# ha-singleton-fenced:`, `# ha-tier1-downgrade-approved:`,
+or `# ha-recreate-fenced:` comment on or immediately above the affected
+line, respectively. C5 allows intentional floors of at least two on annotated
+request-driven autoscalers (`ha-tier-1: "true"` or `always-on: "true"`),
+or when the same manifest stream contains a PDB selecting the target's pods
+in the same namespace. The marker does not exempt single-replica YAML floors.
+
+The checks recognize literal service blocks, Kubernetes block mappings and
+ordinary TSX/JSX declarations; they do not render Helm, resolve YAML aliases,
+or infer hydration behavior through arbitrary helper calls. Test fixtures,
+GitHub workflow YAML, and UI tests and stories are out of scope.
+
 ## Public boundary (zero knowledge)
 
 The same Git-base ratchet checks new literal occurrences, not inherited copy or
@@ -425,7 +453,9 @@ Typed permission-grant handlers and claims with a `CacheKey` parameter and
 a typed `lease_*` parameter are excluded when their signature and body have no
 economic terms or grant call. Economic names, types or operations keep those
 handlers in scope. Recognition is structural; remaining ambiguous candidates
-need classification, not a claim that an exploit exists. Indirect helpers,
+need classification, not a claim that an exploit exists. Rust JWKS reads tied
+locally to a decoding key and its JWT verification call are not economy reads;
+other cache reads in the same function remain checked. Indirect helpers,
 renamed imports, computed routes and arbitrary data flow still need review.
 Java is supported by this cache rule; it does not gain the other C1–C7 rules.
 Legacy Java comment bytes are preserved when they are not UTF-8.
