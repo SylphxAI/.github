@@ -141,7 +141,7 @@ def source_profile(tree):
             line_sources[name] = bind(PREFIX + name + ".py", ast.parse, required=missing)
     if "platform_ratchets" in line_sources:
         bind("policy/architecture-repositories.json", json.loads, required="product scope catalog missing")
-        bind(portable_path, ast.parse, required="platform ratchet lexical views missing")
+        bind(portable_path, ast.parse, required="project portability checker source missing")
     if texts["stack_conformance.py"] is None or "stack_conformance.py" not in (texts["action.yml"] or ""):
         raise ValueError("unrecognized stack checker entrypoint")
     module = ast.parse(texts["stack_conformance.py"])

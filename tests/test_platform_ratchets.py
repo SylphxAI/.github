@@ -3,7 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 import unittest
-from test_stack_conformance import GitTest, ROOT, sc
+from test_stack_conformance import GitTest, ROOT, WithoutSources, sc
 
 hq = sc.platform_ratchets
 APP = "SylphxAI/viszy.ai"
@@ -81,6 +81,8 @@ class PlatformRatchetsTest(unittest.TestCase):
             self.assertEqual(sc.adoption.load_registry()["profiles"][sc.adoption.profile_id(profile)], profile)
             for path in (sc.adoption.PREFIX + "platform_ratchets.py", "policy/architecture-repositories.json"):
                 self.assertEqual(profile["sources"][path], hashlib.sha256(tree.read(path).encode()).hexdigest())
+            with self.assertRaisesRegex(ValueError, "product scope catalog missing"):
+                sc.adoption.source_profile(WithoutSources(tree, "policy/architecture-repositories.json"))
         rules = {hq.APP_RULE, hq.ENGINE_RULE}
         self.assertTrue(rules <= set(profile["rules"]))
         self.assertTrue(rules.isdisjoint(sc.adoption.current_rules()))

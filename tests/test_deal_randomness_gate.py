@@ -1,5 +1,4 @@
 """The shipped CLI enforces deal sources and the exact inherited-debt ratchet."""
-import pathlib
 import tempfile
 import unittest
 import contextlib
@@ -9,6 +8,7 @@ import json
 from unittest import mock
 
 from test_rule_adoption import Fixture, OLD, UNKNOWN, WORKFLOW, ROOT, sc, workflow
+from test_stack_conformance import WithoutSources
 
 SOURCE = "src/deck.ts"
 BAD = "export function dealCards() { return Math.random(); }\n"
@@ -66,20 +66,14 @@ class DealRandomnessGateTests(unittest.TestCase):
 
     def test_registered_capability_binds_its_source_module(self):
         self.assertIn(RULE, sc.adoption.current_rules())
-        action = pathlib.Path(sc.__file__).parent
-        files = {sc.adoption.PREFIX + p.name: p.read_text() for p in action.glob("*.py")}
-        files[sc.adoption.PREFIX + "action.yml"] = (action / "action.yml").read_text()
-        files["policy/deal-randomness-scope.json"] = (action.parents[2] / "policy/deal-randomness-scope.json").read_text()
-        for dependency in ("scripts/source_provenance.py", "policy/source-relocations.json",
-                           ".github/actions/auth-surface-guard/check.py"):
-            files[dependency] = (ROOT / dependency).read_text()
-        profile = sc.adoption.source_profile(sc.DictTree(files))
-        self.assertIn(RULE, profile["rules"])
-        self.assertIn(sc.adoption.PREFIX + "deal_randomness.py", profile["sources"])
-        self.assertIn("policy/deal-randomness-scope.json", profile["sources"])
-        del files[sc.adoption.PREFIX + "deal_randomness.py"]
-        with self.assertRaisesRegex(ValueError, "deal randomness checker source missing"):
-            sc.adoption.source_profile(sc.DictTree(files))
+        source = sc.adoption.PREFIX + "deal_randomness.py"
+        with sc.Tree(str(ROOT), "HEAD") as tree:
+            profile = sc.adoption.source_profile(tree)
+            self.assertIn(RULE, profile["rules"])
+            self.assertIn(source, profile["sources"])
+            self.assertIn("policy/deal-randomness-scope.json", profile["sources"])
+            with self.assertRaisesRegex(ValueError, "deal randomness checker source missing"):
+                sc.adoption.source_profile(WithoutSources(tree, source))
 
     def test_unrecorded_inherited_deal_is_a_notice_then_secure_source_passes(self):
         f = self.fixture()

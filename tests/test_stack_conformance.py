@@ -19,6 +19,19 @@ SPEC = importlib.util.spec_from_file_location(
 sc = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(sc)
 
+class WithoutSources:
+    """Immutable checker tree with selected dependency blobs removed."""
+
+    def __init__(self, tree, *paths):
+        self.tree, self.removed = tree, frozenset(paths)
+
+    def paths(self):
+        return [path for path in self.tree.paths() if path not in self.removed]
+
+    def read(self, path):
+        return None if path in self.removed else self.tree.read(path)
+
+
 BUN = "FROM oven/bun:1.4.0-alpine@sha256:abc AS builder\nRUN bun install\nFROM oven/bun:1.4.0-alpine AS runner\nCMD [\"bun\", \"run\", \"src/main.ts\"]\n"
 NITRO = 'FROM node:22-alpine\nCMD ["node", ".output/server/index.mjs"]\n'
 RUST = "FROM rust:1.90 AS build\nFROM gcr.io/distroless/cc-debian12\nCMD [\"/app\"]\n"
