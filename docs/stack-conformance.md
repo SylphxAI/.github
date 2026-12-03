@@ -20,6 +20,14 @@ This is a ratchet in the style of Betterer, scoped like a Backstage Tech
 Insights check: existing debt is recorded once, and new debt fails at the pull
 request instead of being found by a later audit.
 
+Content scans read regular files from the committed Git tree, never symlink
+payloads or checkout contents. An ordinary TOML alias may point directly to a
+tracked TOML file in the same checked source scope; only the target is scanned.
+Policy inputs (for example workflows, baselines, `Cargo.toml`, and
+`sylphx.toml`) must be regular files. Links outside the repository, dangling
+links, chains, directory targets, and links that would hide a checked input are
+refused. Git modes and object IDs still participate in source-bound checks.
+
 ## Passwordless auth surface
 
 The optimistic gate runs `auth-surface: diff` in the required `stack` job on

@@ -60,6 +60,7 @@ RETIRED_HOST_CATEGORY = "retired-split-api-hostname"
 RLS_CATEGORY = "rls-without-force"
 WHOLESALE_CATEGORY = "bespoke-partner-wholesale-route"
 REGULAR_FILE_MODES = {"100644", "100755"}
+SYMLINK_MODE = "120000"
 ZK_PLUMBING = "zk-internal-api-plumbing-leak"
 ZK_DOCS = "zk-public-docs-split-brain-leak"
 ZK_WHITELABEL = "zk-cross-entity-whitelabel-leak"
@@ -428,17 +429,19 @@ class Tree:
             metadata, path = entry.split("\t", 1)
             mode, kind, oid = metadata.split()
             self._entries[path] = (mode, oid)
-            self._paths.append(path)
-            if kind == "blob":
+            if mode != SYMLINK_MODE:
+                self._paths.append(path)
+            if kind == "blob" and mode in REGULAR_FILE_MODES:
                 self._blobs[path] = oid
         self._reader = None
         self._finish = None
         self._prefetch()
 
     def entries(self):
+        """All tracked leaf identities, including symlinks and gitlinks."""
         return self._entries
 
-    def _prefetch(self, requested=()):
+    def _prefetch(self, requested=(), *, link_oids=()):
         # Include every ordinary scan input in this tree in the same request.
         # An explicitly requested nonstandard baseline/Dockerfile is an input
         # too, independent of its extension. Missing assets need no download.
@@ -446,6 +449,7 @@ class Tree:
             return
         objects = {oid for path, oid in self._blobs.items()
                    if oid in self._missing and (blob_candidate(path) or path in requested)}
+        objects.update(self._missing.intersection(link_oids))
         if not objects:
             return
         fetch_missing_blobs(self.repo, self.rev, objects)
@@ -455,6 +459,7 @@ class Tree:
                              "; blob:none/partial checkout source was not reviewed")
 
     def paths(self) -> list[str]:
+        """Scan paths; symlink metadata lives only in entries()."""
         return self._paths
 
     def blob_oid(self, path: str) -> str | None:
@@ -472,6 +477,26 @@ class Tree:
             return None
         if oid in self._missing:
             self._prefetch({path})
+        return self._read_blob(oid, encoding_errors)
+
+    def symlink_targets(self):
+        """Yield metadata-only links and their direct, committed file targets."""
+        links = [(path, oid) for path, (mode, oid) in self._entries.items() if mode == SYMLINK_MODE]
+        if not links:
+            return
+        self._prefetch(link_oids={oid for _, oid in links})
+        directories = {""}
+        for path in self._entries:
+            parent = posixpath.dirname(path)
+            while parent not in directories:
+                directories.add(parent)
+                parent = posixpath.dirname(parent)
+        for path, oid in links:
+            value = self._read_blob(oid, "surrogateescape")
+            target = tracked_link_target(path, value, directories)
+            yield path, target if target in self._blobs else None
+
+    def _read_blob(self, oid, encoding_errors):
         self._reads += 1
         now = time.monotonic()
         if self._progress is not None and now - self._last_progress >= 5:
@@ -565,6 +590,64 @@ class DictTree:
         import hashlib
         return {path: ("100644", hashlib.sha1(b"blob " + str(len(value.encode())).encode()
                      + b"\0" + value.encode()).hexdigest()) for path, value in self.files.items()}
+
+
+def tracked_link_target(path, value, directories):
+    """Resolve one relative Git link without following any filesystem entry."""
+    if not value or value.startswith("/") or "\0" in value:
+        return None
+    target = posixpath.dirname(path)
+    for component in value.split("/"):
+        # Do not normalize through missing components, other links or gitlinks.
+        if target not in directories:
+            return None
+        if component == "..":
+            if not target:
+                return None
+            target = posixpath.dirname(target)
+        elif component not in {"", "."}:
+            target = posixpath.join(target, component)
+    return target
+
+
+def link_errors(tree, repository, baseline=BASELINE, source_roots=()):
+    baseline = posixpath.normpath(baseline)
+    shards = baseline_shard_dir(baseline) + "/"
+    portable = architecture.project_portability
+    owner, _, repo = repository.lower().partition("/")
+    separate_entity = bool(repo and owner in ZK_OTHER_ENTITIES)
+
+    def scope(path):
+        return next((row["prefix"] for row in source_roots if path.startswith(row["prefix"] + "/")), "")
+
+    def local_path(path, root):
+        return path[len(root) + 1:] if root else path
+
+    def ordinary_toml(path, root):
+        local = local_path(path, root)
+        return (path.endswith(".toml") and posixpath.basename(path) not in {"Cargo.toml", "sylphx.toml"}
+                and ratchet_scope(path) and not (architecture.excluded(local) or portable.manifest(local)
+                    or model_pins.excluded(path) or model_pins.exemption(repository, path)))
+
+    def content_input(path, root):
+        local = local_path(path, root)
+        return (blob_candidate(path) or blob_candidate(local) or portable.supported(local))
+
+    for path, target in tree.symlink_targets():
+        root = scope(path)
+        local = local_path(path, root)
+        if target is None:
+            reason = "must point directly to a tracked regular file inside the repository"
+        elif (root != scope(target) or local == baseline or (local.startswith(shards) and local.endswith(".txt"))
+              or migration_config(local) or zk_rules(path, separate_entity)):
+            reason = "cannot substitute for a policy input or cross a checked source root"
+        elif not (content_input(path, root) or content_input(target, root)):
+            continue
+        elif ordinary_toml(path, root) and ordinary_toml(target, root):
+            continue  # The canonical regular file is the only content input.
+        else:
+            reason = "cannot alias a checked input under a different format or policy scope"
+        yield f"tracked symlink {path!r} {reason}"
 
 
 def git(repo: str, *args: str) -> str:
@@ -857,7 +940,7 @@ def departures(tree) -> list[str]:
 
 def shadow_instruction_paths(tree) -> set[str]:
     paths = set()
-    for path in tree.paths():
+    for path in tree.entries():
         *directories, name = path.split("/")
         if name.lower() in SHADOW_INSTRUCTION_NAMES and SHADOW_INSTRUCTION_FIXTURE_DIRS.isdisjoint(directories):
             paths.add(path)
@@ -1364,6 +1447,7 @@ def cmd_check(args) -> int:
         source_base = base_tree
         source_roots = source_provenance.roots(args.repo, args.base, args.head, args.repository,
             getattr(args, "source_provenance_policy", source_provenance.POLICY))
+        errors.extend(link_errors(head, args.repository, args.baseline, source_roots))
         outer_head = source_provenance.outer(head, source_roots)
         outer_base = source_provenance.outer(source_base, source_roots) if source_base else None
         errors += staged_retirement.check(outer_head, outer_base, head_baseline, base_baseline,
@@ -1504,6 +1588,9 @@ def cmd_scan(args) -> int:
     print(f"# Recorded departures from the default stack ({STACK_STANDARD}; {CLEAN_CUT}).")
     print("# This list may only shrink; the stack-conformance check enforces it.")
     tree = Tree(args.repo, args.rev)
+    roots = source_provenance.roots(args.repo, None, args.rev, args.repository)
+    if errors := list(link_errors(tree, args.repository, source_roots=roots)):
+        raise ValueError("; ".join(errors))
     for line in departures(tree):
         print(line)
     models = model_pins.scan(tree, getattr(args, "repository", ""), model_pins.load_aliases(getattr(args, "model_aliases", None)), architecture.source_views)
