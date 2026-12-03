@@ -231,19 +231,23 @@ class PublicGuardTests(unittest.TestCase):
         self.assertNotIn(sc.adoption.PREFIX + "tenant_reads.py", profile["sources"])
         self.assertNotIn(RULE, profile["rules"])
         self.assertIn(RULE, sc.adoption.current_rules())
-        files = {sc.adoption.PREFIX + name: (ACTION / name).read_text() for name in (
-            "action.yml", "stack_conformance.py", "architecture.py", "model_pins.py", "tenant_reads.py",
-            "deal_randomness.py", "no_force_push.py", "project_portability.py", "staged_retirement.py", "rust_reachability.py")}
-        files["policy/deal-randomness-scope.json"] = (ACTION.parents[2] / "policy/deal-randomness-scope.json").read_text()
-        for dependency in ("scripts/source_provenance.py", "policy/source-relocations.json",
-                           ".github/actions/auth-surface-guard/check.py"):
-            files[dependency] = (ROOT / dependency).read_text()
-        current = sc.adoption.source_profile(sc.DictTree(files))
-        self.assertIn(sc.adoption.PREFIX + "tenant_reads.py", current["sources"])
-        self.assertIn(RULE, current["rules"])
-        del files[sc.adoption.PREFIX + "tenant_reads.py"]
-        with self.assertRaisesRegex(ValueError, "checker source missing"):
-            sc.adoption.source_profile(sc.DictTree(files))
+        # Exercise the actual shipped dependency inventory. This test owns
+        # only tenant_reads.py, not a second list of checker dependencies.
+        tenant_path = sc.adoption.PREFIX + "tenant_reads.py"
+        with sc.Tree(str(ROOT), "HEAD") as tree:
+            current = sc.adoption.source_profile(tree)
+            self.assertIn(tenant_path, current["sources"])
+            self.assertIn(RULE, current["rules"])
+
+            class WithoutTenantReader:
+                def paths(self):
+                    return [path for path in tree.paths() if path != tenant_path]
+
+                def read(self, path):
+                    return tree.read(path) if path != tenant_path else None
+
+            with self.assertRaisesRegex(ValueError, "tenant declaration checker source missing"):
+                sc.adoption.source_profile(WithoutTenantReader())
 
     def test_removed_declaration_and_unreadable_declaration_fail(self):
         f = self.fixture()
