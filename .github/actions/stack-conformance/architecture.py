@@ -69,9 +69,9 @@ _SOURCE_TOKEN_OTHER = re.compile(
     r"//[^\n]*|/\*.*?\*/|\br(\#*)\"[\s\S]*?\"\1|\"(?:\\.|[^\"\\])*\"|\x27(?:\\.|[^\x27\\])*\x27|`(?:\\.|[^`\\])*`",
     re.S,
 )
-_RS_CFG_TEST_MOD = re.compile(
-    r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{"
-)
+_RS_CFG_TEST = re.compile(r"#\s*(!?)\s*\[\s*cfg\s*\(\s*test\s*,?\s*\)\s*\]")
+_RS_ITEM_EDGE = re.compile(r"[({\[;},]")
+_RS_ITEM_PAIRS = {"(": ")", "[": "]", "{": "}"}
 _RS_TEST_FN = re.compile(
     r"#\[(?:(?:tokio|async_std)::)?test(?:\([^\]]*\))?\]\s*(?:#\[[^\]]*\]\s*)*(?:async\s+)?fn\s+\w+[^;{]*\{"
 )
@@ -225,11 +225,13 @@ def source_views(text, suffix, *, test_bodies=False, legacy_rust=False):
         comment_free = ("".join(clean_parts) + text[last_clean:]) if clean_parts else text
         if suffix == ".rs" and not test_bodies:
             # Inline test modules are fixtures too; do not hide adjacent production.
-            if "#[cfg(test)]" in code_str:
-                rs_mod_spans = [(m.start(), brace_end(code_str, m.end())) for m in _RS_CFG_TEST_MOD.finditer(code_str)]
-                if rs_mod_spans:
-                    comment_free = _apply_spans(comment_free, list(rs_mod_spans))
-                    code_str = _apply_spans(code_str, rs_mod_spans)
+            if "cfg" in code_str and "test" in code_str:
+                cfg_spans = [(m.start(), brace_end(code_str, parent + 1) if m[1] and parent >= 0 else
+                              len(code_str) if m[1] else rust_item_end(code_str, m.end()))
+                             for m, parent in rust_test_attributes(code_str)]
+                if cfg_spans:
+                    comment_free = _apply_spans(comment_free, list(cfg_spans))
+                    code_str = _apply_spans(code_str, cfg_spans)
             if "#[" in code_str and "test" in code_str:
                 rs_fn_spans = [(m.start(), brace_end(code_str, m.end())) for m in _RS_TEST_FN.finditer(code_str)]
                 if rs_fn_spans:
@@ -242,6 +244,26 @@ def source_views(text, suffix, *, test_bodies=False, legacy_rust=False):
                 comment_free = _apply_spans(comment_free, list(sh_spans))
                 code_str = _apply_spans(code_str, sh_spans)
         return comment_free, code_str, comments
+
+
+def rust_test_attributes(code):
+    matches = {m.start(): m for m in _RS_CFG_TEST.finditer(code)}
+    return ((matches[pos], parent) for pos, parent in source_scope.depths(code, matches))
+
+
+def rust_item_end(code, start):
+    # Skip grouped attributes/arguments. Stop at this item's body or
+    # terminator, never at the next production sibling.
+    assignment = re.match(r"\s*(?:#\s*\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:const|static|type|use|let)\b(?!\s+(?:unsafe\s+)?fn\b)", code[start:])
+    while edge := _RS_ITEM_EDGE.search(code, start):
+        c = edge.group()
+        if c in _RS_ITEM_PAIRS:
+            start = matching_end(code, edge.end(), c, _RS_ITEM_PAIRS[c])
+            if c == "{" and not assignment:
+                return start
+        else:
+            return edge.start() if c == "}" else edge.end()
+    return len(code)
 
 
 def brace_end(code, start):

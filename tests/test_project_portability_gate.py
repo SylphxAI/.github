@@ -1,9 +1,9 @@
 """The delivered CLI refuses new debt and keeps inherited baselines shrinking."""
-import pathlib
 import tempfile
 import unittest
 
 from test_rule_adoption import Fixture, OLD, UNKNOWN, WORKFLOW, ROOT, sc, workflow
+from test_stack_conformance import WithoutSources
 
 SOURCE = 'src/client.ts'
 BAD = 'export const origin = "https://api.tenant.svc.cluster.local";\n'
@@ -277,33 +277,20 @@ class ProjectPortabilityGateTests(unittest.TestCase):
 
     def test_capability_profile_binds_the_executable_module(self):
         self.assertIn(RULE, sc.adoption.current_rules())
-        action = pathlib.Path(sc.__file__).parent
-        files = {sc.adoption.PREFIX + p.name: p.read_text() for p in action.iterdir() if p.suffix in {'.py', '.json'}}
-        files[sc.adoption.PREFIX + 'action.yml'] = (action / 'action.yml').read_text()
-        files['policy/deal-randomness-scope.json'] = (ROOT / 'policy/deal-randomness-scope.json').read_text()
-        for dependency in ("scripts/source_provenance.py", "policy/source-relocations.json",
-                           ".github/actions/auth-surface-guard/check.py"):
-            files[dependency] = (ROOT / dependency).read_text()
-        profile = sc.adoption.source_profile(sc.DictTree(files))
-        self.assertEqual(sc.adoption.load_registry()['profiles'][sc.adoption.profile_id(profile)], profile)
-        self.assertIn(RULE, profile['rules'])
-        self.assertIn(sc.adoption.PREFIX + 'project_portability.py', profile['sources'])
-        self.assertIn(sc.adoption.PREFIX + 'rust_reachability.py', profile['sources'])
-        rust_path = sc.adoption.PREFIX + 'rust_reachability.py'
-        rust_source = files.pop(rust_path)
-        with self.assertRaisesRegex(ValueError, 'Rust reachability checker source missing'):
-            sc.adoption.source_profile(sc.DictTree(files))
-        files[rust_path] = rust_source
-        auth_path = '.github/actions/auth-surface-guard/check.py'
-        self.assertIn(auth_path, profile['sources'])
-        self.assertNotIn('auth-surface', profile['rules'])
-        auth_source = files.pop(auth_path)
-        with self.assertRaisesRegex(ValueError, 'auth surface checker source missing'):
-            sc.adoption.source_profile(sc.DictTree(files))
-        files[auth_path] = auth_source
-        del files[sc.adoption.PREFIX + 'project_portability.py']
-        with self.assertRaisesRegex(ValueError, 'project portability checker source missing'):
-            sc.adoption.source_profile(sc.DictTree(files))
+        portable = sc.adoption.PREFIX + 'project_portability.py'
+        rust = sc.adoption.PREFIX + 'rust_reachability.py'
+        auth = '.github/actions/auth-surface-guard/check.py'
+        with sc.Tree(str(ROOT), "HEAD") as tree:
+            profile = sc.adoption.source_profile(tree)
+            self.assertEqual(sc.adoption.load_registry()['profiles'][sc.adoption.profile_id(profile)], profile)
+            self.assertIn(RULE, profile['rules'])
+            self.assertTrue({portable, rust, auth} <= profile['sources'].keys())
+            self.assertNotIn('auth-surface', profile['rules'])
+            for path, error in ((portable, 'project portability checker source missing'),
+                                (rust, 'Rust reachability checker source missing'),
+                                (auth, 'auth surface checker source missing')):
+                with self.subTest(path=path), self.assertRaisesRegex(ValueError, error):
+                    sc.adoption.source_profile(WithoutSources(tree, path))
 
 
 if __name__ == '__main__':

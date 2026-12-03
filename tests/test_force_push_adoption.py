@@ -67,22 +67,11 @@ class ForcePushAdoptionTests(unittest.TestCase):
         # The staged source profile must bind the new module's bytes. Historical
         # profiles without that module keep their original identity.
         import hashlib
-        directory = ROOT / sc.adoption.PREFIX
-        files = {sc.adoption.PREFIX + path.name: path.read_text()
-                 for path in directory.iterdir()
-                 if path.suffix in (".py", ".json") or path.name == "action.yml"}
-        scope_path = "policy/deal-randomness-scope.json"
-        files[scope_path] = (ROOT / scope_path).read_text()
-        for dependency in ("scripts/source_provenance.py", "policy/source-relocations.json",
-                           ".github/actions/auth-surface-guard/check.py"):
-            files[dependency] = (ROOT / dependency).read_text()
-        tree = sc.DictTree(files)
-        source = sc.adoption.source_profile(tree)
-        self.assertEqual(source, sc.adoption.source_profile(sc.Tree(str(ROOT), "HEAD")))
-        self.assertIn("force-push", source["rules"])
-        self.assertIn(sc.adoption.PREFIX + "no_force_push.py", source["sources"])
-        self.assertEqual(source["sources"][sc.adoption.PREFIX + "no_force_push.py"],
-                         hashlib.sha256((ROOT / sc.adoption.PREFIX / "no_force_push.py").read_bytes()).hexdigest())
+        path = sc.adoption.PREFIX + "no_force_push.py"
+        with sc.Tree(str(ROOT), "HEAD") as tree:
+            source = sc.adoption.source_profile(tree)
+            self.assertIn("force-push", source["rules"])
+            self.assertEqual(source["sources"][path], hashlib.sha256(tree.read(path).encode()).hexdigest())
 
 
 if __name__ == "__main__":

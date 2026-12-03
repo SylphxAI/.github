@@ -69,7 +69,8 @@ TREE_RATCHET_CATEGORIES = {SHADOW_INSTRUCTION_CATEGORY, RETIRED_HOST_CATEGORY, R
                           ZK_PLUMBING, ZK_DOCS, ZK_WHITELABEL, ZK_LEGAL,
                           "strict-env-isolation-required", "ha-no-public-max-instances-one",
                           "ha-tier1-min-instances-floor", "ha-no-unwaived-recreate", "k8s-job-ttl-required",
-                          "hq510-ssr-auth-theme-flash", "next-force-static-cache-bound", "client-ad-conversion-postback"}
+                          "hq510-ssr-auth-theme-flash", "next-force-static-cache-bound", "client-ad-conversion-postback",
+                          "product-platform-bypass", "engine-product-policy"}
 RETIRED_HOSTS = re.compile(
     r"(?<![a-z0-9_.-])(?:api\.(?:identity|commerce|compute|data|events|observability|sandboxes)\.sylphx\.com"
     r"|(?:api\.)?sandboxes\.sylphx\.net|(?:api\.)?models\.sylphx\.ai"
@@ -219,6 +220,7 @@ _architecture_spec.loader.exec_module(architecture)
 
 ssr_flash = architecture.source_scope.load_sibling("ssr_flash")
 web_ratchets = architecture.source_scope.load_sibling("web_ratchets")
+platform_ratchets = architecture.source_scope.load_sibling("platform_ratchets")
 
 model_pins = architecture.source_scope.load_sibling("model_pins")
 
@@ -1031,7 +1033,11 @@ def rls_findings(tree, cache, sql):
 def retired_hosts(path, text):
     if path == BASELINE or path.startswith("scripts/audit-legacy-api-hostnames") or "sylphx." not in text.lower():
         return Counter()
-    return Counter(host.lower() for host in RETIRED_HOSTS.findall(text))
+    # HQ #587 owns retired split API hosts in executable source. Preserve
+    # the independent configuration guard and the rest of the retired list.
+    hosts = (host.lower() for host in RETIRED_HOSTS.findall(text))
+    covered_by_source_rule = platform_ratchets.source_path(path, architecture)
+    return Counter(host for host in hosts if not (covered_by_source_rule and host in platform_ratchets.SPLIT_HOSTS))
 
 
 def regular_paths(entries, paths):
@@ -1259,16 +1265,30 @@ RATCHETS = (
 )
 
 
-def new_line_findings(head, base, changed):
+def ratchets_for(repository):
+    repository = repository.lower()
+    if repository in platform_ratchets.ENGINES:
+        scope, engine = platform_ratchets.engine_path, True
+    elif platform_ratchets.product_repository(repository, architecture.CATALOG_DATA):
+        scope, engine = platform_ratchets.production_path, False
+    else:
+        return RATCHETS
+    return (*RATCHETS, (lambda path: scope(path, architecture), True,
+                       lambda path, text, _old, lines: platform_ratchets.findings(
+                           path, text, lines, architecture, engine=engine)))
+
+
+def new_line_findings(head, base, changed, repository=""):
     """Read changed regular blobs once and dispatch every applicable rule."""
     before, after = base.entries(), head.entries()
     candidates = {}
+    ratchets = ratchets_for(repository)
     for path in sorted(regular_paths(after, changed)):
         if before.get(path) == after[path]:
             continue
         lines = changed[path]
         line_scope = lines and ratchet_scope(path) and not architecture.excluded(path)
-        checks = [check for scope, needs_lines, check in RATCHETS if (line_scope or not needs_lines) and scope(path)]
+        checks = [check for scope, needs_lines, check in ratchets if (line_scope or not needs_lines) and scope(path)]
         if checks:
             candidates[path] = lines, checks
     head._prefetch(candidates)
@@ -1283,18 +1303,19 @@ def new_line_findings(head, base, changed):
                     yield {"path": path, "line": line, "rule": rule, "reason": reason}
 
 
-def added_lines(repo, base, head):
+def added_lines(repo, base, head, repository=""):
     """NUL-delimited names and hunk line numbers; source text is never logged."""
     if not base:
         return None
     paths = git(repo, "diff", "--name-only", "--no-renames", "-z", base, head, "--").split("\0")
     changed = {}
+    ratchets = ratchets_for(repository)
     for path in filter(None, paths):
         # Only structural source/configuration consumes line hunks. Retain
         # other changed names for contract/schema rescan triggers, but never
         # materialize an unrelated binary asset just to calculate its diff.
         line_scope = ratchet_scope(path) and not architecture.excluded(path)
-        if (not (line_scope and any(needs_lines and scope(path) for scope, needs_lines, _ in RATCHETS))
+        if (not (line_scope and any(needs_lines and scope(path) for scope, needs_lines, _ in ratchets))
                 and (architecture.excluded(path)
                      or pathlib.PurePosixPath(path).suffix not in architecture.SOURCE | architecture.CONFIG)):
             changed[path] = set()
@@ -1488,7 +1509,7 @@ def cmd_check(args) -> int:
         today = datetime.date.fromisoformat(args.today) if args.today else datetime.datetime.now(
             datetime.timezone.utc).date()
         checker_commit = None
-        changed = added_lines(args.repo, args.base, args.head)
+        changed = added_lines(args.repo, args.base, args.head, args.repository)
         try:
             checker_commit = checker_revision()
             progress("scanning head architecture rules")
@@ -1566,7 +1587,7 @@ def cmd_check(args) -> int:
             errors.append("input not reviewed: " + row["path"] + ": " + row["reason"])
         deal_rows = [row for row in report["findings"] if row["rule"] == "deal-randomness"]
         report["deal_randomness"] = {"raw_emissions": len(deal_rows), "warnings": sum(row["disposition"] == "warning" for row in deal_rows), "refusals": sum(row["disposition"] == "regression" for row in deal_rows)}
-        report["new_line_ratchets"] = list(new_line_findings(head, base_tree, changed)) if base_tree is not None else []
+        report["new_line_ratchets"] = list(new_line_findings(head, base_tree, changed, args.repository)) if base_tree is not None else []
         for row in report["new_line_ratchets"]:
             message = f"{row['rule']}: {row['reason']}"
             print(f"::error file={workflow_escape(row['path'], True)},line={row['line']}::{workflow_escape(message)}")

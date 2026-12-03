@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 from test_game_cache import BAD, GitFixture, a, sc
+from test_stack_conformance import ROOT, WithoutSources
 
 
 class CacheEconomyDomainTests(unittest.TestCase):
@@ -60,18 +61,11 @@ class CacheEconomyDomainTests(unittest.TestCase):
 
     def test_domain_policy_is_in_new_profile_but_absent_from_historical_profile(self):
         policy_path = sc.adoption.PREFIX + "cache-economy-profiles.json"
-        tree = sc.Tree(str(pathlib.Path(a.__file__).resolve().parents[3]), "HEAD")
-        files = {path: tree.read(path) for path in tree.paths()
-                 if (path.startswith(sc.adoption.PREFIX) or path in ("policy/deal-randomness-scope.json",
-                            "scripts/source_provenance.py", "policy/source-relocations.json",
-                            ".github/actions/auth-surface-guard/check.py"))
-                 and path != policy_path}
-        old = sc.adoption.source_profile(sc.DictTree(files))
-        self.assertNotIn(policy_path, old["sources"])
-        policy = pathlib.Path(a.__file__).with_name("cache-economy-profiles.json").read_text()
-        files[policy_path] = policy
-        current = sc.adoption.source_profile(sc.DictTree(files))
-        self.assertEqual(current["sources"][policy_path], hashlib.sha256(policy.encode()).hexdigest())
+        with sc.Tree(str(ROOT), "HEAD") as tree:
+            old = sc.adoption.source_profile(WithoutSources(tree, policy_path))
+            current = sc.adoption.source_profile(tree)
+            self.assertNotIn(policy_path, old["sources"])
+            self.assertEqual(current["sources"][policy_path], hashlib.sha256(tree.read(policy_path).encode()).hexdigest())
         self.assertEqual(current["rules"], old["rules"])
         self.assertNotEqual(sc.adoption.profile_id(current), sc.adoption.profile_id(old))
 
