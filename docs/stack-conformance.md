@@ -190,7 +190,8 @@ a rename destination) is a regression. With no Git base these rules do not block
 
 - **Retired split hosts:** Replace retired hostnames with `api.sylphx.com`,
   `registry.sylphx.com`, or `sylphx.ai` as directed by the finding. The live
-  identity discovery hostname is not on the retired list.
+  identity discovery hostname is not on the retired list. The product source
+  rule below owns the six HQ #587 split API hosts in executable files.
 - **FORCE RLS:** In `migrations/` and `drizzle/` SQL, pair `ENABLE ROW LEVEL
   SECURITY` with `FORCE ROW LEVEL SECURITY` on the same table. `FORCE` may be in
   a separate migration; removing the last matching `FORCE` is also a regression.
@@ -204,7 +205,7 @@ Test/fixture paths, Markdown, docs directories, and the checker itself are out
 of scope. The retired-host rule also exempts the dedicated audit scripts and
 the stack baseline. None of these rules can be waived by adding baseline records.
 
-## New deployment and web regressions
+## New deployment, web and platform regressions
 
 With a Git base, the checker refuses these new lines/blocks; it does not
 require cleaning up inherited manifests or seed a baseline for these checks.
@@ -221,6 +222,8 @@ Results identify the rule, file and line in the annotations and under
 | `hq510-ssr-auth-theme-flash` | Adding both a null-initialized user/session hook and an effect that copies SSR props into its setter, or adding a literal theme-storage read at module/render scope. A `typeof window` branch in render still diverges at hydration. |
 | `next-force-static-cache-bound` | Adding or changing an App Router `route.ts`/`route.tsx` that exports `dynamic = 'force-static'` without an explicit response `Cache-Control` header or a literal `revalidate` below one year. |
 | `client-ad-conversion-postback` | Adding a direct browser POST/beacon to the Meta Graph conversion events or TikTok Business Events endpoint in `web/src/` or `apps/*/src/`. Attribute from the authoritative backend instead. |
+| `product-platform-bypass` | Adding a literal direct AI/media/email/storage provider URL or retired Data/Events/Identity/Money/Storage/Auth host in a cataloged product app or game. Route through `api.sylphx.com` instead. |
+| `engine-product-policy` | Adding a first-party privilege identifier or a fixed downstream product slug in executable source under `crates/`, `services/`, `kernel/` or `packages/` in Sylphx, Keel or AnyAgents. Supply identity and grants from caller policy instead. |
 
 Use a reasoned `# ha-singleton-fenced:`, `# ha-tier1-downgrade-approved:`,
 or `# ha-recreate-fenced:` comment on or immediately above the affected

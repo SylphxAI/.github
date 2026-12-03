@@ -133,11 +133,15 @@ def source_profile(tree):
     for name in ("deployment_ratchets", "ssr_flash"):
         if name in architecture or name in stack:
             bind(PREFIX + name + ".py", ast.parse, required="line ratchet checker dependency missing")
-    web_source = None
-    if "web_ratchets" in stack:
-        missing = "web ratchet checker dependency missing"
-        bind(PREFIX + "source_scope.py", ast.parse, required=missing)
-        web_source = bind(PREFIX + "web_ratchets.py", ast.parse, required=missing)
+    line_sources = {}
+    for name in ("web_ratchets", "platform_ratchets"):
+        if name in stack:
+            missing = name + " checker dependency missing"
+            bind(PREFIX + "source_scope.py", ast.parse, required=missing)
+            line_sources[name] = bind(PREFIX + name + ".py", ast.parse, required=missing)
+    if "platform_ratchets" in line_sources:
+        bind("policy/architecture-repositories.json", json.loads, required="product scope catalog missing")
+        bind(portable_path, ast.parse, required="platform ratchet lexical views missing")
     if texts["stack_conformance.py"] is None or "stack_conformance.py" not in (texts["action.yml"] or ""):
         raise ValueError("unrecognized stack checker entrypoint")
     module = ast.parse(texts["stack_conformance.py"])
@@ -167,12 +171,15 @@ def source_profile(tree):
     if any(isinstance(node, ast.keyword) and node.arg == "allow_convergence_seed"
            for node in ast.walk(check)):
         rules.add(STACK_CONVERGENCE_RULE)
-    if web_source is not None and any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                                      and node.func.id == "new_line_findings" for node in ast.walk(check)):
-        rules |= {node.value.value for node in ast.parse(web_source).body
-                  if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
-                  and isinstance(node.value.value, str) and any(isinstance(target, ast.Name)
-                  and target.id in {"CACHE_RULE", "CONVERSION_RULE"} for target in node.targets)}
+    if any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+           and node.func.id == "new_line_findings" for node in ast.walk(check)):
+        for name, declarations in (("web_ratchets", {"CACHE_RULE", "CONVERSION_RULE"}),
+                                    ("platform_ratchets", {"APP_RULE", "ENGINE_RULE"})):
+            if name in line_sources:
+                rules |= {node.value.value for node in ast.parse(line_sources[name]).body
+                          if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
+                          and isinstance(node.value.value, str) and any(isinstance(target, ast.Name)
+                          and target.id in declarations for target in node.targets)}
     return {"sources": sources, "rules": sorted(rules)}
 
 
