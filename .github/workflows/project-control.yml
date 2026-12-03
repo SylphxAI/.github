@@ -124,8 +124,8 @@ jobs:
           CI_TEST_REQUIRE_RUNNERS: '1'
           CARGO_TARGET_DIR: ${{ runner.temp }}/consumer-target
         run: python -m unittest discover -s tests
-      - name: Artifact, PR reuse and repository reconciliation contracts
-        run: python -m pytest -q tests/test_artifact_image_publish.py tests/test_ci_range_pr_reuse.py tests/test_reconcile_repo_baseline.py
+      - name: Artifact, PR reuse, reconciliation and diff ratchet contracts
+        run: python -m pytest -q tests/test_artifact_image_publish.py tests/test_ci_range_pr_reuse.py tests/test_reconcile_repo_baseline.py tests/test_hq_ratchets.py
       - name: Prepare Keel tools cache consumer
         run: |
           python3 - <<'PYTHON'
@@ -387,7 +387,7 @@ jobs:
       npm-ci: true
 
   ci-range-consumer:
-    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || (github.event_name == 'merge_group' && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard') }}
     # Both independent selections may exhaust the bounded proof ancestor walk.
     # Budget for both walks plus the required final contract assertions.
     timeout-minutes: 10

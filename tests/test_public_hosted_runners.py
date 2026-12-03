@@ -16,9 +16,6 @@ class PublicHostedRunners(unittest.TestCase):
     def assert_public_runner_route(self, route):
         self.assertEqual(route.errors, ())
         expected = 'ubuntu-latest'
-        if (route.file, route.job) == ('project-control.yml', 'ci-range-consumer'):
-            expected = ('sylphx-linux-standard-merge' if route.event == 'merge_group'
-                        else 'sylphx-linux-standard')
         # Maintenance jobs with an explicit self-hosted-only requirement.
         if (route.file, route.job) == ('actions-cache-prune.yml', 'prune'):
             expected = 'sylphx-linux-standard'
@@ -59,12 +56,12 @@ class PublicHostedRunners(unittest.TestCase):
                     self.assertEqual(route.errors, ())
                     self.assertEqual(route.values, {'sylphx-linux-control'})
 
-    def test_other_public_job_cannot_inherit_consumer_self_hosted_exception(self):
+    def test_public_policy_rejects_an_unconditional_self_hosted_consumer(self):
         workflow = yaml.load(WORKFLOWS['project-control.yml'], Loader=yaml.BaseLoader)
-        workflow['jobs']['tests']['runs-on'] = 'sylphx-linux-standard'
+        workflow['jobs']['ci-range-consumer']['runs-on'] = 'sylphx-linux-standard'
         mutated = {**WORKFLOWS, 'project-control.yml': yaml.safe_dump(workflow)}
         routes = [route for route in runner_evaluations(mutated, private=False)
-                  if (route.file, route.job) == ('project-control.yml', 'tests')]
+                  if (route.file, route.job) == ('project-control.yml', 'ci-range-consumer')]
         self.assertTrue(routes)
         for route in routes:
             with self.subTest(event=route.event):
@@ -73,18 +70,19 @@ class PublicHostedRunners(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     self.assert_public_runner_route(route)
 
-    def test_ci_range_consumer_always_uses_self_hosted_event_lanes(self):
-        for private in (False, True):
-            routes = [route for route in runner_evaluations(WORKFLOWS, private=private)
+    def test_ci_range_consumer_uses_hosted_only_with_affirmative_public_visibility(self):
+        for private, payload in ((False, True), (True, True), (True, False)):
+            routes = [route for route in runner_evaluations(WORKFLOWS, private=private,
+                                                           repository_present=payload)
                       if route.file == 'project-control.yml' and route.job == 'ci-range-consumer']
             self.assertEqual({route.event for route in routes},
                              {'pull_request', 'merge_group', 'push', 'workflow_dispatch'})
             for route in routes:
-                with self.subTest(private=private, event=route.event):
+                with self.subTest(private=private, payload=payload, event=route.event):
                     self.assertEqual(route.errors, ())
-                    self.assertEqual(route.values, {'sylphx-linux-standard-merge'
-                                                   if route.event == 'merge_group'
-                                                   else 'sylphx-linux-standard'})
+                    expected = ('ubuntu-latest' if not private else 'sylphx-linux-standard-merge'
+                                if route.event == 'merge_group' else 'sylphx-linux-standard')
+                    self.assertEqual(route.values, {expected})
 
     def test_cache_retention_always_uses_self_hosted_lane(self):
         workflow = 'actions-cache-prune.yml'

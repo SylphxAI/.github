@@ -65,7 +65,10 @@ ZK_DOCS = "zk-public-docs-split-brain-leak"
 ZK_WHITELABEL = "zk-cross-entity-whitelabel-leak"
 ZK_LEGAL = "zk-public-legal-vendor-leak"
 TREE_RATCHET_CATEGORIES = {SHADOW_INSTRUCTION_CATEGORY, RETIRED_HOST_CATEGORY, RLS_CATEGORY, WHOLESALE_CATEGORY,
-                          ZK_PLUMBING, ZK_DOCS, ZK_WHITELABEL, ZK_LEGAL}
+                          ZK_PLUMBING, ZK_DOCS, ZK_WHITELABEL, ZK_LEGAL,
+                          "strict-env-isolation-required", "ha-no-public-max-instances-one",
+                          "ha-tier1-min-instances-floor", "ha-no-unwaived-recreate", "k8s-job-ttl-required",
+                          "hq510-ssr-auth-theme-flash"}
 RETIRED_HOSTS = re.compile(
     r"(?<![a-z0-9_.-])(?:api\.(?:identity|commerce|compute|data|events|observability|sandboxes)\.sylphx\.com"
     r"|(?:api\.)?sandboxes\.sylphx\.net|(?:api\.)?models\.sylphx\.ai"
@@ -212,6 +215,10 @@ _architecture_spec = importlib.util.spec_from_file_location(
     "architecture", pathlib.Path(__file__).with_name("architecture.py"))
 architecture = importlib.util.module_from_spec(_architecture_spec)
 _architecture_spec.loader.exec_module(architecture)
+
+_ssr_spec = importlib.util.spec_from_file_location("ssr_flash", pathlib.Path(__file__).with_name("ssr_flash.py"))
+ssr_flash = importlib.util.module_from_spec(_ssr_spec)
+_ssr_spec.loader.exec_module(ssr_flash)
 
 _model_spec = importlib.util.spec_from_file_location(
     "model_pins", pathlib.Path(__file__).with_name("model_pins.py"))
@@ -1148,6 +1155,43 @@ def has_rev(repo: str, rev: str) -> bool:
                           capture_output=True, env={**os.environ, "GIT_NO_LAZY_FETCH": "1"}).returncode == 0
 
 
+
+def ratchet_kind(path):
+    p = pathlib.PurePosixPath(path)
+    if not ratchet_scope(path) or architecture.excluded(path):
+        return None
+    if p.name == "sylphx.toml":
+        return "services"
+    if p.suffix in {".yaml", ".yml"} and ".github" not in p.parts:
+        return "kubernetes"
+    if (p.suffix in {".tsx", ".jsx"} and not re.search(r"[._-](?:story|stories)\.", p.name, re.I)
+            and {"stories", "__stories__", ".storybook"}.isdisjoint(part.lower() for part in p.parts)):
+        return "ssr"
+    return None
+
+
+def new_line_findings(head, base, changed):
+    """The HQ checks have no full-tree/baseline mode or unrelated file reads."""
+    before, after = base.entries(), head.entries()
+    candidates = [(path, kind, lines) for path, lines in sorted(changed.items())
+                  if lines and path in after and after[path][0] in REGULAR_FILE_MODES
+                  and (kind := ratchet_kind(path))]
+    head._prefetch({path for path, _, _ in candidates})
+    base._prefetch({path for path, _, _ in candidates if path in before and before[path][0] in REGULAR_FILE_MODES})
+    for path, kind, lines in candidates:
+        text = head.read_model_source(path) or ""
+        old = base.read_model_source(path) if path in before and before[path][0] in REGULAR_FILE_MODES else ""
+        if "\0" in text:
+            continue
+        if kind == "services":
+            hits = architecture.deployment_ratchets.service_findings(text, old or "", lines)
+        elif kind == "kubernetes":
+            hits = architecture.deployment_ratchets.kubernetes_findings(text, old or "", lines)
+        else:
+            hits = ssr_flash.findings(text, old or "", pathlib.PurePosixPath(path).suffix, lines, architecture)
+        for line, rule, reason in hits:
+            yield {"path": path, "line": line, "rule": rule, "reason": reason}
+
 def added_lines(repo, base, head):
     """NUL-delimited names and hunk line numbers; source text is never logged."""
     if not base:
@@ -1158,7 +1202,8 @@ def added_lines(repo, base, head):
         # Only structural source/configuration consumes line hunks. Retain
         # other changed names for contract/schema rescan triggers, but never
         # materialize an unrelated binary asset just to calculate its diff.
-        if architecture.excluded(path) or pathlib.PurePosixPath(path).suffix not in architecture.SOURCE | architecture.CONFIG:
+        if (not ratchet_kind(path) and (architecture.excluded(path)
+                or pathlib.PurePosixPath(path).suffix not in architecture.SOURCE | architecture.CONFIG)):
             changed[path] = set()
             continue
         diff = git(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--unified=0", base, head, "--", path)
@@ -1427,6 +1472,11 @@ def cmd_check(args) -> int:
             errors.append("input not reviewed: " + row["path"] + ": " + row["reason"])
         deal_rows = [row for row in report["findings"] if row["rule"] == "deal-randomness"]
         report["deal_randomness"] = {"raw_emissions": len(deal_rows), "warnings": sum(row["disposition"] == "warning" for row in deal_rows), "refusals": sum(row["disposition"] == "regression" for row in deal_rows)}
+        report["new_line_ratchets"] = list(new_line_findings(head, base_tree, changed)) if base_tree is not None else []
+        for row in report["new_line_ratchets"]:
+            message = f"{row['rule']}: {row['reason']}"
+            print(f"::error file={workflow_escape(row['path'], True)},line={row['line']}::{workflow_escape(message)}")
+            errors.append(f"new {row['rule']} {row['path']!r}:{row['line']}: {row['reason']}")
         report["passed"] = not errors
         destination = pathlib.Path(getattr(args, "report", "stack-conformance-report.json"))
         destination.parent.mkdir(parents=True, exist_ok=True)
