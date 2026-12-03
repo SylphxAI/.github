@@ -155,18 +155,19 @@ class TreeView:
     def __init__(self, tree, prefix='', excluded=()):
         self.tree, self.prefix, self.excluded = tree, prefix.rstrip('/'), tuple(excluded)
         self.repo, self.rev = tree.repo, tree.rev
-        stem = self.prefix + '/' if self.prefix else ''
-        self._paths = [p[len(stem):] for p in tree.paths() if p.startswith(stem)
-                       and not any(p == x or p.startswith(x + '/') for x in self.excluded)]
+        self._stem = self.prefix + '/' if self.prefix else ''
+        self._paths = [p[len(self._stem):] for p in tree.paths() if self._includes(p)]
         self._path_set = set(self._paths)
+
+    def _includes(self, path):
+        return path.startswith(self._stem) and not any(
+            path == x or path.startswith(x + '/') for x in self.excluded)
 
     def paths(self):
         return self._paths
 
     def entries(self):
-        stem = self.prefix + '/' if self.prefix else ''
-        entries = self.tree.entries()
-        return {path: entries[stem + path] for path in self._paths}
+        return {p[len(self._stem):]: identity for p, identity in self.tree.entries().items() if self._includes(p)}
 
     def read(self, path, **kwargs):
         if path not in self._path_set:
