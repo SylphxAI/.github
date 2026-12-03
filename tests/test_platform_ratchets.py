@@ -83,7 +83,7 @@ class PlatformRatchetsTest(unittest.TestCase):
                 self.assertEqual(profile["sources"][path], hashlib.sha256(tree.read(path).encode()).hexdigest())
             with self.assertRaisesRegex(ValueError, "product scope catalog missing"):
                 sc.adoption.source_profile(WithoutSources(tree, "policy/architecture-repositories.json"))
-        rules = {hq.APP_RULE, hq.ENGINE_RULE}
+        rules = {hq.APP_RULE, hq.ENGINE_RULE, hq.CRATON_RULE}
         self.assertTrue(rules <= set(profile["rules"]))
         self.assertTrue(rules.isdisjoint(sc.adoption.current_rules()))
 
@@ -98,7 +98,7 @@ class PlatformGitTest(unittest.TestCase):
     def scan(self, base, head, repo):
         status, output = self.check(base, head, repo)
         report = json.loads((Path(self.repo) / ".git/report.json").read_text())
-        rows = [r for r in report["new_line_ratchets"] if r["rule"] in {hq.APP_RULE, hq.ENGINE_RULE}]
+        rows = [r for r in report["new_line_ratchets"] if r["rule"] in {hq.APP_RULE, hq.ENGINE_RULE, hq.CRATON_RULE}]
         return status, output, [(r["path"], r["line"], r["rule"]) for r in rows]
 
     def test_axis_a_uses_product_classification_not_org_or_repo_prefix(self):
@@ -159,6 +159,64 @@ class PlatformGitTest(unittest.TestCase):
         status, output, rows = self.scan(base, head, APP)
         self.assertEqual(status, 0, output)
         self.assertEqual(rows, [])
+
+    def test_craton_purity_enforces_periodic_table_dag_nostd_and_brand_perimeter(self):
+        repo = "SylphxAI/craton"
+        members_toml = ",\n".join(f'  "crates/{m}"' for m in sorted(hq.CRATON_MEMBERS))
+        root_toml = f'[workspace]\nmembers = [\n{members_toml},\n]\n'
+        base = self.commit({
+            "Cargo.toml": root_toml,
+            "crates/craton-core/Cargo.toml": '[package]\nname = "craton-core"\n[dependencies]\n',
+            "crates/craton-core/src/lib.rs": "#![no_std]\npub fn ok() -> u32 { 1 }\n",
+            "crates/craton-space/Cargo.toml": '[package]\nname = "craton-space"\n[dependencies]\ncraton-core = { path = "../craton-core" }\n',
+            "crates/craton-space/src/lib.rs": "#![no_std]\n// std::vec comment and \"std::io\" literal allowed\npub const ZERO: usize = 0;\n",
+        })
+        # Clean dev-dependency + clean no_std module pass with 0 findings.
+        clean = self.commit({
+            "crates/craton-space/Cargo.toml": (
+                '[package]\nname = "craton-space"\n'
+                '[dependencies]\ncraton-core = { path = "../craton-core" }\n'
+                '[dev-dependencies]\ntokio = "1"\n'
+            ),
+            "crates/craton-space/src/bounds.rs": 'pub fn id(x: u64) -> u64 { x }\n',
+        })
+        status, output, rows = self.scan(base, clean, repo)
+        self.assertEqual(status, 0, output)
+        self.assertEqual(rows, [])
+
+        # Violations: 12th crate, cross-pillar dep, forbidden runtime dep, core internal dep,
+        # deleted #![no_std] (zero added lines), std:: usage, brand leak, patent ID, root member drift.
+        bad = self.commit({
+            "Cargo.toml": '[workspace]\nmembers = ["crates/craton-core", "crates/craton-extra"]\n',
+            "crates/craton-extra/src/lib.rs": "#![no_std]\n",
+            "crates/craton-core/Cargo.toml": '[package]\nname = "craton-core"\n[dependencies]\ncraton-code = { path = "../craton-code" }\n',
+            "crates/craton-core/src/lib.rs": "pub fn ok() -> u32 { 1 }\n",
+            "crates/craton-space/Cargo.toml": (
+                '[package]\nname = "craton-space"\n'
+                '[dependencies]\ncraton-core = { path = "../craton-core" }\n'
+                'craton-num = { path = "../craton-num" }\n'
+                'tokio = "1"\n'
+            ),
+            "crates/craton-space/src/bounds.rs": "pub fn bad() { let _ = std::cmp::min(1, 2); }\n",
+            "README.md": "Built for Sylphx and replaces US7616204B2.\n",
+        })
+        status, output, rows = self.scan(clean, bad, repo)
+        self.assertEqual(status, 1, output)
+        hit_paths = {path for path, _, rule in rows if rule == hq.CRATON_RULE}
+        self.assertEqual(hit_paths, {
+            "Cargo.toml",
+            "crates/craton-extra/src/lib.rs",
+            "crates/craton-core/Cargo.toml",
+            "crates/craton-core/src/lib.rs",
+            "crates/craton-space/Cargo.toml",
+            "crates/craton-space/src/bounds.rs",
+            "README.md",
+        })
+        # Never fires on non-craton repositories.
+        self.assertEqual(
+            [r for r in self.scan(clean, bad, ENGINE)[2] if r[2] == hq.CRATON_RULE],
+            [],
+        )
 
 
 del GitTest  # use its Git fixture without collecting its independent test cases
