@@ -27,12 +27,15 @@ class PerFileTree:
 
     def __init__(self, repo, rev):
         self.repo, self.rev = repo, rev
-        self._paths = sc.git(repo, "ls-tree", "-r", "-z", "--name-only", rev).split("\0")[:-1]
+        entries = sc.git(repo, "ls-tree", "-r", "-z", rev).split("\0")[:-1]
+        self._paths = [row.split("\t", 1)[1] for row in entries if not row.startswith("120000 ")]
 
     def paths(self):
         return self._paths
 
     def read(self, path):
+        if path not in self._paths and not path.startswith("./"):
+            return None
         result = subprocess.run(
             ["git", "-C", self.repo, "cat-file", "blob", f"{self.rev}:{path}"], capture_output=True)
         if result.returncode:
@@ -71,8 +74,9 @@ class GitTreeTests(unittest.TestCase):
             "colon:name": "colon", "-option": "option", "duplicate": "text",
             "large": "字\n" * 100_000,
         })
-        (self.repo / "link").symlink_to("space name")
-        self.git("add", "link")
+        (self.repo / "pkg").mkdir()
+        (self.repo / "pkg/link").symlink_to("../space name")
+        self.git("add", "pkg/link")
         self.git("update-index", "--add", "--cacheinfo", f"160000,{rev},submodule")
         self.git("commit", "-qm", "links")
         reference = PerFileTree(str(self.repo), "HEAD")
@@ -81,11 +85,90 @@ class GitTreeTests(unittest.TestCase):
             for _ in range(2):
                 for path in tree.paths() + ["absent", "folder", "link/child", "./space name",
                                             ".//space name", "./folder/../space name",
-                                            "./space name/", "folder/../space name", "../space name"]:
+                                            "./space name/", "folder/../space name", "../space name", "pkg/link"]:
                     with self.subTest(path=path):
                         self.assertEqual(tree.read(path), reference.read(path))
+            self.assertEqual(tree.entries()["pkg/link"][0], "120000")
+            self.assertEqual(tree.entries()["submodule"][0], "160000")
+            self.assertIsNone(tree.read("./pkg/link"))
+            self.assertIsNone(tree.blob_oid("./pkg/link"))
+            self.assertIsNone(tree.read("submodule"))
+            view = sc.source_provenance.TreeView(tree, "pkg")
+            self.assertEqual(view.entries(), {"link": tree.entries()["pkg/link"]})
+            self.assertEqual(view.paths(), [])
             reader = tree._reader
         self.assertIsNotNone(reader.poll(), "the batch process must be reaped")
+
+    def check_stack(self, base, head):
+        report = pathlib.Path(self.tmp.name).with_suffix(".json")
+        self.addCleanup(report.unlink, missing_ok=True)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            result = sc.main(["check", "--repo", str(self.repo), "--base", base, "--head", head,
+                              "--repository", "example/app", "--today", "2026-10-29", "--report", str(report)])
+        return result, json.loads(report.read_text())
+
+    def test_nested_toml_link_scans_only_the_tracked_manifest(self):
+        manifest = "apps/native/keel.toml"
+        base = self.commit({manifest: 'name = "suite"\n'})
+        alias = self.repo / "apps/native/crates/shell/keel.toml"
+        alias.parent.mkdir(parents=True)
+        alias.symlink_to("../../keel.toml")
+        (alias.parent / "native-config.toml").symlink_to("../../keel.toml")
+        head = self.commit({})
+        # Checkout contents cannot change the verdict for these revisions.
+        alias.unlink()
+        alias.symlink_to("../../missing.toml")
+        status, report = self.check_stack(base, head)
+        self.assertEqual(status, 0, report)
+        self.assertEqual(report["reviewed_paths"], [manifest])
+        self.assertEqual(report["findings"] + report["unreadable"], [])
+
+    def test_invalid_regular_toml_still_fails_review(self):
+        base = self.commit({"README.md": "fixture"})
+        head = self.commit({"keel.toml": "[invalid"})
+        with sc.Tree(str(self.repo), head) as tree:
+            self.assertEqual(tree.entries()["keel.toml"][0], "100644")
+        status, report = self.check_stack(base, head)
+        self.assertEqual(status, 1, report)
+        self.assertEqual(len(report["unreadable"]), 1)
+        self.assertEqual(report["unreadable"][0]["path"], "keel.toml")
+        self.assertIn("TOML could not be parsed", report["unreadable"][0]["reason"])
+
+    def test_toml_link_does_not_hide_or_duplicate_target_finding(self):
+        base = self.commit({"keel.toml": 'name = "suite"\n'})
+        (self.repo / "nested").mkdir()
+        (self.repo / "nested/keel.toml").symlink_to("../keel.toml")
+        head = self.commit({"keel.toml": 'endpoint = "http://database"\n'})
+        status, report = self.check_stack(base, head)
+        self.assertEqual(status, 1, report)
+        self.assertEqual([(r["path"], r["rule"], r["disposition"]) for r in report["findings"]],
+                         [("keel.toml", "project-portability", "regression")])
+        self.assertEqual(report["unreadable"], [])
+
+    def test_uncovered_links_fail_without_parsing_their_payloads(self):
+        base = self.commit({"keel.toml": 'name = "suite"\n', "other.txt": "placeholder",
+                            "tests/keel.toml": 'name = "fixture"\n',
+                            "deploy/keel.toml": 'name = "deploy"\n', "dir/file.txt": "fixture"})
+        unsafe = {"dangling/keel.toml": "missing.toml", "escape/keel.toml": "../../keel.toml",
+                  "cross-type/keel.toml": "../other.txt", "fixture/keel.toml": "../tests/keel.toml",
+                  "context/keel.toml": "../deploy/keel.toml", "chain/keel.toml": "../dangling/keel.toml",
+                  "traverse/keel.toml": "../dir/file.txt/../../keel.toml", "directory": "dir",
+                  ".github/workflows/ci.yml": "../../other.txt", sc.BASELINE: "../other.txt",
+                  "Cargo.toml": "keel.toml", "gitlink/keel.toml": "../nested-repo"}
+        for path, target in unsafe.items():
+            alias = self.repo / path
+            alias.parent.mkdir(parents=True, exist_ok=True)
+            alias.symlink_to(target)
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{base},nested-repo")
+        head = self.commit({})
+        status, report = self.check_stack(base, head)
+        self.assertEqual(status, 1, report)
+        errors = report["legacy_errors"]
+        self.assertEqual(len(errors), len(unsafe), errors)
+        for path in unsafe:
+            with self.subTest(path=path):
+                self.assertTrue(any(error.startswith(f"tracked symlink {path!r} ") for error in errors), errors)
+        self.assertEqual(report["unreadable"], [])
 
     def test_tree_reads_the_revision_even_when_checkout_changes(self):
         base = self.commit({"src/app.rs": "fn base() {}\n"})
