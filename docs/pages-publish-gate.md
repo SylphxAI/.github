@@ -26,7 +26,9 @@ GitHub compare is attempted up to three times on a transport error, HTTP 5xx or 
 response, with delays of one and two seconds before the retries. Other HTTP errors fail immediately.
 A failed decision cannot publish or turn a skipped deployment into a successful job. The gate reads
 page 2 with one commit per page: GitHub returns the ancestry status without the first page’s
-changed-file patches, which can exceed the bounded response read even for one commit.
+changed-file patches. The compare response is capped at 64 MiB; served metadata stays capped at
+1 MiB. An oversized response is detected before parsing and fails explicitly instead of being
+truncated or retried.
 
 ## Inputs and outputs
 

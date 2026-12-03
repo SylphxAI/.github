@@ -8,6 +8,7 @@ import contextlib
 import http.client
 import importlib.util
 import io
+import json
 import os
 import pathlib
 import tempfile
@@ -204,20 +205,21 @@ class Main(unittest.TestCase):
     def test_compare_call_uses_the_token_and_the_two_commits(self):
         calls = []
 
-        def http(url, headers=None):
-            calls.append((url, headers))
+        def http(url, headers=None, *, max_bytes):
+            calls.append((url, headers, max_bytes))
             return 200, '{"status": "ahead"}'
 
         old = ppg.http_get
         ppg.http_get = http
         try:
             self.assertEqual(ppg.github_compare("o/r", "tok")(SERVED, RUN), "ahead")
-            ppg.http_get = lambda url, headers=None: (404, "")
+            ppg.http_get = lambda url, headers=None, **kwargs: (404, "")
             with self.assertRaises(ppg.ReadError):
                 ppg.github_compare("o/r", "tok")(SERVED, RUN)
         finally:
             ppg.http_get = old
         self.assertIn(f"/repos/o/r/compare/{SERVED}...{RUN}", calls[0][0])
+        self.assertEqual(calls[0][2], 64 << 20)
         self.assertEqual(calls[0][1]["Authorization"], "Bearer tok")
 
     def test_a_malformed_run_sha_is_refused(self):
@@ -261,6 +263,55 @@ class HttpGet(unittest.TestCase):
             with self.subTest(error=type(err)), patch.object(ppg.urllib.request, "urlopen", side_effect=err):
                 with self.assertRaises(ppg.ReadError):
                     ppg.http_get("https://api.github.com/")
+
+    def response(self, body):
+        response = Mock(status=200)
+        response.read.side_effect = lambda size: body[:size]
+        context = Mock()
+        context.__enter__ = Mock(return_value=response)
+        context.__exit__ = Mock(return_value=False)
+        return response, context
+
+    def test_compare_parses_valid_json_larger_than_one_mib(self):
+        body = json.dumps({"files": [{"patch": "x" * (1 << 20)}], "status": "ahead"}).encode()
+        self.assertGreater(len(body), 1 << 20)
+        response, context = self.response(body)
+        with patch.object(ppg.urllib.request, "urlopen", return_value=context) as get:
+            self.assertEqual(ppg.github_compare("o/r", "tok")(SERVED, RUN), "ahead")
+        response.read.assert_called_once_with((64 << 20) + 1)
+        self.assertTrue(get.call_args.args[0].full_url.endswith("?per_page=1&page=2"))
+
+    def test_compare_overflow_is_explicit_and_fails_closed_without_retry(self):
+        response, context = self.response(b'{"status":"ahead","padding":"' + b'x' * 64 + b'"}')
+        main = Main()
+        with (
+            patch.object(ppg.urllib.request, "urlopen", return_value=context) as get,
+            patch.object(ppg, "COMPARE_MAX_BYTES", 64),
+            patch.object(ppg.time, "sleep") as sleep,
+        ):
+            code, log, out = main.run_main(main.argv(served_sha=SERVED), ppg.http_get)
+        self.assertEqual(code, 1)
+        self.assertIn("::error::", log)
+        self.assertIn("exceeds 64-byte limit", log)
+        self.assertIn("publish=false\n", out)
+        get.assert_called_once()
+        sleep.assert_not_called()
+        response.read.assert_called_once_with(65)
+
+    def test_served_metadata_keeps_the_one_mib_limit_with_explicit_overflow(self):
+        limit = 1 << 20
+        fitting = SERVED.encode().ljust(limit)
+        for extra in (b"", b"x"):
+            with self.subTest(extra=extra):
+                resp, context = self.response(fitting + extra)
+                with patch.object(ppg.urllib.request, "urlopen", return_value=context):
+                    served, problem = ppg.read_served("https://x.pages.dev/GIT_SHA.txt", "git_sha")
+                resp.read.assert_called_once_with(limit + 1)
+                if extra:
+                    self.assertEqual(served, "")
+                    self.assertIn("exceeds 1,048,576-byte limit", problem)
+                else:
+                    self.assertEqual((served, problem), (SERVED, ""))
 
     def test_sends_an_explicit_user_agent(self):
         agent = self.capture().get_header("User-agent")

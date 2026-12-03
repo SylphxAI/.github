@@ -27,6 +27,8 @@ SHA = re.compile(r"^[0-9a-f]{7,40}$")
 FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 API = "https://api.github.com"
 TIMEOUT = 30
+SERVED_MAX_BYTES = 1 << 20
+COMPARE_MAX_BYTES = 64 << 20
 COMPARE_BACKOFF = (0, 1, 2)  # Initial attempt, then two bounded retries.
 COMPARE_STATUSES = ("ahead", "identical", "behind", "diverged")
 # Cloudflare Pages (*.pages.dev) answers urllib's default "Python-urllib/3.x" with HTTP 403.
@@ -37,12 +39,21 @@ class ReadError(Exception):
     """A request failed in a way that says nothing about what is served."""
 
 
-def http_get(url: str, headers: dict[str, str] | None = None) -> tuple[int, str]:
+class ResponseTooLarge(ReadError):
+    """The response exceeded its request-specific read limit."""
+
+
+def http_get(
+    url: str, headers: dict[str, str] | None = None, *, max_bytes: int = SERVED_MAX_BYTES
+) -> tuple[int, str]:
     """(status, body). An HTTP error status is returned; a network failure raises ReadError."""
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **(headers or {})})
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:  # noqa: S310 - https URLs from the caller
-            return resp.status, resp.read(1 << 20).decode("utf-8", "replace")
+            body = resp.read(max_bytes + 1)
+            if len(body) > max_bytes:
+                raise ResponseTooLarge(f"response exceeds {max_bytes:,}-byte limit")
+            return resp.status, body.decode("utf-8", "replace")
     except urllib.error.HTTPError as err:
         return err.code, ""
     except (OSError, ValueError, http.client.HTTPException) as err:
@@ -90,7 +101,11 @@ def github_compare(repository: str, token: str):
                 code, body = http_get(
                     url,
                     {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+                    max_bytes=COMPARE_MAX_BYTES,
                 )
+            except ResponseTooLarge:
+                # A deterministic overflow is not a transient JSON failure.
+                raise
             except ReadError:
                 last_error = "compare request failed in transport"
                 continue
