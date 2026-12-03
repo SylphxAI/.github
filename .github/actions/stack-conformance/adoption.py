@@ -178,6 +178,15 @@ def source_profile(tree):
             raise ValueError("staged-retirement checker dependency missing")
         ast.parse(value)
         sources[path] = hashlib.sha256(value.encode()).hexdigest()
+    for name in ("deployment_ratchets", "ssr_flash"):
+        if name not in (texts["architecture.py"] or "") and name not in (texts["stack_conformance.py"] or ""):
+            continue
+        path = PREFIX + name + ".py"
+        value = tree.read(path)
+        if value is None:
+            raise ValueError("line ratchet checker dependency missing: " + path)
+        ast.parse(value)
+        sources[path] = hashlib.sha256(value.encode()).hexdigest()
     if texts["stack_conformance.py"] is None or "stack_conformance.py" not in (texts["action.yml"] or ""):
         raise ValueError("unrecognized stack checker entrypoint")
     module = ast.parse(texts["stack_conformance.py"])

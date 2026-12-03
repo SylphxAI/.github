@@ -27,6 +27,9 @@ description: >
   and bespoke partner wholesale route registrations against the Git base.
   The same comparison prevents new internal API literals, retired public-docs
   copy, cross-entity branding, and covered vendor names in public legal copy.
+  New deployment configuration and JSX are ratcheted for public surge capacity,
+  Tier-1 replica floors, rolling updates, strict environment isolation, Job TTL,
+  and first-frame auth/theme flashes. Only the relevant new diff lines count.
   See docs/stack-conformance.md.
   The same action reports C1–C7 structural regressions with exact commit,
   file, line and contract, keeping inherited findings and recorded decisions
