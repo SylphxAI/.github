@@ -302,6 +302,7 @@ class ProofTest(unittest.TestCase):
             "path = sys.argv[2]\n"
             "body = r['jobs'] if '/jobs' in path else r['run']\n"
             "if body is None:\n    sys.exit(1)\n"
+            "print('HTTP/2.0 200 OK\\n')\n"
             "print(json.dumps(body))\n")
         (bin_dir / "gh").chmod(0o755)
         env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", GH_TOKEN="x")
@@ -514,6 +515,86 @@ class BaseWalkTest(unittest.TestCase):
         forge = Forge(count=1)
         with patch.object(proof, "api", side_effect=forge):
             self.assertEqual(proof.last_verified(REPO, "main", "verify.yml", forge.commits[0], remote=True), "")
+
+
+class ProofReadRetryTest(unittest.TestCase):
+    @staticmethod
+    def reply(status, body=None, headers=""):
+        return subprocess.CompletedProcess([], int(status != 200),
+            f"HTTP/2.0 {status} Status\n{headers}\n{json.dumps(body)}", "")
+
+    def test_jobs_502_then_200_recovers_the_authenticated_base(self):
+        forge = Forge(count=4, verdicts={1: "success"})
+        requests = []
+        def gh(args, **kwargs):
+            self.assertEqual(args[:2], ["gh", "api"])
+            self.assertIn("--include", args)
+            path = args[2]
+            requests.append(path)
+            if "/jobs?" in path and requests.count(path) == 1:
+                return self.reply(502, headers="Retry-After: 3\n")
+            return self.reply(200, forge(path))
+        with patch.object(proof.subprocess, "run", side_effect=gh), \
+                patch.object(proof.time, "sleep") as sleep:
+            self.assertEqual(proof.last_verified(REPO, "main", "verify.yml", forge.commits[0], remote=True),
+                             forge.commits[1])
+        sleep.assert_called_once_with(3)
+        jobs = [path for path in requests if "/jobs?" in path]
+        self.assertEqual(len(jobs), 2)
+        self.assertEqual(jobs[0], jobs[1])
+        self.assertEqual(sum("/check-runs/" in path for path in requests), 1)
+
+    def test_persistent_jobs_502_never_accepts_an_older_base(self):
+        forge = Forge(count=4, verdicts={1: "success", 2: "success"})
+        requests = []
+        def gh(args, **kwargs):
+            path = args[2]
+            requests.append(path)
+            return self.reply(502) if "/jobs?" in path else self.reply(200, forge(path))
+        with patch.object(proof.subprocess, "run", side_effect=gh), \
+                patch.object(proof.time, "sleep") as sleep:
+            with self.assertRaisesRegex(ValueError, "HTTP 502"):
+                proof.last_verified(REPO, "main", "verify.yml", forge.commits[0], remote=True)
+        self.assertEqual([call.args for call in sleep.call_args_list], [(1,), (2,), (4,)])
+        self.assertEqual(len(requests), 6)  # Parent lookup, run listing, four reads of the same jobs page.
+        self.assertEqual(len(set(requests[-4:])), 1)
+        self.assertIn("/jobs?", requests[-1])
+
+    def test_other_retryable_statuses_and_transport_errors(self):
+        for failure in (self.reply(429), self.reply(503), self.reply(504),
+                        subprocess.TimeoutExpired("gh", 35),
+                        subprocess.CompletedProcess([], 1, "", "Get: read tcp: connection reset by peer")):
+            with self.subTest(failure=failure), \
+                    patch.object(proof.subprocess, "run", side_effect=[failure, self.reply(200, {"ok": True})]) as gh, \
+                    patch.object(proof.time, "sleep") as sleep:
+                self.assertEqual(proof.api("path"), {"ok": True})
+                self.assertEqual(gh.call_count, 2)
+                sleep.assert_called_once_with(1)
+
+    def test_non_retryable_response_or_server_delay_over_budget_is_refused(self):
+        for failure in (self.reply(401), self.reply(403), self.reply(404),
+                        self.reply(429, headers="Retry-After: 60\n"),
+                        self.reply(503, headers="Retry-After: invalid\n"),
+                        subprocess.CompletedProcess([], 1, "", "x509: certificate signed by unknown authority")):
+            with self.subTest(failure=failure), \
+                    patch.object(proof.subprocess, "run", return_value=failure) as gh, \
+                    patch.object(proof.time, "sleep") as sleep:
+                with self.assertRaises(ValueError):
+                    proof.api("path")
+                gh.assert_called_once()
+                sleep.assert_not_called()
+
+    def test_retry_after_accepts_an_http_date(self):
+        with patch.object(proof.time, "time", return_value=0):
+            self.assertEqual(proof.retry_delay("retry-after: Thu, 01 Jan 1970 00:00:05 GMT\n", 2), 5)
+
+    def test_successful_http_response_with_invalid_json_is_not_retried(self):
+        response = subprocess.CompletedProcess([], 0, "HTTP/2.0 200 OK\n\nnot json", "")
+        with patch.object(proof.subprocess, "run", return_value=response) as gh:
+            with self.assertRaises(json.JSONDecodeError):
+                proof.api("path")
+        gh.assert_called_once()
+
 
 
 class BranchHistoryTest(unittest.TestCase):
