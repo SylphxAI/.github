@@ -144,6 +144,35 @@ read_proof() {
   fi
 }
 
+# require_current_revert [newly opened PR number]: check the live tip and
+# authenticated Verify proof on first-parent descendants, not the event's SHA
+# alone. A stale owned PR is retired; unknown never authorizes a new mutation.
+require_current_revert() {
+  local result verdict evidence number="${1:-}" run_id
+  local -a scope=("$REPO" "$TRUNK" "$VERIFY_WORKFLOW" "$VERIFY_CHECK_NAME" "$APP_SLUG")
+  run_id=$(state_get run-id)
+  local -a anchor=(--red "$HEAD_SHA" --run "$run_id")
+  if [ -s "$WORK_DIR/target-units.tsv" ]; then anchor+=(--targets "$WORK_DIR/target-units.tsv"); fi
+  if [ -n "$number" ]; then anchor+=(--pr "$number"); fi
+  if result=$(timeout 120s python3 "$WORK_DIR/freshness.py" check "${scope[@]}" "${anchor[@]}" 2>"$WORK_DIR/freshness.err"); then
+    read -r verdict evidence <<<"$result"
+    case "$verdict" in
+      current) return 0 ;;
+      stale)
+        say "**No revert:** authenticated Verify evidence at \`$evidence\` supersedes this failure."
+        if [ -n "$number" ]; then
+          say "Closed stale revert #$number instead of arming or enqueuing it."
+          rm -f "$STATE_DIR/revert-pr"
+        fi
+        exit 0 ;;
+    esac
+  fi
+  state_set incomplete "live trunk revert freshness unavailable"
+  say "**Unverified:** live trunk does not prove that the traced failure still needs this revert. No further revert work was authorized."
+  if [ -s "$WORK_DIR/freshness.err" ]; then cat "$WORK_DIR/freshness.err" >&2; fi
+  exit 1
+}
+
 # enc <value>: percent-encode a query parameter value.
 enc() { jq -rn --arg v "$1" '$v|@uri'; }
 

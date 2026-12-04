@@ -314,7 +314,7 @@ def runner_values(value, context, errors=None):
     return set()
 
 
-def runner_evaluations(workflows, *, private=None, repository_present=True):
+def runner_evaluations(workflows, *, private=None, repository_present=True, only_events=None):
     """Evaluate each triggering event, inheriting it through local calls.
 
     Unknown payload fields and caller-supplied inputs explore every reachable
@@ -372,8 +372,8 @@ def runner_evaluations(workflows, *, private=None, repository_present=True):
                     job_id, next(iter(current['github.event_name'])), job['runs-on'],
                     frozenset(values), tuple(sorted(set(errors)))))
     for name, document in documents.items():
-        for event in sorted(events(document) - {'workflow_call'}):
-            if event:
+        for event in sorted(e for e in events(document) if isinstance(e, str) and e != 'workflow_call'):
+            if event and (only_events is None or event in only_events):
                 visit(name, {**context, 'github.event_name': {event}}, set())
     return evaluations
 

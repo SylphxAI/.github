@@ -88,6 +88,9 @@ class WindowNotificationTest(unittest.TestCase):
             dest = 'revert-guard.py' if name == 'revert_guard.py' else name
             (work / dest).write_bytes((PROGRAMS / name).read_bytes())
         (work / 'proof.py').write_text(f'import sys\nprint("success" if sys.argv[5] == "{BASE}" else "failure")\n')
+        # Notification tests isolate the reporting surface; the live guard is
+        # exercised against counted forge evidence in test_red_main_freshness.
+        (work / 'freshness.py').write_text(f'print("current {HEAD}")\n')
         (self.state / 'proof-verdict').write_text('failure')
         (self.state / 'base').write_text(BASE)
         (self.state / 'grant.tsv').write_text('contents\tgranted\npull-requests\tgranted\n')

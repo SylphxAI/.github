@@ -73,7 +73,9 @@ TREE_RATCHET_CATEGORIES = {SHADOW_INSTRUCTION_CATEGORY, RETIRED_HOST_CATEGORY, R
                           "hq510-ssr-auth-theme-flash", "next-force-static-cache-bound", "client-ad-conversion-postback",
                           "product-platform-bypass", "engine-product-policy", "craton-purity", "retired-host-entity-contamination",
                           "no-bespoke-observability-sdk", "no-silent-error-swallow", "no-silent-conflict-swallow",
-                          "no-operational-state-in-migrations", "no-product-workloads-in-infra"}
+                          "no-operational-state-in-migrations", "no-product-workloads-in-infra",
+                          "no-pr-xlarge-gate", "no-cancel-in-progress-trunk-verify",
+                          "no-mega-crate-growth", "no-sequential-sql-migrations"}
 RETIRED_HOSTS = re.compile(
     r"(?<![a-z0-9_.-])(?:api\.(?:identity|commerce|compute|data|events|observability|sandboxes)\.sylphx\.com"
     r"|(?:api\.)?sandboxes\.sylphx\.net|(?:api\.)?models\.sylphx\.ai"
@@ -235,6 +237,8 @@ _source_spec = importlib.util.spec_from_file_location(
     "source_provenance", pathlib.Path(__file__).resolve().parents[3] / "scripts/source_provenance.py")
 source_provenance = importlib.util.module_from_spec(_source_spec)
 _source_spec.loader.exec_module(source_provenance)
+
+delivery_ratchets = architecture.source_scope.load_sibling("delivery_ratchets")
 
 staged_retirement = architecture.source_scope.load_sibling("staged_retirement")
 
@@ -1641,6 +1645,9 @@ def cmd_check(args) -> int:
         deal_rows = [row for row in report["findings"] if row["rule"] == "deal-randomness"]
         report["deal_randomness"] = {"raw_emissions": len(deal_rows), "warnings": sum(row["disposition"] == "warning" for row in deal_rows), "refusals": sum(row["disposition"] == "regression" for row in deal_rows)}
         report["new_line_ratchets"] = list(new_line_findings(head, base_tree, changed, args.repository)) if base_tree is not None else []
+        if base_tree is not None and args.repository.lower().partition("/")[0] in platform_ratchets.GROUP_ORGS:
+            report["new_line_ratchets"].extend(delivery_ratchets.findings(
+                head, base_tree, changed, regular_paths, skipped))
         for row in report["new_line_ratchets"]:
             message = f"{row['rule']}: {row['reason']}"
             print(f"::error file={workflow_escape(row['path'], True)},line={row['line']}::{workflow_escape(message)}")
