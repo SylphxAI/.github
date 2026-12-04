@@ -85,6 +85,7 @@ class PlatformRatchetsTest(unittest.TestCase):
                 sc.adoption.source_profile(WithoutSources(tree, "policy/architecture-repositories.json"))
         rules = {hq.APP_RULE, hq.ENGINE_RULE, hq.CRATON_RULE, hq.CONTAMINATION_RULE,
                  hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE, hq.CONFLICT_SWALLOW_RULE,
+                 hq.MIGRATION_STATE_RULE,
                  sc.architecture.deployment_ratchets.CRONJOB_BOUNDS_RULE,
                  sc.architecture.deployment_ratchets.OPT_OUT_TTL_RULE}
         self.assertTrue(rules <= set(profile["rules"]))
@@ -423,7 +424,8 @@ class PlatformGitTest(unittest.TestCase):
         report = json.loads((Path(self.repo) / ".git/report.json").read_text())
         rows = [r for r in report["new_line_ratchets"]
                 if r["rule"] in {hq.APP_RULE, hq.ENGINE_RULE, hq.CRATON_RULE, hq.CONTAMINATION_RULE,
-                                 hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE, hq.CONFLICT_SWALLOW_RULE}]
+                                 hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE, hq.CONFLICT_SWALLOW_RULE,
+                                 hq.MIGRATION_STATE_RULE}]
         return status, output, [(r["path"], r["line"], r["rule"]) for r in rows]
 
     def test_axis_a_uses_product_classification_not_org_or_repo_prefix(self):
@@ -741,7 +743,8 @@ class PlatformGitTest(unittest.TestCase):
         # Neither rule blocks without a base, and neither can be waived via stack-departures.txt.
         self.assertEqual([r for r in self.scan("", violating, "SylphxAI/viszy.ai")[2]
                           if r[2] in {hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE}], [])
-        for rule in (hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE, hq.CONFLICT_SWALLOW_RULE):
+        for rule in (hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE, hq.CONFLICT_SWALLOW_RULE,
+                     hq.MIGRATION_STATE_RULE):
             waived = self.commit({sc.BASELINE: f"{rule} src/new.ts\n"})
             status, output, _ = self.scan(clean, waived, "SylphxAI/viszy.ai")
             self.assertEqual(status, 1, output)
@@ -795,6 +798,151 @@ class PlatformGitTest(unittest.TestCase):
         self.assertEqual(crows, [("src/new.sql", 1, hq.CONFLICT_SWALLOW_RULE)])
         self.assertEqual([r for r in self.scan(base, head, "external/repo")[2]
                           if r[2] == hq.CONFLICT_SWALLOW_RULE], [])
+
+    def test_epiow945_no_operational_state_in_migrations_unit_and_git(self):
+        scan = lambda path, text, added=None: [
+            (line, rule) for line, rule, _ in hq.migration_state_findings(
+                path, text,
+                set(range(1, text.count("\n") + 2)) if added is None else added,
+                sc.architecture,
+            )
+        ]
+
+        # Positives: hardcoded INSERT VALUES, INSERT SELECT without FROM, DO $$ jsonb_to_recordset
+        # catalog/GTIN mutations, identity-filtered UPDATE, unscoped/literal DELETE, MERGE VALUES.
+        self.assertEqual(
+            scan("migrations/001_seed_admin.sql",
+                 "INSERT INTO admin_user_role (user_id, role) VALUES (15, 'super_admin');\n"),
+            [(1, hq.MIGRATION_STATE_RULE)],
+        )
+        self.assertEqual(
+            scan("atlas/migrations/002_cond_seed.sql",
+                 "INSERT INTO role_permission (role, perm)\n"
+                 "SELECT 'admin', 'write'\n"
+                 "WHERE NOT EXISTS (SELECT 1 FROM role_permission WHERE role = 'admin');\n"),
+            [(1, hq.MIGRATION_STATE_RULE)],
+        )
+        self.assertEqual(
+            scan("crates/api/migrations/0162_gtins.up.sql",
+                 "DO $$\n"
+                 "DECLARE v_map constant jsonb := '[{\"sku\":\"OZY-1\",\"gtin\":\"5070005214103\"}]'::jsonb;\n"
+                 "BEGIN\n"
+                 "  UPDATE products SET gtin = NULL WHERE lpad(gtin, 14, '0') = '09520123456788';\n"
+                 "  UPDATE products p SET gtin = m.gtin FROM jsonb_to_recordset(v_map) AS m(sku text, gtin text) WHERE p.sku = m.sku;\n"
+                 "END $$;\n"),
+            [(4, hq.MIGRATION_STATE_RULE), (5, hq.MIGRATION_STATE_RULE)],
+        )
+        self.assertEqual(
+            scan("drizzle/0010_grant_plan.sql",
+                 "UPDATE workspaces SET plan = 'business' WHERE email = 'stanley@company.io';\n"),
+            [(1, hq.MIGRATION_STATE_RULE)],
+        )
+        self.assertEqual(
+            scan("migrations_pg/0011_delete_rows.sql",
+                 "DELETE FROM product_images WHERE sku = 'OZY-KEY-FGL-01';\n"
+                 "DELETE FROM events_credentials;\n"),
+            [(1, hq.MIGRATION_STATE_RULE), (2, hq.MIGRATION_STATE_RULE)],
+        )
+        self.assertEqual(
+            scan("db/migrations/0012_merge_seed.sql",
+                 "MERGE INTO catalog_models t USING (VALUES ('gpt-x', 200000)) AS s(id, ctx) ON t.id = s.id\n"
+                 "WHEN MATCHED THEN UPDATE SET ctx = s.ctx;\n"),
+            [(1, hq.MIGRATION_STATE_RULE)],
+        )
+        # Empty waiver reason is rejected.
+        self.assertEqual(
+            scan("migrations/0013_empty_waiver.sql",
+                 "-- migration-state-safe:\n"
+                 "INSERT INTO runtime_settings (key, val) VALUES ('k', 'v');\n"),
+            [(2, hq.MIGRATION_STATE_RULE)],
+        )
+
+        # Negatives: pure DDL, CREATE FUNCTION/TRIGGER/RULE bodies, DDL-only DO $$, structural
+        # schema-coupled backfills, regex email CHECKs, migration ledger tables, reasoned waivers.
+        clean_cases = [
+            ("migrations/001_ddl.sql",
+             "CREATE TABLE users (\n"
+             "  id uuid PRIMARY KEY,\n"
+             "  email text NOT NULL CHECK (email ~ '^[^@]+@[^@.][^@]*[.][^@]+$')\n"
+             ");\n"
+             "COMMENT ON TABLE users IS 'Never INSERT INTO users VALUES (...) in migrations';\n"
+             "GRANT INSERT, UPDATE, DELETE ON users TO app_role;\n"),
+            ("migrations/002_pg_func.sql",
+             "CREATE OR REPLACE FUNCTION audit_trigger() RETURNS trigger LANGUAGE plpgsql AS $fn$\n"
+             "BEGIN\n"
+             "  INSERT INTO audit_logs (entity_id, action) VALUES (NEW.id, 'write');\n"
+             "  DELETE FROM cache_rows WHERE id = OLD.id;\n"
+             "  RETURN NEW;\n"
+             "END;\n"
+             "$fn$;\n"
+             "CREATE TRIGGER trg_audit AFTER INSERT ON users FOR EACH ROW EXECUTE FUNCTION audit_trigger();\n"),
+            ("migrations/003_sqlite_trigger.sql",
+             "CREATE TRIGGER trg_index_enqueue AFTER INSERT ON articles BEGIN\n"
+             "  INSERT INTO knowledge_index_queue (id, op)\n"
+             "  VALUES (NEW.id, CASE WHEN NEW.published = 1 THEN 'upsert' ELSE 'skip' END);\n"
+             "END;\n"),
+            ("migrations/004_mysql_proc.sql",
+             "CREATE PROCEDURE sync_balance() BEGIN\n"
+             "  IF 1 = 1 THEN\n"
+             "    INSERT INTO balances (id, amt) VALUES (1, 0);\n"
+             "  END IF;\n"
+             "  UPDATE balances SET amt = 1 WHERE id = 1;\n"
+             "END;\n"),
+            ("migrations/005_do_ddl_only.sql",
+             "DO $$ BEGIN\n"
+             "  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'plan_tier') THEN\n"
+             "    CREATE TYPE plan_tier AS ENUM ('free', 'pro', 'business');\n"
+             "  END IF;\n"
+             "  PERFORM 1 FROM schema_migrations WHERE name = '004_prev' FOR UPDATE;\n"
+             "END $$;\n"),
+            ("migrations/006_structural_backfill.sql",
+             "INSERT INTO orders_v2 (id, total_minor) SELECT id, total_cents FROM orders;\n"
+             "UPDATE orders_v2 SET currency = 'USD' WHERE currency IS NULL;\n"
+             "UPDATE orders_v2 o SET org_id = u.org_id FROM users u WHERE o.user_id = u.id;\n"
+             "UPDATE orders_v2 SET status = 'active' WHERE status = 'live';\n"
+             "UPDATE users SET slug = id::text WHERE slug = '';\n"
+             "DELETE FROM order_items WHERE order_id IS NULL;\n"
+             "DELETE FROM order_items oi WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.id = oi.order_id);\n"),
+            ("migrations/007_ledger_and_waiver.sql",
+             "INSERT INTO schema_migrations (name) VALUES ('007_ledger');\n"
+             "-- migration-state-safe: ISO 4217 currency reference bootstrap\n"
+             "INSERT INTO currencies (code, minor_units) VALUES ('GBP', 2), ('USD', 2);\n"
+             "-- migration-state-safe: immutable protocol capability bootstrap\n"
+             "DO $$\nBEGIN\n  INSERT INTO capabilities (code) VALUES ('read');\nEND $$;\n"),
+        ]
+        for path, sql in clean_cases:
+            with self.subTest(path=path):
+                self.assertEqual(scan(path, sql), [])
+
+        # End-to-end Git diff: forward-only across all 4 orgs (ADR-081 untouched legacy safe),
+        # ignores tests/fixtures/non-migration SQL, skips external repos and empty base.
+        base = self.commit({
+            "crates/api/migrations/0001_legacy.sql":
+                "INSERT INTO products (sku) VALUES ('LEGACY-SKU');\n",
+        })
+        head = self.commit({
+            "crates/api/migrations/0001_legacy.sql":
+                "INSERT INTO products (sku) VALUES ('LEGACY-SKU');\n-- untouched legacy row above\n",
+            "crates/api/migrations/0163_bad_state.up.sql":
+                "UPDATE products SET gtin = '5070005214103' WHERE sku = 'OZY-KEY-FGL-01';\n",
+            "crates/api/migrations/0164_clean_ddl.up.sql":
+                "ALTER TABLE products ADD COLUMN weight_grams integer;\n"
+                "UPDATE products SET weight_grams = 0 WHERE weight_grams IS NULL;\n",
+            "crates/api/migrations/fixtures/seed.sql":
+                "INSERT INTO products (sku) VALUES ('TEST-SKU');\n",
+            "queries/seed_helper.sql":
+                "INSERT INTO products (sku) VALUES ('NON-MIGRATION-SQL');\n",
+        })
+        for repo in ("OzyrixLtd/website", "EpiowAI/epiow", "Cubeage/cubeage-platform", "SylphxAI/sylphx"):
+            with self.subTest(repo=repo):
+                status, output, rows = self.scan(base, head, repo)
+                self.assertEqual(status, 1, output)
+                mrows = [r for r in rows if r[2] == hq.MIGRATION_STATE_RULE]
+                self.assertEqual(mrows, [("crates/api/migrations/0163_bad_state.up.sql", 1, hq.MIGRATION_STATE_RULE)])
+        self.assertEqual([r for r in self.scan(base, head, "external/repo")[2]
+                          if r[2] == hq.MIGRATION_STATE_RULE], [])
+        self.assertEqual([r for r in self.scan("", head, "OzyrixLtd/website")[2]
+                          if r[2] == hq.MIGRATION_STATE_RULE], [])
 
 
 del GitTest  # use its Git fixture without collecting its independent test cases

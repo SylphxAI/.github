@@ -1,4 +1,4 @@
-"""HQ #587 / #669 / #682 / #713 / DM #20: platform boundaries, craton purity, contamination, observability SDKs, silent error & SQL conflict swallowing."""
+"""HQ #587 / #669 / #682 / #713 / Epiow #945 / DM #20: platform boundaries, craton purity, contamination, observability SDKs, silent error & SQL conflict swallowing, and Schema ⊥ Operational State migrations."""
 
 import ast
 from collections import Counter
@@ -14,6 +14,7 @@ CONTAMINATION_RULE = "retired-host-entity-contamination"
 OBSERVABILITY_SDK_RULE = "no-bespoke-observability-sdk"
 SILENT_SWALLOW_RULE = "no-silent-error-swallow"
 CONFLICT_SWALLOW_RULE = "no-silent-conflict-swallow"
+MIGRATION_STATE_RULE = "no-operational-state-in-migrations"
 CRATON = "sylphxai/craton"
 GROUP_ORGS = frozenset({"sylphxai", "epiowai", "cubeage", "ozyrixltd"})
 MARK_OWNERS = frozenset({"sylphxai/readme-mark", "sylphxai/sylphx"})
@@ -1072,3 +1073,439 @@ def conflict_swallow_findings(path, text, added, architecture):
                 f"Silent 'INSERT IGNORE' on '{table}' can hide ledger/entitlement constraint or payload conflicts "
                 "(HQ #713, R&D Std 2 A10/A11); fail loudly on conflict or handle explicit conflict detection."
             )
+
+
+MIGRATION_STATE_DIRS = frozenset({"migrations", "migration", "migrations_pg", "drizzle"})
+MIGRATION_STATE_EXEMPT_DIRS = frozenset({
+    "test", "tests", "__tests__", "fixtures", "__fixtures__", "testdata",
+    "__mocks__", "__snapshots__", "test-support", "test-utils", "test_support", "test_utils",
+    "examples", "node_modules", "vendor", "vendored", "third_party", "third-party", "thirdparty",
+    "dist", "build", "target", ".next", ".output", ".vinxi",
+})
+MIGRATION_LEDGER_TABLES = frozenset({
+    "schema_migrations", "schema_version", "atlas_schema_revisions",
+    "_sqlx_migrations", "__drizzle_migrations", "flyway_schema_history",
+    "goose_db_version", "prisma_migrations",
+})
+MIGRATION_DOLLAR_TAG = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
+MIGRATION_CREATE_ROUTINE = re.compile(r"\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:FUNCTION|PROCEDURE)\b", re.I)
+MIGRATION_DO_BLOCK = re.compile(r"\bDO\b", re.I)
+MIGRATION_DDL_BEGIN = re.compile(
+    r"\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:TEMP(?:ORARY)?|CONSTRAINT)\s+)*"
+    r"(?:TRIGGER|FUNCTION|PROCEDURE)\b[^;]*?\bBEGIN\b(?:\s+ATOMIC\b)?",
+    re.I,
+)
+MIGRATION_BLOCK_TOKEN = re.compile(
+    r"\b(?:BEGIN|CASE)\b|\bEND\b(?!\s+(?:IF|LOOP|WHILE|REPEAT|FOREACH)\b)",
+    re.I,
+)
+MIGRATION_CREATE_RULE = re.compile(r"\bCREATE\s+(?:OR\s+REPLACE\s+)?RULE\b", re.I)
+MIGRATION_INSERT = re.compile(
+    r"\bINSERT\s+(?:(?:OR\s+(?:ABORT|FAIL|IGNORE|REPLACE|ROLLBACK)|IGNORE)\s+)?INTO\s+"
+    r"(?:(?:\"?[A-Za-z_][A-Za-z0-9_]*\"?)\s*\.\s*)?\"?(?P<table>[A-Za-z_][A-Za-z0-9_]*)\"?\b",
+    re.I,
+)
+MIGRATION_MERGE = re.compile(
+    r"\bMERGE\s+INTO\s+(?:(?:\"?[A-Za-z_][A-Za-z0-9_]*\"?)\s*\.\s*)?\"?(?P<table>[A-Za-z_][A-Za-z0-9_]*)\"?\b",
+    re.I,
+)
+MIGRATION_UPDATE = re.compile(
+    r"\bUPDATE\s+(?:ONLY\s+)?(?:(?:\"?[A-Za-z_][A-Za-z0-9_]*\"?)\s*\.\s*)?\"?(?P<table>[A-Za-z_][A-Za-z0-9_]*)\"?\b",
+    re.I,
+)
+MIGRATION_DELETE = re.compile(
+    r"\bDELETE\s+FROM\s+(?:ONLY\s+)?(?:(?:\"?[A-Za-z_][A-Za-z0-9_]*\"?)\s*\.\s*)?\"?(?P<table>[A-Za-z_][A-Za-z0-9_]*)\"?\b",
+    re.I,
+)
+MIGRATION_PRECEDING_WORD = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*$")
+MIGRATION_VALUES = re.compile(r"\bVALUES\s*\(", re.I)
+MIGRATION_RECORDSET = re.compile(
+    r"\b(?:jsonb?_to_recordset|jsonb?_array_elements(?:_text)?|jsonb?_populate_recordset)\s*\("
+    r"|\bunnest\s*\(\s*ARRAY\s*\[",
+    re.I,
+)
+MIGRATION_FROM_VALUES = re.compile(r"\bFROM\s*\(\s*VALUES\s*\(", re.I)
+MIGRATION_EMAIL_LITERAL = re.compile(
+    r"'(?![^']*[\^$\\\[\]])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'",
+)
+MIGRATION_IDENTITY_PREDICATE = re.compile(
+    r"(?:(?:\b[a-z_][a-z0-9_]*\s*\(\s*)*"
+    r"(?:\b[a-z_][a-z0-9_]*\s*\.\s*)?"
+    r"\"?(?:[a-z_]*_id|id|email|[a-z_]*_email|sku|gtin|ean|upc|slug|handle|username|"
+    r"account_key|setting_key|config_key|key|domain|origin|host|hostname)\"?"
+    r"(?:\s*,[^()]*)*\s*\)*)\s*"
+    r"(?:=\s*(?:'[^']+'|\d+\b)|\bIN\s*\(\s*(?:'[^']+'|\d+\b))",
+    re.I,
+)
+MIGRATION_ANY_STRING_LITERAL = re.compile(r"'(?:''|[^'])*'")
+MIGRATION_STATE_WAIVER = re.compile(r"(?:--|/\*)\s*migration-state-safe:\s*\S", re.I)
+
+
+def migration_state_path(path):
+    low = path.lower()
+    if low.startswith(".github/actions/stack-conformance/"):
+        return False
+    *dirs, name = low.split("/")
+    if not name.endswith(".sql"):
+        return False
+    if MIGRATION_STATE_EXEMPT_DIRS.intersection(dirs):
+        return False
+    if any(d.endswith(("_tests", "-tests", "_test", "-test")) for d in dirs):
+        return False
+    return bool(MIGRATION_STATE_DIRS.intersection(dirs))
+
+
+def _blank_preserve_newlines(segment):
+    return re.sub(r"[^\n]", " ", segment)
+
+
+def _lex_migration_sql(text):
+    """Single-pass length- and newline-preserving SQL lexer for migrations.
+
+    - Strips -- and /* */ comments into spaces in both clean and code.
+    - Preserves single-quoted string literals in clean, blanks them in code.
+    - Blanks CREATE FUNCTION / CREATE PROCEDURE dollar-quoted bodies completely.
+    - Unwraps DO $tag$ ... $tag$ blocks so operational DML inside DO blocks is inspected.
+    """
+    n = len(text)
+    clean_out = []
+    code_out = []
+    stmt_buf = []
+    i = 0
+    while i < n:
+        ch = text[i]
+        # Line comment: -- ...
+        if ch == "-" and i + 1 < n and text[i + 1] == "-":
+            end = text.find("\n", i + 2)
+            if end < 0:
+                end = n
+            blank = " " * (end - i)
+            clean_out.append(blank)
+            code_out.append(blank)
+            i = end
+            continue
+        # Block comment: /* ... */ (supports PostgreSQL nesting)
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            depth = 1
+            j = i + 2
+            while j < n and depth > 0:
+                if text[j] == "/" and j + 1 < n and text[j + 1] == "*":
+                    depth += 1
+                    j += 2
+                elif text[j] == "*" and j + 1 < n and text[j + 1] == "/":
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            blank = _blank_preserve_newlines(text[i:j])
+            clean_out.append(blank)
+            code_out.append(blank)
+            i = j
+            continue
+        # Single-quoted string literal (handles '' and Postgres E'\'')
+        if ch == "'":
+            is_escape = (
+                i > 0 and text[i - 1] in "Ee"
+                and (i == 1 or not (text[i - 2].isalnum() or text[i - 2] == "_"))
+            )
+            j = i + 1
+            while j < n:
+                if is_escape and text[j] == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                if text[j] == "'":
+                    if j + 1 < n and text[j + 1] == "'":
+                        j += 2
+                        continue
+                    j += 1
+                    break
+                j += 1
+            lit = text[i:j]
+            clean_out.append(lit)
+            code_out.append(_blank_preserve_newlines(lit))
+            i = j
+            continue
+        # Double-quoted identifier
+        if ch == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == '"':
+                    if j + 1 < n and text[j + 1] == '"':
+                        j += 2
+                        continue
+                    j += 1
+                    break
+                j += 1
+            ident = text[i:j]
+            clean_out.append(ident)
+            code_out.append(ident)
+            stmt_buf.append(ident)
+            i = j
+            continue
+        # Dollar-quoted block: $tag$ ... $tag$
+        if ch == "$":
+            m = MIGRATION_DOLLAR_TAG.match(text, i)
+            if m:
+                tag = m.group(0)
+                close = text.find(tag, m.end())
+                if close >= 0:
+                    body = text[m.end():close]
+                    prefix = "".join(stmt_buf)
+                    if MIGRATION_CREATE_ROUTINE.search(prefix):
+                        blank = _blank_preserve_newlines(text[i:close + len(tag)])
+                        clean_out.append(blank)
+                        code_out.append(blank)
+                    elif MIGRATION_DO_BLOCK.search(prefix):
+                        tag_blank = " " * len(tag)
+                        inner_clean, inner_code = _lex_migration_sql(body)
+                        clean_out.append(tag_blank + inner_clean + tag_blank)
+                        code_out.append(tag_blank + inner_code + tag_blank)
+                    else:
+                        seg = text[i:close + len(tag)]
+                        clean_out.append(seg)
+                        code_out.append(_blank_preserve_newlines(seg))
+                    i = close + len(tag)
+                    continue
+        if ch == ";":
+            stmt_buf.clear()
+        else:
+            stmt_buf.append(ch)
+        clean_out.append(ch)
+        code_out.append(ch)
+        i += 1
+    return "".join(clean_out), "".join(code_out)
+
+
+def _strip_migration_ddl_bodies(clean, code):
+    """Blank non-dollar-quoted CREATE TRIGGER/FUNCTION/PROCEDURE BEGIN...END and CREATE RULE bodies."""
+    spans = []
+    pos = 0
+    while True:
+        m = MIGRATION_DDL_BEGIN.search(code, pos)
+        if not m:
+            break
+        # Ensure we didn't jump across a ';' between CREATE and BEGIN.
+        if ";" in code[m.start():m.end()]:
+            pos = m.start() + 6
+            continue
+        depth = 1
+        end = len(code)
+        for tok in MIGRATION_BLOCK_TOKEN.finditer(code, m.end()):
+            word = tok.group(0).upper()
+            if word in {"BEGIN", "CASE"}:
+                depth += 1
+            else:
+                depth -= 1
+                if depth == 0:
+                    semi = code.find(";", tok.end())
+                    end = semi + 1 if semi >= 0 else tok.end()
+                    break
+        spans.append((m.start(), end))
+        pos = end
+    for m in MIGRATION_CREATE_RULE.finditer(code):
+        semi = code.find(";", m.end())
+        end = semi + 1 if semi >= 0 else len(code)
+        spans.append((m.start(), end))
+    if not spans:
+        return clean, code
+    spans.sort()
+    merged = []
+    for s, e in spans:
+        if merged and s <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else:
+            merged.append((s, e))
+    clean_parts, code_parts = [], []
+    last = 0
+    for s, e in merged:
+        clean_parts.append(clean[last:s])
+        code_parts.append(code[last:s])
+        blank = _blank_preserve_newlines(clean[s:e])
+        clean_parts.append(blank)
+        code_parts.append(blank)
+        last = e
+    clean_parts.append(clean[last:])
+    code_parts.append(code[last:])
+    return "".join(clean_parts), "".join(code_parts)
+
+
+def _select_has_top_level_from(select_code):
+    """True when SELECT ... has a FROM clause at parenthesis depth 0 before top-level WHERE."""
+    depth = 0
+    i = 0
+    n = len(select_code)
+    while i < n:
+        ch = select_code[i]
+        if ch == "(":
+            depth += 1
+            i += 1
+            continue
+        if ch == ")":
+            depth = max(0, depth - 1)
+            i += 1
+            continue
+        if depth == 0 and (ch.isalpha() or ch == "_"):
+            j = i + 1
+            while j < n and (select_code[j].isalnum() or select_code[j] == "_"):
+                j += 1
+            word = select_code[i:j].upper()
+            if word == "FROM":
+                return True
+            if word == "WHERE":
+                return False
+            i = j
+            continue
+        i += 1
+    return False
+
+
+def _has_migration_state_waiver(lines_raw, line, do_start_line=None):
+    candidates = [line - 1, line - 2, line - 3]
+    if do_start_line is not None:
+        candidates.extend((do_start_line - 1, do_start_line - 2, do_start_line - 3))
+    for idx in candidates:
+        if 0 <= idx < len(lines_raw) and MIGRATION_STATE_WAIVER.search(lines_raw[idx]):
+            return True
+    return False
+
+
+def _find_enclosing_do_line(text, pos):
+    """Return 1-based line of enclosing DO $tag$ header if pos is inside one, else None."""
+    prefix = text[:pos]
+    m = None
+    for cand in re.finditer(r"\bDO\b[^\n;]*\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$", prefix, re.I):
+        m = cand
+    if not m:
+        return None
+    tag = MIGRATION_DOLLAR_TAG.search(m.group(0)).group(0)
+    close = text.find(tag, m.end())
+    if close >= 0 and pos < close:
+        return text.count("\n", 0, m.start()) + 1
+    return None
+
+
+def migration_state_findings(path, text, added, architecture):
+    """Forbid operational records/state DML in SQL migration files across all 4 orgs (Epiow #945, Schema ⊥ State)."""
+    if not added or architecture.source_scope.compiler_generated(text):
+        return
+    upper = text.upper()
+    if not any(kw in upper for kw in ("INSERT", "UPDATE", "DELETE", "MERGE")):
+        return
+    clean, code = _lex_migration_sql(text)
+    clean, code = _strip_migration_ddl_bodies(clean, code)
+    lines_raw = text.splitlines()
+    emitted = set()
+
+    # Split on top-level ';' (all string literals and comments are blanked in code).
+    stmt_start = 0
+    n = len(code)
+    while stmt_start < n:
+        semi = code.find(";", stmt_start)
+        stmt_end = semi if semi >= 0 else n
+        stmt_code = code[stmt_start:stmt_end]
+        stmt_clean = clean[stmt_start:stmt_end]
+        next_start = stmt_end + 1 if semi >= 0 else n
+
+        stmt_upper = stmt_code.upper()
+        if not any(kw in stmt_upper for kw in ("INSERT", "UPDATE", "DELETE", "MERGE")):
+            stmt_start = next_start
+            continue
+
+        def emit(abs_start, abs_end, table, detail):
+            line, touched = architecture.source_scope.lines_in(added, text, abs_start, abs_end)
+            if not touched:
+                return None
+            do_line = _find_enclosing_do_line(text, abs_start)
+            if _has_migration_state_waiver(lines_raw, line, do_line):
+                return None
+            key = (line, table.lower())
+            if key in emitted:
+                return None
+            emitted.add(key)
+            return line, MIGRATION_STATE_RULE, (
+                f"Operational state {detail} on '{table}' is forbidden in SQL migration files "
+                "(Epiow #945, Schema ⊥ State, R&D database-migration-standard v1.2); mutate live state via an "
+                "authenticated RFC 8628 Device Flow / Admin API instead, or justify rare immutable lookup "
+                "bootstrap seeds with '-- migration-state-safe: <reason>'."
+            )
+
+        # 1. INSERT INTO <table_name> ...
+        for m in MIGRATION_INSERT.finditer(stmt_code):
+            table = m.group("table")
+            if table.lower() in MIGRATION_LEDGER_TABLES:
+                continue
+            tail_code = stmt_code[m.end():]
+            tail_clean = stmt_clean[m.end():]
+            flagged = False
+            if MIGRATION_VALUES.search(tail_code) or MIGRATION_RECORDSET.search(tail_code):
+                flagged = True
+            elif MIGRATION_EMAIL_LITERAL.search(tail_clean):
+                flagged = True
+            else:
+                sel = re.search(r"\bSELECT\b", tail_code, re.I)
+                if sel and not _select_has_top_level_from(tail_code[sel.end():]):
+                    flagged = True
+            if flagged:
+                finding = emit(stmt_start + m.start(), stmt_end, table, "INSERT")
+                if finding:
+                    yield finding
+
+        # 2. MERGE INTO <table_name> USING (VALUES ... | recordset ...)
+        for m in MIGRATION_MERGE.finditer(stmt_code):
+            table = m.group("table")
+            if table.lower() in MIGRATION_LEDGER_TABLES:
+                continue
+            tail_code = stmt_code[m.end():]
+            tail_clean = stmt_clean[m.end():]
+            if (MIGRATION_VALUES.search(tail_code) or MIGRATION_RECORDSET.search(tail_code)
+                    or MIGRATION_EMAIL_LITERAL.search(tail_clean)):
+                finding = emit(stmt_start + m.start(), stmt_end, table, "MERGE")
+                if finding:
+                    yield finding
+
+        # 3. UPDATE <table_name> SET ... (recordset / hardcoded identity / email mutations)
+        for m in MIGRATION_UPDATE.finditer(stmt_code):
+            table = m.group("table")
+            if table.lower() in MIGRATION_LEDGER_TABLES:
+                continue
+            prev = MIGRATION_PRECEDING_WORD.search(stmt_code[:m.start()])
+            if prev and prev.group(1).upper() in {"FOR", "KEY", "ON", "OR", "OF", "BEFORE", "AFTER", "INSTEAD", "GRANT", "REVOKE"}:
+                continue
+            tail_code = stmt_code[m.end():]
+            if not re.search(r"\bSET\b", tail_code, re.I):
+                continue
+            tail_clean = stmt_clean[m.end():]
+            flagged = False
+            if (MIGRATION_RECORDSET.search(tail_code) or MIGRATION_FROM_VALUES.search(tail_code)
+                    or MIGRATION_EMAIL_LITERAL.search(tail_clean)):
+                flagged = True
+            else:
+                where_m = re.search(r"\bWHERE\b", tail_code, re.I)
+                if where_m and MIGRATION_IDENTITY_PREDICATE.search(tail_clean[where_m.end():]):
+                    flagged = True
+            if flagged:
+                finding = emit(stmt_start + m.start(), stmt_end, table, "UPDATE")
+                if finding:
+                    yield finding
+
+        # 4. DELETE FROM <table_name> (unscoped or literal-filtered operational row deletion)
+        for m in MIGRATION_DELETE.finditer(stmt_code):
+            table = m.group("table")
+            if table.lower() in MIGRATION_LEDGER_TABLES:
+                continue
+            tail_code = stmt_code[m.end():]
+            tail_clean = stmt_clean[m.end():]
+            where_m = re.search(r"\bWHERE\b", tail_code, re.I)
+            flagged = False
+            if not where_m:
+                flagged = True
+            elif (MIGRATION_RECORDSET.search(tail_code)
+                  or MIGRATION_ANY_STRING_LITERAL.search(tail_clean[where_m.end():])
+                  or MIGRATION_IDENTITY_PREDICATE.search(tail_clean[where_m.end():])):
+                flagged = True
+            if flagged:
+                finding = emit(stmt_start + m.start(), stmt_end, table, "DELETE")
+                if finding:
+                    yield finding
+
+        stmt_start = next_start
