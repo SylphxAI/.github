@@ -297,3 +297,173 @@ def test_web_ratchets_exact_diff_and_deletion_only_regressions(repo):
     assert f'::error file={CLIENT},line=1::' in stdout
     assert repo.check('', head)[0] == 0
     assert repo.check(head, repo.commit({'README.md': '# unrelated\n'}))[0] == 0
+
+
+CRON_BOUNDS = deploy.CRONJOB_BOUNDS_RULE
+OPT_OUT_TTL = deploy.OPT_OUT_TTL_RULE
+
+
+def test_hq713_cronjob_bounds_unit_positives_and_negatives():
+    # Good bounded CronJob passes (Forbid + activeDeadlineSeconds + history limits).
+    good = dedent("""\
+        apiVersion: batch/v1
+        kind: CronJob
+        metadata:
+          name: nightly-reconcile
+        spec:
+          schedule: "0 2 * * *"
+          concurrencyPolicy: Forbid
+          successfulJobsHistoryLimit: 1
+          failedJobsHistoryLimit: 2
+          jobTemplate:
+            spec:
+              activeDeadlineSeconds: 600
+              template:
+                spec:
+                  restartPolicy: Never
+    """)
+    assert run(deploy.kubernetes_findings, good) == []
+
+    # Good CronJob with ttlSecondsAfterFinished instead of explicit history limits passes.
+    good_ttl = dedent("""\
+        apiVersion: batch/v1
+        kind: CronJob
+        metadata:
+          name: ttl-bounded
+        spec:
+          schedule: "*/15 * * * *"
+          concurrencyPolicy: Replace
+          jobTemplate:
+            spec:
+              activeDeadlineSeconds: 300
+              ttlSecondsAfterFinished: 3600
+    """)
+    assert run(deploy.kubernetes_findings, good_ttl) == []
+
+    # Kustomize patch without spec.schedule is skipped cleanly.
+    kustomize_patch = dedent("""\
+        apiVersion: batch/v1
+        kind: CronJob
+        metadata:
+          name: etcd-snapshot
+        spec:
+          jobTemplate:
+            spec:
+              template:
+                spec:
+                  containers: []
+    """)
+    assert run(deploy.kubernetes_findings, kustomize_patch) == []
+
+    # Missing activeDeadlineSeconds with Forbid (permanent self-deadlock hazard) fails.
+    no_deadline = dedent("""\
+        apiVersion: batch/v1
+        kind: CronJob
+        metadata:
+          name: deadlocking-cron
+        spec:
+          schedule: "0 * * * *"
+          concurrencyPolicy: Forbid
+          successfulJobsHistoryLimit: 1
+          failedJobsHistoryLimit: 2
+          jobTemplate:
+            spec:
+              backoffLimit: 2
+    """)
+    assert run(deploy.kubernetes_findings, no_deadline) == [CRON_BOUNDS]
+
+    # concurrencyPolicy: Allow or omitted fails.
+    allow_cron = dedent("""\
+        apiVersion: batch/v1
+        kind: CronJob
+        metadata:
+          name: storm-cron
+        spec:
+          schedule: "* * * * *"
+          concurrencyPolicy: Allow
+          successfulJobsHistoryLimit: 1
+          failedJobsHistoryLimit: 1
+          jobTemplate:
+            spec:
+              activeDeadlineSeconds: 60
+    """)
+    assert run(deploy.kubernetes_findings, allow_cron) == [CRON_BOUNDS]
+
+    # Missing both history limits and ttlSecondsAfterFinished fails.
+    no_reclaim = dedent("""\
+        apiVersion: batch/v1
+        kind: CronJob
+        metadata:
+          name: zombie-cron
+        spec:
+          schedule: "0 3 * * *"
+          concurrencyPolicy: Forbid
+          jobTemplate:
+            spec:
+              activeDeadlineSeconds: 300
+    """)
+    assert run(deploy.kubernetes_findings, no_reclaim) == [CRON_BOUNDS]
+
+    # Pre-existing untouched CronJob is not retroactively flagged on an unrelated edit.
+    assert run(deploy.kubernetes_findings, no_deadline + "# comment\n", no_deadline, {13}) == []
+
+
+def test_hq713_product_standard_opt_out_ttl_unit_and_git(repo):
+    # Legacy schema without [gates]/[opt_outs] (e.g. EpiowAI/epiow) passes cleanly.
+    epiow_style = 'repository = "EpiowAI/epiow"\n[console]\nframework = ["solid-js"]\n'
+    assert run(deploy.product_standard_findings, epiow_style) == []
+
+    # Valid <=90d decaying opt-out passes cleanly.
+    valid = dedent("""\
+        schema_version = 1
+        product = "luzzy"
+        [gates]
+        subscription_7path = "required"
+        [gates.runtime]
+        "web.cold_start" = "opt_out"
+        [opt_outs."web.cold_start"]
+        reason = "Pure SSR web app, not a Keel WASM runtime"
+        reviewed_at = "2026-11-29"
+        expires_at = "2027-02-27"
+    """)
+    assert run(deploy.product_standard_findings, valid) == []
+
+    # Missing [opt_outs.*] block fails.
+    missing_block = dedent("""\
+        schema_version = 1
+        [gates]
+        subscription_7path = "opt_out"
+    """)
+    assert run(deploy.product_standard_findings, missing_block) == [OPT_OUT_TTL]
+
+    # Eternal opt-out (missing expires_at) fails.
+    eternal = dedent("""\
+        schema_version = 1
+        [gates]
+        subscription_7path = "opt_out"
+        [opt_outs.subscription_7path]
+        reason = "Single one-off pack"
+    """)
+    assert run(deploy.product_standard_findings, eternal) == [OPT_OUT_TTL]
+
+    # >90d opt-out fails.
+    too_long = dedent("""\
+        schema_version = 1
+        [gates]
+        subscription_7path = "opt_out"
+        [opt_outs.subscription_7path]
+        reason = "Single one-off pack"
+        reviewed_at = "2026-11-29"
+        expires_at = "2027-06-01"
+    """)
+    assert run(deploy.product_standard_findings, too_long) == [OPT_OUT_TTL]
+
+    # End-to-end Git diff: deletion-only removal of expires_at is caught cleanly.
+    base = repo.commit({'product-standard.toml': valid})
+    deleted_ttl = valid.replace('expires_at = "2027-02-27"\n', '')
+    head = repo.commit({'product-standard.toml': deleted_ttl})
+    status, stdout = repo.check(base, head)
+    assert status == 1 and OPT_OUT_TTL in stdout, stdout
+    # Unrelated edit to valid manifest passes cleanly.
+    head_ok = repo.commit({'product-standard.toml': valid + '# refreshed\n'})
+    assert repo.check(base, head_ok)[0] == 0

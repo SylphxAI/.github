@@ -84,7 +84,9 @@ class PlatformRatchetsTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "product scope catalog missing"):
                 sc.adoption.source_profile(WithoutSources(tree, "policy/architecture-repositories.json"))
         rules = {hq.APP_RULE, hq.ENGINE_RULE, hq.CRATON_RULE, hq.CONTAMINATION_RULE,
-                 hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE}
+                 hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE, hq.CONFLICT_SWALLOW_RULE,
+                 sc.architecture.deployment_ratchets.CRONJOB_BOUNDS_RULE,
+                 sc.architecture.deployment_ratchets.OPT_OUT_TTL_RULE}
         self.assertTrue(rules <= set(profile["rules"]))
         self.assertTrue(rules.isdisjoint(sc.adoption.current_rules()))
 
@@ -421,7 +423,7 @@ class PlatformGitTest(unittest.TestCase):
         report = json.loads((Path(self.repo) / ".git/report.json").read_text())
         rows = [r for r in report["new_line_ratchets"]
                 if r["rule"] in {hq.APP_RULE, hq.ENGINE_RULE, hq.CRATON_RULE, hq.CONTAMINATION_RULE,
-                                 hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE}]
+                                 hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE, hq.CONFLICT_SWALLOW_RULE}]
         return status, output, [(r["path"], r["line"], r["rule"]) for r in rows]
 
     def test_axis_a_uses_product_classification_not_org_or_repo_prefix(self):
@@ -739,11 +741,60 @@ class PlatformGitTest(unittest.TestCase):
         # Neither rule blocks without a base, and neither can be waived via stack-departures.txt.
         self.assertEqual([r for r in self.scan("", violating, "SylphxAI/viszy.ai")[2]
                           if r[2] in {hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE}], [])
-        for rule in (hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE):
+        for rule in (hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE, hq.CONFLICT_SWALLOW_RULE):
             waived = self.commit({sc.BASELINE: f"{rule} src/new.ts\n"})
             status, output, _ = self.scan(clean, waived, "SylphxAI/viszy.ai")
             self.assertEqual(status, 1, output)
             self.assertIn(f"{rule} baseline record cannot be added", output)
+
+    def test_hq713_no_silent_conflict_swallow_unit_and_git(self):
+        scan = lambda path, text: [
+            (line, rule) for line, rule, _ in hq.conflict_swallow_findings(
+                path, text, set(range(1, text.count("\n") + 2)), sc.architecture,
+            )
+        ]
+        # Positives: silent DO NOTHING without RETURNING or INSERT IGNORE on ledger/entitlement/outbox tables.
+        self.assertEqual(scan("crates/money/src/post.rs",
+                              'let q = "INSERT INTO ledger_entries (id, amount) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING";\n'),
+                         [(1, hq.CONFLICT_SWALLOW_RULE)])
+        self.assertEqual(scan("src/billing/outbox.ts",
+                              'const q = `INSERT INTO public.payment_outbox (k) VALUES ($1) ON CONFLICT DO NOTHING`;\n'),
+                         [(1, hq.CONFLICT_SWALLOW_RULE)])
+        self.assertEqual(scan("queries/entitlement.sql",
+                              'INSERT INTO user_entitlements (user_id, plan)\nVALUES ($1, $2)\nON CONFLICT (user_id) DO NOTHING;\n'),
+                         [(3, hq.CONFLICT_SWALLOW_RULE)])
+        self.assertEqual(scan("crates/game/src/wallet.rs",
+                              'let q = "INSERT IGNORE INTO player_wallet_ledger (id, amt) VALUES (?, ?)";\n'),
+                         [(1, hq.CONFLICT_SWALLOW_RULE)])
+
+        # Negatives: RETURNING inspects conflict explicitly; non-financial tables; waiver; #[cfg(test)]; comments.
+        self.assertEqual(scan("crates/money/src/post.rs",
+                              'let q = "INSERT INTO ledger_entries (id) VALUES ($1) ON CONFLICT (id) DO NOTHING RETURNING id";\n'), [])
+        self.assertEqual(scan("src/cache/seen.ts",
+                              'const q = `INSERT INTO webhook_seen_ids (id) VALUES ($1) ON CONFLICT DO NOTHING`;\n'), [])
+        self.assertEqual(scan("crates/money/src/post.rs",
+                              '// conflict-swallow-safe: immutable content-addressed hash key\n'
+                              'let q = "INSERT INTO payment_outbox (hash) VALUES ($1) ON CONFLICT DO NOTHING";\n'), [])
+        self.assertEqual(scan("crates/money/src/post.rs",
+                              '#[cfg(test)]\nfn t() { let q = "INSERT INTO ledger_entries VALUES ($1) ON CONFLICT DO NOTHING"; }\n'), [])
+        self.assertEqual(scan("queries/entitlement.sql",
+                              '-- INSERT INTO ledger_entries VALUES ($1) ON CONFLICT DO NOTHING;\n'), [])
+
+        # End-to-end Git diff: catches added lines across all 4 orgs, skips tests/migrations/external.
+        base = self.commit({"src/existing.sql": "INSERT INTO ledger_entries VALUES ($1) ON CONFLICT DO NOTHING;\n"})
+        head = self.commit({
+            "src/existing.sql": "INSERT INTO ledger_entries VALUES ($1) ON CONFLICT DO NOTHING;\n-- untouched above\n",
+            "src/new.sql": "INSERT INTO billing_invoices (id) VALUES ($1) ON CONFLICT (id) DO NOTHING;\n",
+            "src/safe.sql": "INSERT INTO billing_invoices (id) VALUES ($1) ON CONFLICT (id) DO NOTHING RETURNING id;\n",
+            "migrations/001_seed.sql": "INSERT INTO billing_invoices (id) VALUES ($1) ON CONFLICT DO NOTHING;\n",
+            "tests/ledger_test.rs": 'let q = "INSERT INTO ledger_entries VALUES ($1) ON CONFLICT DO NOTHING";\n',
+        })
+        status, output, rows = self.scan(base, head, "OzyrixLtd/website")
+        self.assertEqual(status, 1, output)
+        crows = [r for r in rows if r[2] == hq.CONFLICT_SWALLOW_RULE]
+        self.assertEqual(crows, [("src/new.sql", 1, hq.CONFLICT_SWALLOW_RULE)])
+        self.assertEqual([r for r in self.scan(base, head, "external/repo")[2]
+                          if r[2] == hq.CONFLICT_SWALLOW_RULE], [])
 
 
 del GitTest  # use its Git fixture without collecting its independent test cases

@@ -1,12 +1,19 @@
-"""Line-scoped HQ #523 checks on literal deploy configuration (no rendering)."""
+"""Line-scoped HQ #523 / #713 checks on literal deploy configuration (no rendering)."""
 from __future__ import annotations
 
+import datetime
 import re
 import tomllib
 from collections import Counter
 from typing import NamedTuple
 
 HA = "org:standards/rd-ops-interfaces-telemetry-money-and-sre-paper"
+STD2 = "org:standards/architecture-isolation-security-and-custody-paper"
+CRONJOB_BOUNDS_RULE = "k8s-cronjob-bounds-required"
+OPT_OUT_TTL_RULE = "product-standard-opt-out-ttl"
+OPT_OUT_MAX_DAYS = 90
+POSITIVE_INT = re.compile(r"^[1-9]\d*$")
+NON_NEGATIVE_INT = re.compile(r"^\d+$")
 TOML_TOKENS = re.compile(r'"""(?:\\[\s\S]|[^"\\]|"(?!"")|""(?!"))*""""{0,2}'
                          r"|\x27{3}[\s\S]*?\x27{3,5}|\"(?:\\.|[^\"\\])*\"|'[^']*'|#[^\n]*")
 TOML_HEADER = re.compile(r"^\s*\[\[\s*services\s*\]\]\s*$")
@@ -206,13 +213,18 @@ def kubernetes_findings(text, previous, added):
     if re.search(r"(?m)^\s*{{[- ]", text):
         return
     comment_only = {n for n, line in enumerate(text.splitlines(), 1) if line.lstrip().startswith("#")}
-    old_jobs = Counter(object_id(d) for d, _ in yaml_documents(previous) if yaml_value(d, "kind") == "Job")
+    prev_docs = list(yaml_documents(previous))
+    old_jobs = Counter(object_id(d) for d, _ in prev_docs if yaml_value(d, "kind") == "Job")
+    old_cronjobs = Counter(object_id(d) for d, _ in prev_docs if yaml_value(d, "kind") == "CronJob")
     documents = list(yaml_documents(text))
-    # Consume untouched identities first so an added Job is not hidden by an
-    # existing document (including older minimally specified manifests).
+    # Consume untouched identities first so an added Job/CronJob is not hidden
+    # by an existing document (including older minimally specified manifests).
     for doc, _ in documents:
-        if yaml_value(doc, "kind") == "Job" and doc[("kind",)].line not in added:
+        kind = yaml_value(doc, "kind")
+        if kind == "Job" and doc[("kind",)].line not in added:
             old_jobs[object_id(doc)] -= 1
+        elif kind == "CronJob" and doc[("kind",)].line not in added:
+            old_cronjobs[object_id(doc)] -= 1
     for doc, comments in documents:
         api, kind, *_ = object_id(doc)
         strategy = doc.get(("spec", "strategy", "type"))
@@ -220,20 +232,186 @@ def kubernetes_findings(text, previous, added):
                 and yaml_value(doc, "spec", "strategy", "type") == "Recreate"
                 and not permitted(comments, comment_only, strategy.line, "ha-recreate-fenced")):
             yield strategy.line, "ha-no-unwaived-recreate", f"Use a rolling Deployment strategy unless the singleton is fenced ({HA} §7.2)."
-        if kind != "Job" or api != "batch/v1" or doc[("kind",)].line not in added:
+        if kind == "Job" and api == "batch/v1" and doc[("kind",)].line in added:
+            identity = object_id(doc)
+            if old_jobs[identity] > 0:
+                old_jobs[identity] -= 1
+                continue
+            spec = doc.get(("spec",))
+            ttl = doc.get(("spec", "ttlSecondsAfterFinished"))
+            # Opaque flow mappings/aliases may contain a TTL; never report absence
+            # when this block reader cannot prove it.
+            opaque_spec = spec and spec.value and spec.value != "{}"
+            merged_spec = ("spec", "<<") in doc
+            if not opaque_spec and not merged_spec and not (ttl and ttl.value.lower() not in {"", "null", "~"}):
+                yield doc[("kind",)].line, "k8s-job-ttl-required", f"Add spec.ttlSecondsAfterFinished to the Job ({HA} §7.4)."
+        elif kind == "CronJob" and api == "batch/v1" and doc[("kind",)].line in added:
+            identity = object_id(doc)
+            if old_cronjobs[identity] > 0:
+                old_cronjobs[identity] -= 1
+                continue
+            # Kustomize strategic-merge patches omit spec.schedule and inherit bounds from base.
+            if not yaml_value(doc, "spec", "schedule"):
+                continue
+            spec = doc.get(("spec",))
+            jt_spec = doc.get(("spec", "jobTemplate", "spec"))
+            opaque = ((spec and spec.value and spec.value != "{}")
+                      or (jt_spec and jt_spec.value and jt_spec.value != "{}")
+                      or ("spec", "<<") in doc
+                      or ("spec", "jobTemplate", "<<") in doc
+                      or ("spec", "jobTemplate", "spec", "<<") in doc)
+            if opaque:
+                continue
+            missing = []
+            concurrency = yaml_value(doc, "spec", "concurrencyPolicy")
+            if concurrency not in {"Forbid", "Replace"}:
+                missing.append("spec.concurrencyPolicy (Forbid or Replace)")
+            deadline = yaml_value(doc, "spec", "jobTemplate", "spec", "activeDeadlineSeconds")
+            if not POSITIVE_INT.fullmatch(deadline):
+                missing.append("spec.jobTemplate.spec.activeDeadlineSeconds (> 0)")
+            succ = yaml_value(doc, "spec", "successfulJobsHistoryLimit")
+            fail = yaml_value(doc, "spec", "failedJobsHistoryLimit")
+            ttl = yaml_value(doc, "spec", "jobTemplate", "spec", "ttlSecondsAfterFinished")
+            has_history = bool(NON_NEGATIVE_INT.fullmatch(succ) and NON_NEGATIVE_INT.fullmatch(fail))
+            has_ttl = bool(NON_NEGATIVE_INT.fullmatch(ttl))
+            if not (has_history or has_ttl):
+                missing.append("successfulJobsHistoryLimit/failedJobsHistoryLimit or ttlSecondsAfterFinished")
+            if missing:
+                yield doc[("kind",)].line, CRONJOB_BOUNDS_RULE, (
+                    f"Bound CronJob lifecycle ({', '.join(missing)}) so hung runs cannot deadlock or accumulate zombies "
+                    f"(HQ #713, {STD2} A12/G12)."
+                )
+
+
+def _parse_iso_date(value):
+    if isinstance(value, datetime.datetime):
+        return None
+    if isinstance(value, datetime.date):
+        return value
+    if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value.strip()):
+        try:
+            return datetime.date.fromisoformat(value.strip())
+        except ValueError:
+            return None
+    return None
+
+
+def _opt_out_gates(data):
+    gates = {}
+    if not isinstance(data, dict):
+        return gates
+    raw_gates = data.get("gates")
+    if isinstance(raw_gates, dict):
+        for key, value in raw_gates.items():
+            if key == "runtime" and isinstance(value, dict):
+                for rkey, rval in value.items():
+                    if rval == "opt_out":
+                        gates[rkey] = True
+            elif value == "opt_out":
+                gates[key] = True
+    return gates
+
+
+def _opt_out_snapshot(data, gate):
+    opt_outs = data.get("opt_outs") if isinstance(data, dict) else None
+    entry = opt_outs.get(gate) if isinstance(opt_outs, dict) else None
+    return (_opt_out_gates(data).get(gate, False), entry if isinstance(entry, dict) else entry)
+
+
+def _product_standard_lines(text):
+    gate_lines = {}
+    section_lines = {}
+    section_ranges = {}
+    current_opt_out = None
+    in_gates = False
+    lines = text.splitlines()
+    for n, raw in enumerate(lines, 1):
+        code = TOML_TOKENS.sub(lambda m: "" if m[0].startswith("#") else m[0], raw).strip()
+        if not code:
             continue
-        identity = object_id(doc)
-        if old_jobs[identity] > 0:
-            old_jobs[identity] -= 1
+        if code.startswith("["):
+            if current_opt_out is not None:
+                section_ranges[current_opt_out] = (section_lines[current_opt_out], n - 1)
+                current_opt_out = None
+            m_opt = re.fullmatch(r'\[\s*opt_outs\s*\.\s*(?:"([^"]+)"|\'([^\']+)\'|([A-Za-z0-9_.-]+))\s*\]', code)
+            if m_opt:
+                current_opt_out = m_opt[1] or m_opt[2] or m_opt[3]
+                section_lines[current_opt_out] = n
+                in_gates = False
+            else:
+                in_gates = bool(re.fullmatch(r"\[\s*gates(?:\s*\.\s*runtime)?\s*\]", code))
             continue
-        spec = doc.get(("spec",))
-        ttl = doc.get(("spec", "ttlSecondsAfterFinished"))
-        # Opaque flow mappings/aliases may contain a TTL; never report absence
-        # when this block reader cannot prove it.
-        opaque_spec = spec and spec.value and spec.value != "{}"
-        merged_spec = ("spec", "<<") in doc
-        if not opaque_spec and not merged_spec and not (ttl and ttl.value.lower() not in {"", "null", "~"}):
-            yield doc[("kind",)].line, "k8s-job-ttl-required", f"Add spec.ttlSecondsAfterFinished to the Job ({HA} §7.4)."
+        if in_gates:
+            m_gate = re.match(r'^(?:"([^"]+)"|\'([^\']+)\'|([A-Za-z0-9_.-]+))\s*=\s*["\']opt_out["\']', code)
+            if m_gate:
+                gate_lines[m_gate[1] or m_gate[2] or m_gate[3]] = n
+    if current_opt_out is not None:
+        section_ranges[current_opt_out] = (section_lines[current_opt_out], len(lines))
+    return gate_lines, section_lines, section_ranges
+
+
+def product_standard_findings(text, previous, added):
+    """Enforce decaying time-bounded opt-outs in product-standard.toml / game-standard.toml (R&D Std 1 §3 / HQ #713)."""
+    try:
+        data = tomllib.loads(text)
+    except ValueError:
+        return
+    if not isinstance(data, dict):
+        return
+    try:
+        prev_data = tomllib.loads(previous) if previous else {}
+    except ValueError:
+        prev_data = {}
+    if not isinstance(prev_data, dict):
+        prev_data = {}
+
+    gates = _opt_out_gates(data)
+    opt_outs = data.get("opt_outs") if isinstance(data.get("opt_outs"), dict) else {}
+    candidates = sorted(set(gates) | set(opt_outs))
+    if not candidates:
+        return
+    gate_lines, section_lines, section_ranges = _product_standard_lines(text)
+    for gate in candidates:
+        changed = _opt_out_snapshot(data, gate) != _opt_out_snapshot(prev_data, gate)
+        g_line = gate_lines.get(gate)
+        s_range = section_ranges.get(gate)
+        touched = (g_line in added) or (s_range is not None and any(ln in added for ln in range(s_range[0], s_range[1] + 1)))
+        if not (changed or touched):
+            continue
+        line = section_lines.get(gate) or g_line or 1
+        entry = opt_outs.get(gate)
+        if not isinstance(entry, dict):
+            yield line, OPT_OUT_TTL_RULE, (
+                f"Gate opt_out '{gate}' must declare [opt_outs.\"{gate}\"] with reason and ISO expires_at <= {OPT_OUT_MAX_DAYS}d "
+                f"(R&D Std 1 §3, HQ #713)."
+            )
+            continue
+        reason = entry.get("reason")
+        if not isinstance(reason, str) or not reason.strip():
+            yield line, OPT_OUT_TTL_RULE, (
+                f"Gate opt_out '{gate}' requires a non-empty reason in [opt_outs.\"{gate}\"] (R&D Std 1 §3, HQ #713)."
+            )
+            continue
+        expires = _parse_iso_date(entry.get("expires_at"))
+        if expires is None:
+            yield line, OPT_OUT_TTL_RULE, (
+                f"Gate opt_out '{gate}' requires an explicit ISO expires_at (YYYY-MM-DD) — eternal waivers are forbidden "
+                f"(DM #1085/#1089, HQ #713)."
+            )
+            continue
+        if "reviewed_at" in entry:
+            reviewed = _parse_iso_date(entry.get("reviewed_at"))
+            if reviewed is None:
+                yield line, OPT_OUT_TTL_RULE, (
+                    f"Gate opt_out '{gate}' has invalid reviewed_at; use ISO YYYY-MM-DD (R&D Std 1 §3, HQ #713)."
+                )
+                continue
+            span = (expires - reviewed).days
+            if span <= 0 or span > OPT_OUT_MAX_DAYS:
+                yield line, OPT_OUT_TTL_RULE, (
+                    f"Gate opt_out '{gate}' expires_at ({expires.isoformat()}) must be 1..={OPT_OUT_MAX_DAYS} days after "
+                    f"reviewed_at ({reviewed.isoformat()}); got {span}d (R&D Std 1 §3, HQ #713)."
+                )
 
 
 def selector(document, prefix):
