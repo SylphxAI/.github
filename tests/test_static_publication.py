@@ -327,7 +327,7 @@ class StoragePublication(unittest.TestCase):
         self.bucket = self.Bucket()
 
     def publish(self, serving=lambda _: None):
-        return p.publish(self.package, self.bucket, self.state, p.digest((self.package / 'release.json').read_bytes()),
+        return p.publish(self.package, self.bucket, None, p.digest((self.package / 'release.json').read_bytes()),
                          {'actual-runtime-load': self.release['proofs']['actual-runtime-load']['sha256']},
                          lambda _: self.assertEqual(self.bucket.objects['assets/releases/one/asset.bundle'][1]['visibility'], 'public'),
                          serving, verify_rollback=lambda _, before: self.assertEqual(before, self.bucket.pointer('Version.json')[0]))
@@ -342,6 +342,22 @@ class StoragePublication(unittest.TestCase):
         self.assertEqual(self.bucket.pointer('Version.json'), installed)
         self.assertEqual(self.publish()['state'], 'ACCEPTED')
         self.assertEqual(self.bucket.pointer('Version.json'), installed)
+        self.assertFalse(self.state.exists())
+        journals = [entry for key, entry in self.bucket.objects.items() if key.startswith('assets/.publication/') and '/fence-v1.json' not in key]
+        self.assertEqual(len(journals), 1)
+        self.assertEqual(journals[0][1]['visibility'], 'private')
+        self.assertEqual(json.loads(journals[0][0])['state'], 'ACCEPTED')
+
+    def test_other_runner_acceptance_fences_failed_runner_rollback(self):
+        def another_runner(_):
+            self.assertEqual(self.publish()['state'], 'ACCEPTED')
+            raise RuntimeError('first runner lost its readback')
+
+        with self.assertRaises((RuntimeError, p.Refused)):
+            self.publish(another_runner)
+        self.assertEqual(self.bucket.pointer('Version.json')[0], b'new manifest one')
+        self.assertEqual(self.publish()['state'], 'ACCEPTED')
+        self.assertFalse(self.state.exists())
 
     def test_rolls_back_only_the_version_this_attempt_installed(self):
         def fail(_):
@@ -362,3 +378,75 @@ class StoragePublication(unittest.TestCase):
         self.assertEqual(self.bucket.pointer('Version.json')[0], b'new manifest one')
         with self.assertRaisesRegex(p.Refused, 'terminal'):
             self.publish()
+
+
+    def pointer_change(self, target, before, after, *, siblings=None, phase='fixture'):
+        change = {'targetPointer': target, 'parentPointerSha256': p.digest(before),
+                  'pointerSha256': p.digest(after), 'source': {'phase': phase}}
+        if siblings:
+            change['protectedPointers'] = {name: p.digest(value) for name, value in siblings.items()}
+        return change, p.digest(p.canonical(change))
+
+    def run_change(self, change, key, after, *, before=lambda _: None, serving=lambda _: None):
+        target = change['targetPointer']
+        return p.publish_pointer(self.bucket, None, change, key, after, before, serving,
+                                 verify_local=lambda: None,
+                                 verify_rollback=lambda _, original: self.assertEqual(self.bucket.pointer(target)[0], original))
+
+    def test_scope_fences_sibling_writes_through_both_proof_callbacks(self):
+        self.bucket.objects['assets/sibling.json'] = self.bucket.record('assets/sibling.json', b'sibling', 2, 'public')
+        primary, key = self.pointer_change('Version.json', b'parent', b'candidate', siblings={'sibling.json': b'sibling'})
+        secondary, secondary_key = self.pointer_change('sibling.json', b'sibling', b'next')
+        def competing_writer(_):
+            with self.assertRaisesRegex(p.Refused, 'owns this scope'):
+                self.run_change(secondary, secondary_key, b'next')
+            self.assertEqual(self.bucket.pointer('sibling.json'), (b'sibling', '2'))
+
+        self.assertEqual(self.run_change(primary, key, b'candidate', before=competing_writer, serving=competing_writer)['state'], 'ACCEPTED')
+        self.assertEqual(self.run_change(secondary, secondary_key, b'next')['state'], 'ACCEPTED')
+        self.assertEqual(self.bucket.pointer('Version.json')[0], b'candidate')
+
+    def test_same_sibling_bytes_at_new_version_rolls_target_back(self):
+        path = 'assets/sibling.json'
+        self.bucket.objects[path] = self.bucket.record(path, b'sibling', 99, 'public')
+        primary, key = self.pointer_change('Version.json', b'parent', b'candidate', siblings={'sibling.json': b'sibling'})
+        def changed(_):
+            self.bucket.write_pointer('sibling.json', b'sibling', '99', 'outside-writer')
+        with self.assertRaisesRegex(p.Refused, 'Protected pointer version changed'):
+            self.run_change(primary, key, b'candidate', serving=changed)
+        self.assertEqual(self.bucket.pointer('Version.json')[0], b'parent')
+        self.assertEqual(self.bucket.pointer('sibling.json')[0], b'sibling')
+
+    def test_two_phase_resume_reads_private_receipt_and_does_not_expose_parent_bytes(self):
+        change, key = self.pointer_change('Version.json', b'parent', b'rehearsal', phase='rehearsal')
+        self.bucket.drop_after_write = True
+        with self.assertRaises(ConnectionError):
+            self.run_change(change, key, b'rehearsal')
+        query = {'parent_sha256': p.digest(b'parent'), 'pointer_sha256': p.digest(b'rehearsal')}
+        with self.assertRaisesRegex(p.Refused, 'Missing exact'):
+            p.read_publication_journal(self.bucket, 'Version.json', key, **query)
+        partial, original = p.read_publication_journal(self.bucket, 'Version.json', key, require_accepted=False, **query)
+        self.assertEqual((partial['state'], original), ('SWITCHING', b'parent'))
+        self.assertNotIn('parentBytes', self.run_change(change, key, b'rehearsal'))
+        accepted, original = p.read_publication_journal(self.bucket, 'Version.json', key, **query)
+        self.assertEqual((accepted['state'], original), ('ACCEPTED', b'parent'))
+        later, later_key = self.pointer_change('Version.json', b'rehearsal', b'final', phase='final')
+        later['parentVersion'] = accepted['installedVersion']
+        later_key = p.digest(p.canonical(later))
+        self.assertEqual(self.run_change(later, later_key, b'final')['state'], 'ACCEPTED')
+        with self.assertRaisesRegex(p.Refused, 'another parent'):
+            p.read_publication_journal(self.bucket, 'Version.json', key, parent_sha256=p.digest(b'wrong'),
+                                       pointer_sha256=p.digest(b'rehearsal'))
+        self.assertFalse(self.state.exists())
+
+
+    def test_two_phase_successor_refuses_same_parent_bytes_at_another_version(self):
+        first, key = self.pointer_change('Version.json', b'parent', b'rehearsal', phase='rehearsal')
+        prior = self.run_change(first, key, b'rehearsal')
+        self.bucket.write_pointer('Version.json', b'rehearsal', prior['installedVersion'], 'unrelated-write')
+        later, _ = self.pointer_change('Version.json', b'rehearsal', b'final', phase='final')
+        later['parentVersion'] = prior['installedVersion']
+        later_key = p.digest(p.canonical(later))
+        with self.assertRaisesRegex(p.Refused, 'sealed parent version'):
+            self.run_change(later, later_key, b'final')
+        self.assertEqual(self.bucket.pointer('Version.json')[0], b'rehearsal')
