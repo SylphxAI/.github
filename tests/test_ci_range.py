@@ -200,7 +200,7 @@ import json, os, re, sys
 path = sys.argv[2]
 verified = os.environ["GH_VERIFIED"]
 if verified == "unavailable":
-    print("HTTP 502", file=sys.stderr)
+    print("HTTP/2.0 502 Bad Gateway\nRetry-After: 0\n")
     sys.exit(1)
 identity = dict(id=7, full_name="o/r")
 run = dict(id=5, workflow_id=6, check_suite_id=8, run_attempt=1, repository=identity, head_repository=identity,
@@ -217,6 +217,7 @@ else:
     sha = re.search(r"head_sha=([0-9a-f]{40})", path)[1]
     rows = [run] if sha == verified else []
     body = dict(total_count=len(rows), workflow_runs=rows)
+print("HTTP/2.0 200 OK\n")
 print(json.dumps(body))
 """
 
