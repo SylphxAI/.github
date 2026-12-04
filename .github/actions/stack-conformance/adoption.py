@@ -130,10 +130,10 @@ def source_profile(tree):
             bind(path, parse, required="source-relocation checker dependency missing")
     if "staged_retirement" in stack:
         bind(PREFIX + "staged_retirement.py", ast.parse, required="staged-retirement checker dependency missing")
+    line_sources = {}
     for name in ("deployment_ratchets", "ssr_flash"):
         if name in architecture or name in stack:
-            bind(PREFIX + name + ".py", ast.parse, required="line ratchet checker dependency missing")
-    line_sources = {}
+            line_sources[name] = bind(PREFIX + name + ".py", ast.parse, required="line ratchet checker dependency missing")
     for name in ("web_ratchets", "platform_ratchets"):
         if name in stack:
             missing = name + " checker dependency missing"
@@ -174,8 +174,10 @@ def source_profile(tree):
     if any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
            and node.func.id == "new_line_findings" for node in ast.walk(check)):
         for name, declarations in (("web_ratchets", {"CACHE_RULE", "CONVERSION_RULE"}),
+                                    ("deployment_ratchets", {"CRONJOB_BOUNDS_RULE", "OPT_OUT_TTL_RULE"}),
                                     ("platform_ratchets", {"APP_RULE", "ENGINE_RULE", "CRATON_RULE", "CONTAMINATION_RULE",
-                                                           "OBSERVABILITY_SDK_RULE", "SILENT_SWALLOW_RULE"})):
+                                                           "OBSERVABILITY_SDK_RULE", "SILENT_SWALLOW_RULE",
+                                                           "CONFLICT_SWALLOW_RULE"})):
             if name in line_sources:
                 rules |= {node.value.value for node in ast.parse(line_sources[name]).body
                           if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)

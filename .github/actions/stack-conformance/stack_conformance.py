@@ -69,9 +69,10 @@ TREE_RATCHET_CATEGORIES = {SHADOW_INSTRUCTION_CATEGORY, RETIRED_HOST_CATEGORY, R
                           ZK_PLUMBING, ZK_DOCS, ZK_WHITELABEL, ZK_LEGAL,
                           "strict-env-isolation-required", "ha-no-public-max-instances-one",
                           "ha-tier1-min-instances-floor", "ha-no-unwaived-recreate", "k8s-job-ttl-required",
+                          "k8s-cronjob-bounds-required", "product-standard-opt-out-ttl",
                           "hq510-ssr-auth-theme-flash", "next-force-static-cache-bound", "client-ad-conversion-postback",
                           "product-platform-bypass", "engine-product-policy", "craton-purity", "retired-host-entity-contamination",
-                          "no-bespoke-observability-sdk", "no-silent-error-swallow"}
+                          "no-bespoke-observability-sdk", "no-silent-error-swallow", "no-silent-conflict-swallow"}
 RETIRED_HOSTS = re.compile(
     r"(?<![a-z0-9_.-])(?:api\.(?:identity|commerce|compute|data|events|observability|sandboxes)\.sylphx\.com"
     r"|(?:api\.)?sandboxes\.sylphx\.net|(?:api\.)?models\.sylphx\.ai"
@@ -1256,6 +1257,8 @@ def config_ratchet(scan):
 RATCHETS = (
     (lambda path: posixpath.basename(path) == "sylphx.toml", True,
      config_ratchet(architecture.deployment_ratchets.service_findings)),
+    (lambda path: posixpath.basename(path) in {"product-standard.toml", "game-standard.toml"}, False,
+     config_ratchet(architecture.deployment_ratchets.product_standard_findings)),
     (lambda path: path.endswith((".yaml", ".yml")) and ".github" not in path.split("/"), True,
      config_ratchet(architecture.deployment_ratchets.kubernetes_findings)),
     (ssr_scope, True, lambda path, text, old, lines: ssr_flash.findings(
@@ -1278,6 +1281,9 @@ def ratchets_for(repository):
                  path, text, lines, architecture, repository=repository)),
             (platform_ratchets.silent_swallow_path, True,
              lambda path, text, _old, lines: platform_ratchets.silent_swallow_findings(
+                 path, text, lines, architecture)),
+            (platform_ratchets.conflict_swallow_path, True,
+             lambda path, text, _old, lines: platform_ratchets.conflict_swallow_findings(
                  path, text, lines, architecture)),
         )
         if platform_ratchets.observability_app_repository(repository):
