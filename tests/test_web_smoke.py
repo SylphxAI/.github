@@ -8,6 +8,8 @@ import io
 import json
 import os
 import pathlib
+import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -238,6 +240,42 @@ class OfflineIgnores(unittest.TestCase):
 
 
 class Fetch(unittest.TestCase):
+    def _make_remote_keel(self, root: pathlib.Path) -> tuple[pathlib.Path, str, str]:
+        remote = root / "keel-remote"
+        remote.mkdir()
+        git_env = {**os.environ, "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.invalid",
+                   "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.invalid"}
+
+        def git(*args: str) -> str:
+            return subprocess.check_output(["git", *args], cwd=remote, env=git_env, text=True).strip()
+
+        git("init", "-q", "-b", "main")
+        git("config", "uploadpack.allowFilter", "true")
+        git("config", "uploadpack.allowAnySHA1InWant", "true")
+
+        (remote / "scripts").mkdir()
+        (remote / "scripts" / "browser_smoke.py").write_text('print("legacy-smoke-ok")\n')
+        (remote / "crates" / "keel-core").mkdir(parents=True)
+        (remote / "crates" / "keel-core" / "lib.rs").write_text("// unrelated crate\n")
+        git("add", ".")
+        git("commit", "-qm", "older keel layout")
+        old_sha = git("rev-parse", "HEAD")
+
+        (remote / "scripts" / "browser_tools").mkdir()
+        (remote / "scripts" / "browser_tools" / "__init__.py").write_text(textwrap.dedent("""
+            from pathlib import Path
+            __path__.append(str(Path(__file__).resolve().parents[2] / "crates/keel-cli/browser_smoke"))
+        """).lstrip())
+        (remote / "scripts" / "browser_smoke.py").write_text(
+            "from browser_tools.browser_smoke import main\nif __name__ == '__main__':\n    main()\n")
+        (remote / "crates" / "keel-cli" / "browser_smoke").mkdir(parents=True)
+        (remote / "crates" / "keel-cli" / "browser_smoke" / "browser_smoke.py").write_text(
+            'def main():\n    print("cli-browser-smoke-ok")\n')
+        git("add", ".")
+        git("commit", "-qm", "0.1.7347+ keel layout")
+        new_sha = git("rev-parse", "HEAD")
+        return remote, old_sha, new_sha
+
     def test_no_token_is_refused(self):
         with mock.patch.dict(os.environ, {"KEEL_TOKEN": ""}):
             with self.assertRaises(web_smoke.Refused):
@@ -259,6 +297,75 @@ class Fetch(unittest.TestCase):
         self.assertNotIn("SECRET", str(e.exception))
         self.assertTrue(all("SECRET" not in " ".join(cmd) for cmd, _ in seen))
         self.assertIn("SECRET", seen[0][1]["GIT_CONFIG_KEY_0"])
+
+    def test_checkout_includes_cli_browser_smoke_when_present_and_omits_when_absent(self):
+        for present, expected_paths in (
+            (True, ["scripts", "crates/keel-cli/browser_smoke"]),
+            (False, ["scripts"]),
+        ):
+            with self.subTest(present=present):
+                seen = []
+
+                def fake_run(cmd, **kw):
+                    seen.append(cmd)
+                    if cmd[:2] == ["git", "ls-tree"]:
+                        out = f"040000 tree {'1' * 40}\tcrates/keel-cli/browser_smoke\n" if present else ""
+                        return mock.Mock(returncode=0, stdout=out, stderr="")
+                    if cmd[:2] == ["git", "rev-parse"]:
+                        return mock.Mock(returncode=0, stdout=SHA + "\n", stderr="")
+                    return mock.Mock(returncode=0, stdout="", stderr="")
+
+                with mock.patch.dict(os.environ, {"KEEL_TOKEN": "TOKEN"}), \
+                        mock.patch.object(web_smoke, "run", fake_run), \
+                        tempfile.TemporaryDirectory() as d, redirect_stdout(io.StringIO()) as out:
+                    web_smoke.fetch_keel_scripts(SHA, d)
+
+                checkout = [cmd for cmd in seen if cmd[:2] == ["git", "checkout"]]
+                self.assertEqual(checkout, [["git", "checkout", "-q", "FETCH_HEAD", "--", *expected_paths]])
+                self.assertIn(SHA, out.getvalue())
+
+    def test_ls_tree_failure_is_refused_and_scrubs_token(self):
+        token = "SECRET_LS_TREE"
+
+        def fake_run(cmd, **kw):
+            if cmd[:2] == ["git", "ls-tree"]:
+                return mock.Mock(returncode=128, stdout="", stderr=f"fatal: bad {token}")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with mock.patch.dict(os.environ, {"KEEL_TOKEN": token}), \
+                mock.patch.object(web_smoke, "run", fake_run), \
+                tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(web_smoke.Refused) as e:
+                web_smoke.fetch_keel_scripts(SHA, d)
+        self.assertIn("git ls-tree -d", str(e.exception))
+        self.assertNotIn(token, str(e.exception))
+
+    def test_partial_clone_checks_out_both_new_and_legacy_keel_layouts(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            remote, old_sha, new_sha = self._make_remote_keel(root)
+            remote_uri = remote.as_uri()
+
+            with mock.patch.dict(os.environ, {"KEEL_TOKEN": "TOKEN"}):
+                new_dest = root / "dest-new"
+                with redirect_stdout(io.StringIO()) as new_out:
+                    web_smoke.fetch_keel_scripts(new_sha, str(new_dest), remote=remote_uri)
+                self.assertIn(new_sha, new_out.getvalue())
+                self.assertTrue((new_dest / "scripts" / "browser_smoke.py").is_file())
+                self.assertTrue((new_dest / "crates" / "keel-cli" / "browser_smoke" / "browser_smoke.py").is_file())
+                self.assertFalse((new_dest / "crates" / "keel-core").exists())
+                ran_new = subprocess.check_output([sys.executable, str(new_dest / "scripts" / "browser_smoke.py")], text=True)
+                self.assertEqual(ran_new.strip(), "cli-browser-smoke-ok")
+
+                old_dest = root / "dest-old"
+                with redirect_stdout(io.StringIO()) as old_out:
+                    web_smoke.fetch_keel_scripts(old_sha, str(old_dest), remote=remote_uri)
+                self.assertIn(old_sha, old_out.getvalue())
+                self.assertTrue((old_dest / "scripts" / "browser_smoke.py").is_file())
+                self.assertFalse((old_dest / "crates" / "keel-cli" / "browser_smoke").exists())
+                self.assertFalse((old_dest / "crates" / "keel-core").exists())
+                ran_old = subprocess.check_output([sys.executable, str(old_dest / "scripts" / "browser_smoke.py")], text=True)
+                self.assertEqual(ran_old.strip(), "legacy-smoke-ok")
 
 
 class HostStartup(unittest.TestCase):
