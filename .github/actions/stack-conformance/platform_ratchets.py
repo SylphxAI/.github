@@ -1,4 +1,4 @@
-"""HQ #587 / #669 / #682 / #713 / Epiow #945 / DM #20 / DM #1127: platform boundaries, craton purity, contamination, observability SDKs, silent error & SQL conflict swallowing, Schema ⊥ Operational State migrations, and zero product workloads in SylphxAI/infra."""
+"""HQ #587 / #669 / #682 / #713 / Epiow #945 / DM #20 / DM #1127 / DM #10590: platform boundaries, craton purity, contamination, observability SDKs, silent error & SQL conflict swallowing, Schema ⊥ Operational State migrations, zero product workloads in SylphxAI/infra, and native browser sandbox/launch flag hygiene."""
 
 import ast
 from collections import Counter
@@ -16,6 +16,7 @@ SILENT_SWALLOW_RULE = "no-silent-error-swallow"
 CONFLICT_SWALLOW_RULE = "no-silent-conflict-swallow"
 MIGRATION_STATE_RULE = "no-operational-state-in-migrations"
 INFRA_WORKLOAD_RULE = "no-product-workloads-in-infra"
+BROWSER_FLAGS_RULE = "no-unsafe-browser-launch-flags"
 INFRA_REPO = "sylphxai/infra"
 CRATON = "sylphxai/craton"
 GROUP_ORGS = frozenset({"sylphxai", "epiowai", "cubeage", "ozyrixltd"})
@@ -1646,3 +1647,136 @@ def infra_workload_findings(path, text, old, added, architecture):
         if m and line_no not in emitted:
             emitted.add(line_no)
             yield line_no, INFRA_WORKLOAD_RULE, f"{reason} (matched '{m.group(0)}')"
+
+
+BROWSER_FLAG_SOURCE_SUFFIXES = frozenset({
+    ".rs", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts",
+    ".py", ".go", ".sh", ".bash", ".zsh", ".swift", ".kt", ".java",
+})
+BROWSER_FLAG_EXCLUDED_DIRS = frozenset({
+    "test", "tests", "__tests__", "e2e", "fixtures", "__fixtures__", "testdata",
+    "__mocks__", "__snapshots__", "test-support", "test-utils", "stories", "__stories__",
+    "docs", "doc", "bench", "benches", "examples", "scripts", ".github",
+    "node_modules", "vendor", "vendored", "third_party", "third-party", "thirdparty",
+    "dist", "build", "target", ".next", ".output",
+})
+BROWSER_NO_SANDBOX_RE = re.compile(r"""(?:["'`]\s*--no-sandbox\s*["'`]|(?<!\S)--no-sandbox(?!\S))""")
+BROWSER_EXT_DEBUG_LITERAL_RE = re.compile(r"""["'`]\s*--enable-unsafe-extension-debugging\s*["'`]""")
+BROWSER_EXT_DEBUG_CONST_RE = re.compile(r"\b(?:pub(?:\([^)]*\))?\s+)?(?:const|static|let)\s+[A-Z0-9_]*EXTENSION_(?:DEBUGGING|FLAG)[A-Z0-9_]*\b")
+BROWSER_EXT_DEBUG_CALL_RE = re.compile(r"\.\s*enable_extension_debugging\s*\(")
+BROWSER_LC_ALL_C_RE = re.compile(
+    r"""(?:["'`]LC_ALL["'`]\s*(?:\.into\(\))?\s*[,:=]\s*(?:[^;\n)]*(?:FILENAME_LOCALE|["'`](?:C\.UTF-8|C|POSIX)["'`]))|LC_ALL\s*=\s*(?:["']?)(?:C\.UTF-8|C|POSIX)\b)"""
+)
+BROWSER_CONTEXT_HINT_RE = re.compile(r"\b(?:chromium|chrome|browser|workstation|FILENAME_LOCALE|sway|wayland)\b", re.I)
+BROWSER_IF_GUARD_RE = re.compile(r"\b(?:if|match|when)\b|\bfn\s+enable_[a-z0-9_]*\s*\(")
+BROWSER_EXT_OPTIN_HINT_RE = re.compile(r"\b(?:ext\w*|passkey\w*|webauthn\w*|debug\w*)\b", re.I)
+RUST_CFG_TEST_RE = re.compile(r"^\s*#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
+
+
+def unsafe_browser_flags_path(path):
+    low = path.lower()
+    p = PurePosixPath(low)
+    if p.suffix not in BROWSER_FLAG_SOURCE_SUFFIXES:
+        return False
+    parts = p.parts
+    if not parts or any(seg in BROWSER_FLAG_EXCLUDED_DIRS for seg in parts[:-1]):
+        return False
+    name = parts[-1]
+    if CONTAMINATION_TEST_OR_HISTORICAL_NAME.search(name) or CONTAMINATION_GUARD_PATH.search(name):
+        return False
+    return True
+
+
+def _strip_inline_comment(line, suffix):
+    if suffix in {".py", ".sh", ".bash", ".zsh"}:
+        in_sq = in_dq = False
+        for idx, ch in enumerate(line):
+            if ch == "'" and not in_dq:
+                in_sq = not in_sq
+            elif ch == '"' and not in_sq:
+                in_dq = not in_dq
+            elif ch == "#" and not in_sq and not in_dq:
+                return line[:idx]
+        return line
+    in_sq = in_dq = in_bt = False
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if ch == "\\" and (in_sq or in_dq or in_bt):
+            i += 2
+            continue
+        if ch == "'" and not in_dq and not in_bt:
+            in_sq = not in_sq
+        elif ch == '"' and not in_sq and not in_bt:
+            in_dq = not in_dq
+        elif ch == "`" and not in_sq and not in_dq:
+            in_bt = not in_bt
+        elif not in_sq and not in_dq and not in_bt and line[i:i + 2] == "//":
+            return line[:i]
+        i += 1
+    return line
+
+
+def _rust_cfg_test_start(lines):
+    for idx, line in enumerate(lines, 1):
+        if RUST_CFG_TEST_RE.match(line):
+            return idx
+    return None
+
+
+def unsafe_browser_flags_findings(path, text, added, architecture):
+    """DM #10590/#10592: forbid new --no-sandbox, unconditional --enable-unsafe-extension-debugging,
+    and LC_ALL=C.UTF-8 clobbering LANG in production browser launch code."""
+    if not added:
+        return
+    suffix = PurePosixPath(path.lower()).suffix
+    lines = text.splitlines()
+    cfg_test_line = _rust_cfg_test_start(lines) if suffix == ".rs" else None
+    is_browser_file = bool(BROWSER_CONTEXT_HINT_RE.search(path) or BROWSER_CONTEXT_HINT_RE.search(text))
+
+    for line_no in sorted(added):
+        if not (1 <= line_no <= len(lines)):
+            continue
+        if cfg_test_line is not None and line_no >= cfg_test_line:
+            continue
+        raw = lines[line_no - 1]
+        code = _strip_inline_comment(raw, suffix)
+        if not code.strip() or NEGATIVE_CODE_LINE.search(code):
+            continue
+
+        if BROWSER_NO_SANDBOX_RE.search(code):
+            yield line_no, BROWSER_FLAGS_RULE, (
+                "Passing --no-sandbox disables Chromium renderer isolation and triggers warning infobars "
+                "(DM #10590); run Chromium with native Linux userns + seccomp-BPF instead."
+            )
+            continue
+
+        if BROWSER_EXT_DEBUG_LITERAL_RE.search(code) and not BROWSER_EXT_DEBUG_CONST_RE.search(code):
+            window = "\n".join(
+                _strip_inline_comment(lines[i - 1], suffix)
+                for i in range(max(1, line_no - 3), line_no + 1)
+            )
+            if not (BROWSER_IF_GUARD_RE.search(window) and BROWSER_EXT_OPTIN_HINT_RE.search(window)):
+                yield line_no, BROWSER_FLAGS_RULE, (
+                    "Avoid raw --enable-unsafe-extension-debugging in production launch code (DM #10590); "
+                    "gate extension debugging strictly behind an explicit opt-in capability."
+                )
+                continue
+
+        if BROWSER_EXT_DEBUG_CALL_RE.search(code):
+            window = "\n".join(
+                _strip_inline_comment(lines[i - 1], suffix)
+                for i in range(max(1, line_no - 3), line_no + 1)
+            )
+            if not BROWSER_IF_GUARD_RE.search(window):
+                yield line_no, BROWSER_FLAGS_RULE, (
+                    "Unconditional enable_extension_debugging() exposes --enable-unsafe-extension-debugging "
+                    "on every browser session (DM #10590); gate behind an explicit extension/passkey opt-in condition."
+                )
+                continue
+
+        if is_browser_file and BROWSER_LC_ALL_C_RE.search(code):
+            yield line_no, BROWSER_FLAGS_RULE, (
+                "Setting LC_ALL=C.UTF-8 clobbers LANG/LANGUAGE for Chromium locale formatting (DM #10590); "
+                "use LC_CTYPE=C.UTF-8 instead so exit-node LANG/Accept-Language remain intact."
+            )

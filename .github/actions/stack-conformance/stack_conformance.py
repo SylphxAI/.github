@@ -75,7 +75,8 @@ TREE_RATCHET_CATEGORIES = {SHADOW_INSTRUCTION_CATEGORY, RETIRED_HOST_CATEGORY, R
                           "no-bespoke-observability-sdk", "no-silent-error-swallow", "no-silent-conflict-swallow",
                           "no-operational-state-in-migrations", "no-product-workloads-in-infra",
                           "no-pr-xlarge-gate", "no-cancel-in-progress-trunk-verify",
-                          "no-mega-crate-growth", "no-sequential-sql-migrations"}
+                          "no-mega-crate-growth", "no-sequential-sql-migrations",
+                          "no-unsafe-browser-launch-flags"}
 RETIRED_HOSTS = re.compile(
     r"(?<![a-z0-9_.-])(?:api\.(?:identity|commerce|compute|data|events|observability|sandboxes)\.sylphx\.com"
     r"|(?:api\.)?sandboxes\.sylphx\.net|(?:api\.)?models\.sylphx\.ai"
@@ -1292,6 +1293,9 @@ def ratchets_for(repository):
                  path, text, lines, architecture)),
             (platform_ratchets.migration_state_path, "own",
              lambda path, text, _old, lines: platform_ratchets.migration_state_findings(
+                 path, text, lines, architecture)),
+            (platform_ratchets.unsafe_browser_flags_path, "own",
+             lambda path, text, _old, lines: platform_ratchets.unsafe_browser_flags_findings(
                  path, text, lines, architecture)),
         )
         if platform_ratchets.observability_app_repository(repository):
