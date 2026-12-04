@@ -83,9 +83,108 @@ class PlatformRatchetsTest(unittest.TestCase):
                 self.assertEqual(profile["sources"][path], hashlib.sha256(tree.read(path).encode()).hexdigest())
             with self.assertRaisesRegex(ValueError, "product scope catalog missing"):
                 sc.adoption.source_profile(WithoutSources(tree, "policy/architecture-repositories.json"))
-        rules = {hq.APP_RULE, hq.ENGINE_RULE, hq.CRATON_RULE}
+        rules = {hq.APP_RULE, hq.ENGINE_RULE, hq.CRATON_RULE, hq.CONTAMINATION_RULE}
         self.assertTrue(rules <= set(profile["rules"]))
         self.assertTrue(rules.isdisjoint(sc.adoption.current_rules()))
+
+    def test_hq669_contamination_unit_positives_boundaries_and_exemptions(self):
+        scan = lambda path, text, repo="OzyrixLtd/website": [
+            (line, rule, reason) for line, rule, reason in hq.contamination_findings(
+                path, text, set(range(1, text.count("\n") + 2)), sc.architecture, repository=repo,
+            )
+        ]
+        # All 5 forbidden patterns caught on newly added lines in production/app/config/doc files.
+        positives = (
+            ("src/client.ts", 'const base = "https://api.data.sylphx.com/v1";\n', "SylphxAI/anyagents", "api.data.sylphx.com"),
+            ("crates/api/src/email.rs", 'pub const BASE: &str = "https://api.events.sylphx.com/v1";\n', "OzyrixLtd/website", "api.events.sylphx.com"),
+            ("README.md", "![Ozyrix](https://mark.sylphx.com/api/v1/mark/hero.svg)\n", "OzyrixLtd/website", "mark.sylphx.com"),
+            ("docs/custom-domains.md", "Point your CNAME to `cname.sylphx.com`.\n", "EpiowAI/epiow", "cname.sylphx.com"),
+            ("src/routes/terms.tsx", 'export const legal = "Cubeage Limited trading as Sylphx Money";\n', "Cubeage/hk-mahjong-tycoon", "trading as Sylphx Money"),
+            ("public/index.html", '<img src="//mark.sylphx.com/logo.svg">\n', "SylphxAI/keel-website", "mark.sylphx.com"),
+            (".env.example", "DATA_URL=https://api.data.sylphx.com/v1\n", "SylphxAI/sylphx", "api.data.sylphx.com"),
+            ("Dockerfile", "ENV EVENTS_URL=https://api.events.sylphx.com\n", "SylphxAI/karaoke", "api.events.sylphx.com"),
+            ("docs/quickstart.md", 'export DATA_URL="https://api.data.sylphx.com/v1"\n', "SylphxAI/sylphx", "api.data.sylphx.com"),
+            ("config/domains.json", '{"target": "cname.sylphx.com."}\n', "SylphxAI/karaoke", "cname.sylphx.com"),
+        )
+        for path, text, repo, expected in positives:
+            with self.subTest(path=path, repo=repo, expected=expected):
+                self.assertTrue(hq.contamination_path(path))
+                rows = scan(path, text, repo)
+                self.assertEqual([(l, r) for l, r, _ in rows], [(1, hq.CONTAMINATION_RULE)])
+                self.assertIn(expected, rows[0][2])
+
+        # Exact hostname boundary non-matches, comments, inline Rust tests, denylists,
+        # negative assertions, doc prohibitions, CSP for retired split hosts, and compiler output.
+        negatives = (
+            ("src/client.ts", 'const ok = "https://api.sylphx.com/v1";\n', "OzyrixLtd/website"),
+            ("src/client.ts", 'const ok = "https://sub.api.data.sylphx.com/";\n', "OzyrixLtd/website"),
+            ("src/client.ts", 'const ok = "https://api.data.sylphx.com.example/";\n', "OzyrixLtd/website"),
+            ("src/client.ts", 'const ok = "https://notmark.sylphx.com/";\n', "OzyrixLtd/website"),
+            ("src/client.ts", '// https://api.data.sylphx.com and mark.sylphx.com\n', "OzyrixLtd/website"),
+            (".env.example", "# DATA_URL=https://api.data.sylphx.com/v1\n", "SylphxAI/sylphx"),
+            ("public/page.html", "<!-- https://mark.sylphx.com -->\n", "OzyrixLtd/website"),
+            ("crates/app/src/lib.rs", '#[cfg(test)]\nmod tests {\n  const X: &str = "api.data.sylphx.com";\n}\n', "OzyrixLtd/website"),
+            ("crates/app/src/lib.rs", 'const FORBIDDEN_HOSTS: &[&str] = &[\n  "api.data.sylphx.com",\n  "api.events.sylphx.com",\n  "mark.sylphx.com",\n  "cname.sylphx.com",\n];\n', "OzyrixLtd/website"),
+            ("src/validate.ts", 'const BANNED_PHRASES = new Set([\n  "trading as Sylphx Money",\n]);\n', "EpiowAI/epiow"),
+            ("src/validate.ts", 'expect(html).not.toContain("mark.sylphx.com");\n', "OzyrixLtd/website"),
+            ("crates/app/src/check.rs", 'assert!(!body.contains("api.data.sylphx.com"));\n', "SylphxAI/anyagents"),
+            ("crates/app/src/check.rs", 'if host == "api.events.sylphx.com" { return Err("retired"); }\n', "SylphxAI/anyagents"),
+            ("scripts/verify.py", 'assert "cname.sylphx.com" not in output\n', "Cubeage/cubeage-platform"),
+            ("docs/policy.md", "Never use `api.data.sylphx.com`, `api.events.sylphx.com`, `mark.sylphx.com`, `cname.sylphx.com`, or `trading as Sylphx Money`.\n", "EpiowAI/epiow"),
+            ("src/headers.ts", 'const h = {"Content-Security-Policy": "connect-src https://api.events.sylphx.com"};\n', "SylphxAI/viszy.ai"),
+            ("src/proto.rs", '// @generated by buffa-codegen. DO NOT EDIT.\nconst X: &str = "api.data.sylphx.com";\n', "SylphxAI/sylphx"),
+        )
+        for path, text, repo in negatives:
+            with self.subTest(negative_path=path, text=text[:40]):
+                self.assertEqual(scan(path, text, repo), [])
+
+        # Active markdown image/link still fails even if line contains a prohibition word.
+        self.assertEqual(
+            len(scan("README.md", "Never miss ![Ozyrix](https://mark.sylphx.com/hero.svg)\n", "OzyrixLtd/website")),
+            1,
+        )
+        # Denylist only covers its own binding; an adjacent real violation on the next line is still caught.
+        mixed = 'const FORBIDDEN_HOSTS = ["api.data.sylphx.com"];\nconst API = "https://api.data.sylphx.com";\n'
+        self.assertEqual([(l, r) for l, r, _ in scan("src/api.ts", mixed, "SylphxAI/anyagents")],
+                         [(2, hq.CONTAMINATION_RULE)])
+        # Legacy compat shims are NOT exempt as denylists.
+        self.assertEqual(len(scan("src/api.ts", 'const LEGACY_DATA_URL = "https://api.data.sylphx.com";\n', "SylphxAI/anyagents")), 1)
+
+        # Exempt path categories: tests, fixtures, ratchet self-defs, historical ADRs/changelogs/migrations, guards.
+        for exempt_path in (
+            ".github/actions/stack-conformance/platform_ratchets.py",
+            ".github/stack-departures.txt",
+            "docs/stack-conformance.md",
+            "apps/web/tests/cross-promo.test.ts",
+            "crates/api/src/tests.rs",
+            "tests/test_platform_ratchets.py",
+            "fixtures/legacy.ts",
+            "docs/adr/001-domains.md",
+            "docs/ADR-012-migration.md",
+            "CHANGELOG.md",
+            "HISTORY.md",
+            "drizzle/0037_canonical_data_object_urls.sql",
+            "services/auth/atlas/migrations/202608260003_data.sql",
+            "scripts/audit-legacy-api-hostnames.ts",
+            "src/security/deny_list.ts",
+            "contracts/generated/registry.json",
+            "Cargo.lock",
+        ):
+            with self.subTest(exempt_path=exempt_path):
+                self.assertFalse(hq.contamination_path(exempt_path))
+
+        # Exact legitimate owner exemptions vs cross-org/cross-product enforcement.
+        self.assertEqual(scan("crates/domains.rs", 'pub const CNAME: &str = "cname.sylphx.com";\n', "SylphxAI/sylphx"), [])
+        self.assertEqual(scan("infra/dns.json", '{"content": "cname.sylphx.com"}\n', "SylphxAI/infra"), [])
+        self.assertEqual(len(scan("src/dns.ts", 'const CNAME = "cname.sylphx.com";\n', "SylphxAI/anyagents")), 1)
+        self.assertEqual(scan("web/open-source/page.tsx", 'const url = "https://mark.sylphx.com/";\n', "SylphxAI/sylphx"), [])
+        self.assertEqual(scan("profile/README.md", "[Mark](https://mark.sylphx.com)\n", "SylphxAI/.github"), [])
+        self.assertEqual(len(scan("templates/README.md", "[Mark](https://mark.sylphx.com)\n", "SylphxAI/.github")), 1)
+        self.assertEqual(scan("src/terms.tsx", 'const n = "Sylphx Limited trading as Sylphx Money";\n', "SylphxAI/sylphx"), [])
+        self.assertEqual(len(scan("src/terms.tsx", 'const n = "Epiow trading as Sylphx Money";\n', "EpiowAI/epiow")), 1)
+        self.assertEqual(len(scan("src/terms.tsx", 'const n = "Spiron trading as Sylphx Money";\n', "SylphxAI/anyagents")), 1)
+        # Non-group external repositories are not governed by the 4-org ratchet.
+        self.assertEqual(scan("README.md", "https://api.data.sylphx.com\n", "external/repo"), [])
 
 
 class PlatformGitTest(unittest.TestCase):
@@ -98,12 +197,13 @@ class PlatformGitTest(unittest.TestCase):
     def scan(self, base, head, repo):
         status, output = self.check(base, head, repo)
         report = json.loads((Path(self.repo) / ".git/report.json").read_text())
-        rows = [r for r in report["new_line_ratchets"] if r["rule"] in {hq.APP_RULE, hq.ENGINE_RULE, hq.CRATON_RULE}]
+        rows = [r for r in report["new_line_ratchets"]
+                if r["rule"] in {hq.APP_RULE, hq.ENGINE_RULE, hq.CRATON_RULE, hq.CONTAMINATION_RULE}]
         return status, output, [(r["path"], r["line"], r["rule"]) for r in rows]
 
     def test_axis_a_uses_product_classification_not_org_or_repo_prefix(self):
         base = self.commit({"README.md": "Fixture\n"})
-        head = self.commit({APP_PATH: f'const base = "{URL}";\nconst old = "api.data.sylphx.com";\n'})
+        head = self.commit({APP_PATH: f'const base = "{URL}";\nconst old = "api.storage.sylphx.com";\n'})
         for repository in (APP, "SYLPHXAI/NUTRI", "EpiowAI/epiow", "Cubeage/hk-mahjong-tycoon",
                            "Cubeage/cubeage-platform", "OzyrixLtd/website"):
             with self.subTest(repository=repository):
@@ -160,63 +260,175 @@ class PlatformGitTest(unittest.TestCase):
         self.assertEqual(status, 0, output)
         self.assertEqual(rows, [])
 
-    def test_craton_purity_enforces_periodic_table_dag_nostd_and_brand_perimeter(self):
+    def test_craton_purity_enforces_periodic_table_dag_nostd_and_dm20_proprietary_perimeter(self):
         repo = "SylphxAI/craton"
         members_toml = ",\n".join(f'  "crates/{m}"' for m in sorted(hq.CRATON_MEMBERS))
-        root_toml = f'[workspace]\nmembers = [\n{members_toml},\n]\n'
+        root_toml = (
+            f'[workspace]\nmembers = [\n{members_toml},\n]\n'
+            '[workspace.package]\nversion = "0.1.0"\nlicense-file = "LICENSE"\npublish = false\n'
+        )
         base = self.commit({
             "Cargo.toml": root_toml,
-            "crates/craton-core/Cargo.toml": '[package]\nname = "craton-core"\n[dependencies]\n',
+            "LICENSE-MIT": "MIT\n",
+            "LICENSE-APACHE": "Apache-2.0\n",
+            ".github/workflows/release.yml": "jobs:\n  pub:\n    steps:\n      - run: cargo publish --registry crates-io\n",
+            "crates/craton-core/Cargo.toml": '[package]\nname = "craton-core"\npublish = false\n[dependencies]\n',
             "crates/craton-core/src/lib.rs": "#![no_std]\npub fn ok() -> u32 { 1 }\n",
-            "crates/craton-space/Cargo.toml": '[package]\nname = "craton-space"\n[dependencies]\ncraton-core = { path = "../craton-core" }\n',
+            "crates/craton-space/Cargo.toml": '[package]\nname = "craton-space"\npublish = false\n[dependencies]\ncraton-core = { path = "../craton-core" }\n',
             "crates/craton-space/src/lib.rs": "#![no_std]\n// std::vec comment and \"std::io\" literal allowed\npub const ZERO: usize = 0;\n",
         })
-        # Clean dev-dependency + clean no_std module pass with 0 findings.
+        # DM #20 proprietary cutover PR: delete LICENSE-MIT/LICENSE-APACHE/release.yml, add proprietary
+        # root LICENSE + Sylphx Limited / SylphxAI/craton ownership in README/docs/.github, explicit
+        # publish = false, clean dev-dependency, and clean no_std module -> 0 findings.
+        for obsolete in ("LICENSE-MIT", "LICENSE-APACHE", ".github/workflows/release.yml"):
+            (Path(self.repo) / obsolete).unlink()
         clean = self.commit({
+            "LICENSE": "Copyright (c) 2026 Sylphx Limited (UK). All rights reserved. Proprietary.\n",
+            "README.md": "# Craton\nPrivate closed-source Layer-0 foundation owned by Sylphx Limited (`SylphxAI/craton`).\n",
+            "docs/architecture.md": "Internal Sylphx Limited proprietary algorithm library.\n",
+            ".github/workflows/verify.yml": (
+                "name: Verify\njobs:\n  ci:\n    steps:\n"
+                "      - uses: SylphxAI/.github/.github/actions/stack-conformance@main\n"
+                "      # DM #20: never run cargo publish or touch crates.io\n"
+                "      - run: cargo test --locked --workspace\n"
+            ),
             "crates/craton-space/Cargo.toml": (
-                '[package]\nname = "craton-space"\n'
+                '[package]\nname = "craton-space"\npublish = false\nlicense-file.workspace = true\n'
                 '[dependencies]\ncraton-core = { path = "../craton-core" }\n'
                 '[dev-dependencies]\ntokio = "1"\n'
             ),
             "crates/craton-space/src/bounds.rs": 'pub fn id(x: u64) -> u64 { x }\n',
+            "arena/Cargo.toml": '[package]\nname = "craton-arena"\npublish = false\nlicense-file = "../LICENSE"\n',
+            "scripts/purity_gate.py": (
+                '# Own purity guard may spell forbidden brand/patent/OSS regexes cleanly.\n'
+                'BANNED = ("epiow", "cubeage", "keel", "US7616204B2", "MIT OR Apache-2.0", "cargo publish")\n'
+            ),
+            "scripts/test_purity_gate.py": 'ASSERT_REJECTED = ("epiow", "US7616204B2")\n',
         })
         status, output, rows = self.scan(base, clean, repo)
         self.assertEqual(status, 0, output)
         self.assertEqual(rows, [])
 
-        # Violations: 12th crate, cross-pillar dep, forbidden runtime dep, core internal dep,
-        # deleted #![no_std] (zero added lines), std:: usage, brand leak, patent ID, root member drift.
+        # Violations: 12th crate, cross-pillar dep, forbidden runtime dep (tokio + sylphx), core internal dep,
+        # deleted #![no_std] (zero added lines), std:: usage, downstream brand leak (epiow), patent ID,
+        # root member drift, OSS license in Cargo.toml, missing/true/registry publish, LICENSE-MIT/APACHE,
+        # and cargo publish / crates.io in workflows.
         bad = self.commit({
-            "Cargo.toml": '[workspace]\nmembers = ["crates/craton-core", "crates/craton-extra"]\n',
+            "Cargo.toml": (
+                '[workspace]\nmembers = ["crates/craton-core", "crates/craton-extra"]\n'
+                '[workspace.package]\nlicense = "MIT OR Apache-2.0"\npublish = true\n'
+            ),
+            "LICENSE-MIT": "Permission is hereby granted, free of charge...\n",
+            "LICENSE-APACHE": "Apache License 2.0\n",
+            ".github/workflows/publish.yml": (
+                "jobs:\n  release:\n    steps:\n"
+                "      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9\n"
+                "      - run: cargo publish --locked --registry crates-io\n"
+            ),
             "crates/craton-extra/src/lib.rs": "#![no_std]\n",
-            "crates/craton-core/Cargo.toml": '[package]\nname = "craton-core"\n[dependencies]\ncraton-code = { path = "../craton-code" }\n',
+            "crates/craton-core/Cargo.toml": (
+                '[package]\nname = "craton-core"\nlicense = "MIT"\n'
+                '[dependencies]\ncraton-code = { path = "../craton-code" }\n'
+            ),
             "crates/craton-core/src/lib.rs": "pub fn ok() -> u32 { 1 }\n",
             "crates/craton-space/Cargo.toml": (
-                '[package]\nname = "craton-space"\n'
+                '[package]\nname = "craton-space"\npublish = ["crates-io"]\n'
                 '[dependencies]\ncraton-core = { path = "../craton-core" }\n'
                 'craton-num = { path = "../craton-num" }\n'
-                'tokio = "1"\n'
+                'tokio = "1"\nsylphx-core = "0.1"\n'
             ),
-            "crates/craton-space/src/bounds.rs": "pub fn bad() { let _ = std::cmp::min(1, 2); }\n",
-            "README.md": "Built for Sylphx and replaces US7616204B2.\n",
+            "crates/craton-space/src/bounds.rs": 'pub fn bad() { let _ = (std::cmp::min(1, 2), "epiow"); }\n',
+            "arena/Cargo.toml": '[package]\nname = "craton-arena"\npublish = true\nlicense = "Apache-2.0"\n',
+            "README.md": "Replaces US7616204B2 for Keel.\n",
         })
         status, output, rows = self.scan(clean, bad, repo)
         self.assertEqual(status, 1, output)
         hit_paths = {path for path, _, rule in rows if rule == hq.CRATON_RULE}
         self.assertEqual(hit_paths, {
             "Cargo.toml",
+            "LICENSE-MIT",
+            "LICENSE-APACHE",
+            ".github/workflows/publish.yml",
             "crates/craton-extra/src/lib.rs",
             "crates/craton-core/Cargo.toml",
             "crates/craton-core/src/lib.rs",
             "crates/craton-space/Cargo.toml",
             "crates/craton-space/src/bounds.rs",
+            "arena/Cargo.toml",
             "README.md",
         })
+        # Verify missing publish, publish = true, publish = [], and publish.workspace = true all fail.
+        for pub_line in ("", "publish = true\n", 'publish = ["crates-io"]\n', "publish = []\n", "publish.workspace = true\n"):
+            with self.subTest(publish=pub_line.strip() or "<missing>"):
+                toml = f'[package]\nname = "craton-num"\n{pub_line}[dependencies]\ncraton-core = {{ path = "../craton-core" }}\n'
+                found = list(hq.craton_findings("crates/craton-num/Cargo.toml", toml, set(), sc.architecture))
+                self.assertTrue(any("publish = false" in reason for _, _, reason in found), found)
         # Never fires on non-craton repositories.
         self.assertEqual(
             [r for r in self.scan(clean, bad, ENGINE)[2] if r[2] == hq.CRATON_RULE],
             [],
         )
+
+    def test_hq669_diff_scoped_git_ratchet_across_all_four_orgs(self):
+        # Inherited lines at base must NEVER fail unrelated edits to the same file.
+        base = self.commit({
+            "README.md": "![Ozyrix](https://mark.sylphx.com/hero.svg)\nOriginal intro.\n",
+            "crates/api/src/client.rs": 'pub const OLD: &str = "https://api.events.sylphx.com/v1";\npub fn ok() {}\n',
+        })
+        unrelated = self.commit({
+            "README.md": "![Ozyrix](https://mark.sylphx.com/hero.svg)\nUpdated intro.\n",
+            "crates/api/src/client.rs": 'pub const OLD: &str = "https://api.events.sylphx.com/v1";\npub fn ok() { let _ = 1; }\n',
+            "docs/adr/001-legacy.md": "Migrated away from api.data.sylphx.com and cname.sylphx.com.\n",
+            "CHANGELOG.md": "- Removed mark.sylphx.com and trading as Sylphx Money.\n",
+            "migrations/001_backfill.sql": "UPDATE t SET u = replace(u, 'api.data.sylphx.com', 'api.sylphx.com');\n",
+            "tests/guard.test.ts": 'expect(body).not.toContain("api.events.sylphx.com");\n',
+            "src/security/deny_list.ts": 'export const BANNED = ["mark.sylphx.com", "cname.sylphx.com"];\n',
+            "src/check.ts": 'const FORBIDDEN_HOSTS = [\n  "api.data.sylphx.com",\n  "mark.sylphx.com",\n];\n',
+            "docs/guide.md": "Never use `api.data.sylphx.com` or `trading as Sylphx Money`.\n",
+        })
+        for repo in ("OzyrixLtd/website", "EpiowAI/epiow", "Cubeage/hk-mahjong-tycoon",
+                     "SylphxAI/anyagents", "SylphxAI/karaoke", "SylphxAI/keel-website",
+                     "SylphxAI/sylphx", "SylphxAI/.github"):
+            with self.subTest(clean_repo=repo):
+                status, output, rows = self.scan(base, unrelated, repo)
+                self.assertEqual(status, 0, output)
+                self.assertEqual([r for r in rows if r[2] == hq.CONTAMINATION_RULE], [])
+
+        # Newly added lines across production/app/config/doc fail across all 4 orgs.
+        violating = self.commit({
+            "README.md": "![Ozyrix](https://mark.sylphx.com/hero.svg)\nUpdated intro.\nSee https://mark.sylphx.com/new\n",
+            "docs/setup.md": "Point CNAME to `cname.sylphx.com`.\nCall https://api.data.sylphx.com/v1.\n",
+            "src/legal.ts": 'export const ENTITY = "Partner trading as Sylphx Money";\n',
+            "crates/api/src/client.rs": 'pub const OLD: &str = "https://api.events.sylphx.com/v1";\npub const NEW: &str = "https://api.events.sylphx.com/v2";\n',
+        })
+        for repo in ("OzyrixLtd/website", "EpiowAI/epiow", "Cubeage/hk-mahjong-tycoon",
+                     "SylphxAI/anyagents", "SylphxAI/karaoke", "SylphxAI/keel-website"):
+            with self.subTest(violating_repo=repo):
+                status, output, rows = self.scan(unrelated, violating, repo)
+                self.assertEqual(status, 1, output)
+                hq669_rows = [(p, l) for p, l, r in rows if r == hq.CONTAMINATION_RULE]
+                self.assertEqual(hq669_rows, [
+                    ("README.md", 3),
+                    ("crates/api/src/client.rs", 2),
+                    ("docs/setup.md", 1),
+                    ("docs/setup.md", 2),
+                    ("src/legal.ts", 1),
+                ])
+
+        # SylphxAI/sylphx still blocks retired split hosts (api.data/api.events) while permitting owned cname/mark/Money.
+        status, output, rows = self.scan(unrelated, violating, "SylphxAI/sylphx")
+        self.assertEqual(status, 1, output)
+        self.assertEqual(
+            [(p, l) for p, l, r in rows if r == hq.CONTAMINATION_RULE],
+            [("crates/api/src/client.rs", 2), ("docs/setup.md", 2)],
+        )
+
+        # Cannot be waived via .github/stack-departures.txt and does not block without a base.
+        self.assertEqual([r for r in self.scan("", violating, "OzyrixLtd/website")[2] if r[2] == hq.CONTAMINATION_RULE], [])
+        waived = self.commit({sc.BASELINE: f"{hq.CONTAMINATION_RULE} README.md\n"})
+        status, output, _ = self.scan(unrelated, waived, "OzyrixLtd/website")
+        self.assertEqual(status, 1, output)
+        self.assertIn(f"{hq.CONTAMINATION_RULE} baseline record cannot be added", output)
 
 
 del GitTest  # use its Git fixture without collecting its independent test cases
