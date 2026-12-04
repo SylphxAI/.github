@@ -579,9 +579,15 @@ not fail on it (a lane cancelled while the verdict job still ran is
 not a red check); a genuine failure still fails it.
 
 Private repositories run every job on our runners: `sylphx-linux-standard`
-for most lanes, `sylphx-linux-xlarge` for heavy compiles, `sylphx-linux-large`
-between. Public repositories may use GitHub's standard hosted runners, which
-are free for them. Never larger or GPU hosted runners.
+for most lanes and `sylphx-linux-large` for heavier affected jobs. Synchronous
+PR and merge-queue gates never use `xlarge` or `2xlarge`; move heavyweight
+coverage to asynchronous verification. Trunk Verify, Release, Deploy and Publish
+use `cancel-in-progress: false`; only superseded PR runs may be preempted.
+Stack conformance refuses newly introduced violations without baseline waivers.
+It also blocks net Rust file growth in an existing package at or above 250 files
+and requires unique UTC timestamp or ULID prefixes for new SQL migrations.
+Do not rename already-applied migrations. Public repositories may use the
+standard GitHub-hosted runners, never larger or GPU-hosted runners.
 
 ## Conformance check
 

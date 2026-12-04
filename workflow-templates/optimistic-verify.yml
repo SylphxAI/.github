@@ -31,7 +31,8 @@ on:
         default: ""
 
 # The caller cancels superseded PR runs. Dispatch, nightly and any explicitly
-# adopted trunk-proof run never cancel an in-flight run.
+# adopted trunk-proof run never cancel an in-flight run. Keep this false for
+# trunk Release, Deploy and Publish as well; only the PR caller may preempt.
 concurrency:
   group: ${{ github.workflow }}-verify-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false

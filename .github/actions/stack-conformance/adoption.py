@@ -139,6 +139,11 @@ def source_profile(tree):
             missing = name + " checker dependency missing"
             bind(PREFIX + "source_scope.py", ast.parse, required=missing)
             line_sources[name] = bind(PREFIX + name + ".py", ast.parse, required=missing)
+    if "delivery_ratchets" in stack:
+        line_sources["delivery_ratchets"] = bind(PREFIX + "delivery_ratchets.py", ast.parse,
+                                                required="delivery ratchet source missing")
+        bind("scripts/merge_lane.py", ast.parse, required="delivery workflow evaluator missing")
+        bind("policy/merge-runner-labels.json", json.loads, required="delivery runner policy missing")
     if "platform_ratchets" in line_sources:
         bind("policy/architecture-repositories.json", json.loads, required="product scope catalog missing")
         bind(portable_path, ast.parse, required="project portability checker source missing")
@@ -184,6 +189,11 @@ def source_profile(tree):
                           if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
                           and isinstance(node.value.value, str) and any(isinstance(target, ast.Name)
                           and target.id in declarations for target in node.targets)}
+    if ("delivery_ratchets", "findings") in calls:
+        declarations = {"PR_RUNNER", "TRUNK_CANCEL", "CRATE_GROWTH", "MIGRATION_NAME"}
+        rules |= {node.value.value for node in ast.parse(line_sources["delivery_ratchets"]).body
+                  if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
+                  and any(isinstance(target, ast.Name) and target.id in declarations for target in node.targets)}
     return {"sources": sources, "rules": sorted(rules)}
 
 
