@@ -327,7 +327,7 @@ class StoragePublication(unittest.TestCase):
         self.bucket = self.Bucket()
 
     def publish(self, serving=lambda _: None):
-        return p.publish(self.package, self.bucket, self.state, p.digest((self.package / 'release.json').read_bytes()),
+        return p.publish(self.package, self.bucket, None, p.digest((self.package / 'release.json').read_bytes()),
                          {'actual-runtime-load': self.release['proofs']['actual-runtime-load']['sha256']},
                          lambda _: self.assertEqual(self.bucket.objects['assets/releases/one/asset.bundle'][1]['visibility'], 'public'),
                          serving, verify_rollback=lambda _, before: self.assertEqual(before, self.bucket.pointer('Version.json')[0]))
@@ -342,6 +342,22 @@ class StoragePublication(unittest.TestCase):
         self.assertEqual(self.bucket.pointer('Version.json'), installed)
         self.assertEqual(self.publish()['state'], 'ACCEPTED')
         self.assertEqual(self.bucket.pointer('Version.json'), installed)
+        self.assertFalse(self.state.exists())
+        journals = [entry for key, entry in self.bucket.objects.items() if key.startswith('assets/.publication/')]
+        self.assertEqual(len(journals), 1)
+        self.assertEqual(journals[0][1]['visibility'], 'private')
+        self.assertEqual(json.loads(journals[0][0])['state'], 'ACCEPTED')
+
+    def test_other_runner_acceptance_fences_failed_runner_rollback(self):
+        def another_runner(_):
+            self.assertEqual(self.publish()['state'], 'ACCEPTED')
+            raise RuntimeError('first runner lost its readback')
+
+        with self.assertRaises((RuntimeError, p.Refused)):
+            self.publish(another_runner)
+        self.assertEqual(self.bucket.pointer('Version.json')[0], b'new manifest one')
+        self.assertEqual(self.publish()['state'], 'ACCEPTED')
+        self.assertFalse(self.state.exists())
 
     def test_rolls_back_only_the_version_this_attempt_installed(self):
         def fail(_):

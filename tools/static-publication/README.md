@@ -74,8 +74,12 @@ readback and runtime load evidence before claiming installed delivery.
 Pass a Storage(api_origin, bucket, api_key, prefix=...) instance instead of a
 filesystem root to the same publish or publish_pointer entry point. Supply an
 environment-scoped data:read / data:write key from the deployment credential
-binding. Keep the durable state directory private and shared by jobs for the
-same bucket and prefix.
+binding and pass None for state_root. Each attempt keeps its journal and exact
+parent bytes together in a private conditional-CAS object under .publication/.
+No shared directory, runner affinity, lock lease, or PVC is needed: the
+journal version fences competing attempts at the same transition, while the
+public pointer version fences different attempts. Never expose or lifecycle-
+expire that private prefix before its publication attempts settle.
 
 The adapter conditionally creates immutable files, verifies each returned
 SHA-256 and version, and publishes only those exact versions. Multipart uses
