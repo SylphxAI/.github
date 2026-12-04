@@ -1,4 +1,4 @@
-"""HQ #587 / #669 / #682 / DM #20: platform boundaries, craton purity, contamination, observability SDKs & silent error swallowing."""
+"""HQ #587 / #669 / #682 / #713 / DM #20: platform boundaries, craton purity, contamination, observability SDKs, silent error & SQL conflict swallowing."""
 
 import ast
 from collections import Counter
@@ -13,6 +13,7 @@ CRATON_RULE = "craton-purity"
 CONTAMINATION_RULE = "retired-host-entity-contamination"
 OBSERVABILITY_SDK_RULE = "no-bespoke-observability-sdk"
 SILENT_SWALLOW_RULE = "no-silent-error-swallow"
+CONFLICT_SWALLOW_RULE = "no-silent-conflict-swallow"
 CRATON = "sylphxai/craton"
 GROUP_ORGS = frozenset({"sylphxai", "epiowai", "cubeage", "ozyrixltd"})
 MARK_OWNERS = frozenset({"sylphxai/readme-mark", "sylphxai/sylphx"})
@@ -965,3 +966,109 @@ def silent_swallow_findings(path, text, added, architecture):
             if (line, reason) not in emitted:
                 emitted.add((line, reason))
                 yield line, SILENT_SWALLOW_RULE, reason
+
+
+CONFLICT_SWALLOW_SUFFIXES = frozenset({
+    ".sql", ".rs", ".py", ".go", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts",
+})
+SENSITIVE_LEDGER_TABLE = re.compile(
+    r"(?:ledger|journal_entr|posting|payment|invoice|billing|charge|refund|payout|settlement|"
+    r"entitlement|subscription|credit|wallet|balance|quota|usage_hold|budget_lease|reservation|outbox)",
+    re.I | re.ASCII,
+)
+SQL_ON_CONFLICT_DO_NOTHING = re.compile(
+    r"\bINSERT\s+INTO\s+(?:[\"'`]?[A-Za-z_][A-Za-z0-9_]*[\"'`]?\s*\.\s*)?[\"'`]?(?P<table>[A-Za-z_][A-Za-z0-9_]*)[\"'`]?\b"
+    r"[^;]{0,1200}?\bON\s+CONFLICT\b[^;]{0,240}?(?P<do_nothing>\bDO\s+NOTHING\b)",
+    re.I | re.S,
+)
+SQL_INSERT_IGNORE = re.compile(
+    r"\b(?P<ignore>INSERT\s+(?:OR\s+)?IGNORE)\s+INTO\s+"
+    r"(?:[\"'`]?[A-Za-z_][A-Za-z0-9_]*[\"'`]?\s*\.\s*)?[\"'`]?(?P<table>[A-Za-z_][A-Za-z0-9_]*)[\"'`]?\b",
+    re.I | re.S,
+)
+SQL_RETURNING_TAIL = re.compile(r"^\s*(?:RETURNING\b)", re.I)
+SQL_COMMENT = re.compile(r"--[^\n]*|/\*[\s\S]*?\*/")
+CONFLICT_WAIVER = re.compile(r"(?:--|//|#)\s*conflict-swallow-safe:\s*\S", re.I)
+
+
+def conflict_swallow_path(path):
+    low = path.lower()
+    if low.startswith(".github/actions/stack-conformance/"):
+        return False
+    *dirs, name = low.split("/")
+    if SILENT_SWALLOW_EXEMPT_DIRS.intersection(dirs):
+        return False
+    if any(d.endswith(("_tests", "-tests", "_test", "-test")) for d in dirs):
+        return False
+    p = PurePosixPath(name)
+    if p.suffix not in CONFLICT_SWALLOW_SUFFIXES:
+        return False
+    return p.stem not in {"test", "tests"} and not SILENT_SWALLOW_EXEMPT_NAME.search(name)
+
+
+def _mask_sql_comments(text):
+    return SQL_COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+
+
+def _has_conflict_waiver(lines_raw, line):
+    for idx in (line - 1, line - 2):
+        if 0 <= idx < len(lines_raw) and CONFLICT_WAIVER.search(lines_raw[idx]):
+            return True
+    return False
+
+
+def conflict_swallow_findings(path, text, added, architecture):
+    """Forbid silent ON CONFLICT DO NOTHING / INSERT IGNORE without RETURNING on ledger/entitlement/outbox tables (HQ #713)."""
+    if not added or architecture.source_scope.compiler_generated(text):
+        return
+    low = text.lower()
+    if "conflict" not in low and "ignore" not in low:
+        return
+    suffix = PurePosixPath(path).suffix.lower()
+    if suffix == ".sql":
+        clean = _mask_sql_comments(text)
+    else:
+        view_suffix = ".ts" if suffix in JS_SWALLOW_SUFFIXES else suffix
+        try:
+            clean, _, _ = architecture.source_views(text, view_suffix)
+        except ValueError:
+            return
+    lines_raw = text.splitlines()
+    emitted = set()
+    for match in SQL_ON_CONFLICT_DO_NOTHING.finditer(clean):
+        table = match.group("table")
+        if not SENSITIVE_LEDGER_TABLE.search(table):
+            continue
+        # Ensure we didn't bridge across a separate INSERT statement.
+        between = clean[match.start() + 6:match.start("do_nothing")]
+        if re.search(r"\bINSERT\s+INTO\b", between, re.I):
+            continue
+        # Allow explicit RETURNING (caller inspects returned row to distinguish replay vs conflict).
+        tail = clean[match.end("do_nothing"):match.end("do_nothing") + 160]
+        if SQL_RETURNING_TAIL.match(tail):
+            continue
+        line, touched = architecture.source_scope.lines_in(added, text, match.start("do_nothing"), match.end("do_nothing"))
+        if not touched or _has_conflict_waiver(lines_raw, line):
+            continue
+        key = (line, table.lower())
+        if key not in emitted:
+            emitted.add(key)
+            yield line, CONFLICT_SWALLOW_RULE, (
+                f"Silent 'ON CONFLICT DO NOTHING' without RETURNING on '{table}' can mask conflicting ledger/entitlement "
+                "mutations (HQ #713, R&D Std 2 A10/A11); inspect RETURNING / conflict payload explicitly or document "
+                "content-addressed dedup with 'conflict-swallow-safe: <reason>'."
+            )
+    for match in SQL_INSERT_IGNORE.finditer(clean):
+        table = match.group("table")
+        if not SENSITIVE_LEDGER_TABLE.search(table):
+            continue
+        line, touched = architecture.source_scope.lines_in(added, text, match.start("ignore"), match.end("ignore"))
+        if not touched or _has_conflict_waiver(lines_raw, line):
+            continue
+        key = (line, table.lower())
+        if key not in emitted:
+            emitted.add(key)
+            yield line, CONFLICT_SWALLOW_RULE, (
+                f"Silent 'INSERT IGNORE' on '{table}' can hide ledger/entitlement constraint or payload conflicts "
+                "(HQ #713, R&D Std 2 A10/A11); fail loudly on conflict or handle explicit conflict detection."
+            )
