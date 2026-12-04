@@ -27,6 +27,11 @@ on:
         required: false
         type: boolean
         default: false
+      check_metrics:
+        description: Probe /metrics and fail on HTTP 200 or Prometheus exposition markers.
+        required: false
+        type: boolean
+        default: true
       require_public_cache:
         description: Require public, bounded Cache-Control on the anonymous base URL.
         required: false
@@ -39,6 +44,11 @@ on:
         default: false
       strict_envoy_headers:
         description: Fail on x-envoy-* or server envoy headers instead of warning.
+        required: false
+        type: boolean
+        default: false
+      ndjson:
+        description: Emit scrubbed sylphx.wide_event.v1 NDJSON on stdout instead of report JSON.
         required: false
         type: boolean
         default: false
@@ -78,6 +88,26 @@ on:
         required: false
         type: boolean
         default: false
+      check_metrics:
+        description: Probe /metrics and fail on HTTP 200 or Prometheus exposition markers.
+        required: false
+        type: boolean
+        default: true
+      check_sourcemap:
+        description: Probe discovered same-origin .js/.mjs .map twins (or fallback paths) and fail on 200 Source Map JSON.
+        required: false
+        type: boolean
+        default: false
+      require_request_id:
+        description: Require an opaque x-request-id response header for support-to-trace correlation.
+        required: false
+        type: boolean
+        default: false
+      allow_retired_support_email:
+        description: Allow legacy support@sylphx.com or support@spiron.ai addresses in response bodies.
+        required: false
+        type: boolean
+        default: false
       expected_status:
         description: Comma-separated expected HTTP status codes for base and extra paths.
         required: false
@@ -110,6 +140,21 @@ on:
         default: false
       forbid_patterns:
         description: Optional newline-separated case-insensitive regexes forbidden in response bodies.
+        required: false
+        type: string
+        default: ''
+      ndjson:
+        description: Emit scrubbed sylphx.wide_event.v1 NDJSON on stdout instead of report JSON.
+        required: false
+        type: boolean
+        default: false
+      service:
+        description: Optional service name for sylphx.wide_event.v1 records (defaults to target hostname).
+        required: false
+        type: string
+        default: ''
+      release_sha:
+        description: Optional release commit SHA for sylphx.wide_event.v1 records (falls back to x-revision-sha).
         required: false
         type: string
         default: ''
@@ -149,6 +194,10 @@ jobs:
           SITEMAP_PATH: ${{ inputs.sitemap_path || '/sitemap.xml' }}
           SITEMAP_OPTIONAL: ${{ inputs.sitemap_optional && 'true' || 'false' }}
           CHECK_LLMS_TXT: ${{ inputs.check_llms_txt && 'true' || 'false' }}
+          CHECK_METRICS: ${{ inputs.check_metrics && 'true' || 'false' }}
+          CHECK_SOURCEMAP: ${{ inputs.check_sourcemap && 'true' || 'false' }}
+          REQUIRE_REQUEST_ID: ${{ inputs.require_request_id && 'true' || 'false' }}
+          ALLOW_RETIRED_SUPPORT_EMAIL: ${{ inputs.allow_retired_support_email && 'true' || 'false' }}
           EXPECTED_STATUS: ${{ inputs.expected_status || '200' }}
           MAX_S_MAXAGE: ${{ format('{0}', inputs.max_s_maxage) || '86400' }}
           REQUIRE_PUBLIC_CACHE: ${{ inputs.require_public_cache && 'true' || 'false' }}
@@ -156,6 +205,9 @@ jobs:
           AUTH_COOKIE: ${{ inputs.auth_cookie || 'session=oracle_probe' }}
           STRICT_ENVOY_HEADERS: ${{ inputs.strict_envoy_headers && 'true' || 'false' }}
           FORBID_PATTERNS: ${{ inputs.forbid_patterns }}
+          NDJSON: ${{ inputs.ndjson && 'true' || 'false' }}
+          SERVICE_NAME: ${{ inputs.service }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
           TIMEOUT_SECONDS: ${{ format('{0}', inputs.timeout) || '10' }}
           CONCURRENCY: ${{ format('{0}', inputs.concurrency) || '8' }}
         run: |
@@ -173,9 +225,16 @@ jobs:
           if [[ -n "$EXTRA_PATHS" ]]; then args+=(--extra-paths="$EXTRA_PATHS"); fi
           if [[ "$SITEMAP_OPTIONAL" == 'true' ]]; then args+=(--sitemap-optional); fi
           if [[ "$CHECK_LLMS_TXT" == 'true' ]]; then args+=(--check-llms-txt); fi
+          if [[ "$CHECK_METRICS" == 'true' ]]; then args+=(--check-metrics); fi
+          if [[ "$CHECK_SOURCEMAP" == 'true' ]]; then args+=(--check-sourcemap); fi
+          if [[ "$REQUIRE_REQUEST_ID" == 'true' ]]; then args+=(--require-request-id); fi
+          if [[ "$ALLOW_RETIRED_SUPPORT_EMAIL" == 'true' ]]; then args+=(--allow-retired-support-email); fi
           if [[ "$REQUIRE_PUBLIC_CACHE" == 'true' ]]; then args+=(--require-public-cache); fi
           if [[ "$AUTH_NEGATIVE" == 'true' ]]; then args+=(--auth-negative); fi
           if [[ "$STRICT_ENVOY_HEADERS" == 'true' ]]; then args+=(--strict-envoy-headers); fi
           if [[ -n "$FORBID_PATTERNS" ]]; then args+=(--forbid-patterns="$FORBID_PATTERNS"); fi
+          if [[ "$NDJSON" == 'true' ]]; then args+=(--ndjson); fi
+          if [[ -n "$SERVICE_NAME" ]]; then args+=(--service="$SERVICE_NAME"); fi
+          if [[ -n "$RELEASE_SHA" ]]; then args+=(--release-sha="$RELEASE_SHA"); fi
           if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then args+=(--summary-out="$GITHUB_STEP_SUMMARY"); fi
           python3 -I live-surface-oracle/scripts/live_surface_oracle.py "${args[@]}"

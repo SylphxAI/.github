@@ -564,6 +564,300 @@ class LiveSurfaceOracleTest(unittest.TestCase):
             self.assertIn("### Failures", proc.stderr)
             self.assertIn("ai_slop_body", summary_out.read_text())
 
+    def test_metrics_guard_blocks_200_and_prometheus_markers_and_allows_refusal(self):
+        def exposed_200_app(path, headers, origin):
+            if path == "/":
+                return html_route(CLEAN_HTML)
+            if path == "/metrics":
+                return html_route(
+                    "# HELP http_requests_total Total requests\n"
+                    "# TYPE http_requests_total counter\n"
+                    "go_goroutines 42\n"
+                    "process_cpu_seconds_total 1.5\n",
+                    content_type="text/plain; version=0.0.4",
+                )
+            return html_route("not found", status=404)
+
+        with serve(exposed_200_app) as (origin, _):
+            report = oracle.run_oracle(oracle.OracleConfig(url=origin, sitemap_max=0, check_metrics=True))
+            self.assertFalse(report["ok"])
+            codes = error_codes(report)
+            self.assertIn("metrics_exposed", codes)
+            self.assertIn("metrics_prometheus_leak", codes)
+            metrics_ev = next(e for e in report["wide_events"] if e["probe_kind"] == "metrics")
+            self.assertEqual(metrics_ev["actuator_hint"], "auto_rollback")
+
+        def leaky_403_app(path, headers, origin):
+            if path == "/":
+                return html_route(CLEAN_HTML)
+            if path == "/metrics":
+                return html_route("process_cpu_seconds_total 0.42\n", status=403, content_type="text/plain")
+            return html_route("not found", status=404)
+
+        with serve(leaky_403_app) as (origin, _):
+            report = oracle.run_oracle(oracle.OracleConfig(url=origin, sitemap_max=0, check_metrics=True))
+            self.assertFalse(report["ok"])
+            self.assertIn("metrics_prometheus_leak", error_codes(report))
+
+        for refusal_status in (401, 403, 404):
+            def refusal_app(path, headers, origin, code=refusal_status):
+                if path == "/":
+                    return html_route(CLEAN_HTML)
+                if path == "/metrics":
+                    return html_route("denied", status=code, content_type="text/html; charset=utf-8")
+                return html_route("not found", status=404)
+
+            with serve(refusal_app) as (origin, _):
+                report = oracle.run_oracle(oracle.OracleConfig(url=origin, sitemap_max=0, check_metrics=True))
+                self.assertTrue(report["ok"], f"status={refusal_status} failures={report['failures']}")
+                metrics_ev = next(e for e in report["wide_events"] if e["probe_kind"] == "metrics")
+                self.assertEqual(metrics_ev["status_code"], refusal_status)
+                self.assertEqual(metrics_ev["actuator_hint"], "none")
+
+    def test_zk_scanner_catches_internal_ids_panics_engine_strings_and_retired_emails(self):
+        def leaky_app(path, headers, origin):
+            if path == "/":
+                return html_route(
+                    "<html><head><title>Home</title></head><body>"
+                    "Agent agt_01m8zvdft7edq9avd3nveete7p failed: panicked at src/lib.rs:42. "
+                    "Contact support@sylphx.com."
+                    "</body></html>"
+                )
+            if path == "/api/status":
+                return json_route({
+                    "ok": False,
+                    "vault": "vlt_01abc123",
+                    "item": "vit_01xyz999",
+                    "org": "org_fs01tenant",
+                    "project": "prj_fs01app",
+                    "msg": "keel: present health",
+                })
+            if path == "/trace":
+                return html_route(
+                    "<html><head><title>Err</title></head><body>"
+                    "thread 'tokio-runtime-worker' panicked\n"
+                    "Traceback (most recent call last):\n"
+                    "support@spiron.ai"
+                    "</body></html>"
+                )
+            return html_route("not found", status=404)
+
+        with serve(leaky_app) as (origin, _):
+            report = oracle.run_oracle(oracle.OracleConfig(
+                url=origin,
+                extra_paths=("/api/status", "/trace"),
+                sitemap_max=0,
+            ))
+            self.assertFalse(report["ok"])
+            codes = error_codes(report)
+            self.assertIn("zk_body", codes)
+            self.assertIn("retired_support_email", codes)
+            msgs = " | ".join(f["message"] for f in report["failures"])
+            for expected in (
+                "internal-id-leak",
+                "rust-panic-trace",
+                "python-traceback",
+                "engine-identity-leak",
+                "retired-support-email",
+            ):
+                self.assertIn(expected, msgs)
+
+        def email_only_app(path, headers, origin):
+            return html_route(
+                "<html><head><title>Keel Docs</title></head><body>"
+                "Keel web engine docs. Reach support@sylphx.com."
+                "</body></html>"
+            )
+
+        with serve(email_only_app) as (origin, _):
+            strict_report = oracle.run_oracle(oracle.OracleConfig(url=origin, sitemap_max=0))
+            self.assertFalse(strict_report["ok"])
+            self.assertEqual(error_codes(strict_report), {"retired_support_email"})
+            self.assertEqual(strict_report["wide_events"][0]["actuator_hint"], "incident_packet")
+
+            allowed_report = oracle.run_oracle(oracle.OracleConfig(
+                url=origin,
+                sitemap_max=0,
+                forbid_retired_support_emails=False,
+            ))
+            self.assertTrue(allowed_report["ok"], allowed_report["failures"])
+
+    def test_require_request_id_optional_enforcement_and_trace_correlation(self):
+        def no_req_id_app(path, headers, origin):
+            return html_route(CLEAN_HTML)
+
+        with serve(no_req_id_app) as (origin, _):
+            default_report = oracle.run_oracle(oracle.OracleConfig(url=origin, sitemap_max=0))
+            self.assertTrue(default_report["ok"], default_report["failures"])
+
+            required_report = oracle.run_oracle(oracle.OracleConfig(
+                url=origin,
+                sitemap_max=0,
+                require_request_id=True,
+            ))
+            self.assertFalse(required_report["ok"])
+            self.assertEqual(error_codes(required_report), {"request_id_missing"})
+            self.assertEqual(required_report["wide_events"][0]["actuator_hint"], "incident_packet")
+
+        def valid_req_id_app(path, headers, origin):
+            return html_route(
+                CLEAN_HTML,
+                headers=[("X-Request-Id", "req-9f8a7b6c5d"), ("X-Revision-Sha", "abc1234deadbeef")],
+            )
+
+        with serve(valid_req_id_app) as (origin, _):
+            report = oracle.run_oracle(oracle.OracleConfig(
+                url=origin,
+                sitemap_max=0,
+                require_request_id=True,
+            ))
+            self.assertTrue(report["ok"], report["failures"])
+            ev = report["wide_events"][0]
+            self.assertEqual(ev["request_id"], "req-9f8a7b6c5d")
+            self.assertEqual(ev["release_sha"], "abc1234deadbeef")
+
+        def leaky_req_id_app(path, headers, origin):
+            return html_route(CLEAN_HTML, headers=[("x-request-id", "agt_01m8zvdft7edq9")])
+
+        with serve(leaky_req_id_app) as (origin, _):
+            report = oracle.run_oracle(oracle.OracleConfig(
+                url=origin,
+                sitemap_max=0,
+                require_request_id=True,
+            ))
+            self.assertFalse(report["ok"])
+            self.assertIn("zk_header", error_codes(report))
+
+    def test_check_sourcemap_detects_exposed_map_and_ignores_spa_html_fallback(self):
+        html_with_scripts = (
+            "<!doctype html><html><head><title>App</title>"
+            "<script src='/assets/bundle.js?v=1'></script>"
+            "<script src='https://cdn.example.invalid/external.js'></script>"
+            "</head><body><main>Hi</main></body></html>"
+        )
+
+        def exposed_map_app(path, headers, origin):
+            if path == "/":
+                return html_route(html_with_scripts)
+            if path == "/assets/bundle.js.map":
+                return json_route({"version": 3, "sources": ["src/index.ts"], "mappings": "AAAA"})
+            return html_route("not found", status=404)
+
+        with serve(exposed_map_app) as (origin, seen):
+            report = oracle.run_oracle(oracle.OracleConfig(
+                url=origin,
+                sitemap_max=0,
+                check_sourcemap=True,
+            ))
+            self.assertFalse(report["ok"])
+            self.assertIn("sourcemap_exposed", error_codes(report))
+            probed_paths = [p for p, _ in seen]
+            self.assertIn("/assets/bundle.js.map", probed_paths)
+            self.assertFalse(any("external.js" in p for p in probed_paths))
+
+        def spa_fallback_app(path, headers, origin):
+            # Returns 200 HTML catch-all even for .js.map — must NOT false-positive.
+            return html_route(CLEAN_HTML)
+
+        with serve(spa_fallback_app) as (origin, seen):
+            report = oracle.run_oracle(oracle.OracleConfig(
+                url=origin,
+                sitemap_max=0,
+                check_sourcemap=True,
+            ))
+            self.assertTrue(report["ok"], report["failures"])
+            probed_paths = {p for p, _ in seen}
+            self.assertIn("/assets/app.js.map", probed_paths)
+            self.assertIn("/main.js.map", probed_paths)
+
+    def test_ndjson_wide_event_v1_schema_and_secret_scrubbing(self):
+        # Construct synthetic test fixtures dynamically so secret scanners never flag static literals.
+        fake_api_key = "sk" + "_live_" + "fixture0000000000000000"
+        fake_query_token = "tok" + "_fixture_value_123"
+        fake_bearer = "fixture" + "_bearer_99999"
+        fake_cookie = "session=" + "oracle_fixture_cookie_xyz"
+
+        def app(path, headers, origin):
+            if path.startswith("/secret-echo"):
+                return html_route(
+                    "<html><head><title>Leak</title></head><body>"
+                    f"Bearer {fake_bearer} {fake_cookie} panicked at main.rs:7"
+                    "</body></html>",
+                    headers=[("X-Revision-Sha", "9cdedb380fb6cbc7d14579baf6797adf0af836a4")],
+                )
+            if path == "/metrics":
+                return html_route("not found", status=404)
+            return html_route(
+                CLEAN_HTML,
+                cache_control="private, no-store" if "cookie" in headers else "public, max-age=0, s-maxage=300",
+                headers=[
+                    ("X-Request-Id", "req-clean-123"),
+                    ("X-Revision-Sha", "9cdedb380fb6cbc7d14579baf6797adf0af836a4"),
+                ],
+            )
+
+        with serve(app) as (origin, _), tempfile.TemporaryDirectory() as tmp:
+            ndjson_out = Path(tmp) / "events.ndjson"
+            proc = subprocess.run(
+                [
+                    sys.executable, "-I", str(SCRIPT),
+                    "--url", f"{origin}/?api_key={fake_api_key}&tab=home",
+                    "--extra-paths", f"/secret-echo?token={fake_query_token}",
+                    "--sitemap-max", "0",
+                    "--check-metrics",
+                    "--auth-negative",
+                    "--auth-cookie", fake_cookie,
+                    "--service", "vozzy-web",
+                    "--ndjson",
+                    "--ndjson-out", str(ndjson_out),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(proc.returncode, 1)
+            lines = [line for line in proc.stdout.splitlines() if line.strip()]
+            self.assertEqual(len(lines), 4)  # base, auth-negative, extra, metrics
+            self.assertEqual(ndjson_out.read_text(encoding="utf-8").strip().splitlines(), lines)
+
+            # Verify zero secrets or cookies leak anywhere in NDJSON output.
+            for secret_val in (
+                fake_api_key,
+                fake_query_token,
+                fake_bearer,
+                "oracle_fixture_cookie_xyz",
+            ):
+                self.assertNotIn(secret_val, proc.stdout)
+
+            events = [json.loads(line) for line in lines]
+            trace_ids = {ev["trace_id"] for ev in events}
+            self.assertEqual(len(trace_ids), 1)
+            self.assertRegex(next(iter(trace_ids)), r"^[0-9a-f]{32}$")
+
+            required_keys = {
+                "schema", "ts_utc", "trace_id", "span_id", "request_id", "service",
+                "url", "http_method", "status_code", "latency_ms", "release_sha",
+                "issues", "actuator_hint",
+            }
+            for ev in events:
+                self.assertTrue(required_keys.issubset(ev.keys()), ev.keys())
+                self.assertEqual(ev["schema"], "sylphx.wide_event.v1")
+                self.assertEqual(ev["service"], "vozzy-web")
+                self.assertEqual(ev["http_method"], "GET")
+                self.assertRegex(ev["ts_utc"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$")
+                self.assertIn(ev["actuator_hint"], ("none", "auto_rollback", "incident_packet"))
+
+            base_ev = next(e for e in events if e["probe_kind"] == "base")
+            self.assertEqual(base_ev["actuator_hint"], "none")
+            self.assertEqual(base_ev["request_id"], "req-clean-123")
+            self.assertEqual(base_ev["release_sha"], "9cdedb380fb6cbc7d14579baf6797adf0af836a4")
+            self.assertIn("api_key=[REDACTED]", base_ev["url"])
+            self.assertIn("tab=home", base_ev["url"])
+
+            extra_ev = next(e for e in events if e["probe_kind"] == "extra")
+            self.assertEqual(extra_ev["actuator_hint"], "auto_rollback")
+            self.assertTrue(any(i["code"] == "zk_body" for i in extra_ev["issues"]))
+
     def test_reusable_workflow_step_executes_cleanly_end_to_end(self):
         workflow_text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn(
@@ -572,6 +866,8 @@ class LiveSurfaceOracleTest(unittest.TestCase):
         )
         self.assertIn("timeout-minutes: 5", workflow_text)
         self.assertIn("persist-credentials: false", workflow_text)
+        self.assertIn("check_metrics:", workflow_text)
+        self.assertIn("ndjson:", workflow_text)
 
         # Extract the run block from the workflow step (works with or without PyYAML).
         marker = "        run: |\n"
@@ -589,13 +885,17 @@ class LiveSurfaceOracleTest(unittest.TestCase):
 
         def app(path, headers, origin):
             if path == "/" and "cookie" in headers:
-                return html_route(CLEAN_HTML, cache_control="private, no-store")
+                return html_route(CLEAN_HTML, cache_control="private, no-store", headers=[("X-Request-Id", "req-1")])
             if path == "/":
-                return html_route(CLEAN_HTML, cache_control="public, max-age=0, s-maxage=300")
+                return html_route(
+                    CLEAN_HTML,
+                    cache_control="public, max-age=0, s-maxage=300",
+                    headers=[("X-Request-Id", "req-2")],
+                )
             if path == "/sitemap.xml":
-                return xml_route(urlset_xml([f"{origin}/"]))
+                return xml_route(urlset_xml([f"{origin}/"]), headers=[("X-Request-Id", "req-3")])
             if path == "/llms.txt":
-                return html_route("# Product\n", content_type="text/plain; charset=utf-8")
+                return html_route("# Product\n", content_type="text/plain; charset=utf-8", headers=[("X-Request-Id", "req-4")])
             return html_route("not found", status=404)
 
         with serve(app) as (origin, _), tempfile.TemporaryDirectory() as tmp:
@@ -614,6 +914,10 @@ class LiveSurfaceOracleTest(unittest.TestCase):
                 "SITEMAP_PATH": "/sitemap.xml",
                 "SITEMAP_OPTIONAL": "false",
                 "CHECK_LLMS_TXT": "true",
+                "CHECK_METRICS": "true",
+                "CHECK_SOURCEMAP": "true",
+                "REQUIRE_REQUEST_ID": "true",
+                "ALLOW_RETIRED_SUPPORT_EMAIL": "false",
                 "EXPECTED_STATUS": "200",
                 "MAX_S_MAXAGE": "86400",
                 "REQUIRE_PUBLIC_CACHE": "true",
@@ -621,6 +925,9 @@ class LiveSurfaceOracleTest(unittest.TestCase):
                 "AUTH_COOKIE": "session=oracle_probe",
                 "STRICT_ENVOY_HEADERS": "false",
                 "FORBID_PATTERNS": "",
+                "NDJSON": "true",
+                "SERVICE_NAME": "demo-svc",
+                "RELEASE_SHA": "deadbeef0123456789",
                 "TIMEOUT_SECONDS": "10",
                 "CONCURRENCY": "4",
                 "GITHUB_STEP_SUMMARY": str(summary),
@@ -634,8 +941,13 @@ class LiveSurfaceOracleTest(unittest.TestCase):
                 timeout=15,
             )
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            report = json.loads(proc.stdout)
-            self.assertTrue(report["ok"])
+            events = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+            self.assertTrue(len(events) >= 5, events)
+            self.assertTrue(all(ev["schema"] == "sylphx.wide_event.v1" for ev in events))
+            self.assertTrue(all(ev["service"] == "demo-svc" for ev in events))
+            self.assertTrue(all(ev["release_sha"] == "deadbeef0123456789" for ev in events))
+            self.assertIn("metrics", {ev["probe_kind"] for ev in events})
+            self.assertIn("sourcemap", {ev["probe_kind"] for ev in events})
             self.assertIn("Live Surface Oracle — PASS", summary.read_text(encoding="utf-8"))
 
 
