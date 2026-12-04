@@ -366,6 +366,7 @@ class FailFastTest(unittest.TestCase):
                              "key='jobs' if '/jobs?' in p else 'notes' if '/annotations?' in p else 'check' if '/check-runs/' in p else 'run'\n"
                              "v=data[key]\n"
                              "if '--jq' in sys.argv: v=[n['message'] for n in v]\n"
+                             "if '--include' in sys.argv: print('HTTP/2.0 200 OK\\n')\n"
                              "print(json.dumps(v))\n")
             forge.chmod(0o755)
             env = dict(os.environ, RUNNER_TEMP=tmp, REPO=REPO, ACTIONS_TOKEN="fixture",

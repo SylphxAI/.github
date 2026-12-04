@@ -8,6 +8,8 @@ mask a full post-main failure. Unknown or incomplete reads are never green.
 from __future__ import annotations
 
 from contextlib import contextmanager
+from email.parser import Parser
+from email.utils import parsedate_to_datetime
 import json
 import os
 import re
@@ -31,12 +33,64 @@ RUN_PAGE_LIMIT = 50  # 5,000 retained runs of one workflow.
 WALK_LIMIT = 200
 
 
+API_BACKOFF = (1, 2, 4)  # Four attempts, including the initial request.
+API_RETRYABLE = {429, 502, 503, 504}
+API_MAX_RETRY_AFTER = 10
+# gh reports transport failures on stderr without an HTTP response.
+API_TRANSIENT_TRANSPORT = re.compile(
+    r"(?:i/o timeout|TLS handshake timeout|context deadline exceeded|"
+    r"connection reset by peer|connection refused|unexpected EOF|"
+    r"temporary failure in name resolution|server misbehaving|EOF)\s*$", re.I)
+
+
+def retry_delay(headers, backoff):
+    value = Parser().parsestr(headers, headersonly=True).get("Retry-After")
+    if value is None:
+        return backoff
+    try:
+        if re.fullmatch(r"[0-9]+", value.strip()):
+            minimum = int(value)
+        else:
+            date = parsedate_to_datetime(value)
+            if date.tzinfo is None:
+                return None
+            minimum = max(0, date.timestamp() - time.time())
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
+    # Do not retry sooner than instructed, or block the proof indefinitely.
+    return max(backoff, minimum) if minimum <= API_MAX_RETRY_AFTER else None
+
+
 def api(path):
     env = dict(os.environ)
     env["GH_TOKEN"] = env.get("ACTIONS_TOKEN") or env.get("TOKEN") or env.get("GH_TOKEN", "")
-    result = subprocess.run(["gh", "api", path], env=env, check=True, capture_output=True,
-                            text=True, timeout=35)
-    return json.loads(result.stdout)
+    for attempt in range(len(API_BACKOFF) + 1):
+        headers = ""
+        try:
+            result = subprocess.run(["gh", "api", path, "--include"], env=env,
+                                    capture_output=True, text=True, timeout=35)
+        except subprocess.TimeoutExpired:
+            reason, retryable = "timeout", True
+        else:
+            response, separator, body = result.stdout.partition("\n\n")
+            status_line, _, headers = response.partition("\n")
+            match = re.fullmatch(r"HTTP/\d(?:\.\d+)? ([1-5][0-9]{2})(?: .*)?", status_line)
+            status = int(match[1]) if match else None
+            if result.returncode == 0 and status == 200 and separator:
+                return json.loads(body)
+            if status is not None:
+                reason, retryable = f"HTTP {status}", status in API_RETRYABLE
+            else:
+                reason = "transport or response framing error"
+                retryable = (result.returncode != 0 and not result.stdout
+                             and API_TRANSIENT_TRANSPORT.search(result.stderr) is not None)
+        if retryable and attempt < len(API_BACKOFF):
+            delay = retry_delay(headers, API_BACKOFF[attempt])
+            if delay is not None:
+                time.sleep(delay)
+                continue
+        # Never log provider bodies, stderr, headers or credentials.
+        raise ValueError(f"GitHub proof read failed ({reason})")
 
 
 # Limits apply while receiving bytes, before ZIP expansion. The archive is

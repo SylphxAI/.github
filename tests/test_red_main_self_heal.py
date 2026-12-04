@@ -84,6 +84,7 @@ classify_run 1
             forge = root / "gh"
             forge.write_text("#!/usr/bin/env python3\nimport json, os, sys\n"
                              "p=sys.argv[2]\n"
+                             "if '--include' in sys.argv: print('HTTP/2.0 200 OK\\n')\n"
                              "if '/jobs?' in p: print(json.dumps(dict(total_count=1, jobs=[json.loads(os.environ['FIXTURE_JOB'])])))\n"
                              "elif p == 'repos/SylphxAI/sylphx/check-runs/30/annotations?per_page=100&page=1': print(json.dumps([dict(annotation_level='failure', message='Failed to restore: 403 Forbidden')]))\n"
                              "else: sys.exit('unexpected API path: '+p)\n")

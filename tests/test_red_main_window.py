@@ -329,6 +329,8 @@ def jq():
 path = next(a for a in args if a.startswith("repos/"))
 method = args[args.index("--method") + 1] if "--method" in args else "GET"
 base = f"repos/{repo}/"
+if "--include" in args:
+    print("HTTP/2.0 200 OK\n")
 if path.startswith(base + "actions/workflows/verify.yml/runs?"):
     page = int(path.rsplit("page=", 1)[1])
     rows = fx["history"]

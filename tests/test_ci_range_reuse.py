@@ -121,6 +121,8 @@ else:
     # Existing authenticated ancestor selection remains separate: no verified
     # push exists here, so ordinary selection safely runs every lane.
     body = dict(total_count=0, workflow_runs=[])
+if "--include" in sys.argv:
+    print("HTTP/2.0 200 OK\n")
 print(json.dumps(body))
 '''
 
