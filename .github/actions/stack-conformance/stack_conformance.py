@@ -70,7 +70,7 @@ TREE_RATCHET_CATEGORIES = {SHADOW_INSTRUCTION_CATEGORY, RETIRED_HOST_CATEGORY, R
                           "strict-env-isolation-required", "ha-no-public-max-instances-one",
                           "ha-tier1-min-instances-floor", "ha-no-unwaived-recreate", "k8s-job-ttl-required",
                           "hq510-ssr-auth-theme-flash", "next-force-static-cache-bound", "client-ad-conversion-postback",
-                          "product-platform-bypass", "engine-product-policy"}
+                          "product-platform-bypass", "engine-product-policy", "craton-purity", "retired-host-entity-contamination"}
 RETIRED_HOSTS = re.compile(
     r"(?<![a-z0-9_.-])(?:api\.(?:identity|commerce|compute|data|events|observability|sandboxes)\.sylphx\.com"
     r"|(?:api\.)?sandboxes\.sylphx\.net|(?:api\.)?models\.sylphx\.ai"
@@ -1268,19 +1268,24 @@ RATCHETS = (
 
 def ratchets_for(repository):
     repository = repository.lower()
+    owner, sep, name = repository.partition("/")
+    base = ((*RATCHETS, (platform_ratchets.contamination_path, "own",
+                        lambda path, text, _old, lines: platform_ratchets.contamination_findings(
+                            path, text, lines, architecture, repository=repository)))
+            if sep and name and owner in platform_ratchets.GROUP_ORGS else RATCHETS)
     if repository == platform_ratchets.CRATON:
-        return (*RATCHETS, (platform_ratchets.craton_path, False,
-                            lambda path, text, _old, lines: platform_ratchets.craton_findings(
-                                path, text, lines, architecture)))
+        return (*base, (platform_ratchets.craton_path, False,
+                        lambda path, text, _old, lines: platform_ratchets.craton_findings(
+                            path, text, lines, architecture)))
     if repository in platform_ratchets.ENGINES:
         scope, engine = platform_ratchets.engine_path, True
     elif platform_ratchets.product_repository(repository, architecture.CATALOG_DATA):
         scope, engine = platform_ratchets.production_path, False
     else:
-        return RATCHETS
-    return (*RATCHETS, (lambda path: scope(path, architecture), True,
-                       lambda path, text, _old, lines: platform_ratchets.findings(
-                           path, text, lines, architecture, engine=engine)))
+        return base
+    return (*base, (lambda path: scope(path, architecture), True,
+                    lambda path, text, _old, lines: platform_ratchets.findings(
+                        path, text, lines, architecture, engine=engine)))
 
 
 def new_line_findings(head, base, changed, repository=""):
@@ -1293,7 +1298,11 @@ def new_line_findings(head, base, changed, repository=""):
             continue
         lines = changed[path]
         line_scope = lines and ratchet_scope(path) and not architecture.excluded(path)
-        checks = [check for scope, needs_lines, check in ratchets if (line_scope or not needs_lines) and scope(path)]
+        checks = [
+            check for scope, needs_lines, check in ratchets
+            if ((needs_lines is True and line_scope) or (needs_lines == "own" and lines) or not needs_lines)
+            and scope(path)
+        ]
         if checks:
             candidates[path] = lines, checks
     head._prefetch(candidates)
@@ -1320,7 +1329,11 @@ def added_lines(repo, base, head, repository=""):
         # other changed names for contract/schema rescan triggers, but never
         # materialize an unrelated binary asset just to calculate its diff.
         line_scope = ratchet_scope(path) and not architecture.excluded(path)
-        if (not (line_scope and any(needs_lines and scope(path) for scope, needs_lines, _ in ratchets))
+        needs_diff = (
+            (line_scope and any(needs_lines is True and scope(path) for scope, needs_lines, _ in ratchets))
+            or any(needs_lines == "own" and scope(path) for scope, needs_lines, _ in ratchets)
+        )
+        if (not needs_diff
                 and (architecture.excluded(path)
                      or pathlib.PurePosixPath(path).suffix not in architecture.SOURCE | architecture.CONFIG)):
             changed[path] = set()
