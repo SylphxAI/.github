@@ -425,7 +425,7 @@ class PlatformGitTest(unittest.TestCase):
         rows = [r for r in report["new_line_ratchets"]
                 if r["rule"] in {hq.APP_RULE, hq.ENGINE_RULE, hq.CRATON_RULE, hq.CONTAMINATION_RULE,
                                  hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE, hq.CONFLICT_SWALLOW_RULE,
-                                 hq.MIGRATION_STATE_RULE, hq.INFRA_WORKLOAD_RULE}]
+                                 hq.MIGRATION_STATE_RULE, hq.INFRA_WORKLOAD_RULE, hq.BROWSER_FLAGS_RULE}]
         return status, output, [(r["path"], r["line"], r["rule"]) for r in rows]
 
     def test_axis_a_uses_product_classification_not_org_or_repo_prefix(self):
@@ -1106,6 +1106,85 @@ class PlatformGitTest(unittest.TestCase):
                           if r[2] == hq.INFRA_WORKLOAD_RULE], [])
         self.assertEqual([r for r in self.scan("", head, "SylphxAI/infra")[2]
                           if r[2] == hq.INFRA_WORKLOAD_RULE], [])
+
+    def test_dm10590_unsafe_browser_launch_flags_ratchet(self):
+        base = self.commit({
+            "crates/browser/src/desktop.rs": "pub fn build_args() -> Vec<&'static str> { vec![] }\n",
+            "src/browser.rs": "pub struct BrowserConfig;\n",
+            "tests/browser_test.rs": "fn t() { let _ = \"--no-sandbox\"; }\n",
+            "e2e/launch.spec.ts": "export const args = ['--no-sandbox'];\n",
+        })
+        clean = self.commit({
+            "crates/browser/src/desktop.rs": (
+                "pub fn launch(allow_ext: bool, browser: &mut Browser) {\n"
+                "    // Never pass --no-sandbox or --enable-unsafe-extension-debugging unconditionally.\n"
+                "    browser.extra_env.push((\"LC_CTYPE\", \"C.UTF-8\"));\n"
+                "    if allow_ext {\n"
+                "        browser.enable_extension_debugging();\n"
+                "    }\n"
+                "}\n"
+                "#[cfg(test)]\n"
+                "mod tests {\n"
+                "    fn asserts_clean(args: &[&str]) { assert!(!args.contains(&\"--no-sandbox\")); }\n"
+                "}\n"
+            ),
+            "src/browser.rs": (
+                "pub struct BrowserConfig;\n"
+                "impl BrowserConfig {\n"
+                "    pub const EXTENSION_DEBUGGING_FLAG: &str = \"--enable-unsafe-extension-debugging\";\n"
+                "    pub fn enable_webauthn_proxy(&mut self) -> &mut Self {\n"
+                "        self.enable_extension_debugging()\n"
+                "    }\n"
+                "    pub fn maybe_add_ext(args: &mut Vec<&str>, allow_ext: bool) {\n"
+                "        if allow_ext {\n"
+                "            args.push(\"--enable-unsafe-extension-debugging\");\n"
+                "        }\n"
+                "    }\n"
+                "}\n"
+            ),
+            "tests/browser_test.rs": "fn t() { let _ = (\"--no-sandbox\", \"--enable-unsafe-extension-debugging\"); }\n",
+            "e2e/launch.spec.ts": "export const args = ['--no-sandbox', '--enable-unsafe-extension-debugging'];\n",
+        })
+        for repo in ("SylphxAI/anyagents", "SylphxAI/agent-workstation", "EpiowAI/epiow"):
+            with self.subTest(clean_repo=repo):
+                status, output, rows = self.scan(base, clean, repo)
+                self.assertEqual(status, 0, output)
+                self.assertEqual([r for r in rows if r[2] == hq.BROWSER_FLAGS_RULE], [])
+
+        bad = self.commit({
+            "crates/browser/src/desktop.rs": (
+                "pub fn launch(browser: &mut Browser) {\n"
+                "    let args = vec![\"--no-sandbox\", \"--enable-unsafe-extension-debugging\"];\n"
+                "    browser.extra_env.push((\"LC_ALL\", crate::chromium::FILENAME_LOCALE));\n"
+                "    browser.enable_extension_debugging();\n"
+                "    let _ = args;\n"
+                "}\n"
+            ),
+            "crates/browser/src/unconditional_ext.rs": (
+                "pub fn boot(browser: &mut Browser) {\n"
+                "    let x = 1;\n"
+                "    let y = 2;\n"
+                "    let z = 3;\n"
+                "    browser.enable_extension_debugging();\n"
+                "    let _ = (x, y, z);\n"
+                "}\n"
+            ),
+            "crates/browser/src/raw_ext.rs": (
+                "pub fn args() -> Vec<&'static str> {\n"
+                "    vec![\"--enable-unsafe-extension-debugging\"]\n"
+                "}\n"
+            ),
+        })
+        status, output, rows = self.scan(clean, bad, "SylphxAI/anyagents")
+        self.assertEqual(status, 1, output)
+        brows = [(p, l) for p, l, r in rows if r == hq.BROWSER_FLAGS_RULE]
+        self.assertEqual(brows, [
+            ("crates/browser/src/desktop.rs", 2),
+            ("crates/browser/src/desktop.rs", 3),
+            ("crates/browser/src/desktop.rs", 4),
+            ("crates/browser/src/raw_ext.rs", 2),
+            ("crates/browser/src/unconditional_ext.rs", 5),
+        ])
 
 
 del GitTest  # use its Git fixture without collecting its independent test cases
