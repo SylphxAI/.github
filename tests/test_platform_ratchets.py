@@ -83,7 +83,8 @@ class PlatformRatchetsTest(unittest.TestCase):
                 self.assertEqual(profile["sources"][path], hashlib.sha256(tree.read(path).encode()).hexdigest())
             with self.assertRaisesRegex(ValueError, "product scope catalog missing"):
                 sc.adoption.source_profile(WithoutSources(tree, "policy/architecture-repositories.json"))
-        rules = {hq.APP_RULE, hq.ENGINE_RULE, hq.CRATON_RULE, hq.CONTAMINATION_RULE}
+        rules = {hq.APP_RULE, hq.ENGINE_RULE, hq.CRATON_RULE, hq.CONTAMINATION_RULE,
+                 hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE}
         self.assertTrue(rules <= set(profile["rules"]))
         self.assertTrue(rules.isdisjoint(sc.adoption.current_rules()))
 
@@ -186,6 +187,227 @@ class PlatformRatchetsTest(unittest.TestCase):
         # Non-group external repositories are not governed by the 4-org ratchet.
         self.assertEqual(scan("README.md", "https://api.data.sylphx.com\n", "external/repo"), [])
 
+    def test_hq682_observability_sdk_unit_positives_negatives_and_scope(self):
+        scan_obs = lambda path, text, old="": [
+            (line, rule, reason) for line, rule, reason in hq.observability_sdk_findings(
+                path, text, old, set(range(1, text.count("\n") + 2)),
+            )
+        ]
+        # Repo classification: app repos across all 4 orgs vs NON_APPS and external repos.
+        for repo in ("SylphxAI/viszy.ai", "SylphxAI/luzzy", "SylphxAI/karaoke", "SylphxAI/tryit",
+                     "EpiowAI/epiow", "OzyrixLtd/website", "Cubeage/cubeage-platform", "Cubeage/hk-mahjong-tycoon"):
+            self.assertTrue(hq.observability_app_repository(repo), repo)
+        for repo in ("SylphxAI/sylphx", "SylphxAI/anyagents", "SylphxAI/keel", "SylphxAI/craton",
+                     "SylphxAI/.github", "SylphxAI/infra", "SylphxAI/cloud", "external/app"):
+            self.assertFalse(hq.observability_app_repository(repo), repo)
+
+        # All required JS/TS SDKs in package.json (including npm aliases and devDependencies).
+        js_sdks = (
+            "@sentry/browser", "@sentry/nextjs", "@sentry/node", "posthog-js", "posthog-node",
+            "@datadog/browser-rum", "dd-trace", "newrelic", "bugsnag", "@bugsnag/js",
+            "logrocket", "mixpanel", "mixpanel-browser", "amplitude", "@amplitude/analytics-browser",
+            "@vercel/analytics", "@vercel/speed-insights",
+        )
+        for sdk in js_sdks:
+            with self.subTest(js_sdk=sdk):
+                pkg = json.dumps({"dependencies": {sdk: "^1.0.0"}}, indent=2) + "\n"
+                rows = scan_obs("apps/web/package.json", pkg)
+                self.assertEqual([(r[1], sdk in r[2]) for r in rows], [(hq.OBSERVABILITY_SDK_RULE, True)])
+        alias_pkg = json.dumps({
+            "devDependencies": {
+                "err": "npm:@sentry/browser@^8.0.0",
+                "ph": "npm:posthog-js@1.200.0",
+            },
+        }, indent=2) + "\n"
+        alias_rows = scan_obs("package.json", alias_pkg)
+        self.assertEqual(len(alias_rows), 2)
+        self.assertIn("@sentry/browser", alias_rows[0][2])
+        self.assertIn("posthog-js", alias_rows[1][2])
+
+        # Cargo.toml SDKs (normal, workspace, renamed, target-specific).
+        cargo_toml = (
+            '[workspace.dependencies]\nsentry-tracing = "0.34"\n'
+            '[dependencies]\nsentry = "0.34"\n'
+            'tracker = { package = "posthog-rs", version = "0.3" }\n'
+            '[target.\'cfg(unix)\'.dependencies]\ndatadog-tracing = "0.1"\n'
+        )
+        cargo_rows = scan_obs("crates/app/Cargo.toml", cargo_toml)
+        self.assertEqual(len(cargo_rows), 4)
+        self.assertTrue(all(r[1] == hq.OBSERVABILITY_SDK_RULE for r in cargo_rows))
+
+        # pyproject.toml SDKs (PEP 621, optional, dependency-groups, uv, poetry).
+        pyproject = (
+            '[project]\nname = "app"\n'
+            'dependencies = ["sentry_sdk[fastapi]>=2.0", "posthog>=3.0", "ddtrace==2.1"]\n'
+            '[project.optional-dependencies]\nobs = ["newrelic>=9.0", "bugsnag"]\n'
+            '[dependency-groups]\ndev = ["mixpanel>=4.0"]\n'
+            '[tool.poetry.dependencies]\namplitude-analytics = "^1.0"\n'
+        )
+        py_rows = scan_obs("pyproject.toml", pyproject)
+        self.assertEqual(len(py_rows), 7)
+
+        # Clean manifests, comments, descriptions, and inherited deps (diff-scoped) pass.
+        clean_pkg = json.dumps({
+            "name": "app",
+            "description": "Replaces @sentry/nextjs and posthog-js with Sylphx Observe",
+            "scripts": {"check": "echo no datadog"},
+            "dependencies": {"@opentelemetry/api": "^1.9.0", "@vercel/og": "^0.6.0", "zod": "^3.23.0"},
+        }, indent=2) + "\n"
+        self.assertEqual(scan_obs("package.json", clean_pkg), [])
+        self.assertEqual(scan_obs("Cargo.toml", '# Do not use sentry or posthog\n[dependencies]\nserde_json = "1"\ntracing-opentelemetry = "0.28"\n'), [])
+        self.assertEqual(scan_obs("pyproject.toml", '# Never add ddtrace\n[project]\ndependencies = ["fastapi>=0.115"]\n'), [])
+
+        # Legacy inherited @sentry/* in Cubeage/cubeage-platform must not fail when unrelated deps change.
+        old_cubeage = json.dumps({"dependencies": {"@sentry/browser": "10.71.0", "@sentry/nextjs": "^10.71.0"}}, indent=2) + "\n"
+        new_cubeage_clean = json.dumps({"dependencies": {"@sentry/browser": "10.71.0", "@sentry/nextjs": "^10.71.0", "zod": "^3.23.0"}}, indent=2) + "\n"
+        self.assertEqual(scan_obs("apps/web-public/package.json", new_cubeage_clean, old_cubeage), [])
+        new_cubeage_bad = json.dumps({"dependencies": {"@sentry/browser": "10.71.0", "@sentry/nextjs": "^10.71.0", "posthog-js": "^1.200.0"}}, indent=2) + "\n"
+        bad_rows = scan_obs("apps/web-public/package.json", new_cubeage_bad, old_cubeage)
+        self.assertEqual(len(bad_rows), 1)
+        self.assertIn("posthog-js", bad_rows[0][2])
+
+        # Exempt non-app manifest directories.
+        for exempt in ("tests/fixtures/package.json", "examples/demo/package.json",
+                       "node_modules/pkg/package.json", "vendor/crate/Cargo.toml"):
+            self.assertFalse(hq.observability_manifest_path(exempt), exempt)
+
+    def test_hq682_silent_swallow_unit_positives_negatives_and_exemptions(self):
+        scan_sw = lambda path, text: [
+            (line, rule, reason) for line, rule, reason in hq.silent_swallow_findings(
+                path, text, set(range(1, text.count("\n") + 2)), sc.architecture,
+            )
+        ]
+        # JS/TS positives.
+        js_positives = (
+            "try { work(); } catch {}\n",
+            "try { work(); } catch (err) {}\n",
+            "try { work(); } catch (_) {}\n",
+            "try { work(); } catch (err: unknown) {\n}\n",
+            "try { work(); } catch {} finally { clean(); }\n",
+            "try { work(); } catch { //\n}\n",
+            "try { work(); } catch { /**/ }\n",
+            "try { work(); } catch (/* unused */ e) {}\n",
+            "p.catch(() => {});\n",
+            "p.catch((err) => {});\n",
+            "p.catch((err: unknown) => {});\n",
+            "p.catch(e => {});\n",
+            "p.catch(async () => {});\n",
+            "p.catch(() => undefined);\n",
+            "p.catch((e) => undefined);\n",
+            "p.catch(() => void 0);\n",
+            "p?.catch(() => {});\n",
+            "p.catch(function() {});\n",
+        )
+        for src in js_positives:
+            with self.subTest(js_positive=src.strip()):
+                rows = scan_sw("src/client.ts", src)
+                self.assertEqual([(r[0], r[1]) for r in rows], [(1, hq.SILENT_SWALLOW_RULE)])
+
+        # JS/TS negatives (handled, commented best-effort, strings, comments, class method, generated).
+        js_negatives = (
+            "try { work(); } catch (err) { console.error(err); }\n",
+            "try { work(); } catch { // ignore\n}\n",
+            "try { work(); } catch { /* best-effort storage cleanup */ }\n",
+            "try { work(); } catch {} // best-effort cleanup\n",
+            "await output.cancel().catch(() => {\n  // Preserve original export error.\n});\n",
+            "p.catch(() => undefined); // best-effort telemetry\n",
+            "p.catch(() => fallbackValue);\n",
+            "p.catch(() => null);\n",
+            'const script = "try { localStorage.getItem(\'k\'); } catch {}";\n',
+            "const tpl = `<script>try { x(); } catch {}</script>`;\n",
+            "// try { x(); } catch {}\n",
+            "class X { foo() {} catch() {} }\n",
+            "// @generated by buffa-codegen. DO NOT EDIT.\ntry { x(); } catch {}\n",
+        )
+        for src in js_negatives:
+            with self.subTest(js_negative=src.strip()):
+                self.assertEqual(scan_sw("src/client.tsx", src), [])
+
+        # Python positives.
+        py_positives = (
+            "try:\n    work()\nexcept: pass\n",
+            "try:\n    work()\nexcept:\n    pass\n",
+            "try:\n    work()\nexcept Exception:\n    pass\n",
+            "try:\n    work()\nexcept (OSError, ValueError) as exc:\n    pass\n",
+            "# unrelated comment above try\ntry:\n    work()\nexcept ValueError:\n    pass\n",
+            "try:\n    work()\nexcept ValueError:\n    pass  #\n",
+        )
+        for src in py_positives:
+            with self.subTest(py_positive=src.strip()):
+                rows = scan_sw("scripts/worker.py", src)
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0][1], hq.SILENT_SWALLOW_RULE)
+
+        # Python negatives (commented best-effort, non-pass body, string literals).
+        py_negatives = (
+            "try:\n    work()\nexcept BrokenPipeError:\n    pass  # remote closed pipe\n",
+            "try:\n    work()\nexcept OSError:\n    # Best-effort temp cleanup.\n    pass\n",
+            "try:\n    work()\nexcept ValueError:  # ignore malformed optional header\n    pass\n",
+            "try:\n    work()\nexcept ValueError:\n    log.warning('bad')\n    pass\n",
+            "try:\n    work()\nexcept ValueError:\n    return None\n",
+            'DOC = """try:\n    x()\nexcept:\n    pass"""\n',
+        )
+        for src in py_negatives:
+            with self.subTest(py_negative=src.strip()):
+                self.assertEqual(scan_sw("scripts/worker.py", src), [])
+
+        # Rust positives (Leo's 2 high-precision patterns).
+        rs_positives = (
+            "async fn f(r: Resp) { let _: Value = r.json().await.unwrap_or(Value::Null); }\n",
+            "async fn f(r: Resp) { let _ = r.json::<Value>().await.unwrap_or(Value::Null); }\n",
+            "async fn f(r: Resp) { let _ = r.json().await.unwrap_or(serde_json::Value::Null); }\n",
+            "async fn f(r: Resp) {\n    let _ = r\n        .json()\n        .await\n        .unwrap_or(Value::Null);\n}\n",
+            "async fn f(r: Resp) { let _ = r.json().await.unwrap_or_else(|_| Value::Null); }\n",
+            "fn f(x: Result<(), RecvError>) { match x { Err(RecvError::Lagged(_)) => {}, _ => {} } }\n",
+            "fn f(x: Result<(), RecvError>) {\n    match x {\n        Err(RecvError::Lagged(_)) => {}\n        Err(RecvError::Closed) => {}\n        Ok(()) => {}\n    }\n}\n",
+            "fn f(x: Result<(), RecvError>) { loop { match x { Err(broadcast::error::RecvError::Lagged(_)) => continue, _ => break } } }\n",
+            "fn f(x: Result<(), RecvError>) { loop { match x { Err(RecvError::Lagged(_)) => { continue; }, _ => break } } }\n",
+            "fn f(x: Result<(), RecvError>) { match x { Err(RecvError::Lagged(_)) => (), _ => {} } }\n",
+            "fn f(x: Result<(), TryRecvError>) { loop { match x { Err(TryRecvError::Lagged(_)) => continue, _ => break } } }\n",
+            "fn f(x: Result<(), RecvError>) { loop { match x { Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => continue, _ => break } } }\n",
+            "fn f(x: Result<(), RecvError>) { loop { match x { Err(RecvError::Lagged(_)) | Ok(_) => continue, _ => break } } }\n",
+        )
+        for src in rs_positives:
+            with self.subTest(rs_positive=src.strip()):
+                rows = scan_sw("crates/api/src/client.rs", src)
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0][1], hq.SILENT_SWALLOW_RULE)
+
+        # Rust negatives (Option::unwrap_or, from_slice, logged unwrap_or_else, let _ =, .ok(), logged/handled Lagged, inline tests).
+        rs_negatives = (
+            "fn f(v: Option<Value>) -> Value { v.unwrap_or(Value::Null) }\n",
+            "fn f(b: &[u8]) -> Value { serde_json::from_slice(b).unwrap_or(Value::Null) }\n",
+            "async fn f(r: Resp) -> Value { r.json().await.unwrap_or_else(|e| { tracing::warn!(%e); Value::Null }) }\n",
+            "fn f() { let _ = cleanup(); let _ = fallback().ok(); }\n",
+            "fn f(x: Result<(), RecvError>) { loop { match x { Err(RecvError::Lagged(n)) => { tracing::warn!(n); continue; }, _ => break } } }\n",
+            "fn f(x: Result<(), RecvError>) -> Close { match x { Err(RecvError::Lagged(_)) => return Close::Lagged, _ => Close::Ok } }\n",
+            "fn f(x: Result<(), RecvError>) -> Option<Hint> { match x { Err(RecvError::Lagged(_)) => Some(Hint::Gap), _ => None } }\n",
+            "#[cfg(test)]\nmod tests {\n    async fn t(r: Resp) { let _ = r.json().await.unwrap_or(Value::Null); }\n}\n",
+            "#[test]\nfn t() { match rx { Err(RecvError::Lagged(_)) => {}, _ => {} } }\n",
+            'const DOC: &str = r#"resp.json().await.unwrap_or(Value::Null) Err(RecvError::Lagged(_)) => continue"#;\n',
+        )
+        for src in rs_negatives:
+            with self.subTest(rs_negative=src.strip()):
+                self.assertEqual(scan_sw("crates/api/src/client.rs", src), [])
+
+        # Exempt path checks (tests, specs, fixtures, migrations, stories, generated, Rust *_tests.rs).
+        for exempt in (
+            ".github/actions/stack-conformance/platform_ratchets.py",
+            "tests/test_worker.py",
+            "src/app.test.ts",
+            "src/app.spec.tsx",
+            "fixtures/sample.ts",
+            "migrations/001.py",
+            "src/schema.generated.ts",
+            "src/Button.stories.tsx",
+            "src/types.d.ts",
+            "crates/api/src/tests.rs",
+            "crates/api/src/headless_tests.rs",
+            "crates/api/src/public_api_tests/support.rs",
+        ):
+            with self.subTest(exempt_path=exempt):
+                self.assertFalse(hq.silent_swallow_path(exempt))
+
 
 class PlatformGitTest(unittest.TestCase):
     setUp = GitTest.setUp
@@ -198,7 +420,8 @@ class PlatformGitTest(unittest.TestCase):
         status, output = self.check(base, head, repo)
         report = json.loads((Path(self.repo) / ".git/report.json").read_text())
         rows = [r for r in report["new_line_ratchets"]
-                if r["rule"] in {hq.APP_RULE, hq.ENGINE_RULE, hq.CRATON_RULE, hq.CONTAMINATION_RULE}]
+                if r["rule"] in {hq.APP_RULE, hq.ENGINE_RULE, hq.CRATON_RULE, hq.CONTAMINATION_RULE,
+                                 hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE}]
         return status, output, [(r["path"], r["line"], r["rule"]) for r in rows]
 
     def test_axis_a_uses_product_classification_not_org_or_repo_prefix(self):
@@ -429,6 +652,98 @@ class PlatformGitTest(unittest.TestCase):
         status, output, _ = self.scan(unrelated, waived, "OzyrixLtd/website")
         self.assertEqual(status, 1, output)
         self.assertIn(f"{hq.CONTAMINATION_RULE} baseline record cannot be added", output)
+
+    def test_hq682_diff_scoped_git_ratchets_across_all_four_orgs(self):
+        # Inherited legacy SDKs and silent swallows at base must NEVER fail unrelated edits.
+        base = self.commit({
+            "apps/web-public/package.json": json.dumps({
+                "name": "web-public",
+                "dependencies": {"@sentry/browser": "10.71.0", "@sentry/nextjs": "^10.71.0"},
+            }, indent=2) + "\n",
+            "src/legacy.ts": "export function old(p: Promise<void>) {\n  try { a(); } catch {}\n  p.catch(() => {});\n}\n",
+            "scripts/legacy.py": "def old():\n    try:\n        a()\n    except Exception:\n        pass\n",
+            "crates/api/src/legacy.rs": "async fn old(r: Resp) { let _ = r.json().await.unwrap_or(Value::Null); }\n",
+        })
+        clean = self.commit({
+            "apps/web-public/package.json": json.dumps({
+                "name": "web-public",
+                "dependencies": {"@sentry/browser": "10.71.0", "@sentry/nextjs": "^10.71.0", "zod": "^3.23.0"},
+            }, indent=2) + "\n",
+            "src/legacy.ts": "export function old(p: Promise<void>) {\n  try { a(); } catch {}\n  p.catch(() => {});\n}\nexport function ok() { try { b(); } catch { /* best-effort */ } }\n",
+            "scripts/legacy.py": "def old():\n    try:\n        a()\n    except Exception:\n        pass\n\ndef ok():\n    try:\n        b()\n    except OSError:\n        pass  # best-effort cleanup\n",
+            "crates/api/src/legacy.rs": "async fn old(r: Resp) { let _ = r.json().await.unwrap_or(Value::Null); }\nfn ok(v: Option<Value>) -> Value { v.unwrap_or(Value::Null) }\n",
+            "tests/app.test.ts": "try { a(); } catch {}\n",
+            "crates/api/src/headless_tests.rs": "async fn t(r: Resp) { let _ = r.json().await.unwrap_or(Value::Null); }\n",
+        })
+        for repo in ("Cubeage/cubeage-platform", "SylphxAI/viszy.ai", "SylphxAI/karaoke",
+                     "EpiowAI/epiow", "OzyrixLtd/website", "SylphxAI/sylphx", "SylphxAI/anyagents", "SylphxAI/.github"):
+            with self.subTest(clean_repo=repo):
+                status, output, rows = self.scan(base, clean, repo)
+                self.assertEqual(status, 0, output)
+                self.assertEqual([r for r in rows if r[2] in {hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE}], [])
+
+        # Newly added SDKs + silent swallows across JS/TS, Python, and Rust.
+        violating = self.commit({
+            "apps/web-public/package.json": json.dumps({
+                "name": "web-public",
+                "dependencies": {
+                    "@sentry/browser": "10.71.0",
+                    "@sentry/nextjs": "^10.71.0",
+                    "zod": "^3.23.0",
+                    "posthog-js": "^1.200.0",
+                },
+            }, indent=2) + "\n",
+            "crates/api/Cargo.toml": '[package]\nname = "api"\n[dependencies]\nsentry = "0.34"\n',
+            "pyproject.toml": '[project]\nname = "svc"\ndependencies = ["ddtrace>=2.0"]\n',
+            "src/new.ts": "export function f(p: Promise<void>) {\n  try { a(); } catch (err) {}\n  p.catch(() => undefined);\n}\n",
+            "scripts/new.py": "def f():\n    try:\n        a()\n    except ValueError:\n        pass\n",
+            "crates/api/src/new.rs": (
+                "async fn f(r: Resp, rx: Result<(), RecvError>) {\n"
+                "    let _ = r.json().await.unwrap_or(serde_json::Value::Null);\n"
+                "    loop { match rx { Err(RecvError::Lagged(_)) => continue, _ => break } }\n"
+                "}\n"
+            ),
+        })
+        expected_swallows = [
+            ("crates/api/src/new.rs", 2, hq.SILENT_SWALLOW_RULE),
+            ("crates/api/src/new.rs", 3, hq.SILENT_SWALLOW_RULE),
+            ("scripts/new.py", 4, hq.SILENT_SWALLOW_RULE),
+            ("src/new.ts", 2, hq.SILENT_SWALLOW_RULE),
+            ("src/new.ts", 3, hq.SILENT_SWALLOW_RULE),
+        ]
+        expected_sdks = [
+            ("apps/web-public/package.json", 7, hq.OBSERVABILITY_SDK_RULE),
+            ("crates/api/Cargo.toml", 4, hq.OBSERVABILITY_SDK_RULE),
+            ("pyproject.toml", 3, hq.OBSERVABILITY_SDK_RULE),
+        ]
+        for repo in ("Cubeage/cubeage-platform", "SylphxAI/viszy.ai", "SylphxAI/karaoke",
+                     "EpiowAI/epiow", "OzyrixLtd/website"):
+            with self.subTest(app_repo=repo):
+                status, output, rows = self.scan(clean, violating, repo)
+                self.assertEqual(status, 1, output)
+                hq682 = sorted(r for r in rows if r[2] in {hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE})
+                self.assertEqual(hq682, sorted(expected_sdks + expected_swallows))
+
+        # NON_APPS (engines/infra) skip no-bespoke-observability-sdk but enforce no-silent-error-swallow.
+        for repo in ("SylphxAI/sylphx", "SylphxAI/anyagents", "SylphxAI/.github"):
+            with self.subTest(engine_repo=repo):
+                status, output, rows = self.scan(clean, violating, repo)
+                self.assertEqual(status, 1, output)
+                hq682 = sorted(r for r in rows if r[2] in {hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE})
+                self.assertEqual(hq682, sorted(expected_swallows))
+
+        # External non-group repos are unaffected.
+        self.assertEqual([r for r in self.scan(clean, violating, "external/repo")[2]
+                          if r[2] in {hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE}], [])
+
+        # Neither rule blocks without a base, and neither can be waived via stack-departures.txt.
+        self.assertEqual([r for r in self.scan("", violating, "SylphxAI/viszy.ai")[2]
+                          if r[2] in {hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE}], [])
+        for rule in (hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE):
+            waived = self.commit({sc.BASELINE: f"{rule} src/new.ts\n"})
+            status, output, _ = self.scan(clean, waived, "SylphxAI/viszy.ai")
+            self.assertEqual(status, 1, output)
+            self.assertIn(f"{rule} baseline record cannot be added", output)
 
 
 del GitTest  # use its Git fixture without collecting its independent test cases

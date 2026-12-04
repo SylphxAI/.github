@@ -70,7 +70,8 @@ TREE_RATCHET_CATEGORIES = {SHADOW_INSTRUCTION_CATEGORY, RETIRED_HOST_CATEGORY, R
                           "strict-env-isolation-required", "ha-no-public-max-instances-one",
                           "ha-tier1-min-instances-floor", "ha-no-unwaived-recreate", "k8s-job-ttl-required",
                           "hq510-ssr-auth-theme-flash", "next-force-static-cache-bound", "client-ad-conversion-postback",
-                          "product-platform-bypass", "engine-product-policy", "craton-purity", "retired-host-entity-contamination"}
+                          "product-platform-bypass", "engine-product-policy", "craton-purity", "retired-host-entity-contamination",
+                          "no-bespoke-observability-sdk", "no-silent-error-swallow"}
 RETIRED_HOSTS = re.compile(
     r"(?<![a-z0-9_.-])(?:api\.(?:identity|commerce|compute|data|events|observability|sandboxes)\.sylphx\.com"
     r"|(?:api\.)?sandboxes\.sylphx\.net|(?:api\.)?models\.sylphx\.ai"
@@ -1269,10 +1270,25 @@ RATCHETS = (
 def ratchets_for(repository):
     repository = repository.lower()
     owner, sep, name = repository.partition("/")
-    base = ((*RATCHETS, (platform_ratchets.contamination_path, "own",
-                        lambda path, text, _old, lines: platform_ratchets.contamination_findings(
-                            path, text, lines, architecture, repository=repository)))
-            if sep and name and owner in platform_ratchets.GROUP_ORGS else RATCHETS)
+    if sep and name and owner in platform_ratchets.GROUP_ORGS:
+        base = (
+            *RATCHETS,
+            (platform_ratchets.contamination_path, "own",
+             lambda path, text, _old, lines: platform_ratchets.contamination_findings(
+                 path, text, lines, architecture, repository=repository)),
+            (platform_ratchets.silent_swallow_path, True,
+             lambda path, text, _old, lines: platform_ratchets.silent_swallow_findings(
+                 path, text, lines, architecture)),
+        )
+        if platform_ratchets.observability_app_repository(repository):
+            base = (
+                *base,
+                (platform_ratchets.observability_manifest_path, True,
+                 lambda path, text, old, lines: platform_ratchets.observability_sdk_findings(
+                     path, text, old, lines)),
+            )
+    else:
+        base = RATCHETS
     if repository == platform_ratchets.CRATON:
         return (*base, (platform_ratchets.craton_path, False,
                         lambda path, text, _old, lines: platform_ratchets.craton_findings(
