@@ -193,8 +193,8 @@ def check_settings(values: dict, where: str) -> None:
                 raise ValueError(f"{where}.{key} must be one of {sorted(ENUMS[key])}")
         elif not isinstance(value, int) or isinstance(value, bool) or value < 0:
             raise ValueError(f"{where}.{key} must be a non-negative integer")
-    if not 1 <= values["min_entries_to_merge"] <= values["max_entries_to_merge"] <= values["max_entries_to_build"] <= 3:
-        raise ValueError(f"{where}: require 1 <= minimum merge <= maximum merge <= build concurrency <= 3")
+    if not 1 <= values["min_entries_to_merge"] <= values["max_entries_to_merge"] <= values["max_entries_to_build"] <= 10:
+        raise ValueError(f"{where}: require 1 <= minimum merge <= maximum merge <= build concurrency <= 10")
     if not 1 <= values["check_response_timeout_minutes"] <= 120:
         raise ValueError(f"{where}: check response timeout must be 1–120 minutes")
 

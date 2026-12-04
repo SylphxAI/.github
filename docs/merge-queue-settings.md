@@ -36,10 +36,16 @@ three entries per merge, one minimum, zero collection wait, and a 60-minute
 check deadline. This includes sylphx, infra and anyagents. A single green PR
 can merge without waiting for a batch. This does not remove any required checks.
 
-Documented overrides can lower concurrency or raise the timeout to 120 minutes.
-Keel keeps its measured two-build cap and 120-minute deadline. Native workloads
-may retain their explicit grouping or merge method. The policy validates that
-maximum entries per merge never exceeds build concurrency.
+Documented per-repository overrides can lower concurrency, scale build and
+merge concurrency up to 10 once runner capacity is verified, or raise the
+timeout up to 120 minutes. Keel keeps its documented two-build cap and
+120-minute deadline until runner capacity for higher concurrency is verified.
+Native workloads may retain their explicit grouping or merge method. The policy
+validates `1 <= min_entries_to_merge <= max_entries_to_merge <= max_entries_to_build <= 10`:
+GitHub merge limits do not combine `merge_group` builds, so with
+`min_entries_to_merge = 1` and zero collection wait, setting
+`max_entries_to_merge` above `max_entries_to_build` cannot build or batch more
+entries than active build concurrency permits.
 
 The policy's fast_gate_overrides list names rulesets using a different fast
 check. Explicit exclusions, hands-off repositories, and delivered customer
