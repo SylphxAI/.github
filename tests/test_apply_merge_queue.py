@@ -187,6 +187,54 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(amq.desired_settings(p, "o/r", "q")["max_entries_to_build"], 2)
         self.assertEqual(amq.desired_settings(p, "o/r", "other")["max_entries_to_build"], 3)
 
+    def test_allows_documented_overrides_up_to_ten_entries(self):
+        for override_settings in (
+            {"max_entries_to_build": 10, "max_entries_to_merge": 6},
+            {"max_entries_to_build": 10, "max_entries_to_merge": 10},
+            {"min_entries_to_merge": 2, "max_entries_to_merge": 6, "max_entries_to_build": 10},
+        ):
+            with self.subTest(override_settings=override_settings):
+                p = copy.deepcopy(json.loads((ROOT / "policy" / "merge-queue.json").read_text()))
+                p["overrides"].append({
+                    "repo": "SylphxAI/high-volume",
+                    "ruleset": "sylphx-merge-queue",
+                    "settings": override_settings,
+                    "reason": "verified runner capacity for wider HEADGREEN batching",
+                })
+                with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+                    json.dump(p, f)
+                    f.flush()
+                    loaded = amq.load_policy(pathlib.Path(f.name))
+                got = amq.desired_settings(loaded, "SylphxAI/high-volume", "sylphx-merge-queue")
+                for key, value in override_settings.items():
+                    self.assertEqual(got[key], value)
+                # Fleet defaults remain bounded at 3 for non-overridden repositories.
+                self.assertEqual(amq.desired_settings(loaded, "SylphxAI/sylphx", "sylphx-merge-queue")["max_entries_to_build"], 3)
+                self.assertEqual(amq.desired_settings(loaded, "SylphxAI/sylphx", "sylphx-merge-queue")["max_entries_to_merge"], 3)
+
+    def test_rejects_concurrency_above_ten_or_broken_ordering(self):
+        for bad_settings in (
+            {"max_entries_to_build": 11, "max_entries_to_merge": 6},
+            {"max_entries_to_build": 11, "max_entries_to_merge": 11},
+            {"max_entries_to_build": 6, "max_entries_to_merge": 7},
+            {"max_entries_to_build": 2, "max_entries_to_merge": 5},
+            {"min_entries_to_merge": 7, "max_entries_to_merge": 6, "max_entries_to_build": 10},
+            {"min_entries_to_merge": 0, "max_entries_to_merge": 3, "max_entries_to_build": 3},
+        ):
+            with self.subTest(bad_settings=bad_settings):
+                p = copy.deepcopy(json.loads((ROOT / "policy" / "merge-queue.json").read_text()))
+                p["overrides"].append({
+                    "repo": "SylphxAI/high-volume",
+                    "ruleset": "sylphx-merge-queue",
+                    "settings": bad_settings,
+                    "reason": "invalid override",
+                })
+                with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+                    json.dump(p, f)
+                    f.flush()
+                    with self.assertRaisesRegex(ValueError, "build concurrency <= 10"):
+                        amq.load_policy(pathlib.Path(f.name))
+
     def test_hands_off_repos_come_from_the_optimistic_merge_policy(self):
         self.assertIn("SylphxAI/bgca", amq.hands_off_repos())
 
