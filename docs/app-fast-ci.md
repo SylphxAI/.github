@@ -10,9 +10,12 @@ runners):
 2. `ci-range@main` — computes affected-only lane booleans (`outputs.run`) with
    `global-patterns: ''` by default so unrelated meta/workflow edits do not fan
    out across heavy lanes.
-3. `stack-conformance@main`, `workflow-lint@main` (`contract-mode: enforce` by
-   default), `identifiers@main`, and `chat-senders@main` — all executed inside
-   the same single checkout.
+3. `stack-conformance@main` (automatically falling back to `push` event
+   `before` or `HEAD~1` when `ci-range` has no `verify.yml` predecessor so
+   callers without `verify.yml` need no extra `stack-push` job),
+   `workflow-lint@main` (`contract-mode: enforce` by default),
+   `identifiers@main`, and `chat-senders@main` — all executed inside the same
+   single checkout.
 
 Caller repositories keep full ownership of their affected build/test lanes on
 `sylphx-linux-standard` (never heavy default `large`/`xlarge` pools unless

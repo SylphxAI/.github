@@ -1,6 +1,10 @@
 """Contract tests for reusable .github/workflows/app-fast-ci.yml."""
 
+import json
+import os
 import pathlib
+import subprocess
+import tempfile
 import unittest
 
 import yaml
@@ -53,6 +57,61 @@ class AppFastCiWorkflowTest(unittest.TestCase):
         sys.path.insert(0, str(ROOT / ".github/actions/workflow-lint"))
         spec.loader.exec_module(contract)
         self.assertEqual(contract.scan_workflow(".github/workflows/app-fast-ci.yml", self.raw), [])
+
+    def test_stack_base_fallback_resolution(self):
+        steps = self.doc["jobs"]["plan"]["steps"]
+        base_step = next(s for s in steps if s.get("id") == "stack_base")
+        stack_step = next(s for s in steps if s.get("uses") == "SylphxAI/.github/.github/actions/stack-conformance@main")
+        self.assertEqual(stack_step["with"]["base"], "${{ steps.stack_base.outputs.base }}")
+
+        script = base_step["run"]
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = pathlib.Path(tmp) / "repo"
+            repo.mkdir()
+            git = lambda *args: subprocess.run(
+                ["git", "-C", str(repo), *args], check=True, text=True, capture_output=True
+            ).stdout.strip()
+            git("init", "-q")
+            git("config", "user.name", "Test")
+            git("config", "user.email", "test@example.com")
+
+            def commit(name):
+                (repo / f"{name}.txt").write_text(name + "\n", encoding="utf-8")
+                git("add", ".")
+                git("commit", "-q", "-m", name)
+                return git("rev-parse", "HEAD")
+
+            def run_step(range_base="", event_name="push", event_payload=None):
+                out_file = pathlib.Path(tmp) / "gh_output.txt"
+                out_file.write_text("", encoding="utf-8")
+                env = os.environ.copy()
+                env["RANGE_BASE"] = range_base
+                env["EVENT_NAME"] = event_name
+                env["GITHUB_OUTPUT"] = str(out_file)
+                if event_payload is not None:
+                    ev_file = pathlib.Path(tmp) / "event.json"
+                    ev_file.write_text(json.dumps(event_payload), encoding="utf-8")
+                    env["GITHUB_EVENT_PATH"] = str(ev_file)
+                else:
+                    env.pop("GITHUB_EVENT_PATH", None)
+                subprocess.run(["bash", "-c", script], cwd=repo, env=env, check=True)
+                lines = dict(line.split("=", 1) for line in out_file.read_text(encoding="utf-8").splitlines() if "=" in line)
+                return lines["base"]
+
+            # 1. Single root commit with all-zero push before -> empty base (no crash).
+            c1 = commit("c1")
+            self.assertEqual(run_step("", "push", {"before": "0" * 40}), "")
+
+            c2 = commit("c2")
+            c3 = commit("c3")
+            # 2. Explicit ci-range base is preserved verbatim.
+            self.assertEqual(run_step(c1, "pull_request"), c1)
+            # 3. Push without verify.yml base uses multi-commit event.before.
+            self.assertEqual(run_step("", "push", {"before": c1}), c1)
+            # 4. workflow_dispatch or missing/invalid push before falls back to HEAD~1.
+            self.assertEqual(run_step("", "workflow_dispatch", {}), c2)
+            self.assertEqual(run_step("", "push", {"before": "deadbeef" * 5}), c2)
+            self.assertNotEqual(c3, c2)
 
 
 if __name__ == "__main__":
