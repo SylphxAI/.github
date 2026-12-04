@@ -36,6 +36,8 @@ if args[:2] == ["run", "rerun"]:
     pathlib.Path(os.environ["RUNNER_TEMP"], "rerun.called").touch()
     sys.exit(0)
 path = args[1] if len(args) > 1 else ""
+if "--include" in args:
+    print("HTTP/2.0 200 OK\\n")
 if "/pulls?" in path or path.startswith("search/issues?"):
     print(0)
 elif "/jobs?" in path:
