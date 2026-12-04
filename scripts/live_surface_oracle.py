@@ -13,10 +13,12 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
 import gzip
 from html.parser import HTMLParser
 import json
 import re
+import secrets
 import sys
 import time
 import urllib.error
@@ -37,6 +39,82 @@ MAX_BODY_BYTES = 2 * 1024 * 1024
 MAX_SITEMAP_DEPTH = 2
 MAX_JSON_DEPTH = 32
 MAX_JSON_NODES = 10_000
+MAX_SOURCEMAP_PROBES = 4
+
+WIDE_EVENT_SCHEMA = "sylphx.wide_event.v1"
+METRICS_PATH = "/metrics"
+METRICS_ALLOWED_REFUSAL_STATUSES = (401, 403, 404, 405, 410)
+FALLBACK_SOURCEMAP_PATHS = ("/assets/app.js.map", "/main.js.map")
+
+PROMETHEUS_EXPOSITION_RE = re.compile(
+    r"(?:^|\r?\n)#\s*(?:HELP|TYPE)\b|\b(?:go_goroutines|process_cpu_seconds_total)\b"
+)
+INTERNAL_ID_RE = re.compile(
+    r"\b(?:agt_01|vlt_01|vit_01|org_fs01|prj_fs01)[0-9a-zA-Z_-]*\b"
+)
+RETIRED_SUPPORT_EMAIL_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("retired-support-email", re.compile(r"\bsupport@(?:sylphx\.com|spiron\.ai)\b", re.IGNORECASE)),
+)
+
+SENSITIVE_QUERY_KEYS = frozenset({
+    "token",
+    "key",
+    "api_key",
+    "apikey",
+    "secret",
+    "password",
+    "passwd",
+    "auth",
+    "session",
+    "sid",
+    "cookie",
+    "jwt",
+    "signature",
+    "sig",
+    "access_token",
+    "refresh_token",
+    "client_secret",
+    "code",
+})
+
+SECRET_SCRUB_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}"), r"\1 [REDACTED]"),
+    (re.compile(r"(?i)\b((?:set-)?cookie\s*:\s*)[^\r\n]+"), r"\1[REDACTED]"),
+    (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"), "[REDACTED]"),
+    (re.compile(r"\b(?:sk_live|sk_test|rk_live|rk_test|whsec|ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{8,}\b"), "[REDACTED]"),
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b"), "[REDACTED]"),
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED]"),
+    (
+        re.compile(
+            r"(?i)\b(password|passwd|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|session|sid)"
+            r"(\s*[:=]\s*)([^\s,;\"'&<>]+)"
+        ),
+        r"\1\2[REDACTED]",
+    ),
+)
+
+AUTO_ROLLBACK_ERROR_CODES = frozenset({
+    "transport_error",
+    "unexpected_status",
+    "ssr_empty_html",
+    "ssr_missing_title",
+    "llms_txt_empty",
+    "invalid_json",
+    "metrics_exposed",
+    "metrics_prometheus_leak",
+    "sourcemap_exposed",
+    "zk_header",
+    "zk_envoy_header",
+    "zk_body",
+    "zk_json_key",
+    "cross_entity_header",
+    "cross_entity_body",
+    "set_cookie_on_public_cache",
+    "auth_negative_public_cache_leak",
+    "auth_negative_cache_control_missing",
+    "auth_negative_not_private",
+    "cache_control_s_maxage_excessive",
+})
 
 VALID_ENTITY_KINDS = ("sylphx", "independent", "white-label", "non-sylphx", "external")
 INDEPENDENT_ENTITY_KINDS = frozenset({"independent", "white-label", "non-sylphx", "external"})
@@ -107,9 +185,14 @@ ZK_BODY_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     )),
     ("cluster-dns-leak", re.compile(r"\.[a-z0-9-]+\.svc\.cluster\.local\b", re.IGNORECASE)),
     ("sandbox-id-leak", re.compile(r"\bsbx-[a-z0-9]{6,}\b")),
+    ("internal-id-leak", INTERNAL_ID_RE),
     ("upstream-ai-router-url", re.compile(r"https?://[^\"'\s<>]*(?:openrouter\.ai|fal\.media)", re.IGNORECASE)),
     ("internal-reply-token", re.compile(r"anyagents:reply:", re.IGNORECASE)),
-    ("rust-panic-trace", re.compile(r"thread '[^']+' panicked at ")),
+    ("engine-identity-leak", re.compile(
+        r"\bkeel:\s*(?:present\s+health|healthz?|readyz?|internal|runtime|server\s+error)\b",
+        re.IGNORECASE,
+    )),
+    ("rust-panic-trace", re.compile(r"thread '[^'\n]*' panicked(?:\s+at\b)?|\bpanicked at\b")),
     ("python-traceback", re.compile(r"Traceback \(most recent call last\):")),
     ("raw-sql-error", re.compile(
         r"SQLSTATE\[[0-9A-Z]{5}\]|ERROR:\s+relation \"[^\"]+\" does not exist"
@@ -147,9 +230,11 @@ PROBE_KIND_ORDER = {
     "auth-negative": 1,
     "extra": 2,
     "llms-txt": 3,
-    "sitemap-index": 4,
-    "sitemap": 5,
-    "sitemap-url": 6,
+    "metrics": 4,
+    "sourcemap": 5,
+    "sitemap-index": 6,
+    "sitemap": 7,
+    "sitemap-url": 8,
 }
 
 
@@ -193,6 +278,9 @@ class ProbeResult:
     content_type: str
     cache_control: str
     hsts: str
+    ts_utc: str = ""
+    request_id: str | None = None
+    revision_sha: str | None = None
     findings: list[Finding] = field(default_factory=list)
 
     @property
@@ -210,10 +298,14 @@ class ProbeResult:
             "probe_kind": self.probe_kind,
             "status": self.status,
             "elapsed_ms": self.elapsed_ms,
+            "ts_utc": self.ts_utc,
+            "request_id": self.request_id,
+            "revision_sha": self.revision_sha,
             "content_type": self.content_type,
             "cache_control": self.cache_control,
             "hsts": self.hsts,
             "ok": not self.errors,
+            "actuator_hint": actuator_hint_for_findings(self.findings),
             "errors": [f.to_dict() for f in self.errors],
             "warnings": [f.to_dict() for f in self.warnings],
         }
@@ -228,6 +320,10 @@ class OracleConfig:
     sitemap_path: str = DEFAULT_SITEMAP_PATH
     sitemap_optional: bool = False
     check_llms_txt: bool = False
+    check_metrics: bool = False
+    check_sourcemap: bool = False
+    require_request_id: bool = False
+    forbid_retired_support_emails: bool = True
     expected_statuses: tuple[int, ...] = (200,)
     max_s_maxage: int = DEFAULT_MAX_S_MAXAGE
     require_hsts: bool = True
@@ -236,6 +332,9 @@ class OracleConfig:
     auth_cookie: str = DEFAULT_AUTH_COOKIE
     strict_envoy_headers: bool = False
     forbid_patterns: tuple[str, ...] = ()
+    service: str = ""
+    release_sha: str = ""
+    trace_id: str = ""
     timeout: float = DEFAULT_TIMEOUT_SECONDS
     concurrency: int = DEFAULT_CONCURRENCY
     max_redirects: int = MAX_REDIRECTS
@@ -288,6 +387,146 @@ def extract_html_title(body: str) -> str | None:
     if parser._in_title:
         return "".join(parser._chunks).strip()
     return None
+
+
+class _ScriptSrcParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.srcs: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() != "script":
+            return
+        for key, val in attrs:
+            if key.lower() == "src" and val:
+                cleaned = val.strip()
+                if cleaned:
+                    self.srcs.append(cleaned)
+
+
+def extract_script_sourcemap_urls(
+    body: str,
+    base_url: str,
+    *,
+    max_urls: int = MAX_SOURCEMAP_PROBES,
+) -> list[str]:
+    """Extract bounded same-origin `.js`/`.mjs` `.map` candidate URLs from HTML."""
+    parser = _ScriptSrcParser()
+    try:
+        parser.feed(body)
+        parser.close()
+    except Exception:
+        pass
+
+    expected_origin = canonical_origin(base_url)
+    candidates: list[str] = []
+    seen: set[str] = set()
+
+    for src in parser.srcs:
+        resolved = urllib.parse.urljoin(base_url, src)
+        parsed = urllib.parse.urlparse(resolved)
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+            continue
+        if canonical_origin(resolved) != expected_origin:
+            continue
+        lower_path = parsed.path.lower()
+        if not (lower_path.endswith(".js") or lower_path.endswith(".mjs")):
+            continue
+        map_url = urllib.parse.urlunparse((
+            parsed.scheme.lower(),
+            parsed.netloc,
+            parsed.path + ".map",
+            "",
+            "",
+            "",
+        ))
+        key = canonical_url_key(map_url)
+        if key not in seen:
+            seen.add(key)
+            candidates.append(map_url)
+
+    sampled = deterministic_sample(candidates, max_urls)
+    if not sampled:
+        for fallback_path in FALLBACK_SOURCEMAP_PATHS:
+            fallback_url = resolve_target_url(base_url, fallback_path)
+            key = canonical_url_key(fallback_url)
+            if key not in seen:
+                seen.add(key)
+                sampled.append(fallback_url)
+    return sampled
+
+
+def is_sourcemap_json(body: str) -> bool:
+    """Return True only when body is valid Source Map JSON (avoiding HTML SPA fallbacks)."""
+    stripped = body.lstrip()
+    if not stripped.startswith("{"):
+        return False
+    try:
+        data = json.loads(stripped)
+    except json.JSONDecodeError:
+        return False
+    if not isinstance(data, dict):
+        return False
+    version = data.get("version")
+    if not isinstance(version, int) or isinstance(version, bool) or version <= 0:
+        return False
+    return any(key in data for key in ("mappings", "sources", "sections"))
+
+
+def utc_now_rfc3339() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def scrub_text(text: str, extra_secrets: tuple[str, ...] = ()) -> str:
+    """Scrub secrets, bearer/API tokens, JWTs, and cookies before telemetry emission."""
+    scrubbed = text
+    for literal in extra_secrets:
+        if literal and len(literal) >= 4:
+            scrubbed = scrubbed.replace(literal, "[REDACTED]")
+    for pattern, replacement in SECRET_SCRUB_PATTERNS:
+        scrubbed = pattern.sub(replacement, scrubbed)
+    return scrubbed
+
+
+def scrub_url(url: str, extra_secrets: tuple[str, ...] = ()) -> str:
+    """Strip userinfo and redact sensitive query parameter values in URLs."""
+    parsed = urllib.parse.urlparse(url)
+    host = parsed.hostname or ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    netloc = f"{host}:{parsed.port}" if parsed.port is not None else host
+    query = parsed.query
+    if query:
+        pairs = urllib.parse.parse_qsl(query, keep_blank_values=True)
+        redacted_pairs: list[tuple[str, str]] = []
+        for k, v in pairs:
+            lk = k.lower()
+            if lk in SENSITIVE_QUERY_KEYS or any(
+                marker in lk for marker in ("token", "secret", "password", "passwd", "cookie", "auth", "apikey", "api_key")
+            ):
+                redacted_pairs.append((k, "[REDACTED]"))
+            else:
+                redacted_pairs.append((k, scrub_text(v, extra_secrets)))
+        query = urllib.parse.urlencode(redacted_pairs, safe="[]")
+    rebuilt = urllib.parse.urlunparse((
+        parsed.scheme,
+        netloc or parsed.netloc,
+        parsed.path,
+        parsed.params,
+        query,
+        "",
+    ))
+    return scrub_text(rebuilt, extra_secrets)
+
+
+def actuator_hint_for_findings(findings: list[Finding]) -> str:
+    """Map probe findings to closed-loop actuator action (`none` | `auto_rollback` | `incident_packet`)."""
+    error_codes_seen = [f.code for f in findings if f.severity == "error"]
+    if not error_codes_seen:
+        return "none"
+    if any(code in AUTO_ROLLBACK_ERROR_CODES for code in error_codes_seen):
+        return "auto_rollback"
+    return "incident_packet"
 
 
 def canonical_origin(url: str) -> tuple[str, str]:
@@ -677,6 +916,12 @@ def evaluate_response(
     content_type = ", ".join(_header_values(resp.headers, "content-type"))
     cache_control = ", ".join(_header_values(resp.headers, "cache-control"))
     hsts = ", ".join(_header_values(resp.headers, "strict-transport-security"))
+    req_id_vals = [v.strip() for v in _header_values(resp.headers, "x-request-id") if v.strip()]
+    rev_sha_vals = [v.strip() for v in _header_values(resp.headers, "x-revision-sha") if v.strip()]
+    extra_secrets = (config.auth_cookie,) if config.auth_negative and config.auth_cookie else ()
+    request_id = scrub_text(req_id_vals[0], extra_secrets) if req_id_vals else None
+    revision_sha = rev_sha_vals[0] if rev_sha_vals else None
+
     result = ProbeResult(
         url=resp.url,
         final_url=resp.final_url,
@@ -686,6 +931,9 @@ def evaluate_response(
         content_type=content_type,
         cache_control=cache_control,
         hsts=hsts,
+        ts_utc=utc_now_rfc3339(),
+        request_id=request_id,
+        revision_sha=revision_sha,
     )
 
     if resp.error is not None or resp.status is None:
@@ -694,12 +942,48 @@ def evaluate_response(
             severity="error",
             url=resp.url,
             probe_kind=probe_kind,
-            message=resp.error or "request failed without an HTTP status",
+            message=scrub_text(resp.error or "request failed without an HTTP status", extra_secrets),
         ))
         return result
 
     allowed_statuses = expected_statuses if expected_statuses is not None else config.expected_statuses
-    if resp.status not in allowed_statuses:
+    if probe_kind == "metrics":
+        if resp.status == 200:
+            result.findings.append(Finding(
+                code="metrics_exposed",
+                severity="error",
+                url=resp.url,
+                probe_kind=probe_kind,
+                message="/metrics endpoint is publicly exposed (HTTP 200); must return 401/403/404",
+            ))
+        elif resp.status not in METRICS_ALLOWED_REFUSAL_STATUSES:
+            allowed_str = "/".join(str(s) for s in METRICS_ALLOWED_REFUSAL_STATUSES)
+            result.findings.append(Finding(
+                code="unexpected_status",
+                severity="error",
+                url=resp.url,
+                probe_kind=probe_kind,
+                message=f"expected refusal HTTP {allowed_str} for /metrics, got {resp.status}",
+            ))
+        prom_match = PROMETHEUS_EXPOSITION_RE.search(resp.body)
+        if prom_match:
+            result.findings.append(Finding(
+                code="metrics_prometheus_leak",
+                severity="error",
+                url=resp.url,
+                probe_kind=probe_kind,
+                message=f"/metrics leaked Prometheus exposition marker: matched {prom_match.group(0).strip()!r}",
+            ))
+    elif probe_kind == "sourcemap":
+        if resp.status == 200 and is_sourcemap_json(resp.body):
+            result.findings.append(Finding(
+                code="sourcemap_exposed",
+                severity="error",
+                url=resp.url,
+                probe_kind=probe_kind,
+                message="public source map exposed (HTTP 200 valid Source Map JSON)",
+            ))
+    elif resp.status not in allowed_statuses:
         expected_str = ",".join(str(s) for s in allowed_statuses)
         result.findings.append(Finding(
             code="unexpected_status",
@@ -897,8 +1181,27 @@ def evaluate_response(
                         message=f"cross-entity leak ({rule_name}) in header {lower_name!r}",
                     ))
 
-    # 4. SSR sanity on HTML responses
-    if _is_html_response(content_type) and resp.status in allowed_statuses:
+    # 3b. Optional opaque x-request-id enforcement for support-to-trace correlation
+    if config.require_request_id and probe_kind not in ("metrics", "sourcemap"):
+        if not req_id_vals:
+            result.findings.append(Finding(
+                code="request_id_missing",
+                severity="error",
+                url=resp.url,
+                probe_kind=probe_kind,
+                message="missing opaque x-request-id response header",
+            ))
+        elif any(INTERNAL_ID_RE.search(val) for val in req_id_vals):
+            result.findings.append(Finding(
+                code="zk_header",
+                severity="error",
+                url=resp.url,
+                probe_kind=probe_kind,
+                message="x-request-id header leaks internal identifier prefix",
+            ))
+
+    # 4. SSR sanity on HTML responses (skip negative security probes)
+    if probe_kind not in ("metrics", "sourcemap") and _is_html_response(content_type) and resp.status in allowed_statuses:
         if not resp.body.strip():
             result.findings.append(Finding(
                 code="ssr_empty_html",
@@ -926,10 +1229,11 @@ def evaluate_response(
             message="/llms.txt response body is empty",
         ))
 
-    # 5. JSON ZK key checks
+    # 5. JSON ZK key checks (skip exposed sourcemap payloads, already reported via sourcemap_exposed)
     body_stripped = resp.body.lstrip()
-    should_parse_json = _is_json_response(content_type) or (
-        body_stripped.startswith(("{", "[")) and not _is_html_response(content_type)
+    should_parse_json = probe_kind != "sourcemap" and (
+        _is_json_response(content_type)
+        or (body_stripped.startswith(("{", "[")) and not _is_html_response(content_type))
     )
     if should_parse_json and body_stripped:
         try:
@@ -946,7 +1250,7 @@ def evaluate_response(
         else:
             result.findings.extend(scan_json_keys(parsed_json, resp.url, probe_kind))
 
-    # 6. Body pattern scans: ZK, cross-entity, AI slop, and caller-supplied patterns
+    # 6. Body pattern scans: ZK, retired support emails, cross-entity, AI slop, and caller-supplied patterns
     for rule_name, pattern in ZK_BODY_RULES:
         match = pattern.search(resp.body)
         if match:
@@ -955,8 +1259,20 @@ def evaluate_response(
                 severity="error",
                 url=resp.url,
                 probe_kind=probe_kind,
-                message=f"zero-knowledge body leak ({rule_name}): matched {match.group(0)!r}",
+                message=f"zero-knowledge body leak ({rule_name}): matched {scrub_text(match.group(0), extra_secrets)!r}",
             ))
+
+    if config.forbid_retired_support_emails:
+        for rule_name, pattern in RETIRED_SUPPORT_EMAIL_RULES:
+            match = pattern.search(resp.body)
+            if match:
+                result.findings.append(Finding(
+                    code="retired_support_email",
+                    severity="error",
+                    url=resp.url,
+                    probe_kind=probe_kind,
+                    message=f"retired support email ({rule_name}): matched {match.group(0)!r}",
+                ))
 
     for rule_name, pattern in entity_rules:
         match = pattern.search(resp.body)
@@ -966,7 +1282,7 @@ def evaluate_response(
                 severity="error",
                 url=resp.url,
                 probe_kind=probe_kind,
-                message=f"cross-entity contamination ({rule_name}): matched {match.group(0)!r}",
+                message=f"cross-entity contamination ({rule_name}): matched {scrub_text(match.group(0), extra_secrets)!r}",
             ))
 
     for rule_name, pattern in AI_SLOP_RULES:
@@ -988,7 +1304,7 @@ def evaluate_response(
                 severity="error",
                 url=resp.url,
                 probe_kind=probe_kind,
-                message=f"forbidden pattern {raw_pattern!r} matched {match.group(0)!r}",
+                message=f"forbidden pattern {raw_pattern!r} matched {scrub_text(match.group(0), extra_secrets)!r}",
             ))
 
     return result
@@ -1056,8 +1372,21 @@ def run_oracle(config: OracleConfig) -> dict[str, object]:
         except re.error as exc:
             raise ValueError(f"invalid forbid_pattern {text!r}: {exc}") from exc
 
+    trace_id = config.trace_id.strip().lower() if config.trace_id else secrets.token_hex(16)
+    if not re.fullmatch(r"[0-9a-f]{32}", trace_id):
+        raise ValueError(f"invalid trace_id {config.trace_id!r}; expected 32 lowercase hex characters")
+    service = config.service.strip() or (urllib.parse.urlparse(base_url).hostname or "unknown")
+    release_sha = config.release_sha.strip()
+
     normalized_config = OracleConfig(
-        **{**config.__dict__, "url": base_url, "entity_kind": entity_kind}
+        **{
+            **config.__dict__,
+            "url": base_url,
+            "entity_kind": entity_kind,
+            "service": service,
+            "release_sha": release_sha,
+            "trace_id": trace_id,
+        }
     )
 
     results: list[ProbeResult] = []
@@ -1087,6 +1416,10 @@ def run_oracle(config: OracleConfig) -> dict[str, object]:
             probed_keys.add(key)
             initial_jobs.append(("llms-txt", llms_url, None, (200,)))
 
+    if normalized_config.check_metrics:
+        metrics_url = resolve_target_url(base_url, METRICS_PATH)
+        initial_jobs.append(("metrics", metrics_url, None, METRICS_ALLOWED_REFUSAL_STATUSES))
+
     sitemap_url = (
         resolve_target_url(base_url, normalized_config.sitemap_path)
         if normalized_config.sitemap_max > 0
@@ -1106,6 +1439,7 @@ def run_oracle(config: OracleConfig) -> dict[str, object]:
     sitemap_discovered_total = 0
     sitemap_sampled_count = 0
     sitemap_skipped = False
+    base_resp: HttpResponse | None = None
 
     with ThreadPoolExecutor(max_workers=normalized_config.concurrency) as pool:
         future_map = {
@@ -1118,8 +1452,10 @@ def run_oracle(config: OracleConfig) -> dict[str, object]:
         for fut in as_completed(future_map):
             kind, _, statuses = future_map[fut]
             resp = fut.result()
-            if kind == "base" and resp.status is not None:
-                base_final_origin = canonical_origin(resp.final_url)
+            if kind == "base":
+                base_resp = resp
+                if resp.status is not None:
+                    base_final_origin = canonical_origin(resp.final_url)
             results.append(evaluate_response(
                 resp,
                 probe_kind=kind,
@@ -1127,6 +1463,25 @@ def run_oracle(config: OracleConfig) -> dict[str, object]:
                 compiled_custom_patterns=compiled_custom,
                 expected_statuses=statuses,
             ))
+
+        if normalized_config.check_sourcemap:
+            sourcemap_base = (
+                base_resp.final_url
+                if base_resp is not None and base_resp.status is not None
+                else base_url
+            )
+            sourcemap_body = base_resp.body if base_resp is not None and base_resp.error is None else ""
+            sourcemap_urls = extract_script_sourcemap_urls(sourcemap_body, sourcemap_base)
+            if sourcemap_urls:
+                sm_futures = {pool.submit(_fetch, sm_url): sm_url for sm_url in sourcemap_urls}
+                for fut in as_completed(sm_futures):
+                    results.append(evaluate_response(
+                        fut.result(),
+                        probe_kind="sourcemap",
+                        config=normalized_config,
+                        compiled_custom_patterns=compiled_custom,
+                        expected_statuses=(),
+                    ))
 
         if sitemap_future is not None and sitemap_url is not None:
             root_resp = sitemap_future.result()
@@ -1236,10 +1591,32 @@ def run_oracle(config: OracleConfig) -> dict[str, object]:
     all_errors = [f for r in results for f in r.errors]
     all_warnings = [f for r in results for f in r.warnings]
     elapsed_ms = int((time.monotonic() - started) * 1000)
+    extra_secrets = (
+        (normalized_config.auth_cookie,)
+        if normalized_config.auth_negative and normalized_config.auth_cookie
+        else ()
+    )
+    inferred_release_sha = normalized_config.release_sha or next(
+        (r.revision_sha for r in results if r.revision_sha),
+        "",
+    )
+    wide_events = [
+        build_wide_event(
+            r,
+            trace_id=normalized_config.trace_id,
+            service=normalized_config.service,
+            release_sha=normalized_config.release_sha,
+            extra_secrets=extra_secrets,
+        )
+        for r in results
+    ]
 
     return {
-        "target": base_url,
+        "target": scrub_url(base_url, extra_secrets),
         "entity_kind": entity_kind,
+        "service": normalized_config.service,
+        "trace_id": normalized_config.trace_id,
+        "release_sha": inferred_release_sha or None,
         "ok": len(all_errors) == 0,
         "elapsed_ms": elapsed_ms,
         "summary": {
@@ -1255,7 +1632,57 @@ def run_oracle(config: OracleConfig) -> dict[str, object]:
         "failures": [f.to_dict() for f in all_errors],
         "warnings": [f.to_dict() for f in all_warnings],
         "probes": [r.to_dict() for r in results],
+        "wide_events": wide_events,
     }
+
+
+def build_wide_event(
+    probe: ProbeResult,
+    *,
+    trace_id: str,
+    service: str,
+    release_sha: str,
+    extra_secrets: tuple[str, ...] = (),
+) -> dict[str, object]:
+    """Build one canonical scrubbed `sylphx.wide_event.v1` record for a single probe."""
+    clean_url = scrub_url(probe.url, extra_secrets)
+    clean_final_url = scrub_url(probe.final_url, extra_secrets)
+    parsed = urllib.parse.urlparse(clean_url)
+    resolved_release_sha = (release_sha.strip() or (probe.revision_sha or "").strip()) or None
+    issues = [
+        {
+            "code": f.code,
+            "severity": f.severity,
+            "message": scrub_text(f.message, extra_secrets),
+        }
+        for f in probe.findings
+    ]
+    return {
+        "schema": WIDE_EVENT_SCHEMA,
+        "ts_utc": probe.ts_utc or utc_now_rfc3339(),
+        "trace_id": trace_id,
+        "span_id": secrets.token_hex(8),
+        "request_id": scrub_text(probe.request_id, extra_secrets) if probe.request_id else None,
+        "service": service,
+        "probe_kind": probe.probe_kind,
+        "host": parsed.hostname or "",
+        "route_template": parsed.path or "/",
+        "url": clean_url,
+        "final_url": clean_final_url,
+        "http_method": "GET",
+        "status_code": probe.status,
+        "latency_ms": probe.elapsed_ms,
+        "release_sha": resolved_release_sha,
+        "weight": 1.0,
+        "ok": not probe.errors,
+        "issues": issues,
+        "actuator_hint": actuator_hint_for_findings(probe.findings),
+    }
+
+
+def render_ndjson(events: list[dict[str, object]]) -> str:
+    """Serialize `sylphx.wide_event.v1` records as compact NDJSON (one event per line)."""
+    return "\n".join(json.dumps(ev, separators=(",", ":"), sort_keys=False) for ev in events)
 
 
 def _md_cell(value: object) -> str:
@@ -1390,6 +1817,26 @@ def build_parser() -> argparse.ArgumentParser:
         help="Also probe /llms.txt and enforce status, headers, and non-empty body.",
     )
     parser.add_argument(
+        "--check-metrics",
+        action="store_true",
+        help="Probe /metrics and fail if it returns HTTP 200 or Prometheus exposition markers.",
+    )
+    parser.add_argument(
+        "--check-sourcemap",
+        action="store_true",
+        help="Probe discovered same-origin .js/.mjs .map twins (or fallback /assets/app.js.map, /main.js.map) and fail if HTTP 200 valid Source Map JSON is exposed.",
+    )
+    parser.add_argument(
+        "--require-request-id",
+        action="store_true",
+        help="Require an opaque x-request-id header on responses for support-to-trace correlation.",
+    )
+    parser.add_argument(
+        "--allow-retired-support-email",
+        action="store_true",
+        help="Allow legacy support@sylphx.com / support@spiron.ai addresses in response bodies.",
+    )
+    parser.add_argument(
         "--expected-status",
         default="200",
         help="Comma-separated expected HTTP status codes for base and extra paths (default: 200).",
@@ -1454,6 +1901,31 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"HTTP User-Agent header (default: {DEFAULT_USER_AGENT!r}).",
     )
     parser.add_argument(
+        "--service",
+        default="",
+        help="Service name emitted in sylphx.wide_event.v1 records (defaults to target hostname).",
+    )
+    parser.add_argument(
+        "--release-sha",
+        default="",
+        help="Release commit SHA emitted in sylphx.wide_event.v1 records (falls back to x-revision-sha header).",
+    )
+    parser.add_argument(
+        "--trace-id",
+        default="",
+        help="Optional 32-hex W3C trace_id shared across wide events for this run (auto-generated when omitted).",
+    )
+    parser.add_argument(
+        "--ndjson",
+        action="store_true",
+        help="Emit one scrubbed sylphx.wide_event.v1 JSON object per probe as NDJSON on stdout.",
+    )
+    parser.add_argument(
+        "--ndjson-out",
+        default="",
+        help="Optional path to write sylphx.wide_event.v1 NDJSON lines.",
+    )
+    parser.add_argument(
         "--json-out",
         default="",
         help="Optional path to write the JSON report.",
@@ -1484,6 +1956,10 @@ def main(argv: list[str] | None = None) -> int:
             sitemap_path=args.sitemap_path,
             sitemap_optional=args.sitemap_optional,
             check_llms_txt=args.check_llms_txt,
+            check_metrics=args.check_metrics,
+            check_sourcemap=args.check_sourcemap,
+            require_request_id=args.require_request_id,
+            forbid_retired_support_emails=not args.allow_retired_support_email,
             expected_statuses=expected_statuses,
             max_s_maxage=args.max_s_maxage,
             require_hsts=not args.no_hsts,
@@ -1492,6 +1968,9 @@ def main(argv: list[str] | None = None) -> int:
             auth_cookie=args.auth_cookie,
             strict_envoy_headers=args.strict_envoy_headers,
             forbid_patterns=tuple(forbid_list),
+            service=args.service,
+            release_sha=args.release_sha,
+            trace_id=args.trace_id,
             timeout=args.timeout,
             concurrency=args.concurrency,
             user_agent=args.user_agent,
@@ -1502,14 +1981,23 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     json_text = json.dumps(report, indent=2, sort_keys=False)
+    wide_events = report.get("wide_events")
+    assert isinstance(wide_events, list)
+    ndjson_text = render_ndjson(wide_events)
     human_text = render_human_report(report)
 
-    print(json_text)
+    if args.ndjson:
+        print(ndjson_text)
+    else:
+        print(json_text)
     print(human_text, file=sys.stderr)
 
     if args.json_out:
         with open(args.json_out, "w", encoding="utf-8") as fh:
             fh.write(json_text + "\n")
+    if args.ndjson_out:
+        with open(args.ndjson_out, "w", encoding="utf-8") as fh:
+            fh.write(ndjson_text + ("\n" if ndjson_text else ""))
     if args.summary_out:
         with open(args.summary_out, "a", encoding="utf-8") as fh:
             fh.write(human_text + "\n")
