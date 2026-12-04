@@ -85,7 +85,7 @@ class PlatformRatchetsTest(unittest.TestCase):
                 sc.adoption.source_profile(WithoutSources(tree, "policy/architecture-repositories.json"))
         rules = {hq.APP_RULE, hq.ENGINE_RULE, hq.CRATON_RULE, hq.CONTAMINATION_RULE,
                  hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE, hq.CONFLICT_SWALLOW_RULE,
-                 hq.MIGRATION_STATE_RULE,
+                 hq.MIGRATION_STATE_RULE, hq.INFRA_WORKLOAD_RULE,
                  sc.architecture.deployment_ratchets.CRONJOB_BOUNDS_RULE,
                  sc.architecture.deployment_ratchets.OPT_OUT_TTL_RULE}
         self.assertTrue(rules <= set(profile["rules"]))
@@ -425,7 +425,7 @@ class PlatformGitTest(unittest.TestCase):
         rows = [r for r in report["new_line_ratchets"]
                 if r["rule"] in {hq.APP_RULE, hq.ENGINE_RULE, hq.CRATON_RULE, hq.CONTAMINATION_RULE,
                                  hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE, hq.CONFLICT_SWALLOW_RULE,
-                                 hq.MIGRATION_STATE_RULE}]
+                                 hq.MIGRATION_STATE_RULE, hq.INFRA_WORKLOAD_RULE}]
         return status, output, [(r["path"], r["line"], r["rule"]) for r in rows]
 
     def test_axis_a_uses_product_classification_not_org_or_repo_prefix(self):
@@ -744,7 +744,7 @@ class PlatformGitTest(unittest.TestCase):
         self.assertEqual([r for r in self.scan("", violating, "SylphxAI/viszy.ai")[2]
                           if r[2] in {hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE}], [])
         for rule in (hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE, hq.CONFLICT_SWALLOW_RULE,
-                     hq.MIGRATION_STATE_RULE):
+                     hq.MIGRATION_STATE_RULE, hq.INFRA_WORKLOAD_RULE):
             waived = self.commit({sc.BASELINE: f"{rule} src/new.ts\n"})
             status, output, _ = self.scan(clean, waived, "SylphxAI/viszy.ai")
             self.assertEqual(status, 1, output)
@@ -943,6 +943,109 @@ class PlatformGitTest(unittest.TestCase):
                           if r[2] == hq.MIGRATION_STATE_RULE], [])
         self.assertEqual([r for r in self.scan("", head, "OzyrixLtd/website")[2]
                           if r[2] == hq.MIGRATION_STATE_RULE], [])
+
+    def test_dm1127_no_product_workloads_in_infra_unit_and_git(self):
+        scan = lambda path, text, old="", added=None: [
+            (line, rule) for line, rule, _ in hq.infra_workload_findings(
+                path, text, old,
+                set(range(1, text.count("\n") + 2)) if added is None else added,
+                sc.architecture,
+            )
+        ]
+
+        # Positives: new product-branded addon file, new kustomization entry, new product CronJob/Argo App.
+        self.assertEqual(
+            scan("infra/addons/hkmt/manifests/new-game-cronjob.yaml",
+                 "apiVersion: batch/v1\nkind: CronJob\nmetadata:\n  name: daily-reset\n"),
+            [(1, hq.INFRA_WORKLOAD_RULE)],
+        )
+        self.assertEqual(
+            scan("infra/addons/ozyrix/application.yaml",
+                 "apiVersion: argoproj.io/v1alpha1\nkind: Application\nmetadata:\n  name: ozyrix\n"),
+            [(1, hq.INFRA_WORKLOAD_RULE)],
+        )
+        self.assertEqual(
+            scan("infra/addons/kustomization.yaml",
+                 "resources:\n  - cnpg/application.yaml\n  - epiow/application.yaml\n",
+                 old="resources:\n  - cnpg/application.yaml\n",
+                 added={3}),
+            [(3, hq.INFRA_WORKLOAD_RULE)],
+        )
+        self.assertEqual(
+            scan("infra/addons/shared-jobs/cronjobs.yaml",
+                 "apiVersion: batch/v1\nkind: CronJob\nmetadata:\n  name: hkmt-nightly-rollover\n  namespace: cubeage-hkmt\n",
+                 old="apiVersion: batch/v1\nkind: CronJob\nmetadata:\n  name: cnpg-check\n",
+                 added={4, 5}),
+            [(4, hq.INFRA_WORKLOAD_RULE), (5, hq.INFRA_WORKLOAD_RULE)],
+        )
+
+        # Negatives: shared platform addons, personal desk workstation, family minecraft,
+        # retirement/suspend edits on existing legacy product files, comments, docs/evidence.
+        self.assertEqual(
+            scan("infra/addons/cnpg/application.yaml",
+                 "apiVersion: argoproj.io/v1alpha1\nkind: Application\nmetadata:\n  name: cnpg\n"),
+            [],
+        )
+        self.assertEqual(
+            scan("infra/addons/sylphx-platform/application.yaml",
+                 "apiVersion: argoproj.io/v1alpha1\nkind: Application\nmetadata:\n  name: sylphx-platform\n"),
+            [],
+        )
+        self.assertEqual(
+            scan("infra/addons/desk/manifests/deployment.yaml",
+                 "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: desk\n  namespace: kyle-desk\n"),
+            [],
+        )
+        self.assertEqual(
+            scan("infra/addons/minecraft/manifests/statefulset.yaml",
+                 "apiVersion: apps/v1\nkind: StatefulSet\nmetadata:\n  name: minecraft\n"),
+            [],
+        )
+        # Retirement edit to existing legacy hkmt manifest (no new product identity added) passes cleanly.
+        old_hkmt = "apiVersion: batch/v1\nkind: CronJob\nmetadata:\n  name: hkmt-job\nspec:\n  schedule: '0 * * * *'\n"
+        new_hkmt = old_hkmt + "  suspend: true\n"
+        self.assertEqual(
+            scan("infra/addons/hkmt/manifests/job.yaml", new_hkmt, old=old_hkmt, added={7}),
+            [],
+        )
+        # Comment-only mention in kustomization passes cleanly.
+        self.assertEqual(
+            scan("infra/addons/kustomization.yaml",
+                 "resources:\n  # Retired hkmt moved to Sylphx Serverless (DM #1127)\n  - cnpg/application.yaml\n",
+                 old="resources:\n  - cnpg/application.yaml\n",
+                 added={2}),
+            [],
+        )
+        self.assertFalse(hq.infra_workload_path("infra/docs/hkmt-exit.md"))
+        self.assertFalse(hq.infra_workload_path("infra/retirement-evidence/hkmt.yaml"))
+        self.assertFalse(hq.infra_workload_path("infra/tests/hkmt_test.ts"))
+
+        # End-to-end Git diff: enforces strictly on SylphxAI/infra, allows retirement edits,
+        # ignores other repos and empty base.
+        base = self.commit({
+            "infra/addons/kustomization.yaml": "resources:\n  - cnpg/application.yaml\n  - hkmt/application.yaml\n",
+            "infra/addons/hkmt/manifests/cron.yaml": old_hkmt,
+        })
+        head = self.commit({
+            "infra/addons/kustomization.yaml": "resources:\n  - cnpg/application.yaml\n  - luzzy/application.yaml\n",
+            "infra/addons/hkmt/manifests/cron.yaml": new_hkmt,
+            "infra/addons/hkmt/manifests/extra-game-job.yaml":
+                "apiVersion: batch/v1\nkind: CronJob\nmetadata:\n  name: extra\nspec:\n  schedule: '0 1 * * *'\n  concurrencyPolicy: Forbid\n  successfulJobsHistoryLimit: 1\n  failedJobsHistoryLimit: 1\n  jobTemplate:\n    spec:\n      activeDeadlineSeconds: 60\n",
+            "infra/addons/cnpg/new-helper.yaml":
+                "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cnpg-helper\n",
+            "infra/retirement-evidence/hkmt-exit.yaml": "retired: hkmt\n",
+        })
+        status, output, rows = self.scan(base, head, "SylphxAI/infra")
+        self.assertEqual(status, 1, output)
+        irows = [r for r in rows if r[2] == hq.INFRA_WORKLOAD_RULE]
+        self.assertEqual(irows, [
+            ("infra/addons/hkmt/manifests/extra-game-job.yaml", 1, hq.INFRA_WORKLOAD_RULE),
+            ("infra/addons/kustomization.yaml", 3, hq.INFRA_WORKLOAD_RULE),
+        ])
+        self.assertEqual([r for r in self.scan(base, head, "Cubeage/hk-mahjong-tycoon")[2]
+                          if r[2] == hq.INFRA_WORKLOAD_RULE], [])
+        self.assertEqual([r for r in self.scan("", head, "SylphxAI/infra")[2]
+                          if r[2] == hq.INFRA_WORKLOAD_RULE], [])
 
 
 del GitTest  # use its Git fixture without collecting its independent test cases

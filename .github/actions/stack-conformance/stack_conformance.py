@@ -73,7 +73,7 @@ TREE_RATCHET_CATEGORIES = {SHADOW_INSTRUCTION_CATEGORY, RETIRED_HOST_CATEGORY, R
                           "hq510-ssr-auth-theme-flash", "next-force-static-cache-bound", "client-ad-conversion-postback",
                           "product-platform-bypass", "engine-product-policy", "craton-purity", "retired-host-entity-contamination",
                           "no-bespoke-observability-sdk", "no-silent-error-swallow", "no-silent-conflict-swallow",
-                          "no-operational-state-in-migrations"}
+                          "no-operational-state-in-migrations", "no-product-workloads-in-infra"}
 RETIRED_HOSTS = re.compile(
     r"(?<![a-z0-9_.-])(?:api\.(?:identity|commerce|compute|data|events|observability|sandboxes)\.sylphx\.com"
     r"|(?:api\.)?sandboxes\.sylphx\.net|(?:api\.)?models\.sylphx\.ai"
@@ -1303,6 +1303,10 @@ def ratchets_for(repository):
         return (*base, (platform_ratchets.craton_path, False,
                         lambda path, text, _old, lines: platform_ratchets.craton_findings(
                             path, text, lines, architecture)))
+    if repository == platform_ratchets.INFRA_REPO:
+        return (*base, (platform_ratchets.infra_workload_path, "own",
+                        lambda path, text, old, lines: platform_ratchets.infra_workload_findings(
+                            path, text, old, lines, architecture)))
     if repository in platform_ratchets.ENGINES:
         scope, engine = platform_ratchets.engine_path, True
     elif platform_ratchets.product_repository(repository, architecture.CATALOG_DATA):

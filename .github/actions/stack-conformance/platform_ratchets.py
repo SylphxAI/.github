@@ -1,4 +1,4 @@
-"""HQ #587 / #669 / #682 / #713 / Epiow #945 / DM #20: platform boundaries, craton purity, contamination, observability SDKs, silent error & SQL conflict swallowing, and Schema ⊥ Operational State migrations."""
+"""HQ #587 / #669 / #682 / #713 / Epiow #945 / DM #20 / DM #1127: platform boundaries, craton purity, contamination, observability SDKs, silent error & SQL conflict swallowing, Schema ⊥ Operational State migrations, and zero product workloads in SylphxAI/infra."""
 
 import ast
 from collections import Counter
@@ -15,6 +15,8 @@ OBSERVABILITY_SDK_RULE = "no-bespoke-observability-sdk"
 SILENT_SWALLOW_RULE = "no-silent-error-swallow"
 CONFLICT_SWALLOW_RULE = "no-silent-conflict-swallow"
 MIGRATION_STATE_RULE = "no-operational-state-in-migrations"
+INFRA_WORKLOAD_RULE = "no-product-workloads-in-infra"
+INFRA_REPO = "sylphxai/infra"
 CRATON = "sylphxai/craton"
 GROUP_ORGS = frozenset({"sylphxai", "epiowai", "cubeage", "ozyrixltd"})
 MARK_OWNERS = frozenset({"sylphxai/readme-mark", "sylphxai/sylphx"})
@@ -1509,3 +1511,112 @@ def migration_state_findings(path, text, added, architecture):
                     yield finding
 
         stmt_start = next_start
+
+
+INFRA_WORKLOAD_ROOTS = (
+    "infra/addons/",
+    "infra/always-on/",
+    "infra/cells/",
+    "infra/clusters/",
+    "infra/databases/",
+    "apps/",
+)
+INFRA_WORKLOAD_EXEMPT_DIRS = frozenset({
+    "docs", "doc", "test", "tests", "__tests__", "fixtures", "__fixtures__",
+    "testdata", "receipts", "retirement-evidence", "runbooks", "evidence",
+})
+INFRA_WORKLOAD_DOC_SUFFIXES = frozenset({".md", ".mdx", ".txt", ".rst", ".adoc"})
+INFRA_PRODUCT_TOKEN = re.compile(
+    r"(?<![a-z0-9])(?:hkmt|mahjong|big2|b2hk|tycoon|cubeage|"
+    r"epiow|epiow[-_]desk|epiow[-_]minutes|epiow[-_]os|ozyrix|"
+    r"luzzy|viszy|pixzy|tachyn|nutri|tryit|karozy|vozzy|"
+    r"spiron|anyagents|hypoidea|sunbreak|puzzled|partners|sylphx[-_]growth)(?![a-z0-9])",
+    re.I | re.ASCII,
+)
+INFRA_YAML_WORKLOAD_KIND = re.compile(
+    r"^\s*kind\s*:\s*['\"]?(?:Application|ApplicationSet|Deployment|StatefulSet|"
+    r"DaemonSet|CronJob|Job|Service|HTTPRoute|VirtualService|ScaledObject|Cluster)['\"]?\s*(?:#.*)?$",
+    re.M,
+)
+INFRA_YAML_IDENTITY_LINE = re.compile(
+    r"^\s*(?:-\s*)?(?:name|namespace|path|image|repoURL|app|app\.kubernetes\.io/[a-z0-9_.-]+)\s*:",
+    re.I,
+)
+
+
+def infra_workload_path(path):
+    low = path.lower()
+    if not low.startswith(INFRA_WORKLOAD_ROOTS):
+        return False
+    *dirs, name = low.split("/")
+    if INFRA_WORKLOAD_EXEMPT_DIRS.intersection(dirs):
+        return False
+    if PurePosixPath(name).suffix in INFRA_WORKLOAD_DOC_SUFFIXES:
+        return False
+    return True
+
+
+def _strip_yaml_comment(line):
+    in_single = False
+    in_double = False
+    for idx, ch in enumerate(line):
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == "#" and not in_single and not in_double:
+            return line[:idx]
+    return line
+
+
+def infra_workload_findings(path, text, old, added, architecture):
+    """Forbid adding product/vertical business workloads into SylphxAI/infra (DM #1127)."""
+    if not added or architecture.source_scope.compiler_generated(text):
+        return
+    reason = (
+        "Product business workloads, CronJobs, and release manifests are forbidden in SylphxAI/infra "
+        "(DM #1127); deploy products 100% Serverless on Sylphx Platform via sylphx.toml instead."
+    )
+    # 1. Any brand-new file under a product-branded infra deployment path.
+    if not old:
+        m = INFRA_PRODUCT_TOKEN.search(path)
+        if m:
+            yield min(added), INFRA_WORKLOAD_RULE, (
+                f"New product-branded infra file '{path}' ('{m.group(0)}') violates DM #1127; "
+                "deploy product workloads 100% Serverless on Sylphx Platform via sylphx.toml."
+            )
+            return
+
+    low = path.lower()
+    if not low.endswith((".yaml", ".yml")):
+        return
+    name = PurePosixPath(low).name
+    lines = text.splitlines()
+
+    # 2. Newly added product-branded entries in kustomization.yaml/yml.
+    if name in {"kustomization.yaml", "kustomization.yml"}:
+        for line_no in sorted(added):
+            if 1 <= line_no <= len(lines):
+                stripped = _strip_yaml_comment(lines[line_no - 1])
+                m = INFRA_PRODUCT_TOKEN.search(stripped)
+                if m:
+                    yield line_no, INFRA_WORKLOAD_RULE, (
+                        f"Adding product workload reference '{m.group(0)}' to {path} is forbidden "
+                        "(DM #1127); products must run 100% Serverless on Sylphx Platform."
+                    )
+        return
+
+    # 3. Newly added K8s/Argo workload identity lines referencing a product brand.
+    if not INFRA_YAML_WORKLOAD_KIND.search(text):
+        return
+    emitted = set()
+    for line_no in sorted(added):
+        if not (1 <= line_no <= len(lines)):
+            continue
+        stripped = _strip_yaml_comment(lines[line_no - 1])
+        if not INFRA_YAML_IDENTITY_LINE.match(stripped):
+            continue
+        m = INFRA_PRODUCT_TOKEN.search(stripped)
+        if m and line_no not in emitted:
+            emitted.add(line_no)
+            yield line_no, INFRA_WORKLOAD_RULE, f"{reason} (matched '{m.group(0)}')"
