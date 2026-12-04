@@ -72,14 +72,23 @@
       "reason": "Preserve the Unity repository merge method and allow the extended native-check deadline."
     },
     {
+      "repo": "SylphxAI/sylphx",
+      "ruleset": "sylphx-merge-queue",
+      "settings": {
+        "max_entries_to_build": 6,
+        "max_entries_to_merge": 6
+      },
+      "reason": "Drain the Sylphx trunk queue with six concurrent builds and up to six entries per merge after DE-1 runner and storage capacity recovery."
+    },
+    {
       "repo": "SylphxAI/keel",
       "ruleset": "sylphx-merge-queue",
       "settings": {
         "check_response_timeout_minutes": 120,
-        "max_entries_to_build": 2,
-        "max_entries_to_merge": 2
+        "max_entries_to_build": 5,
+        "max_entries_to_merge": 5
       },
-      "reason": "Cap speculative runner demand at two concurrent HEADGREEN builds, merge a single green entry without a collection wait, and give checks up to 120 minutes to complete."
+      "reason": "Match the live Keel queue (ruleset 20321208): five concurrent builds and up to five entries per merge, retaining the 120-minute check deadline."
     }
   ],
   "required_checks": [

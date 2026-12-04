@@ -209,8 +209,8 @@ class PolicyTests(unittest.TestCase):
                 for key, value in override_settings.items():
                     self.assertEqual(got[key], value)
                 # Fleet defaults remain bounded at 3 for non-overridden repositories.
-                self.assertEqual(amq.desired_settings(loaded, "SylphxAI/sylphx", "sylphx-merge-queue")["max_entries_to_build"], 3)
-                self.assertEqual(amq.desired_settings(loaded, "SylphxAI/sylphx", "sylphx-merge-queue")["max_entries_to_merge"], 3)
+                self.assertEqual(amq.desired_settings(loaded, "SylphxAI/unoverridden", "sylphx-merge-queue")["max_entries_to_build"], 3)
+                self.assertEqual(amq.desired_settings(loaded, "SylphxAI/unoverridden", "sylphx-merge-queue")["max_entries_to_merge"], 3)
 
     def test_rejects_concurrency_above_ten_or_broken_ordering(self):
         for bad_settings in (
@@ -560,16 +560,18 @@ class RequiredCheckTests(unittest.TestCase):
         self.assertEqual(SHIPPED_POLICY["settings"], defaults)
         for repo, name in (("sylphx", "sylphx-merge-queue"), ("infra", "infra-main-required-ci"),
                            ("anyagents", "anyagents-merge-queue")):
-            self.assertEqual(amq.desired_settings(SHIPPED_POLICY, f"SylphxAI/{repo}", name), defaults)
+            expected = (dict(defaults, max_entries_to_build=6, max_entries_to_merge=6)
+                        if repo == "sylphx" else defaults)
+            self.assertEqual(amq.desired_settings(SHIPPED_POLICY, f"SylphxAI/{repo}", name), expected)
             self.assertEqual(amq.expected_gate(SHIPPED_POLICY, f"SylphxAI/{repo}", name), "ci-ok")
 
     def test_keel_caps_concurrent_builds_and_merges_without_waiting_for_a_batch(self):
         self.assertEqual(amq.desired_settings(SHIPPED_POLICY, "SylphxAI/keel", "sylphx-merge-queue"), {
             "merge_method": "SQUASH",
             "grouping_strategy": "HEADGREEN",
-            "max_entries_to_build": 2,
+            "max_entries_to_build": 5,
             "min_entries_to_merge": 1,
-            "max_entries_to_merge": 2,
+            "max_entries_to_merge": 5,
             "min_entries_to_merge_wait_minutes": 0,
             "check_response_timeout_minutes": 120,
         })
