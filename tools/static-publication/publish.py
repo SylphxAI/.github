@@ -6,6 +6,7 @@ This mechanism neither grants workload authority nor accepts a caller's bare
 `passed` flag as proof. Product manifests and load semantics stay with callers.
 """
 from contextlib import contextmanager
+import base64
 import fcntl
 import hashlib
 import json
@@ -14,6 +15,9 @@ from pathlib import Path, PurePosixPath
 import shutil
 import tempfile
 import re
+from urllib.error import HTTPError
+from urllib.parse import quote, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 class Refused(ValueError):
@@ -182,6 +186,143 @@ def install_directory(package, root, release):
     return destination
 
 
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+class Storage:
+    """One scoped Data API bucket. Credentials never visit the public CDN."""
+
+    def __init__(self, origin, bucket, api_key, prefix=""):
+        url = urlsplit(origin)
+        if (url.scheme != "https" or not url.hostname or url.username is not None
+                or url.path not in ("", "/") or url.query or url.fragment):
+            raise Refused("Storage requires a bare HTTPS API origin")
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", bucket) or not api_key:
+            raise Refused("Storage bucket and scoped API key are required")
+        self.origin = origin.rstrip("/")
+        self.bucket = bucket
+        self._api_key = api_key
+        self.prefix = str(relative(prefix)) + "/" if prefix else ""
+        self.opener = build_opener(_NoRedirect())
+
+    def _call(self, method, path, body=None, effect=None, missing=False):
+        # Distinguish an immutable replay from a new edit. Read receipts must
+        # not pin a previously observed version, so reads use a fresh effect.
+        headers = {"authorization": "Bearer " + self._api_key, "content-type": "application/json",
+                   "sylphx-effect-id": effect or os.urandom(16).hex()}
+        request = Request(self.origin + path, data=canonical(body) if body is not None else None,
+                          headers=headers, method=method)
+        try:
+            with self.opener.open(request, timeout=60) as response:
+                return json.load(response)
+        except HTTPError as error:
+            if error.code == 404 and missing:
+                return None
+            raise Refused(f"Storage {method} returned HTTP {error.code}") from None
+
+    def _key(self, name):
+        return self.prefix + str(relative(name))
+
+    def _path(self, key):
+        return "/v1/objects/" + quote(self.bucket, safe="") + "/" + quote(key, safe="/")
+
+    def _read(self, key):
+        data = self._call("GET", self._path(key), missing=True)
+        if data is None:
+            return None
+        record = data["object"]
+        body = base64.b64decode(data.get("body", ""), validate=True)
+        self._verify(record, key, len(body), digest(body))
+        return body, record
+
+    def _verify(self, record, key, size, sha):
+        if (record.get("bucketId") != self.bucket or record.get("key") != key
+                or record.get("sha256") != "sha256:" + sha or int(record["size"]) != size
+                or int(record["version"]) <= 0):
+            raise Refused("Storage receipt differs from the exact object")
+
+    def pointer(self, name):
+        current = self._read(self._key(name))
+        if current is None or current[1].get("visibility") != "public":
+            raise Refused("The exact public parent pointer must already exist")
+        body, record = current
+        return body, record["version"]
+
+    def write_pointer(self, name, body, expected, effect):
+        key = self._key(name)
+        result = self._call("PUT", self._path(key), {
+            "body": base64.b64encode(body).decode(), "content_type": "application/json",
+            "expected_version": str(expected),
+        }, effect=effect)["object"]
+        self._verify(result, key, len(body), digest(body))
+        if result.get("visibility") != "public":
+            raise Refused("Storage pointer did not retain public visibility")
+        return result["version"]
+
+    def install(self, package, release):
+        directory = release["releaseDirectory"]
+        for item in release["files"]:
+            key = self._key(directory + "/" + item["path"])
+            source = within(package / "files", item["path"])
+            # Operation IDs also bind the bucket, complete key and data digest.
+            effect = digest(canonical([self.bucket, key, item["sha256"]]))
+            existing = self._read(key)
+            if existing is None:
+                media_type = "application/octet-stream"
+                if item["bytes"] <= 16 << 20:
+                    body = source.read_bytes()
+                    if len(body) != item["bytes"] or digest(body) != item["sha256"]:
+                        raise Refused("Artifact changed during publication")
+                    record = self._call("PUT", self._path(key), {
+                        "body": base64.b64encode(body).decode(), "content_type": media_type,
+                        "expected_version": "0",
+                    }, effect=digest((effect + "-put").encode()))["object"]
+                else:
+                    record = self._multipart(key, source, item, media_type, effect)
+            else:
+                record = existing[1]
+            self._verify(record, key, item["bytes"], item["sha256"])
+            if record.get("visibility") != "public":
+                result = self._call("POST", "/v1/object-visibilities", {
+                    "bucket_id": self.bucket, "key": key, "visibility": "public",
+                    "expected_version": str(record["version"]),
+                }, effect=digest(canonical([effect, "publish", record["version"]])))["object"]
+                self._verify(result, key, item["bytes"], item["sha256"])
+                if result.get("visibility") != "public":
+                    raise Refused("Asset visibility was not acknowledged")
+
+    def _multipart(self, key, source, item, media_type, effect):
+        upload = self._call("POST", "/v1/multipart", {
+            "bucket_id": self.bucket, "key": key, "content_type": media_type,
+        }, effect=digest((effect + "-begin").encode()))["upload"]
+        if upload.get("bucketId") != self.bucket or upload.get("key") != key:
+            raise Refused("Multipart receipt names another object")
+        path = "/v1/multipart/" + quote(upload["uploadId"], safe="")
+        parts = []
+        actual = hashlib.sha256()
+        size = 0
+        with source.open("rb") as stream:
+            while chunk := stream.read(16 << 20):
+                part = len(parts) + 1
+                actual.update(chunk)
+                size += len(chunk)
+                part_hash = digest(chunk)
+                receipt = self._call("PUT", f"{path}/parts/{part}", {
+                    "body": base64.b64encode(chunk).decode(),
+                }, effect=digest(canonical([effect, upload["uploadId"], part, part_hash])))["part"]
+                if (receipt.get("uploadId") != upload["uploadId"] or receipt.get("partNumber") != part
+                        or receipt.get("sha256") != "sha256:" + part_hash or int(receipt["size"]) != len(chunk)):
+                    raise Refused("Multipart receipt differs from the exact part")
+                parts.append(part)
+        if size != item["bytes"] or actual.hexdigest() != item["sha256"]:
+            raise Refused("Artifact changed during publication")
+        return self._call("POST", path + ":complete", {
+            "part_numbers": parts, "expected_version": "0",
+        }, effect=digest((effect + "-complete").encode()))["object"]
+
 def publish(package, root, state_root, expected_package_sha, required_proofs, verify_candidate, verify_serving,
             checkpoint=lambda _: None, verify_rollback=None):
     """Callbacks raise on failed HTTP/load proof. Retrying reconciles journal + pointer.
@@ -190,11 +331,15 @@ def publish(package, root, state_root, expected_package_sha, required_proofs, ve
     A failure after pointer activation restores only that exact pointer. A newer
     publication wins; this attempt cannot roll it back.
     """
-    package, root = Path(package).resolve(), Path(root).resolve()
+    package = Path(package).resolve()
     release, pointer_bytes = validate_package(package, expected_package_sha, required_proofs)
+    if isinstance(root, Storage):
+        prepare = lambda: root.install(package, release)
+    else:
+        root = Path(root).resolve()
+        prepare = lambda: install_directory(package, root, release)
     return _publish_pointer(root, state_root, release, pointer_bytes, expected_package_sha,
-                            verify_candidate, verify_serving, checkpoint, verify_rollback,
-                            prepare=lambda: install_directory(package, root, release))
+                            verify_candidate, verify_serving, checkpoint, verify_rollback, prepare=prepare)
 
 
 def publish_pointer(root, state_root, change, expected_change_sha, pointer_bytes, verify_candidate,
@@ -218,12 +363,35 @@ def publish_pointer(root, state_root, change, expected_change_sha, pointer_bytes
 
 def _publish_pointer(root, state_root, release, pointer_bytes, key, verify_candidate, verify_serving,
                      checkpoint, verify_rollback, prepare=lambda: None, verify_local=lambda: None):
-    root, state_root = Path(root).resolve(), Path(state_root).resolve()
+    state_root = Path(state_root).resolve()
     if verify_rollback is None:
         raise Refused("Rollback readback callback is required before publication")
-    if state_root.is_relative_to(root) or root.is_relative_to(state_root):
-        raise Refused("Durable publication state must be outside the served root")
-    target = within(root, release["targetPointer"])
+    name = release["targetPointer"]
+    if isinstance(root, Storage):
+        store_id = [root.origin, root.bucket, root.prefix]
+        state_root = state_root / digest(canonical(store_id))
+        read = lambda: root.pointer(name)
+
+        def write(body, expected, operation, _journal):
+            effect = digest(canonical([store_id, name, key, operation, expected]))
+            return root.write_pointer(name, body, expected, effect)
+
+        def metadata():
+            return {}
+    else:
+        root = Path(root).resolve()
+        if state_root.is_relative_to(root) or root.is_relative_to(state_root):
+            raise Refused("Durable publication state must be outside the served root")
+        target = within(root, name)
+        read = lambda: (target.read_bytes(), None)
+
+        def write(body, _expected, _operation, journal):
+            durable_write(target, body, journal["pointerMode"], journal["pointerOwner"])
+            return None
+
+        def metadata():
+            info = target.stat()
+            return {"pointerMode": info.st_mode & 0o777, "pointerOwner": [info.st_uid, info.st_gid]}
     journal_path = state_root / "receipts" / (key + ".json")
     backup_path = state_root / "previous" / key
 
@@ -237,21 +405,42 @@ def _publish_pointer(root, state_root, release, pointer_bytes, key, verify_candi
             raise Refused("Rollback readback is required")
         verify_rollback(release, backup_path.read_bytes())
         with transaction(state_root, release["targetPointer"]):
-            if digest(target.read_bytes()) == release["parentPointerSha256"]:
+            restored, version = read()
+            if digest(restored) == release["parentPointerSha256"] and version == journal.get("rollbackVersion"):
                 save(journal, "ROLLED_BACK")
             else:
                 save(journal, "SUPERSEDED")
 
     with transaction(state_root, release["targetPointer"]):
-        current = target.read_bytes()
+        current, version = read()
         journal = json.loads(journal_path.read_bytes()) if journal_path.exists() else None
         if journal is not None:
             if journal["packageSha256"] != key or journal["pointerSha256"] != digest(pointer_bytes):
                 raise Refused("Journal does not identify this publication")
             if journal["state"] in ("ROLLED_BACK", "SUPERSEDED", "REFUSED"):
                 raise Refused("Publication is terminal: " + journal["state"])
-            if digest(current) == digest(pointer_bytes):
+            if current == pointer_bytes:
+                if version is not None and journal.get("installedVersion") != version:
+                    if journal["state"] not in ("SWITCHING", "SWITCHED"):
+                        raise Refused("Another version owns these pointer bytes")
+                    # The idempotency receipt, not byte equality, proves this
+                    # attempt owns the installed Storage object version.
+                    version_of_write = write(pointer_bytes, journal.get("parentVersion"), "activate", journal)
+                    if version_of_write != version:
+                        raise Refused("Another version owns these pointer bytes")
+                    journal["installedVersion"] = version
+                    save(journal, "SWITCHED")
                 pass  # SWITCHING/SWITCHED/ACCEPTED: reconcile by reading serving.
+            elif digest(current) == release["parentPointerSha256"] and journal["state"] in ("ROLLING_BACK", "ROLLBACK_SWITCHED"):
+                if journal["state"] == "ROLLING_BACK" and version is not None:
+                    installed = journal["installedVersion"]
+                    if write(current, installed, "rollback", journal) != version:
+                        raise Refused("Another version owns the restored pointer")
+                if journal["state"] == "ROLLBACK_SWITCHED" and version != journal.get("rollbackVersion"):
+                    save(journal, "SUPERSEDED")
+                    raise Refused("Another version owns the restored pointer")
+                journal["rollbackVersion"] = version
+                save(journal, "ROLLBACK_SWITCHED")
             elif digest(current) == release["parentPointerSha256"] and journal["state"] not in ("ACCEPTED", "SWITCHED"):
                 pass
             else:
@@ -263,14 +452,23 @@ def _publish_pointer(root, state_root, release, pointer_bytes, key, verify_candi
             if digest(current) == digest(pointer_bytes):
                 raise Refused("No-op pointer cannot identify a new publication")
             durable_write(backup_path, current)
-            metadata = target.stat()
             journal = {"schemaVersion": 1, "packageSha256": key, "source": release["source"],
                        "pointerSha256": digest(pointer_bytes), "targetPointer": release["targetPointer"],
                        "releaseDirectory": release.get("releaseDirectory"),
-                       "pointerMode": metadata.st_mode & 0o777,
-                       "pointerOwner": [metadata.st_uid, metadata.st_gid]}
+                       "parentVersion": version, **metadata()}
             save(journal, "PREPARED")
         prepare()
+
+    if journal["state"] == "ROLLING_BACK":
+        with transaction(state_root, name):
+            current, version = read()
+            if (current, version) != (pointer_bytes, journal.get("installedVersion")):
+                raise Refused("Another version owns the pointer during rollback")
+            previous = backup_path.read_bytes()
+            if digest(previous) != release["parentPointerSha256"]:
+                raise Refused("Rollback bytes differ from captured parent")
+            journal["rollbackVersion"] = write(previous, version, "rollback", journal)
+            save(journal, "ROLLBACK_SWITCHED")
 
     if journal["state"] == "ROLLBACK_SWITCHED":
         confirm_rollback(journal)
@@ -282,27 +480,29 @@ def _publish_pointer(root, state_root, release, pointer_bytes, key, verify_candi
         verify_serving(release)
         with transaction(state_root, release["targetPointer"]):
             verify_local()
-            if target.read_bytes() != pointer_bytes:
+            if read() != (pointer_bytes, journal.get("installedVersion")):
                 raise Refused("Accepted pointer changed during readback")
         return journal
 
     try:
         verify_candidate(release)
         with transaction(state_root, release["targetPointer"]):
-            current = target.read_bytes()
+            current, version = read()
             verify_local()
             if digest(current) == release["parentPointerSha256"]:
+                if version != journal.get("parentVersion"):
+                    raise Refused("The exact parent version changed while the candidate was verified")
                 save(journal, "SWITCHING")
-                durable_write(target, pointer_bytes, journal["pointerMode"], journal["pointerOwner"])
+                journal["installedVersion"] = write(pointer_bytes, version, "activate", journal)
                 checkpoint("POINTER_REPLACED")
                 save(journal, "SWITCHED")
-            elif digest(current) != digest(pointer_bytes):
+            elif current != pointer_bytes or version != journal.get("installedVersion"):
                 save(journal, "SUPERSEDED")
                 raise Refused("Pointer changed while candidate was verified")
         verify_serving(release)
         with transaction(state_root, release["targetPointer"]):
             verify_local()
-            if target.read_bytes() != pointer_bytes:
+            if read() != (pointer_bytes, journal.get("installedVersion")):
                 save(journal, "SUPERSEDED")
                 raise Refused("Pointer changed before serving acceptance")
             save(journal, "ACCEPTED")
@@ -310,14 +510,19 @@ def _publish_pointer(root, state_root, release, pointer_bytes, key, verify_candi
     except Exception:
         rolled_back = False
         with transaction(state_root, release["targetPointer"]):
-            current = target.read_bytes()
+            current, version = read()
             if json.loads(journal_path.read_bytes())["state"] == "ACCEPTED":
                 raise
-            if current == pointer_bytes:
+            if isinstance(root, Storage) and journal["state"] == "SWITCHING" and "installedVersion" not in journal:
+                # A cut socket does not establish whether the CAS committed.
+                # Leave the attempt resumable; its effect receipt proves ownership.
+                raise
+            if current == pointer_bytes and version == journal.get("installedVersion"):
                 previous = backup_path.read_bytes()
                 if digest(previous) != release["parentPointerSha256"]:
                     raise Refused("Rollback bytes differ from captured parent")
-                durable_write(target, previous, journal["pointerMode"], journal["pointerOwner"])
+                save(journal, "ROLLING_BACK")
+                journal["rollbackVersion"] = write(previous, version, "rollback", journal)
                 save(journal, "ROLLBACK_SWITCHED")
                 rolled_back = True
             elif digest(current) == release["parentPointerSha256"]:

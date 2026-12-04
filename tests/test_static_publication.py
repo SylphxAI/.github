@@ -262,3 +262,103 @@ class PointerOnly(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StoragePublication(unittest.TestCase):
+    class Bucket(p.Storage):
+        def __init__(self):
+            super().__init__('https://api.example.test', 'releases', 'test-fixture', prefix='assets')
+            self.objects = {'assets/Version.json': self.record('assets/Version.json', b'parent', 1, 'public')}
+            self.effects = {}
+            self.reads = []
+            self.next_version = 2
+            self.drop_after_write = False
+
+        def record(self, key, body, version, visibility):
+            return body, {'bucketId': self.bucket, 'key': key, 'sha256': 'sha256:' + p.digest(body),
+                          'size': str(len(body)), 'version': str(version), 'visibility': visibility}
+
+        def _call(self, method, path, body=None, effect=None, missing=False):
+            if method == 'GET':
+                key = path.removeprefix('/v1/objects/releases/')
+                self.reads.append(key)
+                if key not in self.objects:
+                    return None
+                blob, record = self.objects[key]
+                return {'body': p.base64.b64encode(blob).decode(), 'object': dict(record)}
+            if effect in self.effects:
+                previous, response = self.effects[effect]
+                if previous != (method, path, body):
+                    raise AssertionError('effect ID reused with another request')
+                return response
+            if method == 'PUT':
+                key = path.removeprefix('/v1/objects/releases/')
+                current = self.objects.get(key)
+                actual = current[1]['version'] if current else '0'
+                if actual != body['expected_version']:
+                    raise p.Refused('CAS refused')
+                record = self.record(key, p.base64.b64decode(body['body']), self.next_version,
+                                     current[1]['visibility'] if current else 'private')
+                self.next_version += 1
+                self.objects[key] = record
+            else:
+                if path != '/v1/object-visibilities':
+                    raise AssertionError(path)
+                key = body['key']
+                blob, meta = self.objects[key]
+                if meta['version'] != body['expected_version']:
+                    raise p.Refused('CAS refused')
+                record = self.record(key, blob, meta['version'], body['visibility'])
+                self.objects[key] = record
+            response = {'object': dict(record[1])}
+            self.effects[effect] = ((method, path, body), response)
+            if self.drop_after_write and key.endswith('Version.json'):
+                self.drop_after_write = False
+                raise ConnectionError('response lost after CAS')
+            return response
+
+    def setUp(self):
+        fixture = StaticPublication()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        self.state = fixture.state
+        self.package = fixture.package(parent=b'parent')
+        self.release = json.loads((self.package / 'release.json').read_bytes())
+        self.bucket = self.Bucket()
+
+    def publish(self, serving=lambda _: None):
+        return p.publish(self.package, self.bucket, self.state, p.digest((self.package / 'release.json').read_bytes()),
+                         {'actual-runtime-load': self.release['proofs']['actual-runtime-load']['sha256']},
+                         lambda _: self.assertEqual(self.bucket.objects['assets/releases/one/asset.bundle'][1]['visibility'], 'public'),
+                         serving, verify_rollback=lambda _, before: self.assertEqual(before, self.bucket.pointer('Version.json')[0]))
+
+    def test_publishes_exact_assets_then_reconciles_lost_pointer_receipt(self):
+        self.bucket.drop_after_write = True
+        with self.assertRaises(ConnectionError):
+            self.publish()
+        installed = self.bucket.pointer('Version.json')
+        self.assertEqual(installed[0], b'new manifest one')
+        self.assertEqual(self.publish()['state'], 'ACCEPTED')
+        self.assertEqual(self.bucket.pointer('Version.json'), installed)
+        self.assertEqual(self.publish()['state'], 'ACCEPTED')
+        self.assertEqual(self.bucket.pointer('Version.json'), installed)
+
+    def test_rolls_back_only_the_version_this_attempt_installed(self):
+        def fail(_):
+            raise RuntimeError('serving readback failed')
+        with self.assertRaisesRegex(RuntimeError, 'readback'):
+            self.publish(fail)
+        self.assertEqual(self.bucket.pointer('Version.json')[0], b'parent')
+        with self.assertRaisesRegex(p.Refused, 'terminal'):
+            self.publish()
+
+    def test_same_bytes_at_a_newer_version_cannot_be_rolled_back(self):
+        def newer(_):
+            body, version = self.bucket.pointer('Version.json')
+            self.bucket.write_pointer('Version.json', body, version, 'newer')
+            raise RuntimeError('serving readback failed')
+        with self.assertRaisesRegex(RuntimeError, 'readback'):
+            self.publish(newer)
+        self.assertEqual(self.bucket.pointer('Version.json')[0], b'new manifest one')
+        with self.assertRaisesRegex(p.Refused, 'terminal'):
+            self.publish()
