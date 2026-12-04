@@ -203,6 +203,7 @@ jobs:
             .github/workflows/repository-baseline.yml
             .github/workflows/changes.yml
             .github/workflows/circuit-breaker-audit.yml
+            .github/workflows/live-surface-oracle.yml
       - name: Prepare shared brand consumer fixture
         env:
           BRAND_FIXTURE: ${{ runner.temp }}/brand-consumer
