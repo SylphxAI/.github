@@ -1,5 +1,8 @@
-"""HQ #587 / #669 / DM #20: platform boundaries, craton closed-source purity, retired hosts & entity contamination."""
+"""HQ #587 / #669 / #682 / DM #20: platform boundaries, craton purity, contamination, observability SDKs & silent error swallowing."""
 
+import ast
+from collections import Counter
+import json
 from pathlib import PurePosixPath
 import re
 import tomllib
@@ -8,6 +11,8 @@ APP_RULE = "product-platform-bypass"
 ENGINE_RULE = "engine-product-policy"
 CRATON_RULE = "craton-purity"
 CONTAMINATION_RULE = "retired-host-entity-contamination"
+OBSERVABILITY_SDK_RULE = "no-bespoke-observability-sdk"
+SILENT_SWALLOW_RULE = "no-silent-error-swallow"
 CRATON = "sylphxai/craton"
 GROUP_ORGS = frozenset({"sylphxai", "epiowai", "cubeage", "ozyrixltd"})
 MARK_OWNERS = frozenset({"sylphxai/readme-mark", "sylphxai/sylphx"})
@@ -148,6 +153,55 @@ INNER_ATTRIBUTE = re.compile(r"\s*#!\s*\[")
 BRACKET = re.compile(r"[\[\]]")
 NON_PRODUCTION = {"migrations", "migration", "drizzle", "generated", "__generated__", "stories", "__stories__"}
 OUTPUT_FILENAME = re.compile(r"(?:\.lock\.|\.generated\.|_generated\.|\.pb\.|_pb2\.|^tests?\.|\.stor(?:y|ies)\.)", re.I)
+
+OBSERVABILITY_MANIFESTS = frozenset({"package.json", "cargo.toml", "pyproject.toml"})
+NON_APP_MANIFEST_DIRS = NON_PRODUCTION | frozenset({
+    "test", "tests", "__tests__", "fixtures", "__fixtures__", "testdata",
+    "__mocks__", "__snapshots__", "test-support", "test-utils", ".storybook",
+    "node_modules", "vendor", "vendored", "third_party", "third-party", "thirdparty",
+    "dist", "build", "target", ".next", ".output", ".vinxi", "examples",
+})
+OBSERVABILITY_SDK_PREFIXES = (
+    "@sentry/", "@datadog/", "@bugsnag/", "@newrelic/", "@amplitude/", "@posthog/",
+)
+OBSERVABILITY_SDK_BASES = (
+    "sentry", "posthog", "datadog", "dd-trace", "ddtrace",
+    "newrelic", "bugsnag", "logrocket", "mixpanel", "amplitude",
+)
+OBSERVABILITY_SDK_EXACT = frozenset({"@vercel/analytics", "@vercel/speed-insights"})
+PEP508_NAME = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9_.-]*)")
+
+JS_SWALLOW_SUFFIXES = frozenset({".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"})
+SILENT_SWALLOW_SUFFIXES = JS_SWALLOW_SUFFIXES | frozenset({".py", ".rs"})
+SILENT_SWALLOW_EXEMPT_DIRS = NON_APP_MANIFEST_DIRS | frozenset({
+    "test_support", "test_utils", "spec", "specs", "bench", "benches", "benchmarks",
+})
+SILENT_SWALLOW_EXEMPT_NAME = re.compile(
+    r"(?:^test_|[._-](?:tests?|spec|story|stories|generated|pb|mock|mocks|fixture|fixtures)\."
+    r"|_generated\.|_pb2\.|\.d\.[cm]?ts$)",
+    re.I,
+)
+COMMENT_WORD = re.compile(r"[A-Za-z0-9]")
+JS_EMPTY_CATCH = re.compile(r"(?<![.\w$])catch\s*(?:\(\s*[^()\s][^()]*\))?\s*\{(?P<body>\s*)\}")
+JS_SILENT_DOT_CATCH = re.compile(
+    r"\??\.\s*catch\s*\(\s*(?:"
+    r"(?:async\s+)?(?:\([^()]*\)|[A-Za-z_$][\w$]*)\s*=>\s*(?:\{(?P<body1>\s*)\}|(?P<ret>undefined|void\s+0)\b)"
+    r"|(?:async\s+)?function\s*(?:[A-Za-z_$][\w$]*)?\s*\([^()]*\)\s*\{(?P<body2>\s*)\}"
+    r")\s*\)"
+)
+RS_JSON_UNWRAP_NULL = re.compile(
+    r"\.\s*json\s*(?:::\s*<[^;{}()]*>)?\s*\(\s*\)\s*\.\s*await\s*\.\s*"
+    r"(?:unwrap_or\s*\(\s*(?:(?:serde_json\s*::\s*)?Value\s*::\s*Null)\s*\)"
+    r"|unwrap_or_else\s*\(\s*\|\s*[^|{}]*\|\s*(?:(?:serde_json\s*::\s*)?Value\s*::\s*Null)\s*\))"
+)
+RS_RECV_LAGGED_SILENT = re.compile(
+    r"\b(?:Try)?RecvError\s*::\s*Lagged\s*\([^()]*\)"
+    r"(?:\s*\))*"
+    r"(?:\s*\|\s*[^\n=>;{}]+)?"
+    r"\s*=>\s*"
+    r"(?:\{\s*(?:continue(?:\s+'[A-Za-z_]\w*)?\s*;?\s*)?\}"
+    r"|(?:\(\s*\)|continue(?:\s+'[A-Za-z_]\w*)?)(?=\s*(?:,|}|;|$)))"
+)
 
 PROVIDER_HOSTS = (
     "fal.run", "queue.fal.run", "api.replicate.com", "api.openai.com", "api.anthropic.com",
@@ -586,3 +640,328 @@ def findings(path, text, added, architecture, *, engine=False):
              for at in scanner(clean, code, suffix, architecture)}
     for line in sorted(lines & added):
         yield line, rule, reason
+
+
+def observability_app_repository(repository):
+    repo = repository.lower()
+    owner, sep, name = repo.partition("/")
+    return bool(sep and name and owner in GROUP_ORGS and repo not in NON_APPS)
+
+
+def observability_manifest_path(path):
+    *dirs, name = path.lower().split("/")
+    return name in OBSERVABILITY_MANIFESTS and NON_APP_MANIFEST_DIRS.isdisjoint(dirs)
+
+
+def _is_forbidden_observability_sdk(pkg):
+    if not isinstance(pkg, str):
+        return False
+    low = pkg.strip().lower().replace("_", "-")
+    if not low:
+        return False
+    if low in OBSERVABILITY_SDK_EXACT:
+        return True
+    if any(low.startswith(prefix) for prefix in OBSERVABILITY_SDK_PREFIXES):
+        return True
+    return any(low == base or low.startswith(base + "-") for base in OBSERVABILITY_SDK_BASES)
+
+
+def _npm_alias_target(spec):
+    if not isinstance(spec, str) or not spec.startswith("npm:"):
+        return None
+    rest = spec[4:].strip()
+    if rest.startswith("@"):
+        slash = rest.find("/")
+        if slash < 0:
+            return rest
+        at = rest.find("@", slash + 1)
+        return rest[:at] if at >= 0 else rest
+    return rest.split("@", 1)[0]
+
+
+def _manifest_observability_sdks(name, text):
+    if not text:
+        return []
+    found = []
+    if name == "package.json":
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return []
+        if not isinstance(data, dict):
+            return []
+        for section in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies"):
+            table = data.get(section)
+            if not isinstance(table, dict):
+                continue
+            for key, spec in table.items():
+                if _is_forbidden_observability_sdk(key):
+                    found.append((key, key.strip().lower()))
+                    continue
+                target = _npm_alias_target(spec)
+                if target and _is_forbidden_observability_sdk(target):
+                    found.append((key, target.strip().lower()))
+        return found
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return []
+    if not isinstance(data, dict):
+        return []
+    if name == "cargo.toml":
+        tables = []
+        ws_deps = (data.get("workspace") or {}).get("dependencies") if isinstance(data.get("workspace"), dict) else None
+        if isinstance(ws_deps, dict):
+            tables.append(ws_deps)
+        for section in ("dependencies", "dev-dependencies", "build-dependencies"):
+            table = data.get(section)
+            if isinstance(table, dict):
+                tables.append(table)
+        targets = data.get("target")
+        if isinstance(targets, dict):
+            for cfg in targets.values():
+                if isinstance(cfg, dict):
+                    for section in ("dependencies", "dev-dependencies", "build-dependencies"):
+                        table = cfg.get(section)
+                        if isinstance(table, dict):
+                            tables.append(table)
+        for table in tables:
+            for key, spec in table.items():
+                pkg = spec.get("package", key) if isinstance(spec, dict) else key
+                if isinstance(pkg, str) and _is_forbidden_observability_sdk(pkg):
+                    found.append((key, pkg.strip().lower().replace("_", "-")))
+                elif _is_forbidden_observability_sdk(key):
+                    found.append((key, key.strip().lower().replace("_", "-")))
+        return found
+    # pyproject.toml
+    dep_items = []
+    project = data.get("project")
+    if isinstance(project, dict):
+        deps = project.get("dependencies")
+        if isinstance(deps, list):
+            dep_items.extend(deps)
+        opt = project.get("optional-dependencies")
+        if isinstance(opt, dict):
+            for group in opt.values():
+                if isinstance(group, list):
+                    dep_items.extend(group)
+    dep_groups = data.get("dependency-groups")
+    if isinstance(dep_groups, dict):
+        for group in dep_groups.values():
+            if isinstance(group, list):
+                dep_items.extend(group)
+    tool = data.get("tool")
+    if isinstance(tool, dict):
+        uv = tool.get("uv")
+        if isinstance(uv, dict) and isinstance(uv.get("dev-dependencies"), list):
+            dep_items.extend(uv["dev-dependencies"])
+        poetry = tool.get("poetry")
+        if isinstance(poetry, dict):
+            for section in ("dependencies", "dev-dependencies"):
+                table = poetry.get(section)
+                if isinstance(table, dict):
+                    dep_items.extend(table.keys())
+            groups = poetry.get("group")
+            if isinstance(groups, dict):
+                for group in groups.values():
+                    if isinstance(group, dict) and isinstance(group.get("dependencies"), dict):
+                        dep_items.extend(group["dependencies"].keys())
+    for item in dep_items:
+        if not isinstance(item, str):
+            continue
+        match = PEP508_NAME.match(item)
+        if match and _is_forbidden_observability_sdk(match.group(1)):
+            raw = match.group(1)
+            found.append((raw, raw.lower().replace("_", "-")))
+    return found
+
+
+def _manifest_dep_line(name, text, token, added):
+    if name == "package.json":
+        pattern = re.compile(rf'^\s*"{re.escape(token)}"\s*:', re.M)
+    elif name == "cargo.toml":
+        pattern = re.compile(
+            rf'^\s*[\'"]?{re.escape(token)}[\'"]?\s*=|\bpackage\s*=\s*[\'"]{re.escape(token)}[\'"]',
+            re.M,
+        )
+    else:
+        pattern = re.compile(
+            rf'[\'"]\s*{re.escape(token)}(?=[\s\[=<>!~;,\'"]|$)|^\s*[\'"]?{re.escape(token)}[\'"]?\s*=',
+            re.M | re.I,
+        )
+    matches = [text.count("\n", 0, m.start()) + 1 for m in pattern.finditer(text)]
+    for line in matches:
+        if line in added:
+            return line
+    return matches[0] if matches else (min(added) if added else 1)
+
+
+def observability_sdk_findings(path, text, old, added):
+    if not added:
+        return
+    name = PurePosixPath(path).name.lower()
+    if name not in OBSERVABILITY_MANIFESTS:
+        return
+    head_deps = _manifest_observability_sdks(name, text)
+    if not head_deps:
+        return
+    old_counts = Counter(pkg for _, pkg in _manifest_observability_sdks(name, old)) if old else Counter()
+    growth = Counter(pkg for _, pkg in head_deps) - old_counts
+    if not growth:
+        return
+    emitted = set()
+    for token, pkg in head_deps:
+        if not growth[pkg]:
+            continue
+        line = _manifest_dep_line(name, text, token, added)
+        growth[pkg] -= 1
+        key = (line, pkg)
+        if key not in emitted:
+            emitted.add(key)
+            yield line, OBSERVABILITY_SDK_RULE, (
+                f"Third-party observability/analytics SDK '{pkg}' is forbidden in product apps (HQ #682); "
+                "use upstream Sylphx Observe, Keel, or Sylphx Signal instead."
+            )
+
+
+def silent_swallow_path(path):
+    low = path.lower()
+    if low.startswith(".github/actions/stack-conformance/"):
+        return False
+    *dirs, name = low.split("/")
+    if SILENT_SWALLOW_EXEMPT_DIRS.intersection(dirs):
+        return False
+    if any(d.endswith(("_tests", "-tests", "_test", "-test")) for d in dirs):
+        return False
+    p = PurePosixPath(name)
+    if p.suffix not in SILENT_SWALLOW_SUFFIXES:
+        return False
+    return p.stem not in {"test", "tests"} and not SILENT_SWALLOW_EXEMPT_NAME.search(name)
+
+
+def _has_explanatory_comment(text, comments, start, end):
+    for cs, ce in comments:
+        if ce <= start:
+            continue
+        if cs >= end:
+            break
+        if cs >= start and ce <= end:
+            raw = text[cs:ce]
+            if raw.startswith("/*") and raw.endswith("*/"):
+                body = raw[2:-2]
+            elif raw.startswith("//"):
+                body = raw[2:]
+            elif raw.startswith("#"):
+                body = raw[1:]
+            else:
+                body = raw
+            if COMMENT_WORD.search(body):
+                return True
+    return False
+
+
+def _line_end(text, pos):
+    end = text.find("\n", pos)
+    return len(text) if end < 0 else end
+
+
+def silent_swallow_findings(path, text, added, architecture):
+    if not added or architecture.source_scope.compiler_generated(text):
+        return
+    suffix = PurePosixPath(path).suffix.lower()
+    if suffix in JS_SWALLOW_SUFFIXES:
+        if "catch" not in text:
+            return
+        try:
+            _, code, comments = architecture.source_views(text, ".ts")
+        except ValueError:
+            return
+        emitted = set()
+        for match in JS_EMPTY_CATCH.finditer(code):
+            if not code[:match.start()].rstrip().endswith("}"):
+                continue
+            line, touched = architecture.source_scope.lines_in(added, text, match.start(), match.end())
+            if not touched:
+                continue
+            if _has_explanatory_comment(text, comments, match.start("body"), _line_end(text, match.end())):
+                continue
+            reason = ("Empty catch block silently swallows errors (HQ #682); log/rethrow the error or "
+                      "document intentional best-effort handling with an inline comment.")
+            if (line, reason) not in emitted:
+                emitted.add((line, reason))
+                yield line, SILENT_SWALLOW_RULE, reason
+        for match in JS_SILENT_DOT_CATCH.finditer(code):
+            line, touched = architecture.source_scope.lines_in(added, text, match.start(), match.end())
+            if not touched:
+                continue
+            if match.group("body1") is not None:
+                comment_start = match.start("body1")
+            elif match.group("body2") is not None:
+                comment_start = match.start("body2")
+            else:
+                comment_start = match.end()
+            if _has_explanatory_comment(text, comments, comment_start, _line_end(text, match.end())):
+                continue
+            reason = ("Silent promise .catch() handler swallows rejections (HQ #682); log/handle the "
+                      "rejection or document intentional best-effort handling with an inline comment.")
+            if (line, reason) not in emitted:
+                emitted.add((line, reason))
+                yield line, SILENT_SWALLOW_RULE, reason
+        return
+    if suffix == ".py":
+        if "except" not in text or "pass" not in text:
+            return
+        try:
+            tree = ast.parse(text)
+            _, _, comments = architecture.source_views(text, ".py")
+        except (SyntaxError, ValueError):
+            return
+        lines_raw = text.splitlines(keepends=True)
+        offsets = [0]
+        for raw_line in lines_raw:
+            offsets.append(offsets[-1] + len(raw_line))
+        emitted = set()
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.ExceptHandler) and len(node.body) == 1 and isinstance(node.body[0], ast.Pass)):
+                continue
+            first_line = node.lineno
+            last_line = node.body[0].end_lineno or node.body[0].lineno
+            if not any(ln in added for ln in range(first_line, last_line + 1)):
+                continue
+            span_start = offsets[first_line - 1]
+            span_end = offsets[last_line]
+            if _has_explanatory_comment(text, comments, span_start, span_end):
+                continue
+            if first_line not in emitted:
+                emitted.add(first_line)
+                yield first_line, SILENT_SWALLOW_RULE, (
+                    "Silent 'except ...: pass' swallows exceptions (HQ #682); log/re-raise the error "
+                    "or document intentional best-effort handling with an inline comment."
+                )
+        return
+    if suffix == ".rs":
+        if "unwrap_or" not in text and "Lagged" not in text:
+            return
+        try:
+            _, code, _ = architecture.source_views(text, ".rs")
+        except ValueError:
+            return
+        emitted = set()
+        for match in RS_JSON_UNWRAP_NULL.finditer(code):
+            line, touched = architecture.source_scope.lines_in(added, text, match.start(), match.end())
+            if not touched:
+                continue
+            reason = ("Avoid silently collapsing HTTP .json().await parse errors into Value::Null (HQ #682); "
+                      "log or propagate the parse failure explicitly.")
+            if (line, reason) not in emitted:
+                emitted.add((line, reason))
+                yield line, SILENT_SWALLOW_RULE, reason
+        for match in RS_RECV_LAGGED_SILENT.finditer(code):
+            line, touched = architecture.source_scope.lines_in(added, text, match.start(), match.end())
+            if not touched:
+                continue
+            reason = ("Avoid silently ignoring broadcast RecvError::Lagged(_) without logging, counting, "
+                      "or resyncing dropped messages (HQ #682).")
+            if (line, reason) not in emitted:
+                emitted.add((line, reason))
+                yield line, SILENT_SWALLOW_RULE, reason
