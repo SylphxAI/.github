@@ -9,7 +9,9 @@ description: >
   Outputs `base`, `run` (JSON lane -> bool; use
   `fromJSON(needs.<job>.outputs.run).<lane>`) and `changed`.
   The base is read one commit at a time, newest first, so its cost follows
-  the range and never the length of the history. Run history itself is read
+  the range and never the length of the history. Commits without a matching
+  successful check do not require Jobs API reads; all other candidates still
+  require full producer proof. Branch-wide run history is read
   unfiltered, because GitHub caps a filtered run list at 1,000 results, and
   must have a valid, stable total_count and complete pages within 50 pages of
   100 rows. Missing, inconsistent or larger history is unavailable, never an

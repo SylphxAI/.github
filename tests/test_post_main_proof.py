@@ -63,6 +63,12 @@ class Forge:
 
     def __call__(self, path):
         self.reads.append(path)
+        if "/check-runs?" in path:
+            sha = path.split("/commits/", 1)[1].split("/", 1)[0]
+            index = self.commits.index(sha)
+            verdict = self.verdicts.get(index, "failure")
+            rows = [objects(self.rows[index], verdict)[1]] if verdict is not None else []
+            return {"total_count": len(rows), "check_runs": rows}
         if "/commits/" in path:
             sha = path.rsplit("/", 1)[1]
             position = self.commits.index(sha) + 1
@@ -165,6 +171,8 @@ class ProofTest(unittest.TestCase):
             def api(path):
                 if "/runs?" in path:   # provider advertises two rows but returns only the older
                     return {"total_count": 2, "workflow_runs": [old]}
+                if "/check-runs?" in path:
+                    return {"total_count": 1, "check_runs": [objects(old)[1]]}
                 if "/commits/" in path:
                     return {"parents": [{"sha": SHA}]}
                 return {"total_count": 1, "jobs": [job]} if "/jobs?" in path else check
@@ -199,6 +207,7 @@ class ProofTest(unittest.TestCase):
         row = run(sha="b" * 40)
         for failure in ("unknown", RuntimeError("HTTP 502")):
             with self.subTest(failure=failure), patch.object(proof, "push_runs", return_value=[row]), \
+                    patch.object(proof, "has_successful_check", side_effect=lambda _repo, sha, _name: sha == row["head_sha"]), \
                     patch.object(proof, "api", return_value={"parents": [{"sha": row["head_sha"]}]}), \
                     patch.object(proof, "checked_verdict", side_effect=failure if isinstance(failure, Exception) else None,
                                  return_value=failure):
@@ -411,6 +420,7 @@ class ProofTest(unittest.TestCase):
         # The later diagnostic/recording success is deliberately absent from
         # push_runs; the genuine failure at the closer ancestor still decides.
         with patch.object(proof, "push_runs", return_value=rows), \
+                patch.object(proof, "has_successful_check", return_value=True), \
                 patch.object(proof, "checked_verdict", side_effect=["failure", "success"]), \
                 patch.object(proof.subprocess, "run", return_value=type("Result", (),
                              {"returncode": 0, "stdout": f"{bad}\n{good}\n"})()):
@@ -471,9 +481,44 @@ class BaseWalkTest(unittest.TestCase):
                 forge = Forge(count=count, verdicts={1: None, 2: "failure", 3: "success"})
                 self.assertEqual(self.walk(forge), forge.commits[3])
                 listings = [path for path in forge.reads if "/actions/workflows/" in path]
-                self.assertEqual(len(listings), 3)
+                self.assertEqual(len(listings), 1)
+                self.assertEqual(len([path for path in forge.reads if "/jobs?" in path]), 1)
                 self.assertTrue(all("head_sha=" in path for path in listings), listings)
                 self.assertLessEqual(len(forge.reads), 8)
+
+    def test_cancelled_and_failed_ancestors_never_touch_jobs(self):
+        forge = Forge(count=4, verdicts={1: "cancelled", 2: "failure", 3: "success"})
+        self.assertEqual(self.walk(forge), forge.commits[3])
+        jobs = [path for path in forge.reads if "/jobs?" in path]
+        self.assertEqual(len(jobs), 1)
+        self.assertIn(f"/runs/{forge.rows[3]['id']}/jobs?", jobs[0])
+        checks = [path for path in forge.reads if "/check-runs?" in path]
+        self.assertEqual(len(checks), 3)
+        self.assertTrue(all("check_name=verified&app_id=15368&filter=all" in path for path in checks))
+
+    def test_successful_hint_still_requires_authenticated_producer_and_linked_check(self):
+        for mismatch in ("producer", "check_suite"):
+            with self.subTest(mismatch=mismatch):
+                forge = Forge(count=3, verdicts={1: "success"})
+                def read(path):
+                    body = forge(path)
+                    if mismatch == "producer" and "/actions/workflows/" in path:
+                        return dict(body, workflow_runs=[dict(row, event="workflow_dispatch")
+                                                         for row in body["workflow_runs"]])
+                    if mismatch == "check_suite" and "/check-runs/" in path:
+                        return dict(body, check_suite={"id": 9999})
+                    return body
+                with patch.object(proof, "local_ancestors", return_value=forge.commits[1:]), \
+                        patch.object(proof, "api", side_effect=read):
+                    self.assertEqual(proof.last_verified(REPO, "main", "verify.yml"), "")
+                self.assertEqual(sum("/check-runs/" in path for path in forge.reads), int(mismatch == "check_suite"))
+
+    def test_incomplete_check_list_cannot_silently_expose_an_older_base(self):
+        with patch.object(proof, "local_ancestors", return_value=[SHA, "b" * 40]), \
+                patch.object(proof, "api", return_value={"total_count": 1, "check_runs": []}) as reader:
+            with self.assertRaisesRegex(ValueError, "check_runs history count/page inconsistent"):
+                proof.last_verified(REPO, "main", "verify.yml")
+        reader.assert_called_once()
 
     def test_every_unverified_commit_stays_in_the_range(self):
         # A red commit nobody fixed, a replaced run with no jobs and a run with
@@ -488,7 +533,8 @@ class BaseWalkTest(unittest.TestCase):
     def test_the_walk_stops_at_its_limit_and_finds_no_base(self):
         forge = Forge(verdicts={proof.WALK_LIMIT + 1: "success"})
         self.assertEqual(self.walk(forge), "")
-        self.assertEqual(len([path for path in forge.reads if "/actions/workflows/" in path]), proof.WALK_LIMIT)
+        self.assertEqual(len([path for path in forge.reads if "/check-runs?" in path]), proof.WALK_LIMIT)
+        self.assertFalse(any("/actions/" in path for path in forge.reads))
 
     def test_a_success_at_the_limit_is_still_found(self):
         forge = Forge(verdicts={proof.WALK_LIMIT: "success"})
@@ -509,7 +555,7 @@ class BaseWalkTest(unittest.TestCase):
         forge = Forge(verdicts={3: "success"})
         with patch.object(proof, "api", side_effect=forge):
             self.assertEqual(proof.last_verified(REPO, "main", "verify.yml", forge.commits[0], remote=True), forge.commits[3])
-        self.assertEqual(len([path for path in forge.reads if "/commits/" in path]), 3)
+        self.assertEqual(len([path for path in forge.reads if "/commits/" in path and "/check-runs?" not in path]), 3)
 
     def test_a_root_commit_has_no_base(self):
         forge = Forge(count=1)
@@ -556,7 +602,7 @@ class ProofReadRetryTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "HTTP 502"):
                 proof.last_verified(REPO, "main", "verify.yml", forge.commits[0], remote=True)
         self.assertEqual([call.args for call in sleep.call_args_list], [(1,), (2,), (4,)])
-        self.assertEqual(len(requests), 6)  # Parent lookup, run listing, four reads of the same jobs page.
+        self.assertEqual(len(requests), 7)  # Parent, check list, run list, four reads of the same jobs page.
         self.assertEqual(len(set(requests[-4:])), 1)
         self.assertIn("/jobs?", requests[-1])
 

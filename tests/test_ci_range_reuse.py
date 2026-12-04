@@ -117,6 +117,8 @@ elif '/workflows/6/runs?' in path:
     if scenario == 'runs_incomplete': body['total_count'] += 1
     if scenario == 'runs_duplicate': body = dict(total_count=2, workflow_runs=[run,run])
     if scenario == 'runs_malformed': body = dict(total_count=True, workflow_runs=rows)
+elif '/check-runs?' in path:
+    body = dict(total_count=0, check_runs=[])
 else:
     # Existing authenticated ancestor selection remains separate: no verified
     # push exists here, so ordinary selection safely runs every lane.
