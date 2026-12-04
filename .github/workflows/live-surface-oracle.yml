@@ -1,0 +1,181 @@
+name: Live surface oracle
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: Target base URL to verify (HTTPS, or loopback HTTP for local tests).
+        required: true
+        type: string
+      extra_paths:
+        description: Optional comma- or newline-separated extra paths to probe.
+        required: false
+        type: string
+        default: ''
+      entity_kind:
+        description: Entity isolation profile (sylphx or independent).
+        required: false
+        type: string
+        default: sylphx
+      sitemap_optional:
+        description: Skip sitemap crawl without failing when sitemap returns HTTP 404.
+        required: false
+        type: boolean
+        default: false
+      check_llms_txt:
+        description: Also probe /llms.txt and enforce status, headers, and body invariants.
+        required: false
+        type: boolean
+        default: false
+      require_public_cache:
+        description: Require public, bounded Cache-Control on the anonymous base URL.
+        required: false
+        type: boolean
+        default: false
+      auth_negative:
+        description: Send an authenticated-negative Cookie probe and forbid shared caching.
+        required: false
+        type: boolean
+        default: false
+      strict_envoy_headers:
+        description: Fail on x-envoy-* or server envoy headers instead of warning.
+        required: false
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      url:
+        description: Target base URL to verify (HTTPS, or loopback HTTP for local tests).
+        required: true
+        type: string
+      extra_paths:
+        description: Optional comma- or newline-separated extra paths to probe.
+        required: false
+        type: string
+        default: ''
+      entity_kind:
+        description: Entity isolation profile (sylphx or independent).
+        required: false
+        type: string
+        default: sylphx
+      sitemap_max:
+        description: Maximum sitemap URLs to sample deterministically (0 disables crawl).
+        required: false
+        type: number
+        default: 12
+      sitemap_path:
+        description: Path to sitemap XML on the target origin.
+        required: false
+        type: string
+        default: /sitemap.xml
+      sitemap_optional:
+        description: Skip sitemap crawl without failing when sitemap returns HTTP 404.
+        required: false
+        type: boolean
+        default: false
+      check_llms_txt:
+        description: Also probe /llms.txt and enforce status, headers, and body invariants.
+        required: false
+        type: boolean
+        default: false
+      expected_status:
+        description: Comma-separated expected HTTP status codes for base and extra paths.
+        required: false
+        type: string
+        default: '200'
+      max_s_maxage:
+        description: Maximum allowed s-maxage seconds on HTML and Markdown responses.
+        required: false
+        type: number
+        default: 86400
+      require_public_cache:
+        description: Require public, bounded Cache-Control on the anonymous base URL.
+        required: false
+        type: boolean
+        default: false
+      auth_negative:
+        description: Send an authenticated-negative Cookie probe and forbid shared caching.
+        required: false
+        type: boolean
+        default: false
+      auth_cookie:
+        description: Synthetic Cookie header value used when auth_negative is true.
+        required: false
+        type: string
+        default: session=oracle_probe
+      strict_envoy_headers:
+        description: Fail on x-envoy-* or server envoy headers instead of warning.
+        required: false
+        type: boolean
+        default: false
+      forbid_patterns:
+        description: Optional newline-separated case-insensitive regexes forbidden in response bodies.
+        required: false
+        type: string
+        default: ''
+      timeout:
+        description: Per-request HTTP timeout in seconds.
+        required: false
+        type: number
+        default: 10
+      concurrency:
+        description: Maximum concurrent HTTP probes.
+        required: false
+        type: number
+        default: 8
+
+permissions:
+  contents: read
+
+jobs:
+  oracle:
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
+    timeout-minutes: 5
+    steps:
+      - name: Check out the live surface oracle script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository || github.repository }}
+          ref: ${{ job.workflow_sha || github.sha }}
+          path: live-surface-oracle
+          sparse-checkout: scripts
+          persist-credentials: false
+      - name: Probe live surface and sitemap invariants
+        env:
+          TARGET_URL: ${{ inputs.url }}
+          EXTRA_PATHS: ${{ inputs.extra_paths }}
+          ENTITY_KIND: ${{ inputs.entity_kind || 'sylphx' }}
+          SITEMAP_MAX: ${{ format('{0}', inputs.sitemap_max) || '12' }}
+          SITEMAP_PATH: ${{ inputs.sitemap_path || '/sitemap.xml' }}
+          SITEMAP_OPTIONAL: ${{ inputs.sitemap_optional && 'true' || 'false' }}
+          CHECK_LLMS_TXT: ${{ inputs.check_llms_txt && 'true' || 'false' }}
+          EXPECTED_STATUS: ${{ inputs.expected_status || '200' }}
+          MAX_S_MAXAGE: ${{ format('{0}', inputs.max_s_maxage) || '86400' }}
+          REQUIRE_PUBLIC_CACHE: ${{ inputs.require_public_cache && 'true' || 'false' }}
+          AUTH_NEGATIVE: ${{ inputs.auth_negative && 'true' || 'false' }}
+          AUTH_COOKIE: ${{ inputs.auth_cookie || 'session=oracle_probe' }}
+          STRICT_ENVOY_HEADERS: ${{ inputs.strict_envoy_headers && 'true' || 'false' }}
+          FORBID_PATTERNS: ${{ inputs.forbid_patterns }}
+          TIMEOUT_SECONDS: ${{ format('{0}', inputs.timeout) || '10' }}
+          CONCURRENCY: ${{ format('{0}', inputs.concurrency) || '8' }}
+        run: |
+          args=(
+            --url="$TARGET_URL"
+            --entity-kind="$ENTITY_KIND"
+            --sitemap-max="$SITEMAP_MAX"
+            --sitemap-path="$SITEMAP_PATH"
+            --expected-status="$EXPECTED_STATUS"
+            --max-s-maxage="$MAX_S_MAXAGE"
+            --auth-cookie="$AUTH_COOKIE"
+            --timeout="$TIMEOUT_SECONDS"
+            --concurrency="$CONCURRENCY"
+          )
+          if [[ -n "$EXTRA_PATHS" ]]; then args+=(--extra-paths="$EXTRA_PATHS"); fi
+          if [[ "$SITEMAP_OPTIONAL" == 'true' ]]; then args+=(--sitemap-optional); fi
+          if [[ "$CHECK_LLMS_TXT" == 'true' ]]; then args+=(--check-llms-txt); fi
+          if [[ "$REQUIRE_PUBLIC_CACHE" == 'true' ]]; then args+=(--require-public-cache); fi
+          if [[ "$AUTH_NEGATIVE" == 'true' ]]; then args+=(--auth-negative); fi
+          if [[ "$STRICT_ENVOY_HEADERS" == 'true' ]]; then args+=(--strict-envoy-headers); fi
+          if [[ -n "$FORBID_PATTERNS" ]]; then args+=(--forbid-patterns="$FORBID_PATTERNS"); fi
+          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then args+=(--summary-out="$GITHUB_STEP_SUMMARY"); fi
+          python3 -I live-surface-oracle/scripts/live_surface_oracle.py "${args[@]}"
