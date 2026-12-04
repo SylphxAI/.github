@@ -318,6 +318,115 @@ class ContractTest(unittest.TestCase):
                     self.assertTrue(legacy.startswith("::warning " if mode == "report-only" else "::error "))
 
 
+class AntiCiTheaterTest(unittest.TestCase):
+    def scan(self, text):
+        return contract.scan_workflow(".github/workflows/ci.yml", text)
+
+    def test_sync_verify_call_flagged_in_pr_and_merge_group(self):
+        text = (
+            "on: [pull_request, merge_group]\n"
+            "jobs:\n"
+            "  verify:\n"
+            "    uses: ./.github/workflows/verify.yml\n"
+        )
+        found = self.scan(text)
+        self.assertEqual(len(found), 1)
+        self.assertIn("synchronous call to verify.yml", found[0].problem)
+        self.assertFalse(found[0].blocking)
+
+    def test_sync_verify_call_allowed_on_push_only_or_post_merge_if(self):
+        push_only = (
+            "on:\n  push:\n    branches: [main]\n"
+            "jobs:\n  verify:\n    uses: ./.github/workflows/verify.yml\n"
+        )
+        self.assertEqual(self.scan(push_only), [])
+        gated = (
+            "on: [pull_request, push]\n"
+            "jobs:\n  verify:\n    if: github.event_name == 'push'\n"
+            "    uses: ./.github/workflows/verify.yml\n"
+        )
+        self.assertEqual(self.scan(gated), [])
+
+    def test_control_only_job_on_standard_runner_flagged(self):
+        text = (
+            "on: pull_request\n"
+            "jobs:\n"
+            "  stack:\n"
+            "    runs-on: sylphx-linux-standard\n"
+            "    timeout-minutes: 5\n"
+            "    steps:\n"
+            "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n"
+            "      - uses: SylphxAI/.github/.github/actions/stack-conformance@main\n"
+            "  ci-ok:\n"
+            "    needs: [stack]\n"
+            "    runs-on: sylphx-linux-standard\n"
+            "    timeout-minutes: 5\n"
+            "    steps:\n"
+            "      - uses: SylphxAI/.github/.github/actions/ci-ok@main\n"
+        )
+        found = self.scan(text)
+        self.assertEqual(len(found), 2)
+        self.assertTrue(all("move to sylphx-linux-control" in f.problem for f in found))
+
+    def test_control_job_on_control_runner_and_build_job_on_standard_pass(self):
+        text = (
+            "on: pull_request\n"
+            "jobs:\n"
+            "  stack:\n"
+            "    runs-on: sylphx-linux-control\n"
+            "    timeout-minutes: 5\n"
+            "    steps:\n"
+            "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n"
+            "      - uses: SylphxAI/.github/.github/actions/stack-conformance@main\n"
+            "  unit:\n"
+            "    runs-on: sylphx-linux-standard\n"
+            "    timeout-minutes: 10\n"
+            "    steps:\n"
+            "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n"
+            "      - run: bun test\n"
+            "  ci-ok:\n"
+            "    needs: [stack, unit]\n"
+            "    runs-on: sylphx-linux-control\n"
+            "    timeout-minutes: 5\n"
+            "    steps:\n"
+            "      - uses: SylphxAI/.github/.github/actions/ci-ok@main\n"
+        )
+        self.assertEqual(self.scan(text), [])
+
+    def test_ungated_docker_build_flagged_while_path_gated_passes(self):
+        ungated = (
+            "on: pull_request\n"
+            "jobs:\n"
+            "  img:\n"
+            "    runs-on: sylphx-linux-large\n"
+            "    timeout-minutes: 15\n"
+            "    steps:\n"
+            "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n"
+            "      - run: docker build -t app .\n"
+        )
+        found = self.scan(ungated)
+        self.assertEqual(len(found), 1)
+        self.assertIn("ungated docker build", found[0].problem)
+
+        gated_job = ungated.replace(
+            "  img:\n",
+            "  img:\n    if: fromJSON(needs.plan.outputs.run).api\n",
+        )
+        self.assertEqual(self.scan(gated_job), [])
+
+        gated_paths = ungated.replace(
+            "on: pull_request\n",
+            "on:\n  pull_request:\n    paths: ['Dockerfile', 'crates/**']\n",
+        )
+        self.assertEqual(self.scan(gated_paths), [])
+
+        action_ungated = ungated.replace(
+            "run: docker build -t app .",
+            "uses: docker/build-push-action@1111111111111111111111111111111111111111",
+        )
+        self.assertEqual(len(self.scan(action_ungated)), 1)
+
+
 class NativeWorkflowTest(unittest.TestCase):
     def test_standalone_checks_need_no_ci_ok_dependency_or_advisory_comment(self):
         with tempfile.TemporaryDirectory() as tmp:

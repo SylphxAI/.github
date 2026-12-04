@@ -24,7 +24,7 @@ from typing import NamedTuple
 
 import yaml
 
-from perf_gate import delivered
+from perf_gate import delivered, excludes_pre_merge, _strip_comment
 from expected_checks import DECLARATION, check_declaration
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts"))
@@ -102,6 +102,159 @@ def required_jobs(jobs):
     return required
 
 
+PRE_MERGE_EVENTS = frozenset({"pull_request", "pull_request_target", "merge_group"})
+HEAVY_BUILD_RUNNER = re.compile(
+    r"\bsylphx-linux-(?:small|standard|large|xlarge|2xlarge)(?:-merge)?\b"
+)
+SYNC_VERIFY_CALL = re.compile(r"^\./\.github/workflows/verify\.ya?ml$", re.I)
+DOCKER_BUILD_CMD = re.compile(r"\bdocker(?:\s+buildx)?\s+build\b")
+DOCKER_BUILD_ACTION = re.compile(r"^docker/build-push-action@", re.I)
+CONTROL_ONLY_ACTIONS = frozenset({
+    "actions/checkout",
+    "dorny/paths-filter",
+    "auth-surface-guard",
+    "brand",
+    "chat-senders",
+    "ci-ok",
+    "ci-ok-polling",
+    "ci-policy",
+    "ci-range",
+    "contribution-policy",
+    "expected-checks",
+    "identifiers",
+    "keel-pin-check",
+    "literal-address-guard",
+    "main-red-gate",
+    "migration-guard",
+    "needs-pass",
+    "plain-language",
+    "pr-base-ci",
+    "repository-binding",
+    "secret-scan",
+    "stack-conformance",
+    "tree-verified-check",
+    "workflow-lint",
+    "workflow-pin-check",
+    "zh-hant",
+})
+
+
+def _workflow_event_map(document):
+    triggers = fields(document).get("on")
+    if isinstance(triggers, yaml.MappingNode):
+        return fields(triggers)
+    if isinstance(triggers, yaml.SequenceNode):
+        return {scalar(n): None for n in triggers.value}
+    if isinstance(triggers, yaml.ScalarNode):
+        return {scalar(triggers): None}
+    return {}
+
+
+def _runs_on_pre_merge(event_map, job_if):
+    pre = set(event_map) & PRE_MERGE_EVENTS
+    if not pre:
+        return False
+    if not job_if:
+        return True
+    if excludes_pre_merge(job_if):
+        return False
+    cond = unwrap_expression(job_if)
+    # Explicit positive guard restricting the job strictly to non-pre-merge events.
+    if "||" not in cond:
+        for term in split_expression(cond, "&&"):
+            m = re.fullmatch(
+                r"\s*github\.event_name\s*==\s*(['\"])([a-z_]+)\1\s*", term
+            )
+            if m and m.group(2) not in PRE_MERGE_EVENTS:
+                return False
+    return True
+
+
+def _workflow_has_pre_merge_paths(event_map):
+    pre = [e for e in PRE_MERGE_EVENTS if e in event_map]
+    if not pre:
+        return False
+    return all(
+        "paths" in fields(event_map[e]) or "paths-ignore" in fields(event_map[e])
+        for e in pre
+    )
+
+
+def _action_kind(uses_value):
+    uses_value = uses_value.strip()
+    if not uses_value:
+        return ""
+    base = uses_value.split("@", 1)[0]
+    if "/.github/actions/" in base:
+        return base.rsplit("/.github/actions/", 1)[1]
+    if base.startswith("./.github/actions/"):
+        return base.removeprefix("./.github/actions/")
+    return base
+
+
+def _is_control_only_job(job):
+    steps = sequence(job.get("steps"))
+    if not steps:
+        return False
+    saw_control_action = False
+    for step in steps:
+        props = fields(step)
+        if "run" in props:
+            return False
+        action = _action_kind(scalar(props.get("uses")))
+        if not action or action not in CONTROL_ONLY_ACTIONS:
+            return False
+        if action != "actions/checkout":
+            saw_control_action = True
+    return saw_control_action
+
+
+def scan_ci_theater(document, name, node, add):
+    job = fields(node)
+    event_map = _workflow_event_map(document)
+    job_if = scalar(job.get("if")).strip()
+    pre_merge = _runs_on_pre_merge(event_map, job_if)
+
+    # 1. Forbid synchronous verify.yml calls inside pull_request/merge_group.
+    uses_node = job.get("uses")
+    if pre_merge and uses_node is not None and SYNC_VERIFY_CALL.fullmatch(scalar(uses_node).strip()):
+        add(
+            uses_node,
+            f"job {name}: synchronous call to verify.yml in pull_request/merge_group duplicates post-merge verification; keep verify.yml post-merge/async",
+        )
+
+    # 2. Forbid control-only jobs sitting on standard/large/xlarge build runners.
+    runner_node = job.get("runs-on")
+    if runner_node is not None and HEAVY_BUILD_RUNNER.search(node_text(runner_node)) and _is_control_only_job(job):
+        add(
+            runner_node,
+            f"job {name}: control-only job runs on a build pool ({node_text(runner_node)}); move to sylphx-linux-control to avoid build-queue contention",
+        )
+
+    # 3. Forbid ungated docker build steps in pull_request/merge_group.
+    if pre_merge and not job_if and not _workflow_has_pre_merge_paths(event_map):
+        for step in sequence(job.get("steps")):
+            props = fields(step)
+            if scalar(props.get("if")).strip():
+                continue
+            step_uses = props.get("uses")
+            if step_uses is not None and DOCKER_BUILD_ACTION.search(scalar(step_uses).strip()):
+                add(
+                    step_uses,
+                    f"job {name}: ungated docker build action in pull_request/merge_group; gate on affected-path outputs or move post-merge",
+                )
+                break
+            step_run = props.get("run")
+            if step_run is not None:
+                cmd = "\n".join(_strip_comment(line) for line in scalar(step_run).splitlines())
+                if DOCKER_BUILD_CMD.search(cmd):
+                    add(
+                        step_run,
+                        f"job {name}: ungated docker build in pull_request/merge_group; gate on affected-path outputs or move post-merge",
+                    )
+                    break
+
+
 def scan_workflow(file, text, evaluations=None, *, artifact_ci_caller=False):
     document = yaml.compose(text, Loader=WorkflowLoader)
     jobs = fields(fields(document).get("jobs"))
@@ -121,6 +274,7 @@ def scan_workflow(file, text, evaluations=None, *, artifact_ci_caller=False):
         routes = [e for e in evaluations if e.job == name and
                   e.file == file.removeprefix('.github/workflows/')]
         scan_io_job(document, name, node, add, routes)
+        scan_ci_theater(document, name, node, add)
         if "uses" not in job and "timeout-minutes" not in job:
             add(node, f"job {name}: missing timeout-minutes")
         # Manual gates are forbidden even outside the required needs graph.
