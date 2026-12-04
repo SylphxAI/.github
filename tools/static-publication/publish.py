@@ -5,7 +5,7 @@ The authenticated deployment adapter supplies the expected package/proof hashes.
 This mechanism neither grants workload authority nor accepts a caller's bare
 `passed` flag as proof. Product manifests and load semantics stay with callers.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import base64
 import fcntl
 import hashlib
@@ -251,16 +251,19 @@ class Storage:
         body, record = current
         return body, record["version"]
 
-    def write_pointer(self, name, body, expected, effect):
-        key = self._key(name)
+    def _write(self, key, body, expected, effect):
         result = self._call("PUT", self._path(key), {
             "body": base64.b64encode(body).decode(), "content_type": "application/json",
             "expected_version": str(expected),
         }, effect=effect)["object"]
         self._verify(result, key, len(body), digest(body))
-        if result.get("visibility") != "public":
+        return result
+
+    def write_pointer(self, name, body, expected, effect):
+        record = self._write(self._key(name), body, expected, effect)
+        if record.get("visibility") != "public":
             raise Refused("Storage pointer did not retain public visibility")
-        return result["version"]
+        return record["version"]
 
     def install(self, package, release):
         directory = release["releaseDirectory"]
@@ -327,7 +330,8 @@ def publish(package, root, state_root, expected_package_sha, required_proofs, ve
             checkpoint=lambda _: None, verify_rollback=None):
     """Callbacks raise on failed HTTP/load proof. Retrying reconciles journal + pointer.
 
-    Publication state belongs on a durable volume outside the served asset root.
+    Filesystem publication requires a durable state root outside the served
+    files. Storage publication uses private bucket receipts and no state root.
     A failure after pointer activation restores only that exact pointer. A newer
     publication wins; this attempt cannot roll it back.
     """
@@ -361,16 +365,62 @@ def publish_pointer(root, state_root, change, expected_change_sha, pointer_bytes
                             verify_local=verify_local)
 
 
+
+class _BucketJournal:
+    """Version-fenced private receipt and exact parent bytes in one object."""
+
+    def __init__(self, storage, name, package):
+        self.storage = storage
+        self.key = storage._key(".publication/" + digest(name.encode()) + "/" + package + ".json")
+        self.version = "0"
+
+    def load(self, initial=False):
+        result = self.storage._read(self.key)
+        if result is None:
+            if self.version != "0":
+                raise Refused("Private publication journal disappeared")
+            return None
+        data, record = result
+        if record.get("visibility") != "private":
+            raise Refused("Publication journal must stay private")
+        version = record["version"]
+        if not initial and version != self.version:
+            raise Refused("Another runner advanced this attempt; resume from its receipt")
+        self.version = version
+        return json.loads(data)
+
+    def save(self, journal):
+        data = canonical(journal)
+        effect = digest(canonical([self.key, self.version, digest(data)]))
+        record = self.storage._write(self.key, data, self.version, effect)
+        if record.get("visibility") != "private":
+            raise Refused("Publication journal must stay private")
+        self.version = record["version"]
+
+
 def _publish_pointer(root, state_root, release, pointer_bytes, key, verify_candidate, verify_serving,
                      checkpoint, verify_rollback, prepare=lambda: None, verify_local=lambda: None):
-    state_root = Path(state_root).resolve()
     if verify_rollback is None:
         raise Refused("Rollback readback callback is required before publication")
     name = release["targetPointer"]
-    if isinstance(root, Storage):
-        store_id = [root.origin, root.bucket, root.prefix]
-        state_root = state_root / digest(canonical(store_id))
+    remote = isinstance(root, Storage)
+    if remote:
+        for path in [name, release.get("releaseDirectory") or name]:
+            if relative(path).parts[0] == ".publication":
+                raise Refused("Publication state namespace is reserved")
+        store_id = [root.bucket, root.prefix]
+        receipt = _BucketJournal(root, name, key)
+        load = receipt.load
+        store = receipt.save
+        lock = nullcontext
         read = lambda: root.pointer(name)
+
+        def parent(journal):
+            return base64.b64decode(journal["parentBytes"], validate=True)
+
+        def capture(body):
+            return {"parentBytes": base64.b64encode(body).decode()}
+
 
         def write(body, expected, operation, _journal):
             effect = digest(canonical([store_id, name, key, operation, expected]))
@@ -379,7 +429,7 @@ def _publish_pointer(root, state_root, release, pointer_bytes, key, verify_candi
         def metadata():
             return {}
     else:
-        root = Path(root).resolve()
+        state_root, root = Path(state_root).resolve(), Path(root).resolve()
         if state_root.is_relative_to(root) or root.is_relative_to(state_root):
             raise Refused("Durable publication state must be outside the served root")
         target = within(root, name)
@@ -392,28 +442,36 @@ def _publish_pointer(root, state_root, release, pointer_bytes, key, verify_candi
         def metadata():
             info = target.stat()
             return {"pointerMode": info.st_mode & 0o777, "pointerOwner": [info.st_uid, info.st_gid]}
-    journal_path = state_root / "receipts" / (key + ".json")
-    backup_path = state_root / "previous" / key
+        journal_path = state_root / "receipts" / (key + ".json")
+        backup_path = state_root / "previous" / key
+        lock = lambda: transaction(state_root, name)
+        load = lambda initial=False: json.loads(journal_path.read_bytes()) if journal_path.exists() else None
+        store = lambda journal: durable_write(journal_path, canonical(journal))
+        parent = lambda _journal: backup_path.read_bytes()
+
+        def capture(body):
+            durable_write(backup_path, body)
+            return {}
 
     def save(journal, state):
         journal["state"] = state
-        durable_write(journal_path, canonical(journal))
+        store(journal)
         checkpoint(state)
 
     def confirm_rollback(journal):
         if verify_rollback is None:
             raise Refused("Rollback readback is required")
-        verify_rollback(release, backup_path.read_bytes())
-        with transaction(state_root, release["targetPointer"]):
+        verify_rollback(release, parent(journal))
+        with lock():
             restored, version = read()
             if digest(restored) == release["parentPointerSha256"] and version == journal.get("rollbackVersion"):
                 save(journal, "ROLLED_BACK")
             else:
                 save(journal, "SUPERSEDED")
 
-    with transaction(state_root, release["targetPointer"]):
+    with lock():
+        journal = load(initial=True)
         current, version = read()
-        journal = json.loads(journal_path.read_bytes()) if journal_path.exists() else None
         if journal is not None:
             if journal["packageSha256"] != key or journal["pointerSha256"] != digest(pointer_bytes):
                 raise Refused("Journal does not identify this publication")
@@ -451,20 +509,19 @@ def _publish_pointer(root, state_root, release, pointer_bytes, key, verify_candi
                 raise Refused("Stale publication parent")
             if digest(current) == digest(pointer_bytes):
                 raise Refused("No-op pointer cannot identify a new publication")
-            durable_write(backup_path, current)
             journal = {"schemaVersion": 1, "packageSha256": key, "source": release["source"],
                        "pointerSha256": digest(pointer_bytes), "targetPointer": release["targetPointer"],
                        "releaseDirectory": release.get("releaseDirectory"),
-                       "parentVersion": version, **metadata()}
+                       "parentVersion": version, **metadata(), **capture(current)}
             save(journal, "PREPARED")
         prepare()
 
     if journal["state"] == "ROLLING_BACK":
-        with transaction(state_root, name):
+        with lock():
             current, version = read()
             if (current, version) != (pointer_bytes, journal.get("installedVersion")):
                 raise Refused("Another version owns the pointer during rollback")
-            previous = backup_path.read_bytes()
+            previous = parent(journal)
             if digest(previous) != release["parentPointerSha256"]:
                 raise Refused("Rollback bytes differ from captured parent")
             journal["rollbackVersion"] = write(previous, version, "rollback", journal)
@@ -478,7 +535,7 @@ def _publish_pointer(root, state_root, release, pointer_bytes, key, verify_candi
     # its public route. Recheck the public and origin identities without writing.
     if journal["state"] == "ACCEPTED":
         verify_serving(release)
-        with transaction(state_root, release["targetPointer"]):
+        with lock():
             verify_local()
             if read() != (pointer_bytes, journal.get("installedVersion")):
                 raise Refused("Accepted pointer changed during readback")
@@ -486,7 +543,7 @@ def _publish_pointer(root, state_root, release, pointer_bytes, key, verify_candi
 
     try:
         verify_candidate(release)
-        with transaction(state_root, release["targetPointer"]):
+        with lock():
             current, version = read()
             verify_local()
             if digest(current) == release["parentPointerSha256"]:
@@ -500,7 +557,7 @@ def _publish_pointer(root, state_root, release, pointer_bytes, key, verify_candi
                 save(journal, "SUPERSEDED")
                 raise Refused("Pointer changed while candidate was verified")
         verify_serving(release)
-        with transaction(state_root, release["targetPointer"]):
+        with lock():
             verify_local()
             if read() != (pointer_bytes, journal.get("installedVersion")):
                 save(journal, "SUPERSEDED")
@@ -509,16 +566,16 @@ def _publish_pointer(root, state_root, release, pointer_bytes, key, verify_candi
         return journal
     except Exception:
         rolled_back = False
-        with transaction(state_root, release["targetPointer"]):
+        with lock():
             current, version = read()
-            if json.loads(journal_path.read_bytes())["state"] == "ACCEPTED":
+            if load()["state"] == "ACCEPTED":
                 raise
             if isinstance(root, Storage) and journal["state"] == "SWITCHING" and "installedVersion" not in journal:
                 # A cut socket does not establish whether the CAS committed.
                 # Leave the attempt resumable; its effect receipt proves ownership.
                 raise
             if current == pointer_bytes and version == journal.get("installedVersion"):
-                previous = backup_path.read_bytes()
+                previous = parent(journal)
                 if digest(previous) != release["parentPointerSha256"]:
                     raise Refused("Rollback bytes differ from captured parent")
                 save(journal, "ROLLING_BACK")
