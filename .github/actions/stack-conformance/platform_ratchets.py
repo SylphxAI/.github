@@ -1,4 +1,4 @@
-"""HQ #587: literal destinations in apps; hardcoded product policy in engines."""
+"""HQ #587 / #669 / DM #20: platform boundaries, craton closed-source purity, retired hosts & entity contamination."""
 
 from pathlib import PurePosixPath
 import re
@@ -7,7 +7,107 @@ import tomllib
 APP_RULE = "product-platform-bypass"
 ENGINE_RULE = "engine-product-policy"
 CRATON_RULE = "craton-purity"
+CONTAMINATION_RULE = "retired-host-entity-contamination"
 CRATON = "sylphxai/craton"
+GROUP_ORGS = frozenset({"sylphxai", "epiowai", "cubeage", "ozyrixltd"})
+MARK_OWNERS = frozenset({"sylphxai/readme-mark", "sylphxai/sylphx"})
+CNAME_OWNERS = frozenset({"sylphxai/sylphx", "sylphxai/infra"})
+SYLPHX_MONEY_OWNERS = frozenset({"sylphxai/sylphx"})
+CONTAMINATION_RETIRED_HOSTS = ("api.data.sylphx.com", "api.events.sylphx.com")
+CONTAMINATION_EXEMPT_DIRS = frozenset({
+    "test", "tests", "__tests__", "fixtures", "__fixtures__", "testdata",
+    "__mocks__", "__snapshots__", "test-support", "test-utils",
+    "stories", "__stories__", ".storybook",
+    "migrations", "migration", "drizzle",
+    "adr", "adrs", "spec", "specs", "runbooks", "internal",
+    "audits", "incidents", "postmortems", "changelog", "changelogs",
+    "generated", "__generated__",
+    "node_modules", "vendor", "vendored", "third_party", "third-party", "thirdparty",
+    "dist", "build", "target", ".next", ".output", ".vinxi",
+})
+CONTAMINATION_LOCKFILES = frozenset({
+    "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock",
+    "cargo.lock", "poetry.lock", "uv.lock", "flake.lock", "gemfile.lock", "composer.lock",
+})
+CONTAMINATION_GUARD_PATH = re.compile(
+    r"(?:^|[._-])(?:stack[._-]conformance|deny[._-]?lists?|block[._-]?lists?|"
+    r"guards?|baselines?|departures|grandfather|scans?|scanners?|gitleaks|ratchets?|"
+    r"(?:audit|check)[._-](?:legacy|leaks?|secrets?))(?=$|[._-])",
+    re.I,
+)
+CONTAMINATION_TEST_OR_HISTORICAL_NAME = re.compile(
+    r"(?:^test_|[._-](?:test|spec|story|stories)\."
+    r"|\.(?:lock|generated|pb)\.|_generated\.|_pb2\.|\.lock$"
+    r"|^(?:changelog|history|releases|incidents)(?:\.[^/]+)?$"
+    r"|^adr[-_]\d+)",
+    re.I,
+)
+CONTAMINATION_DOC_SUFFIXES = frozenset({".md", ".mdx", ".txt", ".rst", ".adoc"})
+CONTAMINATION_HTML_SUFFIXES = frozenset({".html", ".htm", ".xml", ".svelte", ".vue", ".astro"})
+CONTAMINATION_HASH_COMMENT_SUFFIXES = frozenset({
+    ".sh", ".bash", ".zsh", ".rb", ".toml", ".yaml", ".yml", ".env",
+    ".conf", ".cfg", ".ini", ".properties", ".hcl", ".tf", ".tfvars", ".graphql", ".gql",
+})
+CONTAMINATION_TEXT_SUFFIXES = (
+    CONTAMINATION_DOC_SUFFIXES
+    | CONTAMINATION_HTML_SUFFIXES
+    | CONTAMINATION_HASH_COMMENT_SUFFIXES
+    | frozenset({
+        ".rs", ".py", ".go", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts",
+        ".java", ".kt", ".kts", ".swift", ".dart", ".cs", ".lua", ".php",
+        ".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".m", ".mm",
+        ".css", ".scss", ".less", ".sql", ".proto", ".json", ".jsonc",
+    })
+)
+CONTAMINATION_NAMED_FILES = frozenset({"dockerfile", "makefile", "caddyfile", "justfile", ".env"})
+CONTAMINATION_TOKEN = re.compile(
+    r"(?<![a-z0-9_.-])(?P<host>api\.data\.sylphx\.com|api\.events\.sylphx\.com"
+    r"|mark\.sylphx\.com|cname\.sylphx\.com)(?![a-z0-9_-]|\.[a-z0-9_.-])"
+    r"|(?P<phrase>\btrading\s+as\s+sylphx\s+money\b)",
+    re.I | re.ASCII,
+)
+HTML_COMMENT = re.compile(r"<!--[\s\S]*?-->")
+SQL_TOKEN = re.compile(r"'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|--[^\n]*|/\*[\s\S]*?\*/")
+_DENYLIST_NAME = (
+    r"[A-Za-z0-9_]*(?:deny_?list|block_?list|black_?list|forbidden|banned|"
+    r"disallowed|prohibited|rejected|unallowed|"
+    r"retired_?(?:hosts?|domains?|urls?|origins?|patterns?|tokens?|strings?|phrases?))"
+    r"[A-Za-z0-9_]*"
+)
+DENYLIST_ASSIGN = re.compile(rf"\b{_DENYLIST_NAME}\b(?:\s*:\s*[^=\n;]+)?\s*:?=\s*", re.I)
+DENYLIST_KEY = re.compile(rf"(?:[\"']|\b){_DENYLIST_NAME}[\"']?\s*:\s*(?=[\[\{{\"'\x60])", re.I)
+C_STYLE_COMMENT_LINE = re.compile(r"^\s*//(?:\s|$|[!/])")
+C_FAMILY_SUFFIXES = frozenset({
+    ".rs", ".go", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts",
+    ".java", ".kt", ".kts", ".swift", ".dart", ".cs", ".php",
+    ".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".m", ".mm", ".proto", ".jsonc",
+})
+NEGATIVE_CODE_LINE = re.compile(
+    r"\b(?:debug_)?assert!\s*\(\s*!"
+    r"|\bassert_ne!\s*\("
+    r"|\bexpect\s*\([^;\n]*\)\s*\.\s*not\s*\."
+    r"|\bassert(?:NotIn|NotEqual|NotRegex|False)\s*\("
+    r"|\bnot\s+in\b"
+    r"|!\s*[\w.)\]]+\s*\.\s*(?:contains|includes|starts_?with|ends_?with|test|match|search)\s*\("
+    r"|\b(?:refute|forbid|disallow|reject_?if)\s*\("
+    r"|(?:!=|!==)\s*[\"'\x60]"
+    r"|[\"'\x60]\s*(?:!=|!==)"
+    r"|\bif\b[^\n]*(?:return\s+(?:Err\s*\(|false\b|False\b)|throw\s+new\b|raise\s+\w|bail!\s*\()",
+    re.I,
+)
+DOC_PROHIBITION = re.compile(
+    r"\b(?:never|do\s+not|don['’]t|must\s+not|mustn['’]t|shall\s+not|"
+    r"cannot|can['’]t|forbid(?:s|den|ding)?|ban(?:s|ned|ning)?|"
+    r"prohibit(?:s|ed|ing)?|disallow(?:s|ed|ing)?|denylist|blocklist|"
+    r"not\s+allowed|retired\s+(?:split\s+)?(?:api\s+)?host(?:name)?s?|"
+    r"cross-entity\s+(?:brand\s+)?contamination)\b",
+    re.I,
+)
+DOC_ACTIVE_DEST = re.compile(
+    r"(?:\]\(\s*(?:https?:)?//|(?:src|href)\s*=\s*[\"']?\s*(?:https?:)?//"
+    r"|^\s*(?:export\s+)?[A-Z][A-Z0-9_]*\s*=)",
+    re.I,
+)
 ENGINES = frozenset({"sylphxai/sylphx", "sylphxai/anyagents", "sylphxai/keel"})
 NON_APPS = ENGINES | {CRATON, "sylphxai/.github", "sylphxai/infra", "sylphxai/cloud"}
 ENGINE_ROOTS = {"crates", "services", "kernel", "packages"}
@@ -15,16 +115,25 @@ CRATON_CORE = "craton-core"
 CRATON_MEMBERS = frozenset(f"craton-{name}" for name in (
     "core", "code", "index", "flow", "logic", "num", "space", "opt", "prob", "crypto", "verify",
 ))
-CRATON_ROOT_FILES = frozenset({"README.md", "Cargo.toml", "Cargo.lock", "LICENSE-MIT", "LICENSE-APACHE"})
-CRATON_DIRS = frozenset({"crates", "arena", "benches", "docs", "scripts"})
+CRATON_ROOT_FILES = frozenset({"README.md", "Cargo.toml", "Cargo.lock", "LICENSE"})
+CRATON_DIRS = frozenset({"crates", "arena", "benches", "docs", "scripts", ".github"})
 CRATON_FORBIDDEN_DEPS = frozenset((
     "tokio", "async-std", "smol", "sqlx", "diesel", "rusqlite", "axum", "actix",
     "warp", "hyper", "reqwest", "ureq", "wgpu", "winit", "egui", "vulkano", "ash",
     "keel", "anyagents", "sylphx",
 ))
+# DM #20: SylphxAI/craton is strictly closed-source proprietary (owned by Sylphx Limited);
+# allow Sylphx / Sylphx Limited / SylphxAI/craton ownership text while keeping crates and
+# perimeter free of downstream product/JV/founder/engine names and patent numbers.
 CRATON_BRANDS = re.compile(
-    r"(?:sylphx|epiow|cubeage|ozyrix|spiron|viszy|luzzy|tachyn|pixzy|anymd|vozzy|"
+    r"(?:epiow|cubeage|ozyrix|spiron|viszy|luzzy|tachyn|pixzy|anymd|vozzy|"
     r"hypoidea|kyle|shtse8|keel|anyagents|karozy)|(?<![^\W_])(?:nutri|tryit)(?![^\W_])",
+    re.I,
+)
+CRATON_OSS_LICENSE_FILE = re.compile(r"^license[-_.](?:mit|apache)(?:\.[^/]+)?$", re.I)
+CRATON_OSS_LICENSE = re.compile(r"\b(?:MIT|Apache[-_ ]?2(?:\.0)?)\b", re.I)
+CRATON_PUBLISH_WORKFLOW = re.compile(
+    r"\bcargo\s+(?:\+\S+\s+)?publish\b|\bcrates\.io\b|\bcrates-io-auth-action\b|--registry(?:=|\s+)crates-io\b",
     re.I,
 )
 CRATON_PATENT = re.compile(
@@ -103,9 +212,17 @@ def literal_start(clean, start, end):
 def app_matches(clean, code, suffix, architecture):
     literals = iter(source_literals(clean, code, suffix, architecture))
     start, end = next(literals, (-1, -1))
+    deny_spans = _denylist_spans(clean, code, architecture.source_scope)
     for match in DESTINATION.finditer(clean):
         while end <= match.start() and end >= 0:
             start, end = next(literals, (-1, -1))
+        if any(s <= match.start() < e for s, e in deny_spans):
+            continue
+        line_start = clean.rfind("\n", 0, match.start()) + 1
+        line_end = clean.find("\n", match.end())
+        line_text = clean[line_start:len(clean) if line_end < 0 else line_end]
+        if NEGATIVE_CODE_LINE.search(line_text):
+            continue
         if start <= match.start() < end:
             if CSP.match(clean, literal_start(clean, start, end) + 1):
                 continue
@@ -130,7 +247,11 @@ def engine_matches(clean, code, suffix, architecture):
 
 def craton_path(path):
     parts = PurePosixPath(path).parts
-    return bool(parts) and (path in CRATON_ROOT_FILES or parts[0] in CRATON_DIRS)
+    return bool(parts) and (
+        path in CRATON_ROOT_FILES
+        or parts[0] in CRATON_DIRS
+        or bool(CRATON_OSS_LICENSE_FILE.match(parts[-1]))
+    )
 
 
 def _has_no_std(code):
@@ -185,43 +306,75 @@ def craton_findings(path, text, _added, architecture):
     parts = PurePosixPath(path).parts
     if not parts:
         return
+    if CRATON_OSS_LICENSE_FILE.match(parts[-1]):
+        yield 1, CRATON_RULE, "SylphxAI/craton is strictly closed-source proprietary (DM #20); remove MIT/Apache license files and keep only root LICENSE."
     if parts[0] == "crates" and len(parts) >= 2 and parts[1] not in CRATON_MEMBERS:
         yield 1, CRATON_RULE, "SylphxAI/craton is frozen at the 11 canonical 1+9+1 crates; do not add a 12th crate under crates/."
+    is_craton_guard = parts[0] == "scripts" and any(
+        CONTAMINATION_GUARD_PATH.search(part) or "purity" in part.lower() for part in parts
+    )
     if CRATON_BRANDS.search(path):
-        yield 1, CRATON_RULE, "Keep SylphxAI/craton paths 100% brand-neutral (no group entity, product, engine, or founder identifiers)."
+        yield 1, CRATON_RULE, "Keep SylphxAI/craton paths free of downstream product, JV, founder, or engine identifiers."
     if CRATON_PATENT.search(path):
         yield 1, CRATON_RULE, "Do not embed patent identifiers in SylphxAI/craton paths."
-    brand_lines = {text.count("\n", 0, m.start()) + 1 for m in CRATON_BRANDS.finditer(text)}
-    for line in sorted(brand_lines):
-        yield line, CRATON_RULE, "Keep SylphxAI/craton 100% brand-neutral (no group entity, product, engine, or founder identifiers)."
-    patent_lines = {text.count("\n", 0, m.start()) + 1 for m in CRATON_PATENT.finditer(text)}
-    for line in sorted(patent_lines):
-        yield line, CRATON_RULE, "Do not cite patent identifiers in SylphxAI/craton public sources; keep FTO records in internal ledgers."
-    if path == "Cargo.toml" or (parts[0] == "crates" and len(parts) == 3 and parts[2] == "Cargo.toml"):
+    if not is_craton_guard:
+        brand_lines = {text.count("\n", 0, m.start()) + 1 for m in CRATON_BRANDS.finditer(text)}
+        for line in sorted(brand_lines):
+            yield line, CRATON_RULE, "Keep SylphxAI/craton free of downstream product, JV, founder, or engine identifiers."
+        patent_lines = {text.count("\n", 0, m.start()) + 1 for m in CRATON_PATENT.finditer(text)}
+        for line in sorted(patent_lines):
+            yield line, CRATON_RULE, "Do not cite patent identifiers in SylphxAI/craton sources; keep FTO records in internal ledgers."
+    if parts[:2] == (".github", "workflows") and PurePosixPath(path).suffix.lower() in {".yml", ".yaml"}:
+        clean_yml, _ = architecture.project_portability.views(text, ".yaml", architecture.source_views)
+        pub_lines = {clean_yml.count("\n", 0, m.start()) + 1 for m in CRATON_PUBLISH_WORKFLOW.finditer(clean_yml)}
+        for line in sorted(pub_lines):
+            yield line, CRATON_RULE, "SylphxAI/craton is strictly closed-source proprietary (DM #20); forbid cargo publish and crates.io workflows."
+    if parts[-1] == "Cargo.toml":
         try:
             parsed = tomllib.loads(text)
         except tomllib.TOMLDecodeError:
             yield 1, CRATON_RULE, "Malformed Cargo.toml in SylphxAI/craton."
             return
         is_root = path == "Cargo.toml"
-        if is_root:
-            members = parsed.get("workspace", {}).get("members", [])
-            if isinstance(members, list):
-                expected = {f"crates/{m}" for m in CRATON_MEMBERS}
-                if set(members) != expected:
-                    yield 1, CRATON_RULE, "Root Cargo.toml [workspace].members must stay frozen to the exact 11 canonical 1+9+1 crates."
-        crate = parts[1] if not is_root else None
-        for table in _runtime_dep_tables(parsed, is_root):
-            for key, spec in table.items():
-                pkg = spec.get("package", key) if isinstance(spec, dict) else key
-                if not isinstance(pkg, str):
-                    continue
-                if _forbidden_dep(pkg):
-                    yield _dep_line(text, key), CRATON_RULE, f"Forbidden Layer-0 runtime/I/O/UI/engine dependency '{pkg}' in SylphxAI/craton."
-                elif crate == CRATON_CORE and pkg.startswith("craton-"):
-                    yield _dep_line(text, key), CRATON_RULE, f"craton-core must have zero internal craton-* dependencies (found '{pkg}')."
-                elif crate and crate != CRATON_CORE and pkg.startswith("craton-") and pkg != CRATON_CORE:
-                    yield _dep_line(text, key), CRATON_RULE, f"Strict internal DAG violation: '{crate}' may only depend on 'craton-core' (found '{pkg}')."
+        is_member = parts[0] == "crates" and len(parts) == 3
+        for section_name, section in (
+            ("workspace.package", parsed.get("workspace", {}).get("package")),
+            ("package", parsed.get("package")),
+        ):
+            if not isinstance(section, dict):
+                continue
+            lic = section.get("license")
+            if isinstance(lic, str) and CRATON_OSS_LICENSE.search(lic):
+                yield _dep_line(text, "license"), CRATON_RULE, f"SylphxAI/craton is strictly closed-source proprietary (DM #20); forbid OSS license '{lic}' in [{section_name}]."
+            lic_file = section.get("license-file")
+            if isinstance(lic_file, str) and CRATON_OSS_LICENSE_FILE.match(PurePosixPath(lic_file).name):
+                yield _dep_line(text, "license-file"), CRATON_RULE, f"SylphxAI/craton is strictly closed-source proprietary (DM #20); forbid OSS license-file '{lic_file}' in [{section_name}]."
+            if section_name == "workspace.package" and "publish" in section and section["publish"] is not False:
+                yield _dep_line(text, "publish"), CRATON_RULE, "SylphxAI/craton [workspace.package].publish must be false when declared (DM #20 closed-source proprietary)."
+        pkg_table = parsed.get("package")
+        if isinstance(pkg_table, dict) and (is_member or parts[0] == "arena"):
+            if pkg_table.get("publish") is not False:
+                line = _dep_line(text, "publish") if "publish" in pkg_table else 1
+                yield line, CRATON_RULE, "Every SylphxAI/craton crate must explicitly set publish = false under [package] (DM #20 closed-source proprietary)."
+        if is_root or is_member:
+            if is_root:
+                members = parsed.get("workspace", {}).get("members", [])
+                if isinstance(members, list):
+                    expected = {f"crates/{m}" for m in CRATON_MEMBERS}
+                    if set(members) != expected:
+                        yield 1, CRATON_RULE, "Root Cargo.toml [workspace].members must stay frozen to the exact 11 canonical 1+9+1 crates."
+            crate = parts[1] if is_member else None
+            for table in _runtime_dep_tables(parsed, is_root):
+                for key, spec in table.items():
+                    pkg = spec.get("package", key) if isinstance(spec, dict) else key
+                    if not isinstance(pkg, str):
+                        continue
+                    if _forbidden_dep(pkg):
+                        yield _dep_line(text, key), CRATON_RULE, f"Forbidden Layer-0 runtime/I/O/UI/engine dependency '{pkg}' in SylphxAI/craton."
+                    elif crate == CRATON_CORE and pkg.startswith("craton-"):
+                        yield _dep_line(text, key), CRATON_RULE, f"craton-core must have zero internal craton-* dependencies (found '{pkg}')."
+                    elif crate and crate != CRATON_CORE and pkg.startswith("craton-") and pkg != CRATON_CORE:
+                        yield _dep_line(text, key), CRATON_RULE, f"Strict internal DAG violation: '{crate}' may only depend on 'craton-core' (found '{pkg}')."
     if parts[0] == "crates" and PurePosixPath(path).suffix == ".rs":
         _, code, _ = architecture.source_views(text, ".rs")
         if parts[2:] == ("src", "lib.rs") and not _has_no_std(code):
@@ -229,6 +382,186 @@ def craton_findings(path, text, _added, architecture):
         std_lines = {text.count("\n", 0, m.start()) + 1 for m in CRATON_STD.finditer(code)}
         for line in sorted(std_lines):
             yield line, CRATON_RULE, "Keep crates/**/*.rs 100% no_std with zero std:: or explicit std imports."
+
+
+def contamination_path(path):
+    low = path.lower()
+    if (low.startswith((".github/actions/stack-conformance/",
+                        ".github/actions/literal-address-guard/",
+                        ".github/actions/auth-surface-guard/",
+                        ".github/stack-departures.d/"))
+            or low == ".github/stack-departures.txt"):
+        return False
+    parts = low.split("/")
+    *dirs, name = parts
+    if CONTAMINATION_EXEMPT_DIRS.intersection(dirs) or name in CONTAMINATION_LOCKFILES:
+        return False
+    p = PurePosixPath(name)
+    if p.stem in {"test", "tests"} or CONTAMINATION_TEST_OR_HISTORICAL_NAME.search(name):
+        return False
+    if any(CONTAMINATION_GUARD_PATH.search(part) for part in parts):
+        return False
+    return (p.suffix in CONTAMINATION_TEXT_SUFFIXES
+            or name in CONTAMINATION_NAMED_FILES
+            or name.startswith((".env.", "dockerfile.")))
+
+
+def _blank_regex(text, pattern, source_scope):
+    parts, last = [], 0
+    for match in pattern.finditer(text):
+        parts.append(text[last:match.start()])
+        parts.append(source_scope.blank(match.group()))
+        last = match.end()
+    return text if not parts else "".join(parts) + text[last:]
+
+
+def _mask_sql(text, source_scope):
+    clean_parts, code_parts = [], []
+    last_clean = last_code = 0
+    for match in SQL_TOKEN.finditer(text):
+        start, end, val = match.start(), match.end(), match.group()
+        masked = source_scope.blank(val)
+        code_parts.append(text[last_code:start])
+        code_parts.append(masked)
+        last_code = end
+        if val.startswith(("--", "/*")):
+            clean_parts.append(text[last_clean:start])
+            clean_parts.append(masked)
+            last_clean = end
+    code = text if not code_parts else "".join(code_parts) + text[last_code:]
+    clean = text if not clean_parts else "".join(clean_parts) + text[last_clean:]
+    return clean, code
+
+
+def _contamination_views(path, text, architecture):
+    p = PurePosixPath(path.lower())
+    suffix, name = p.suffix, p.name
+    scope = architecture.source_scope
+    if suffix in CONTAMINATION_DOC_SUFFIXES:
+        return _blank_regex(text, HTML_COMMENT, scope), "", True
+    if suffix in CONTAMINATION_HTML_SUFFIXES:
+        clean = _blank_regex(text, HTML_COMMENT, scope)
+        code = _blank_regex(clean, architecture.project_portability.LITERAL, scope)
+        return clean, code, False
+    if suffix == ".sql":
+        clean, code = _mask_sql(text, scope)
+        return clean, code, False
+    if suffix == ".json":
+        code = _blank_regex(text, architecture.project_portability.LITERAL, scope)
+        return text, code, False
+    if suffix in CONTAMINATION_HASH_COMMENT_SUFFIXES or name in CONTAMINATION_NAMED_FILES or name.startswith((".env.", "dockerfile.")):
+        clean, code = architecture.project_portability.views(text, ".sh", architecture.source_views)
+        return clean, code, False
+    view_suffix = ".ts" if suffix in {".jsonc", ".mts", ".cts", ".css", ".scss", ".less", ".proto"} else suffix
+    clean, code = architecture.project_portability.views(text, view_suffix, architecture.source_views)
+    return clean, code, False
+
+
+def _denylist_spans(clean, code, source_scope):
+    spans = []
+    bracket_source = code if code else clean
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    for pattern in (DENYLIST_ASSIGN, DENYLIST_KEY):
+        for match in pattern.finditer(clean):
+            line_end = clean.find("\n", match.end())
+            if line_end < 0:
+                line_end = len(clean)
+            end = line_end
+            for idx in range(match.end(), line_end):
+                ch = bracket_source[idx]
+                if ch == ";":
+                    end = idx + 1
+                    break
+                if ch in pairs:
+                    closed = source_scope.balanced_end(bracket_source, idx + 1, ch, pairs[ch])
+                    end = closed if closed is not None else line_end
+                    break
+            spans.append((match.start(), end))
+    return spans
+
+
+def _in_csp_literal(clean, code, suffix, pos, architecture):
+    for start, end in source_literals(clean, code, suffix, architecture):
+        if end <= pos:
+            continue
+        if start > pos:
+            break
+        if CSP.match(clean, literal_start(clean, start, end) + 1):
+            return True
+        header = CSP_HEADER.search(clean, max(0, start - 150), start)
+        if header and code[header.start("separator")] == header["separator"]:
+            return True
+    return False
+
+
+def _contamination_reason(token, is_phrase):
+    if is_phrase:
+        return (f"Cross-entity legal/brand contamination '{token}' is banned; "
+                "use the customer-facing legal entity's own registered name.")
+    if token in CONTAMINATION_RETIRED_HOSTS:
+        return f"Retired split API hostname '{token}' is banned; route through unified 'api.sylphx.com' instead."
+    if token == "cname.sylphx.com":
+        return ("Internal platform CNAME target 'cname.sylphx.com' is banned outside SylphxAI/sylphx and "
+                "SylphxAI/infra; never expose Sylphx plumbing across entities or products.")
+    return ("Cross-entity brand contamination 'mark.sylphx.com' is banned outside SylphxAI's own Mark/org "
+            "surfaces; use this product's own assets.")
+
+
+def contamination_findings(path, text, added, architecture, *, repository=""):
+    repo = repository.lower()
+    owner, sep, name = repo.partition("/")
+    if not sep or not name or owner not in GROUP_ORGS or not added:
+        return
+    lower = text.lower()
+    if "sylphx.com" not in lower and "sylphx money" not in lower:
+        return
+    if architecture.source_scope.compiler_generated(text):
+        return
+    try:
+        clean, code, is_doc = _contamination_views(path, text, architecture)
+    except ValueError:
+        return
+    if not CONTAMINATION_TOKEN.search(clean):
+        return
+    in_dot_github = ".github" in path.lower().split("/")[:-1]
+    deny_spans = () if is_doc else _denylist_spans(clean, code, architecture.source_scope)
+    suffix = PurePosixPath(path).suffix
+    emitted = set()
+    for match in CONTAMINATION_TOKEN.finditer(clean):
+        is_phrase = match.group("phrase") is not None
+        token = "trading as Sylphx Money" if is_phrase else match.group("host").lower()
+        if token == "mark.sylphx.com":
+            if in_dot_github or repo in MARK_OWNERS or (repo == "sylphxai/.github" and path.lower() == "profile/readme.md"):
+                continue
+        elif token == "cname.sylphx.com":
+            if in_dot_github or repo in CNAME_OWNERS:
+                continue
+        elif is_phrase:
+            if in_dot_github or repo in SYLPHX_MONEY_OWNERS:
+                continue
+        line = clean.count("\n", 0, match.start()) + 1
+        if line not in added:
+            continue
+        if any(s <= match.start() < e for s, e in deny_spans):
+            continue
+        line_start = clean.rfind("\n", 0, match.start()) + 1
+        line_end = clean.find("\n", match.end())
+        line_text = clean[line_start:len(clean) if line_end < 0 else line_end]
+        if is_doc:
+            active_dest = bool(DOC_ACTIVE_DEST.search(line_text))
+            if not active_dest and (DOC_PROHIBITION.search(line_text) or NEGATIVE_CODE_LINE.search(line_text)):
+                continue
+        else:
+            if suffix.lower() in C_FAMILY_SUFFIXES and C_STYLE_COMMENT_LINE.match(line_text):
+                continue
+            if NEGATIVE_CODE_LINE.search(line_text):
+                continue
+            if token in CONTAMINATION_RETIRED_HOSTS and code and _in_csp_literal(clean, code, suffix, match.start(), architecture):
+                continue
+        key = (line, token)
+        if key not in emitted:
+            emitted.add(key)
+            yield line, CONTAMINATION_RULE, _contamination_reason(token, is_phrase)
 
 
 def findings(path, text, added, architecture, *, engine=False):
