@@ -492,15 +492,30 @@ def remote_ancestors(repo, sha):
         yield sha
 
 
+def has_successful_check(repo, sha, name):
+    """The commit-scoped check list can eliminate candidates, never authenticate one."""
+    # The latest check in the list can belong to a different workflow or attempt.
+    # Read all matches; only sha_verdict can identify the authoritative producer.
+    query = urlencode({"check_name": name, "app_id": ACTIONS_APP_ID, "filter": "all"})
+    checks = paged(f"repos/{repo}/commits/{sha}/check-runs?{query}", "check_runs")
+    return any(
+        check.get("head_sha") == sha and check.get("name") == name
+        and check.get("status") == "completed" and check.get("conclusion") == "success"
+        and isinstance(app := check.get("app"), dict)
+        and app.get("id") == ACTIONS_APP_ID and app.get("slug") == "github-actions"
+        for check in checks
+    )
+
+
 def last_verified(repo, branch, workflow, head="HEAD", name="verified", remote=False):
     """The newest first-parent ancestor with an authenticated success, or "".
 
-    Starts at the head's parent and reads one exact commit per ancestor until
-    the first success, so the cost follows the unverified range, not the
-    history. A commit without a success is walked over and stays in the range.
+    Starts at the head's parent. Commits without a successful check stay in
+    the unverified range without a Jobs API lookup. A successful check is
+    only a hint: the existing run, job and check proof still decides the base.
     """
     for sha in remote_ancestors(repo, head) if remote else local_ancestors(head):
-        if sha_verdict(repo, branch, workflow, sha, name) == "success":
+        if has_successful_check(repo, sha, name) and sha_verdict(repo, branch, workflow, sha, name) == "success":
             return sha
     return ""
 

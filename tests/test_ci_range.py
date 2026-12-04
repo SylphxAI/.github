@@ -207,7 +207,12 @@ run = dict(id=5, workflow_id=6, check_suite_id=8, run_attempt=1, repository=iden
            event="push", head_branch="main", path=".github/workflows/ci.yml", head_sha=verified)
 job = dict(id=9, run_id=5, run_attempt=1, head_sha=verified, name="verified", status="completed", conclusion="success",
            check_run_url="https://api.github.com/repos/o/r/check-runs/77")
-if "/jobs?" in path:
+if "/check-runs?" in path:
+    sha = path.split("/commits/", 1)[1].split("/", 1)[0]
+    checks = [dict(id=77, app=dict(id=15368, slug="github-actions"), head_sha=sha,
+                   name="verified", status="completed", conclusion="success")] if sha == verified else []
+    body = dict(total_count=len(checks), check_runs=checks)
+elif "/jobs?" in path:
     body = dict(total_count=1, jobs=[job])
 elif "/check-runs/" in path:
     body = dict(id=77, app=dict(id=15368, slug="github-actions"), head_sha=verified, name="verified",
