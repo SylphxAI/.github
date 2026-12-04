@@ -177,7 +177,8 @@ def source_profile(tree):
                                     ("deployment_ratchets", {"CRONJOB_BOUNDS_RULE", "OPT_OUT_TTL_RULE"}),
                                     ("platform_ratchets", {"APP_RULE", "ENGINE_RULE", "CRATON_RULE", "CONTAMINATION_RULE",
                                                            "OBSERVABILITY_SDK_RULE", "SILENT_SWALLOW_RULE",
-                                                           "CONFLICT_SWALLOW_RULE", "MIGRATION_STATE_RULE"})):
+                                                           "CONFLICT_SWALLOW_RULE", "MIGRATION_STATE_RULE",
+                                                           "INFRA_WORKLOAD_RULE"})):
             if name in line_sources:
                 rules |= {node.value.value for node in ast.parse(line_sources[name]).body
                           if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
