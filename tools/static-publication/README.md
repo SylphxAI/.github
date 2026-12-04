@@ -68,3 +68,23 @@ process crashes before/after pointer switching and during rollback, public read
 permissions under a private umask, and pointer permissions through rollback. They are
 filesystem acceptance cases; a consuming deployment must supply actual public
 readback and runtime load evidence before claiming installed delivery.
+
+## Publish to scoped Storage
+
+Pass a Storage(api_origin, bucket, api_key, prefix=...) instance instead of a
+filesystem root to the same publish or publish_pointer entry point. Supply an
+environment-scoped data:read / data:write key from the deployment credential
+binding. Keep the durable state directory private and shared by jobs for the
+same bucket and prefix.
+
+The adapter conditionally creates immutable files, verifies each returned
+SHA-256 and version, and publishes only those exact versions. Multipart uses
+replayable operation IDs. An already-public parent pointer is required.
+Activation compares the parent SHA-256 and exact Storage version; rollback
+compares the version this attempt installed. A lost write response is reconciled
+via the original operation receipt, not byte equality.
+
+Candidate, serving and rollback checks use an independently configured public
+CDN URL without Storage credentials. Read back the public pointer and its
+selected bytes before accepting a change. The adapter does not provision domains
+or set CDN cache policy.
