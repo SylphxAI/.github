@@ -1,0 +1,184 @@
+name: App fast CI
+
+# Reusable control-plane CI entry point for application repositories:
+# runs exact-tree merge-queue short-circuiting, affected-only lane planning,
+# and lightweight repository policy/conformance gates in ONE sylphx-linux-control
+# job (<15s startup) so standard/large build runners stay dedicated to affected
+# build and test lanes (see docs/app-fast-ci.md).
+
+on:
+  workflow_call:
+    inputs:
+      lanes:
+        description: >
+          Newline-separated affected-only lane rules passed to ci-range
+          (`name: pattern pattern ...`, supporting `!` exclusions).
+        required: false
+        type: string
+        default: ''
+      global-patterns:
+        description: >
+          Optional whitespace-separated global path globs passed to ci-range.
+          Defaults to empty so unrelated workflow/meta edits do not fan out
+          across every build lane.
+        required: false
+        type: string
+        default: ''
+      only:
+        description: Optional comma-separated lane names to force via ci-range.
+        required: false
+        type: string
+        default: ''
+      check-name:
+        description: Trusted PR check name reused by tree-verified-check on merge_group.
+        required: false
+        type: string
+        default: ci-ok
+      runner:
+        description: >
+          Self-hosted sylphx-linux-control (default), or ubuntu-latest for an
+          affirmatively public repository.
+        required: false
+        type: string
+        default: sylphx-linux-control
+      run-stack-conformance:
+        description: Run stack-conformance@main inside the control-plane job.
+        required: false
+        type: boolean
+        default: true
+      stack-baseline:
+        description: Optional repository-relative stack departures baseline path.
+        required: false
+        type: string
+        default: .github/stack-departures.txt
+      auth-surface:
+        description: Optional auth-surface mode forwarded to stack-conformance (off, diff, full).
+        required: false
+        type: string
+        default: 'off'
+      auth-baseline:
+        description: Optional auth-surface departures baseline path (full mode only).
+        required: false
+        type: string
+        default: ''
+      run-workflow-lint:
+        description: Run workflow-lint@main inside the control-plane job.
+        required: false
+        type: boolean
+        default: true
+      workflow-lint-mode:
+        description: Contract mode forwarded to workflow-lint (enforce or report-only).
+        required: false
+        type: string
+        default: enforce
+      workflow-lint-ignore:
+        description: Optional newline-separated actionlint ignore regexes.
+        required: false
+        type: string
+        default: ''
+      run-identifiers:
+        description: Run identifiers@main (UUIDv7 added-line guard) inside the control-plane job.
+        required: false
+        type: boolean
+        default: true
+      identifiers-exclude:
+        description: Optional newline-separated git pathspecs excluded from identifiers@main.
+        required: false
+        type: string
+        default: ''
+      run-chat-senders:
+        description: Run chat-senders@main (direct chat-API guard) inside the control-plane job.
+        required: false
+        type: boolean
+        default: true
+      timeout-minutes:
+        description: Control-plane job timeout in minutes.
+        required: false
+        type: number
+        default: 10
+    outputs:
+      short-circuit:
+        description: '"true" when merge_group matches a fresh, trusted PR tree proof.'
+        value: ${{ jobs.plan.outputs.short-circuit }}
+      matched-commit:
+        description: Verified PR head SHA on a short-circuit hit, or empty.
+        value: ${{ jobs.plan.outputs.matched-commit }}
+      tree-sha:
+        description: Verified Git tree SHA on a short-circuit hit, or empty.
+        value: ${{ jobs.plan.outputs.tree-sha }}
+      base:
+        description: Base commit SHA selected by ci-range (empty on short-circuit).
+        value: ${{ jobs.plan.outputs.base }}
+      run:
+        description: JSON object mapping each declared lane name to a boolean (or {} on short-circuit).
+        value: ${{ jobs.plan.outputs.run }}
+      changed:
+        description: Changed files reported by ci-range (empty on short-circuit).
+        value: ${{ jobs.plan.outputs.changed }}
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+  actions: read
+
+jobs:
+  plan:
+    name: Fast CI plan and policy
+    runs-on: ${{ github.event.repository.visibility == 'public' && inputs.runner == 'ubuntu-latest' && 'ubuntu-latest' || 'sylphx-linux-control' }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    outputs:
+      short-circuit: ${{ steps.tree.outputs.short-circuit || 'false' }}
+      matched-commit: ${{ steps.tree.outputs.matched-commit || '' }}
+      tree-sha: ${{ steps.tree.outputs.tree-sha || '' }}
+      base: ${{ steps.range.outputs.base || '' }}
+      run: ${{ steps.range.outputs.run || '{}' }}
+      changed: ${{ steps.range.outputs.changed || '' }}
+    steps:
+      - name: Check exact-tree merge-queue reuse
+        id: tree
+        uses: SylphxAI/.github/.github/actions/tree-verified-check@main
+        with:
+          check-name: ${{ inputs.check-name }}
+
+      - name: Checkout repository
+        if: steps.tree.outputs.short-circuit != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Plan affected lanes
+        id: range
+        if: steps.tree.outputs.short-circuit != 'true'
+        uses: SylphxAI/.github/.github/actions/ci-range@main
+        with:
+          lanes: ${{ inputs.lanes }}
+          global-patterns: ${{ inputs.global-patterns }}
+          only: ${{ inputs.only }}
+
+      - name: Stack and architecture conformance
+        if: steps.tree.outputs.short-circuit != 'true' && inputs.run-stack-conformance
+        uses: SylphxAI/.github/.github/actions/stack-conformance@main
+        with:
+          base: ${{ steps.range.outputs.base }}
+          baseline: ${{ inputs.stack-baseline }}
+          auth-surface: ${{ inputs.auth-surface }}
+          auth-baseline: ${{ inputs.auth-baseline }}
+
+      - name: Lint workflows and enforce anti-CI-theater rules
+        if: steps.tree.outputs.short-circuit != 'true' && inputs.run-workflow-lint
+        uses: SylphxAI/.github/.github/actions/workflow-lint@main
+        with:
+          contract-mode: ${{ inputs.workflow-lint-mode }}
+          ignore: ${{ inputs.workflow-lint-ignore }}
+
+      - name: Enforce UUIDv7 identifiers on added lines
+        if: steps.tree.outputs.short-circuit != 'true' && inputs.run-identifiers
+        uses: SylphxAI/.github/.github/actions/identifiers@main
+        with:
+          exclude: ${{ inputs.identifiers-exclude }}
+
+      - name: Guard against direct chat-API hosts
+        if: steps.tree.outputs.short-circuit != 'true' && inputs.run-chat-senders
+        uses: SylphxAI/.github/.github/actions/chat-senders@main
