@@ -92,11 +92,12 @@ jobs:
           base-ref: ${{ github.event.inputs.code-base }}
           head-ref: ${{ github.event.inputs.code-merge || github.sha }}
 
-  # Browser coverage waits for the gate; pure backend edits skip this runner.
+  # Synchronous PR/queue browser coverage must fit on standard or large.
+  # Put heavyweight verification after merge; pure backend edits skip this lane.
   console:
     needs: [plan, gate]
     if: fromJSON(needs.plan.outputs.run).console
-    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-xlarge-merge' || 'sylphx-linux-xlarge' }}
+    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-large-merge' || 'sylphx-linux-large' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

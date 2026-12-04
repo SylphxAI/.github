@@ -512,7 +512,7 @@ runs:
     run: |
       set -euo pipefail
       mkdir -p "$RUNNER_TEMP/red-main"
-      for program in infra confirm migration hold prev window proof gate junit culprit; do
+      for program in infra confirm migration hold prev window proof gate junit culprit freshness; do
         install -m 600 "$PROGRAMS/$program.py" "$RUNNER_TEMP/red-main/$program.py"
       done
       install -m 600 "$PROGRAMS/revert_guard.py" "$RUNNER_TEMP/red-main/revert-guard.py"
@@ -699,6 +699,30 @@ runs:
       fi
       echo "::error::$reason"
       exit 1
+    shell: bash
+  - name: Retire stale owned revert pull requests
+    if: ${{ inputs.mode == 'repair' && (steps.gate.outputs.proceed == 'true' && (steps.key.outputs.mode == 'revert' || steps.key.outputs.mode
+      == 'revert_pr_unarmed') && steps.broker-token.outputs.token != '') }}
+    env:
+      TRUNK: ${{ inputs.trunk || github.event.repository.default_branch || 'main' }}
+      REPO: ${{ github.repository }}
+      RUN_STORE_JUNIT: ${{ github.workspace }}/.red-main-store/.github/actions/run-store/get-junit.py
+      VERIFY_WORKFLOW: ${{ inputs.verify-workflow }}
+      VERIFY_CHECK_NAME: ${{ inputs.verify-check-name || 'verified' }}
+      MAX_CANDIDATES: ${{ inputs.max-candidates }}
+      LANE_INPUT: ${{ inputs.lane-input }}
+      CANDIDATE_TIMEOUT_MINUTES: ${{ inputs.candidate-timeout-minutes }}
+      REVERT_WINDOW: ${{ inputs.revert-window }}
+      MAX_REVERT_COMMITS: '250'
+      GH_TOKEN: ${{ steps.broker-token.outputs.token }}
+      ACTIONS_TOKEN: ${{ github.token }}
+      APP_SLUG: ${{ steps.broker-token.outputs.app-slug }}
+    run: |
+      set -euo pipefail
+      . "$RUNNER_TEMP/red-main/lib.sh"
+      require_grant pull-requests "pull requests: write" "retiring stale owned revert pull requests"
+      python3 "$WORK_DIR/freshness.py" reconcile "$REPO" "$TRUNK" "$VERIFY_WORKFLOW" \
+        "$VERIFY_CHECK_NAME" "$APP_SLUG"
     shell: bash
   - name: Resolve the verify run that failed
     id: run
@@ -1666,6 +1690,7 @@ runs:
         say "**No action:** the revert conflicts with $TRUNK ($(head -c 200 "$WORK_DIR/revert.err" | tr '\n' ' ')); a person must decide."
         exit 0
       fi
+      require_current_revert
       # A new run attempt opens a new branch and pull request. A rejected
       # push preserves the remote branch and stops this attempt.
       if ! push_branch "$branch" 2>"$WORK_DIR/push.err"; then
@@ -1694,10 +1719,15 @@ runs:
         for sha in "${shas[@]}"; do printf "| \`%s\` |\n" "$sha"; done
         printf '%s\n' ""
         printf '%s\n' "This revert was opened automatically; the change can be re-landed once fixed."
+        if [ -s "$WORK_DIR/target-units.tsv" ]; then
+          python3 "$WORK_DIR/freshness.py" marker "$REPO" "$TRUNK" "$VERIFY_WORKFLOW" \
+            "$VERIFY_CHECK_NAME" "$APP_SLUG" --targets "$WORK_DIR/target-units.tsv"
+        fi
       } >"$WORK_DIR/revert-body.md"
       payload=$(jq -n --arg title "$title" --arg head "$branch" --arg base "$TRUNK" \
         --arg body "$(cat "$WORK_DIR/revert-body.md")" \
         '{title: $title, head: $head, base: $base, body: $body, draft: false}')
+      require_current_revert
       if ! number=$(gh api --method POST "repos/$REPO/pulls" --input - <<<"$payload" --jq '.number' 2>"$WORK_DIR/pr.err"); then
         write_refused "$(cat "$WORK_DIR/pr.err")" "pull requests: write" "opening the revert pull request" || true
         say "**Blocked:** the revert pull request was not opened."
@@ -1715,6 +1745,7 @@ runs:
       fi
       if [ "$MODE" = revert_pr_unarmed ]; then
         state_set revert-pr "$number"
+        require_current_revert "$number"
         say "Revert pull request [#$number](https://github.com/$REPO/pull/$number) is open and NOT armed (\`on_red = revert_pr_unarmed\`): a person decides whether and when it merges."
         alert_body="\`$TRUNK\` is red at \`$HEAD_SHA\` ($VERIFY_WORKFLOW, lane(s) \`${FAILED_LANES:-unknown}\`, [run]($RUN_URL)). Culprit: \`$first\`. A revert pull request, #$number, is open and not armed: it will not merge until a person decides. Merge it, or fix forward."
         if [ -z "$culprit" ]; then
@@ -1747,6 +1778,7 @@ runs:
         fi
         exit 0
       fi
+      require_current_revert "$number"
       if gh pr merge --auto "$number" --repo "$REPO" </dev/null >/dev/null 2>"$WORK_DIR/auto.err"; then
         say "Revert pull request [#$number](https://github.com/$REPO/pull/$number) is armed for auto-merge (no strategy flag: the queue decides)."
       else
@@ -1804,23 +1836,19 @@ runs:
             jump=no
           fi
           if [ "$jump" = "yes" ] && [ "$queued" = "true" ]; then
-            entry_id=$(gh api graphql \
-              -f query="query(\$owner:String!,\$name:String!,\$n:Int!){repository(owner:\$owner,name:\$name){pullRequest(number:\$n){mergeQueueEntry{id}}}}" \
-              -f owner="$owner" -f name="$name" -F n="$number" \
-              --jq '.data.repository.pullRequest.mergeQueueEntry.id // empty' 2>/dev/null || true)
-            if [ -n "$entry_id" ]; then
-              if jump_mutation "mutation(\$id:ID!){dequeuePullRequest(input:{id:\$id}){pullRequest{number}}}" \
-                   "$entry_id" '.data.dequeuePullRequest.pullRequest.number' >/dev/null 2>"$WORK_DIR/jump.err"; then
-                sleep 15
-              else
-                write_refused "$(cat "$WORK_DIR/jump.err")" "pull requests: write" "the dequeue before the jump" || true
-                state_set incomplete "dequeue failed"
-                say "**Blocked:** the queue entry could not be dequeued first, so the jump was not attempted; auto-merge stays armed."
-                jump=no
-              fi
+            require_current_revert "$number"
+            if jump_mutation "mutation(\$id:ID!){dequeuePullRequest(input:{id:\$id}){mergeQueueEntry{id}}}" \
+                 "$node_id" '.data.dequeuePullRequest.mergeQueueEntry.id' >/dev/null 2>"$WORK_DIR/jump.err"; then
+              sleep 15
+            else
+              write_refused "$(cat "$WORK_DIR/jump.err")" "pull requests: write" "the dequeue before the jump" || true
+              state_set incomplete "dequeue failed"
+              say "**Blocked:** the queue entry could not be dequeued first, so the jump was not attempted; auto-merge stays armed."
+              jump=no
             fi
           fi
           if [ "$jump" = "yes" ]; then
+            require_current_revert "$number"
             if jump_mutation "mutation(\$id:ID!){enqueuePullRequest(input:{pullRequestId:\$id,jump:true}){mergeQueueEntry{position state}}}" \
                  "$node_id" '.data.enqueuePullRequest.mergeQueueEntry.position' >"$WORK_DIR/jump.out" 2>"$WORK_DIR/jump.err"; then
               # A jumped entry can sit at the tail for up to a minute
