@@ -355,7 +355,7 @@ def publish_pointer(root, state_root, change, expected_change_sha, pointer_bytes
     ``verify_local`` runs inside the pointer lock immediately before replacement
     and acceptance; use it only for fast local preconditions, not network reads.
     """
-    if (set(change) != {"targetPointer", "parentPointerSha256", "pointerSha256", "source"}
+    if (set(change) - {"protectedPointers"} != {"targetPointer", "parentPointerSha256", "pointerSha256", "source"}
             or not re.fullmatch(r"[a-f0-9]{64}", change["parentPointerSha256"])
             or digest(canonical(change)) != expected_change_sha
             or digest(pointer_bytes) != change["pointerSha256"]):
@@ -398,25 +398,108 @@ class _BucketJournal:
         self.version = record["version"]
 
 
+
+# A terminal receipt permits the next writer. An unresolved transaction is
+# recovered by its original operation, not by a time-based lock steal: the
+# previous runner may have submitted a CAS whose response was lost.
+_TERMINAL = frozenset({"ACCEPTED", "ROLLED_BACK", "SUPERSEDED", "REFUSED"})
+
+
+def _attempt(storage, name, package):
+    if not isinstance(package, str) or not re.fullmatch(r"[a-f0-9]{64}", package):
+        raise Refused("Publication journal requires an exact SHA-256 identity")
+    if relative(name).parts[0] == ".publication":
+        raise Refused("Publication state namespace is reserved")
+    return _BucketJournal(storage, name, package)
+
+
+def read_publication_journal(storage, target, attempt_sha256, *, parent_sha256,
+                             pointer_sha256, require_accepted=True):
+    """Authenticated readback for a later phase; never reads a public locator."""
+    journal = _attempt(storage, target, attempt_sha256).load(initial=True)
+    if (journal is None or journal.get("targetPointer") != target
+            or journal.get("packageSha256") != attempt_sha256
+            or journal.get("pointerSha256") != pointer_sha256
+            or (require_accepted and (journal.get("state") != "ACCEPTED"
+                                     or not journal.get("installedVersion")))):
+        raise Refused("Missing exact publication receipt for this phase")
+    parent = _journal_parent(journal)
+    if digest(parent) != parent_sha256:
+        raise Refused("Publication receipt captured another parent")
+    return _public_receipt(journal), parent
+
+
+def _journal_parent(journal):
+    return base64.b64decode(journal["parentBytes"], validate=True)
+
+
+def _public_receipt(journal):
+    return {key: value for key, value in journal.items() if key != "parentBytes"}
+
+
+def _claim_scope(storage, name, package, receipt):
+    key = storage._key(".publication/fence-v1.json")
+    claim = {"target": name, "attempt": package}
+    held = storage._read(key)
+    expected = "0"
+    if held is not None:
+        raw, record = held
+        if record.get("visibility") != "private":
+            raise Refused("Publication fence must stay private")
+        owner = json.loads(raw)
+        if owner == claim:
+            receipt.load()
+            return
+        previous = _attempt(storage, owner["target"], owner["attempt"]).load(initial=True)
+        if (previous is None or previous.get("targetPointer") != owner["target"]
+                or previous.get("packageSha256") != owner["attempt"]
+                or previous.get("state") not in _TERMINAL):
+            raise Refused("Another publication owns this scope; resume its exact attempt first")
+        expected = record["version"]
+    current = receipt.load()
+    if current is None or current.get("state") in _TERMINAL:
+        raise Refused("Only an unfinished attempt may acquire the publication fence")
+    value = canonical(claim)
+    effect = digest(canonical([key, expected, digest(value)]))
+    result = storage._write(key, value, expected, effect)
+    if result.get("visibility") != "private":
+        raise Refused("Publication fence must stay private")
+    receipt.load()
+
+
+def _protected_pointers(root, release):
+    guards = release.get("protectedPointers", {})
+    if not isinstance(guards, dict) or (guards and not isinstance(root, Storage)):
+        raise Refused("Protected pointers require a scoped Storage transaction")
+    target = release["targetPointer"]
+    directory = release.get("releaseDirectory")
+    for name, sha in guards.items():
+        if (name == target or relative(name).parts[0] == ".publication"
+                or (directory is not None and name.startswith(directory + "/"))
+                or not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{64}", sha)):
+            raise Refused("Invalid protected pointer declaration")
+    return guards
+
 def _publish_pointer(root, state_root, release, pointer_bytes, key, verify_candidate, verify_serving,
                      checkpoint, verify_rollback, prepare=lambda: None, verify_local=lambda: None):
     if verify_rollback is None:
         raise Refused("Rollback readback callback is required before publication")
     name = release["targetPointer"]
     remote = isinstance(root, Storage)
+    guards = _protected_pointers(root, release)
     if remote:
         for path in [name, release.get("releaseDirectory") or name]:
             if relative(path).parts[0] == ".publication":
                 raise Refused("Publication state namespace is reserved")
         store_id = [root.bucket, root.prefix]
-        receipt = _BucketJournal(root, name, key)
+        receipt = _attempt(root, name, key)
         load = receipt.load
         store = receipt.save
         lock = nullcontext
         read = lambda: root.pointer(name)
 
         def parent(journal):
-            return base64.b64decode(journal["parentBytes"], validate=True)
+            return _journal_parent(journal)
 
         def capture(body):
             return {"parentBytes": base64.b64encode(body).decode()}
@@ -453,6 +536,20 @@ def _publish_pointer(root, state_root, release, pointer_bytes, key, verify_candi
             durable_write(backup_path, body)
             return {}
 
+    def observe_guards():
+        versions = {}
+        for sibling, expected in guards.items():
+            body, version = root.pointer(sibling)
+            if digest(body) != expected:
+                raise Refused("Protected pointer differs from the admitted digest")
+            versions[sibling] = version
+        return versions
+
+    def verify_guards(journal):
+        verify_local()
+        if observe_guards() != journal.get("protectedVersions", {}):
+            raise Refused("Protected pointer version changed during publication")
+
     def save(journal, state):
         journal["state"] = state
         store(journal)
@@ -461,7 +558,10 @@ def _publish_pointer(root, state_root, release, pointer_bytes, key, verify_candi
     def confirm_rollback(journal):
         if verify_rollback is None:
             raise Refused("Rollback readback is required")
-        verify_rollback(release, parent(journal))
+        previous = parent(journal)
+        if digest(previous) != release["parentPointerSha256"]:
+            raise Refused("Rollback bytes differ from captured parent")
+        verify_rollback(release, previous)
         with lock():
             restored, version = read()
             if digest(restored) == release["parentPointerSha256"] and version == journal.get("rollbackVersion"):
@@ -473,10 +573,13 @@ def _publish_pointer(root, state_root, release, pointer_bytes, key, verify_candi
         journal = load(initial=True)
         current, version = read()
         if journal is not None:
-            if journal["packageSha256"] != key or journal["pointerSha256"] != digest(pointer_bytes):
+            if (journal.get("targetPointer") != name or journal.get("packageSha256") != key
+                    or journal.get("pointerSha256") != digest(pointer_bytes)):
                 raise Refused("Journal does not identify this publication")
-            if journal["state"] in ("ROLLED_BACK", "SUPERSEDED", "REFUSED"):
+            if journal["state"] in _TERMINAL - {"ACCEPTED"}:
                 raise Refused("Publication is terminal: " + journal["state"])
+            if remote and journal["state"] not in ("PREPARED", "ACCEPTED"):
+                _claim_scope(root, name, key, receipt)
             if current == pointer_bytes:
                 if version is not None and journal.get("installedVersion") != version:
                     if journal["state"] not in ("SWITCHING", "SWITCHED"):
@@ -513,7 +616,11 @@ def _publish_pointer(root, state_root, release, pointer_bytes, key, verify_candi
                        "pointerSha256": digest(pointer_bytes), "targetPointer": release["targetPointer"],
                        "releaseDirectory": release.get("releaseDirectory"),
                        "parentVersion": version, **metadata(), **capture(current)}
+            if guards:
+                journal["protectedVersions"] = observe_guards()
             save(journal, "PREPARED")
+        if remote and journal["state"] == "PREPARED":
+            _claim_scope(root, name, key, receipt)
         prepare()
 
     if journal["state"] == "ROLLING_BACK":
@@ -536,16 +643,16 @@ def _publish_pointer(root, state_root, release, pointer_bytes, key, verify_candi
     if journal["state"] == "ACCEPTED":
         verify_serving(release)
         with lock():
-            verify_local()
+            verify_guards(journal)
             if read() != (pointer_bytes, journal.get("installedVersion")):
                 raise Refused("Accepted pointer changed during readback")
-        return journal
+        return _public_receipt(journal)
 
     try:
         verify_candidate(release)
         with lock():
             current, version = read()
-            verify_local()
+            verify_guards(journal)
             if digest(current) == release["parentPointerSha256"]:
                 if version != journal.get("parentVersion"):
                     raise Refused("The exact parent version changed while the candidate was verified")
@@ -558,12 +665,12 @@ def _publish_pointer(root, state_root, release, pointer_bytes, key, verify_candi
                 raise Refused("Pointer changed while candidate was verified")
         verify_serving(release)
         with lock():
-            verify_local()
+            verify_guards(journal)
             if read() != (pointer_bytes, journal.get("installedVersion")):
                 save(journal, "SUPERSEDED")
                 raise Refused("Pointer changed before serving acceptance")
             save(journal, "ACCEPTED")
-        return journal
+        return _public_receipt(journal)
     except Exception:
         rolled_back = False
         with lock():

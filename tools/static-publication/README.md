@@ -92,3 +92,26 @@ Candidate, serving and rollback checks use an independently configured public
 CDN URL without Storage credentials. Read back the public pointer and its
 selected bytes before accepting a change. The adapter does not provision domains
 or set CDN cache policy.
+
+### Coordinating related pointers and resuming a later phase
+
+Pointer-only changes can seal a protectedPointers map (relative sibling key to
+expected SHA-256) in the same change digest. Every Storage publication in a
+bucket/prefix participates in a private CAS fence. It holds that scope from
+candidate proof through target CAS, serving proof and acceptance or rollback.
+The journal pins the siblings' exact versions; identical bytes at a newer
+version do not satisfy the proof. All pointer writers must use this publisher
+and the same scope. The fence does not make several public object writes one
+atomic update or control writers that bypass the publisher.
+
+Use read_publication_journal(storage, target, attempt_sha256,
+parent_sha256=..., pointer_sha256=...) to read an accepted prior phase and its
+exact original parent bytes through authenticated Storage. To resume an
+unfinished attempt explicitly, pass require_accepted=False and rerun the
+sealed change. Public readback remains independent. The parent bytes are
+excluded from the returned publication receipt and must not be logged.
+
+A crashed owner keeps the fence until a fresh runner resumes the same sealed
+attempt. An unrelated runner cannot steal it on a timer: the original request
+might have committed without a response. Keep the sealed input available for
+recovery and keep the .publication/ prefix private.
