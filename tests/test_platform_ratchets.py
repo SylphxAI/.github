@@ -667,7 +667,7 @@ class PlatformGitTest(unittest.TestCase):
             "crates/api/src/client.rs": 'pub const OLD: &str = "https://api.events.sylphx.com/v1";\npub fn ok() { let _ = 1; }\n',
             "docs/adr/001-legacy.md": "Migrated away from api.data.sylphx.com and cname.sylphx.com.\n",
             "CHANGELOG.md": "- Removed mark.sylphx.com and trading as Sylphx Money.\n",
-            "migrations/001_backfill.sql": "UPDATE t SET u = replace(u, 'api.data.sylphx.com', 'api.sylphx.com');\n",
+            "migrations/20261204120000_backfill.sql": "UPDATE t SET u = replace(u, 'api.data.sylphx.com', 'api.sylphx.com');\n",
             "tests/guard.test.ts": 'expect(body).not.toContain("api.events.sylphx.com");\n',
             "src/security/deny_list.ts": 'export const BANNED = ["mark.sylphx.com", "cname.sylphx.com"];\n',
             "src/check.ts": 'const FORBIDDEN_HOSTS = [\n  "api.data.sylphx.com",\n  "mark.sylphx.com",\n];\n',

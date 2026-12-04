@@ -185,6 +185,9 @@ printf 'path=broker\npresent=no\nwrite=yes\nmode=%s\n' "$DECLARED_MODE" >>"$GITH
             if key == 'GH_TOKEN' and sid not in ('gate', 'grant-notice') and name not in handler_alerts:
                 value = '${{ steps.broker-token-act.outputs.token }}' if sid == 'revert' or name == 'Record what the handler did' else '${{ steps.broker-token.outputs.token }}'
             step['env'][key] = value
+        if name == 'Retire stale owned revert pull requests':
+            step['if'] = step['if'].replace("(steps.app-token.outputs.token != '' || steps.broker-token.outputs.token != '')",
+                                               "steps.broker-token.outputs.token != ''")
         if sid == 'grant-notice':
             step['if'] = "always() && steps.gate.outputs.proceed == 'true' && (steps.broker-token.outcome == 'failure' || steps.probe.outcome == 'failure')"
             step['run'] = step['run'].replace('the App token mint for $REPO failed: the builder App installation does not grant contents, issues, pull-requests and workflows write, or has no installation on this repository', 'the Broker token exchange for $REPO failed; inspect the named exchange reason and exact CI/TrustPolicy grant')

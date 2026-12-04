@@ -702,7 +702,7 @@ runs:
     shell: bash
   - name: Retire stale owned revert pull requests
     if: ${{ inputs.mode == 'repair' && (steps.gate.outputs.proceed == 'true' && (steps.key.outputs.mode == 'revert' || steps.key.outputs.mode
-      == 'revert_pr_unarmed') && (steps.app-token.outputs.token != '' || steps.broker-token.outputs.token != '')) }}
+      == 'revert_pr_unarmed') && steps.broker-token.outputs.token != '') }}
     env:
       TRUNK: ${{ inputs.trunk || github.event.repository.default_branch || 'main' }}
       REPO: ${{ github.repository }}
