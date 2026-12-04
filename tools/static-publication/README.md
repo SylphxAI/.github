@@ -106,7 +106,9 @@ atomic update or control writers that bypass the publisher.
 
 Use read_publication_journal(storage, target, attempt_sha256,
 parent_sha256=..., pointer_sha256=...) to read an accepted prior phase and its
-exact original parent bytes through authenticated Storage. To resume an
+exact original parent bytes through authenticated Storage. Seal the prior
+receipt's installedVersion as parentVersion in the next phase; a rewrite of
+identical bytes at a different version is not the accepted parent. To resume an
 unfinished attempt explicitly, pass require_accepted=False and rerun the
 sealed change. Public readback remains independent. The parent bytes are
 excluded from the returned publication receipt and must not be logged.

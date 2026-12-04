@@ -355,7 +355,7 @@ def publish_pointer(root, state_root, change, expected_change_sha, pointer_bytes
     ``verify_local`` runs inside the pointer lock immediately before replacement
     and acceptance; use it only for fast local preconditions, not network reads.
     """
-    if (set(change) - {"protectedPointers"} != {"targetPointer", "parentPointerSha256", "pointerSha256", "source"}
+    if (set(change) - {"protectedPointers", "parentVersion"} != {"targetPointer", "parentPointerSha256", "pointerSha256", "source"}
             or not re.fullmatch(r"[a-f0-9]{64}", change["parentPointerSha256"])
             or digest(canonical(change)) != expected_change_sha
             or digest(pointer_bytes) != change["pointerSha256"]):
@@ -487,6 +487,10 @@ def _publish_pointer(root, state_root, release, pointer_bytes, key, verify_candi
     name = release["targetPointer"]
     remote = isinstance(root, Storage)
     guards = _protected_pointers(root, release)
+    expected_parent = release.get("parentVersion")
+    if "parentVersion" in release and (not remote or not isinstance(expected_parent, str)
+                                       or not re.fullmatch(r"[1-9][0-9]*", expected_parent)):
+        raise Refused("A sealed parent version requires scoped Storage")
     if remote:
         for path in [name, release.get("releaseDirectory") or name]:
             if relative(path).parts[0] == ".publication":
@@ -576,6 +580,8 @@ def _publish_pointer(root, state_root, release, pointer_bytes, key, verify_candi
             if (journal.get("targetPointer") != name or journal.get("packageSha256") != key
                     or journal.get("pointerSha256") != digest(pointer_bytes)):
                 raise Refused("Journal does not identify this publication")
+            if expected_parent is not None and journal.get("parentVersion") != expected_parent:
+                raise Refused("Private receipt does not bind the sealed parent version")
             if journal["state"] in _TERMINAL - {"ACCEPTED"}:
                 raise Refused("Publication is terminal: " + journal["state"])
             if remote and journal["state"] not in ("PREPARED", "ACCEPTED"):
@@ -610,6 +616,8 @@ def _publish_pointer(root, state_root, release, pointer_bytes, key, verify_candi
         else:
             if digest(current) != release["parentPointerSha256"]:
                 raise Refused("Stale publication parent")
+            if expected_parent is not None and version != expected_parent:
+                raise Refused("Current pointer is not the sealed parent version")
             if digest(current) == digest(pointer_bytes):
                 raise Refused("No-op pointer cannot identify a new publication")
             journal = {"schemaVersion": 1, "packageSha256": key, "source": release["source"],
@@ -649,6 +657,8 @@ def _publish_pointer(root, state_root, release, pointer_bytes, key, verify_candi
         return _public_receipt(journal)
 
     try:
+        if remote and guards:
+            verify_guards(journal)
         verify_candidate(release)
         with lock():
             current, version = read()

@@ -431,8 +431,22 @@ class StoragePublication(unittest.TestCase):
         accepted, original = p.read_publication_journal(self.bucket, 'Version.json', key, **query)
         self.assertEqual((accepted['state'], original), ('ACCEPTED', b'parent'))
         later, later_key = self.pointer_change('Version.json', b'rehearsal', b'final', phase='final')
+        later['parentVersion'] = accepted['installedVersion']
+        later_key = p.digest(p.canonical(later))
         self.assertEqual(self.run_change(later, later_key, b'final')['state'], 'ACCEPTED')
         with self.assertRaisesRegex(p.Refused, 'another parent'):
             p.read_publication_journal(self.bucket, 'Version.json', key, parent_sha256=p.digest(b'wrong'),
                                        pointer_sha256=p.digest(b'rehearsal'))
         self.assertFalse(self.state.exists())
+
+
+    def test_two_phase_successor_refuses_same_parent_bytes_at_another_version(self):
+        first, key = self.pointer_change('Version.json', b'parent', b'rehearsal', phase='rehearsal')
+        prior = self.run_change(first, key, b'rehearsal')
+        self.bucket.write_pointer('Version.json', b'rehearsal', prior['installedVersion'], 'unrelated-write')
+        later, _ = self.pointer_change('Version.json', b'rehearsal', b'final', phase='final')
+        later['parentVersion'] = prior['installedVersion']
+        later_key = p.digest(p.canonical(later))
+        with self.assertRaisesRegex(p.Refused, 'sealed parent version'):
+            self.run_change(later, later_key, b'final')
+        self.assertEqual(self.bucket.pointer('Version.json')[0], b'rehearsal')
