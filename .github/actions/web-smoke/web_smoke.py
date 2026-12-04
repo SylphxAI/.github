@@ -100,26 +100,42 @@ def run(cmd, **kw):
     return subprocess.run(cmd, text=True, capture_output=True, **kw)
 
 
-def fetch_keel_scripts(ref: str, dest: str, token_env: str = "KEEL_TOKEN") -> None:
-    """Keel's scripts/ at REF into DEST, read through the read-only token in the environment (never in argv)."""
+KEEL_REMOTE = "https://github.com/SylphxAI/keel"
+KEEL_BROWSER_SMOKE_DIR = "crates/keel-cli/browser_smoke"
+
+
+def fetch_keel_scripts(ref: str, dest: str, token_env: str = "KEEL_TOKEN", remote: str = KEEL_REMOTE) -> None:
+    """Keel's scripts/ (and crates/keel-cli/browser_smoke when present) at REF into DEST.
+
+    Reads through the read-only token in the environment (never in argv).
+    """
     token = os.environ.get(token_env, "")
     if not token:
         raise Refused("no read token for the Keel repository (%s is empty)" % token_env)
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0",
            "GIT_CONFIG_COUNT": "1",
            "GIT_CONFIG_KEY_0": "url.https://x-access-token:%s@github.com/SylphxAI/keel.insteadOf" % token,
-           "GIT_CONFIG_VALUE_0": "https://github.com/SylphxAI/keel"}
+           "GIT_CONFIG_VALUE_0": KEEL_REMOTE}
     Path(dest).mkdir(parents=True, exist_ok=True)
-    steps = [["git", "init", "-q"],
-             ["git", "remote", "add", "origin", "https://github.com/SylphxAI/keel"],
-             ["git", "fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", ref],
-             ["git", "checkout", "-q", "FETCH_HEAD", "--", "scripts"]]
-    for cmd in steps:
+
+    def git(cmd):
         p = run(cmd, cwd=dest, env=env)
         if p.returncode != 0:
             # The token sits only in the environment, but scrub it anyway before showing git's words.
             raise Refused("`%s` failed: %s" % (" ".join(cmd[:3]), p.stderr.replace(token, "***").strip()))
-    sha = run(["git", "rev-parse", "HEAD"], cwd=dest).stdout.strip()
+        return p
+
+    for cmd in (["git", "init", "-q"],
+                ["git", "remote", "add", "origin", remote],
+                ["git", "fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", ref]):
+        git(cmd)
+
+    paths = ["scripts"]
+    if git(["git", "ls-tree", "-d", "FETCH_HEAD", "--", KEEL_BROWSER_SMOKE_DIR]).stdout.strip():
+        paths.append(KEEL_BROWSER_SMOKE_DIR)
+    git(["git", "checkout", "-q", "FETCH_HEAD", "--", *paths])
+
+    sha = run(["git", "rev-parse", "FETCH_HEAD"], cwd=dest).stdout.strip()
     print("Keel scripts at %s (%s)" % (ref, sha))
 
 
