@@ -57,10 +57,13 @@ class PlatformRenameTests(unittest.TestCase):
         for repo in OTHERS:
             self.assertTrue(a.cache_economy_applicability(repo, "src/credentials.rs"))
 
-    def test_platform_uses_fleet_queue_defaults_under_either_name(self):
-        for repo in NAMES:
-            self.assertEqual(amq.desired_settings(SHIPPED_POLICY, repo, 'sylphx-merge-queue'),
-                             SHIPPED_POLICY['settings'])
+    def test_wider_queue_is_scoped_to_the_current_platform_name(self):
+        defaults = SHIPPED_POLICY['settings']
+        wider = dict(defaults, max_entries_to_build=6, max_entries_to_merge=6)
+        for repo in NAMES + OTHERS:
+            with self.subTest(repo=repo):
+                self.assertEqual(amq.desired_settings(SHIPPED_POLICY, repo, 'sylphx-merge-queue'),
+                                 wider if repo == 'SylphxAI/sylphx' else defaults)
 
     def test_queue_bindings_survive_rename_without_a_phantom_missing_target(self):
         policy = copy.deepcopy(SHIPPED_POLICY)
