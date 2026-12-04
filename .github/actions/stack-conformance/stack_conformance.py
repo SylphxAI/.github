@@ -1301,8 +1301,8 @@ def ratchets_for(repository):
         base = RATCHETS
     if repository == platform_ratchets.CRATON:
         return (*base, (platform_ratchets.craton_path, False,
-                        lambda path, text, _old, lines: platform_ratchets.craton_findings(
-                            path, text, lines, architecture)))
+                        lambda path, text, _old, lines, root_toml=None: platform_ratchets.craton_findings(
+                            path, text, lines, architecture, root_toml_text=root_toml)))
     if repository == platform_ratchets.INFRA_REPO:
         return (*base, (platform_ratchets.infra_workload_path, "own",
                         lambda path, text, old, lines: platform_ratchets.infra_workload_findings(
@@ -1338,12 +1338,17 @@ def new_line_findings(head, base, changed, repository=""):
     head._prefetch(candidates)
     old_paths = regular_paths(before, candidates)
     base._prefetch(old_paths)
+    craton_root_toml = head.read_model_source("Cargo.toml") if repository.lower() == platform_ratchets.CRATON else None
     for path, (lines, checks) in candidates.items():
         text = head.read_model_source(path) or ""
         old = (base.read_model_source(path) or "") if path in old_paths else ""
         if "\0" not in text:
             for check in checks:
-                for line, rule, reason in check(path, text, old, lines):
+                if repository.lower() == platform_ratchets.CRATON and check is ratchets[-1][2]:
+                    found = check(path, text, old, lines, root_toml=craton_root_toml)
+                else:
+                    found = check(path, text, old, lines)
+                for line, rule, reason in found:
                     yield {"path": path, "line": line, "rule": rule, "reason": reason}
 
 

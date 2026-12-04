@@ -536,6 +536,36 @@ class PlatformGitTest(unittest.TestCase):
         self.assertEqual(status, 0, output)
         self.assertEqual(rows, [])
 
+        # Sam-approved private registry (SylphxAI/cargo-index): root publish = ["sylphx-private"] +
+        # canonical member publish.workspace = true + arena publish = false passes cleanly.
+        private_root = (
+            f'[workspace]\nmembers = [\n{members_toml},\n]\n'
+            '[workspace.package]\nversion = "0.1.0"\nlicense-file = "LICENSE"\npublish = ["sylphx-private"]\n'
+        )
+        private_ok = self.commit({
+            "Cargo.toml": private_root,
+            "crates/craton-core/Cargo.toml": '[package]\nname = "craton-core"\npublish.workspace = true\n[dependencies]\n',
+            "crates/craton-space/Cargo.toml": (
+                '[package]\nname = "craton-space"\npublish.workspace = true\n'
+                '[dependencies]\ncraton-core = { path = "../craton-core" }\n'
+            ),
+            "arena/Cargo.toml": '[package]\nname = "craton-arena"\npublish = false\nlicense-file = "../LICENSE"\n',
+        })
+        status, output, rows = self.scan(clean, private_ok, repo)
+        self.assertEqual(status, 0, output)
+        self.assertEqual([r for r in rows if r[2] == hq.CRATON_RULE], [])
+
+        # Member-only edit (root Cargo.toml untouched in diff): inherits root ["sylphx-private"] cleanly.
+        member_only_ok = self.commit({
+            "crates/craton-num/Cargo.toml": (
+                '[package]\nname = "craton-num"\npublish.workspace = true\n'
+                '[dependencies]\ncraton-core = { path = "../craton-core" }\n'
+            ),
+        })
+        status, output, rows = self.scan(private_ok, member_only_ok, repo)
+        self.assertEqual(status, 0, output)
+        self.assertEqual([r for r in rows if r[2] == hq.CRATON_RULE], [])
+
         # Violations: 12th crate, cross-pillar dep, forbidden runtime dep (tokio + sylphx), core internal dep,
         # deleted #![no_std] (zero added lines), std:: usage, downstream brand leak (epiow), patent ID,
         # root member drift, OSS license in Cargo.toml, missing/true/registry publish, LICENSE-MIT/APACHE,
@@ -579,17 +609,47 @@ class PlatformGitTest(unittest.TestCase):
             "crates/craton-extra/src/lib.rs",
             "crates/craton-core/Cargo.toml",
             "crates/craton-core/src/lib.rs",
+            "crates/craton-num/Cargo.toml",
             "crates/craton-space/Cargo.toml",
             "crates/craton-space/src/bounds.rs",
             "arena/Cargo.toml",
             "README.md",
         })
-        # Verify missing publish, publish = true, publish = [], and publish.workspace = true all fail.
-        for pub_line in ("", "publish = true\n", 'publish = ["crates-io"]\n', "publish = []\n", "publish.workspace = true\n"):
+        # Verify missing publish, publish = true, publish = [], publish = ["sylphx-private"] directly in member,
+        # and publish.workspace = true (without valid root) all fail.
+        for pub_line in (
+            "",
+            "publish = true\n",
+            'publish = ["crates-io"]\n',
+            'publish = ["sylphx-private"]\n',
+            'publish = ["sylphx-private", "crates-io"]\n',
+            "publish = []\n",
+            "publish.workspace = true\n",
+        ):
             with self.subTest(publish=pub_line.strip() or "<missing>"):
                 toml = f'[package]\nname = "craton-num"\n{pub_line}[dependencies]\ncraton-core = {{ path = "../craton-core" }}\n'
                 found = list(hq.craton_findings("crates/craton-num/Cargo.toml", toml, set(), sc.architecture))
                 self.assertTrue(any("publish = false" in reason for _, _, reason in found), found)
+
+        # Arena MUST stay publish = false (forbid publish.workspace = true or ["sylphx-private"]).
+        for arena_pub in ("publish.workspace = true\n", 'publish = ["sylphx-private"]\n', "publish = true\n", ""):
+            with self.subTest(arena_publish=arena_pub.strip() or "<missing>"):
+                arena_toml = f'[package]\nname = "craton-arena"\n{arena_pub}license-file = "../LICENSE"\n'
+                found = list(hq.craton_findings("arena/Cargo.toml", arena_toml, set(), sc.architecture, root_toml_text=private_root))
+                self.assertTrue(any("arena crate" in reason for _, _, reason in found), found)
+
+        # Member publish.workspace = true MUST fail closed if root omits publish or allows any non-sylphx-private registry.
+        for bad_root_pub in ("", "publish = true\n", "publish = []\n", 'publish = ["crates-io"]\n', 'publish = ["sylphx-private", "crates-io"]\n'):
+            with self.subTest(bad_root_pub=bad_root_pub.strip() or "<missing>"):
+                bad_root = (
+                    f'[workspace]\nmembers = [\n{members_toml},\n]\n'
+                    f'[workspace.package]\nversion = "0.1.0"\nlicense-file = "LICENSE"\n{bad_root_pub}'
+                )
+                root_found = list(hq.craton_findings("Cargo.toml", bad_root, set(), sc.architecture, root_toml_text=bad_root))
+                self.assertTrue(any("[workspace.package]" in reason for _, _, reason in root_found), root_found)
+                member_toml = '[package]\nname = "craton-num"\npublish.workspace = true\n[dependencies]\ncraton-core = { path = "../craton-core" }\n'
+                member_found = list(hq.craton_findings("crates/craton-num/Cargo.toml", member_toml, set(), sc.architecture, root_toml_text=bad_root))
+                self.assertTrue(any("publish = false" in reason for _, _, reason in member_found), member_found)
         # Never fires on non-craton repositories.
         self.assertEqual(
             [r for r in self.scan(clean, bad, ENGINE)[2] if r[2] == hq.CRATON_RULE],

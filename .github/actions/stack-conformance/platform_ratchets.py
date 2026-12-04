@@ -121,6 +121,7 @@ ENGINES = frozenset({"sylphxai/sylphx", "sylphxai/anyagents", "sylphxai/keel"})
 NON_APPS = ENGINES | {CRATON, "sylphxai/.github", "sylphxai/infra", "sylphxai/cloud"}
 ENGINE_ROOTS = {"crates", "services", "kernel", "packages"}
 CRATON_CORE = "craton-core"
+CRATON_PRIVATE_REGISTRIES = ("sylphx-private",)
 CRATON_MEMBERS = frozenset(f"craton-{name}" for name in (
     "core", "code", "index", "flow", "logic", "num", "space", "opt", "prob", "crypto", "verify",
 ))
@@ -360,7 +361,22 @@ def _forbidden_dep(name):
     return any(low == denied or low.startswith(denied + "-") for denied in CRATON_FORBIDDEN_DEPS)
 
 
-def craton_findings(path, text, _added, architecture):
+def _valid_craton_workspace_publish(value):
+    return value is False or value == list(CRATON_PRIVATE_REGISTRIES)
+
+
+def _root_craton_publish_valid(root_toml_text):
+    if not isinstance(root_toml_text, str) or not root_toml_text.strip():
+        return False
+    try:
+        root_parsed = tomllib.loads(root_toml_text)
+    except tomllib.TOMLDecodeError:
+        return False
+    wp = root_parsed.get("workspace", {}).get("package")
+    return isinstance(wp, dict) and "publish" in wp and _valid_craton_workspace_publish(wp["publish"])
+
+
+def craton_findings(path, text, _added, architecture, root_toml_text=None):
     parts = PurePosixPath(path).parts
     if not parts:
         return
@@ -407,13 +423,23 @@ def craton_findings(path, text, _added, architecture):
             lic_file = section.get("license-file")
             if isinstance(lic_file, str) and CRATON_OSS_LICENSE_FILE.match(PurePosixPath(lic_file).name):
                 yield _dep_line(text, "license-file"), CRATON_RULE, f"SylphxAI/craton is strictly closed-source proprietary (DM #20); forbid OSS license-file '{lic_file}' in [{section_name}]."
-            if section_name == "workspace.package" and "publish" in section and section["publish"] is not False:
-                yield _dep_line(text, "publish"), CRATON_RULE, "SylphxAI/craton [workspace.package].publish must be false when declared (DM #20 closed-source proprietary)."
+            if section_name == "workspace.package" and "publish" in section and not _valid_craton_workspace_publish(section["publish"]):
+                yield _dep_line(text, "publish"), CRATON_RULE, "SylphxAI/craton [workspace.package].publish must be false or [\"sylphx-private\"] (DM #20 closed-source proprietary)."
+        if is_root:
+            wp = parsed.get("workspace", {}).get("package")
+            if isinstance(wp, dict) and "publish" not in wp:
+                yield 1, CRATON_RULE, "SylphxAI/craton root [workspace.package] must explicitly set publish = false or [\"sylphx-private\"] (DM #20 closed-source proprietary)."
         pkg_table = parsed.get("package")
-        if isinstance(pkg_table, dict) and (is_member or parts[0] == "arena"):
+        if isinstance(pkg_table, dict) and parts[0] == "arena":
             if pkg_table.get("publish") is not False:
                 line = _dep_line(text, "publish") if "publish" in pkg_table else 1
-                yield line, CRATON_RULE, "Every SylphxAI/craton crate must explicitly set publish = false under [package] (DM #20 closed-source proprietary)."
+                yield line, CRATON_RULE, "SylphxAI/craton arena crate must explicitly set publish = false under [package] (DM #20 closed-source proprietary)."
+        elif isinstance(pkg_table, dict) and is_member:
+            pub = pkg_table.get("publish")
+            inherited_ok = pub == {"workspace": True} and _root_craton_publish_valid(root_toml_text)
+            if pub is not False and not inherited_ok:
+                line = _dep_line(text, "publish") if "publish" in pkg_table else 1
+                yield line, CRATON_RULE, "Every SylphxAI/craton member crate must set publish = false or publish.workspace = true (with root [workspace.package].publish = false or [\"sylphx-private\"]) under [package] (DM #20 closed-source proprietary)."
         if is_root or is_member:
             if is_root:
                 members = parsed.get("workspace", {}).get("members", [])
