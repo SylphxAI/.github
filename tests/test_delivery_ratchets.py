@@ -226,19 +226,19 @@ jobs:
             "    runs-on: ${{ contains(github.event.pull_request.labels.*.name, 'ci:priority') && 'sylphx-linux-large' || 'sylphx-linux-standard' }}\n"
         ))
         self.assertEqual(self.findings(), {(R.PR_LABEL_RUNNER_ROUTING, WORKFLOW)})
-        # Selecting xlarge via runner-select on pull_request is still caught by no-pr-xlarge-gate
+        # Selecting 2xlarge via runner-select on pull_request is still caught by no-pr-xlarge-gate
         self.write(WORKFLOW, (
             'on: [pull_request, merge_group]\n'
             'jobs:\n'
             '  plan:\n'
             '    runs-on: sylphx-linux-control\n'
             '    outputs:\n'
-            '      runner-xlarge: ${{ steps.runners.outputs.xlarge }}\n'
+            '      runner-2xlarge: ${{ steps.runners.outputs.runner-2xlarge }}\n'
             '    steps:\n'
             '      - id: runners\n'
             '        uses: SylphxAI/.github/.github/actions/runner-select@main\n'
             '  heavy:\n'
             '    needs: plan\n'
-            '    runs-on: ${{ needs.plan.outputs.runner-xlarge }}\n'
+            '    runs-on: ${{ needs.plan.outputs.runner-2xlarge }}\n'
         ))
         self.assertEqual(self.findings(), {(R.PR_RUNNER, WORKFLOW)})
