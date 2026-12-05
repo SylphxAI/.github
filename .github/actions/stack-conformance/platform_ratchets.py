@@ -1,4 +1,4 @@
-"""HQ #587 / #669 / #682 / #713 / Epiow #945 / DM #20 / DM #1127 / DM #10590: platform boundaries, craton purity, contamination, observability SDKs, silent error & SQL conflict swallowing, Schema ⊥ Operational State migrations, zero product workloads in SylphxAI/infra, and native browser sandbox/launch flag hygiene."""
+"""HQ #587 / #669 / #682 / #713 / Epiow #945 / DM #20 / DM #85 / DM #1127 / DM #10590: platform boundaries, craton purity, contamination, observability SDKs, silent error & SQL conflict swallowing, Schema ⊥ Operational State migrations, zero product workloads in SylphxAI/infra, native browser sandbox/launch flag hygiene, and Hybrid PQC no-new-rsa enforcement."""
 
 import ast
 from collections import Counter
@@ -17,6 +17,7 @@ CONFLICT_SWALLOW_RULE = "no-silent-conflict-swallow"
 MIGRATION_STATE_RULE = "no-operational-state-in-migrations"
 INFRA_WORKLOAD_RULE = "no-product-workloads-in-infra"
 BROWSER_FLAGS_RULE = "no-unsafe-browser-launch-flags"
+NO_NEW_RSA_RULE = "no-new-rsa"
 INFRA_REPO = "sylphxai/infra"
 CRATON = "sylphxai/craton"
 GROUP_ORGS = frozenset({"sylphxai", "epiowai", "cubeage", "ozyrixltd"})
@@ -1780,3 +1781,166 @@ def unsafe_browser_flags_findings(path, text, added, architecture):
                 "Setting LC_ALL=C.UTF-8 clobbers LANG/LANGUAGE for Chromium locale formatting (DM #10590); "
                 "use LC_CTYPE=C.UTF-8 instead so exit-node LANG/Accept-Language remain intact."
             )
+
+
+RSA_SOURCE_SUFFIXES = BROWSER_FLAG_SOURCE_SUFFIXES | {".go", ".swift", ".kt", ".java"}
+RSA_EXCLUDED_DIRS = BROWSER_FLAG_EXCLUDED_DIRS - {"scripts"}
+RSA_MANIFEST_NAMES = frozenset({"cargo.toml", "package.json"})
+RSA_FORBIDDEN_NPM_PKGS = frozenset({"node-rsa", "jsencrypt", "rsa-pem-from-mod-exp"})
+RSA_EXTERNAL_INTEROP_PATH_RE = re.compile(
+    r"(?:^|[/_.-])(?:dkim|webauthn|passkey|apple[_-]?oauth|google[_-]?oauth|"
+    r"google[_-]?play|play[_-]?store|app[_-]?store|jwks)(?:$|[/_.-])",
+    re.I,
+)
+RSA_MANIFEST_EXTERNAL_EXEMPT_RE = re.compile(
+    r"(?:^|[/_.-])(?:dkim|google[_-]?play|play[_-]?store|app[_-]?store)(?:$|[/_.-])",
+    re.I,
+)
+RSA_RUST_PRIVATE_RE = re.compile(
+    r"\brsa::(?:RsaPrivateKey|pkcs1v15::SigningKey|pss::SigningKey|Pkcs1v15Sign|Pkcs1v15Encrypt|Oaep)\b"
+    r"|\bRsaPrivateKey\s*::\s*new\b"
+)
+RSA_JWT_SIGN_RE = re.compile(
+    r"""\bEncodingKey\s*::\s*from_rsa_(?:pem|der)\b"""
+    r"""|\bjwt\.sign\s*\([^;\n]*["'`]RS(?:256|384|512)["'`]"""
+    r"""|\bAlgorithm\s*::\s*RS(?:256|384|512)\b[^\n]*\b(?:Header|encode|sign)\b"""
+    r"""|\b(?:Header\s*::\s*new|encode|sign)\b[^\n]*\bAlgorithm\s*::\s*RS(?:256|384|512)\b"""
+)
+RSA_JS_KEYGEN_RE = re.compile(
+    r"""\bgenerateKeyPair(?:Sync)?\s*\(\s*["'`]rsa(?:-pss)?["'`]"""
+    r"""|\bgenerateKey\s*\(\s*\{[^}\n]*\bname\s*:\s*["'`]RSA(?:SSA-PKCS1-v1_5|-OAEP|-PSS)["'`]""",
+    re.I,
+)
+RSA_PY_GO_KEYGEN_RE = re.compile(r"\brsa\.(?:generate_private_key|GenerateKey)\s*\(")
+RSA_CLI_KEYGEN_RE = re.compile(
+    r"\bopenssl\s+genrsa\b"
+    r"|\bopenssl\s+genpkey\b[^\n]*-algorithm\s+RSA\b"
+    r"|\bssh-keygen\b[^\n]*-t\s+rsa\b",
+    re.I,
+)
+RSA_REASON = (
+    "New RSA usage is forbidden under DM #85 (org:standards/cryptography-and-pqc-standard). "
+    "Use X-Wing (X25519+ML-KEM-768) / composite Ed25519+ML-DSA-65 for self-controlled endpoints "
+    "or 256-bit ChaCha20-Poly1305 / BLAKE3 for short tokens; quarantine third-party protocol "
+    "interop strictly inside dedicated external adapter modules."
+)
+
+
+def no_new_rsa_path(path):
+    low = path.lower()
+    p = PurePosixPath(low)
+    parts = p.parts
+    if not parts or any(seg in RSA_EXCLUDED_DIRS for seg in parts[:-1]):
+        return False
+    name = parts[-1]
+    if CONTAMINATION_TEST_OR_HISTORICAL_NAME.search(name) or CONTAMINATION_GUARD_PATH.search(name):
+        return False
+    return name in RSA_MANIFEST_NAMES or p.suffix in RSA_SOURCE_SUFFIXES
+
+
+def _manifest_rsa_deps(path, text):
+    if not text:
+        return set()
+    name = PurePosixPath(path.lower()).name
+    found = set()
+    if name == "package.json":
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return set()
+        if not isinstance(data, dict):
+            return set()
+        for section in ("dependencies", "optionalDependencies"):
+            table = data.get(section)
+            if not isinstance(table, dict):
+                continue
+            for key, spec in table.items():
+                low = key.strip().lower()
+                if low in RSA_FORBIDDEN_NPM_PKGS:
+                    found.add((key, low))
+                    continue
+                target = _npm_alias_target(spec)
+                if target and target.strip().lower() in RSA_FORBIDDEN_NPM_PKGS:
+                    found.add((key, target.strip().lower()))
+        return found
+    if name == "cargo.toml":
+        try:
+            data = tomllib.loads(text)
+        except tomllib.TOMLDecodeError:
+            return set()
+        if not isinstance(data, dict):
+            return set()
+        tables = []
+        ws_deps = (data.get("workspace") or {}).get("dependencies") if isinstance(data.get("workspace"), dict) else None
+        if isinstance(ws_deps, dict):
+            tables.append(ws_deps)
+        for section in ("dependencies", "build-dependencies"):
+            table = data.get(section)
+            if isinstance(table, dict):
+                tables.append(table)
+        targets = data.get("target")
+        if isinstance(targets, dict):
+            for cfg in targets.values():
+                if isinstance(cfg, dict):
+                    for section in ("dependencies", "build-dependencies"):
+                        table = cfg.get(section)
+                        if isinstance(table, dict):
+                            tables.append(table)
+        for table in tables:
+            for key, spec in table.items():
+                pkg = spec.get("package", key) if isinstance(spec, dict) else key
+                if isinstance(pkg, str) and pkg.strip().lower() == "rsa":
+                    found.add((key, "rsa"))
+                elif key.strip().lower() == "rsa":
+                    found.add((key, "rsa"))
+        return found
+    return set()
+
+
+def _find_manifest_key_line(text, key):
+    pat = re.compile(rf"""^\s*["']?{re.escape(key)}["']?\s*[:=]""")
+    for idx, line in enumerate(text.splitlines(), 1):
+        if pat.search(line):
+            return idx
+    return 1
+
+
+def no_new_rsa_findings(path, text, old, added, architecture):
+    """DM #85: forward-only ratchet forbidding new RSA dependencies, key generation, and signing."""
+    name = PurePosixPath(path.lower()).name
+    if name in RSA_MANIFEST_NAMES:
+        if RSA_MANIFEST_EXTERNAL_EXEMPT_RE.search(path):
+            return
+        head_deps = _manifest_rsa_deps(path, text)
+        if not head_deps:
+            return
+        base_deps = _manifest_rsa_deps(path, old) if old else set()
+        for key, pkg in sorted(head_deps - base_deps):
+            line_no = _find_manifest_key_line(text, key)
+            yield line_no, NO_NEW_RSA_RULE, (
+                f"Manifest adds RSA dependency {pkg!r} ({key!r}). {RSA_REASON}"
+            )
+        return
+
+    if not added or RSA_EXTERNAL_INTEROP_PATH_RE.search(path):
+        return
+    suffix = PurePosixPath(path.lower()).suffix
+    lines = text.splitlines()
+    cfg_test_line = _rust_cfg_test_start(lines) if suffix == ".rs" else None
+
+    for line_no in sorted(added):
+        if not (1 <= line_no <= len(lines)):
+            continue
+        if cfg_test_line is not None and line_no >= cfg_test_line:
+            continue
+        code = _strip_inline_comment(lines[line_no - 1], suffix)
+        if not code.strip() or NEGATIVE_CODE_LINE.search(code):
+            continue
+        if (
+            RSA_RUST_PRIVATE_RE.search(code)
+            or RSA_JWT_SIGN_RE.search(code)
+            or RSA_JS_KEYGEN_RE.search(code)
+            or RSA_PY_GO_KEYGEN_RE.search(code)
+            or RSA_CLI_KEYGEN_RE.search(code)
+        ):
+            yield line_no, NO_NEW_RSA_RULE, RSA_REASON

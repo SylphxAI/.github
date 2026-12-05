@@ -425,7 +425,8 @@ class PlatformGitTest(unittest.TestCase):
         rows = [r for r in report["new_line_ratchets"]
                 if r["rule"] in {hq.APP_RULE, hq.ENGINE_RULE, hq.CRATON_RULE, hq.CONTAMINATION_RULE,
                                  hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE, hq.CONFLICT_SWALLOW_RULE,
-                                 hq.MIGRATION_STATE_RULE, hq.INFRA_WORKLOAD_RULE, hq.BROWSER_FLAGS_RULE}]
+                                 hq.MIGRATION_STATE_RULE, hq.INFRA_WORKLOAD_RULE, hq.BROWSER_FLAGS_RULE,
+                                 hq.NO_NEW_RSA_RULE}]
         return status, output, [(r["path"], r["line"], r["rule"]) for r in rows]
 
     def test_axis_a_uses_product_classification_not_org_or_repo_prefix(self):
@@ -1186,6 +1187,76 @@ class PlatformGitTest(unittest.TestCase):
             ("crates/browser/src/desktop.rs", 4),
             ("crates/browser/src/raw_ext.rs", 2),
             ("crates/browser/src/unconditional_ext.rs", 5),
+        ])
+
+    def test_no_new_rsa_blocks_new_deps_and_keygen_but_allows_external_verify_and_quarantine(self):
+        base = self.commit({
+            "crates/legacy/Cargo.toml": '[package]\nname = "legacy"\n[dependencies]\nrsa = "0.9"\n',
+            "crates/auth/Cargo.toml": '[package]\nname = "auth"\n[dependencies]\njsonwebtoken = "9"\n',
+            "web/package.json": '{"name":"web","dependencies":{"solid-js":"^1.9.0"}}\n',
+        })
+        clean = self.commit({
+            # Grandfathered existing rsa dep edited on unrelated field stays allowed
+            "crates/legacy/Cargo.toml": '[package]\nname = "legacy"\nversion = "0.2.0"\n[dependencies]\nrsa = "0.9"\n',
+            # Dev-dependency rsa for external fixture tests stays allowed
+            "crates/auth/Cargo.toml": '[package]\nname = "auth"\n[dependencies]\njsonwebtoken = "9"\n[dev-dependencies]\nrsa = "0.9"\n',
+            # External OAuth/JWKS public-key verification (DecodingKey / Validation) is allowed
+            "crates/auth/src/oauth.rs": (
+                "pub fn verify_apple_jwt(pem: &[u8]) {\n"
+                "    let _k = DecodingKey::from_rsa_pem(pem);\n"
+                "    let _v = Validation::new(Algorithm::RS256);\n"
+                "}\n"
+                "#[cfg(test)]\nmod tests {\n"
+                "    fn gen() { let _ = rsa::RsaPrivateKey::new(&mut rng, 2048); }\n"
+                "}\n"
+            ),
+            # Quarantined external-interop adapter paths (dkim / google_play / webauthn) are allowed
+            "crates/mail/src/dkim/signer.rs": "pub fn sign() { let _ = rsa::RsaPrivateKey::new(&mut rng, 2048); }\n",
+            "crates/mail/dkim/Cargo.toml": '[package]\nname = "dkim"\n[dependencies]\nrsa = "0.9"\n',
+            "scripts/google_play/upload.py": "from cryptography.hazmat.primitives.asymmetric import rsa\nkey = rsa.generate_private_key(65537, 2048)\n",
+            # Comments and tests are allowed
+            "crates/auth/src/tokens.rs": "// Never use rsa::RsaPrivateKey or openssl genrsa; use ChaCha20-Poly1305\n",
+            "tests/rsa_interop_test.rs": "fn t() { let _ = rsa::RsaPrivateKey::new(&mut rng, 2048); }\n",
+            # devDependencies in package.json stays allowed
+            "web/package.json": '{"name":"web","dependencies":{"solid-js":"^1.9.0"},"devDependencies":{"node-rsa":"^1.1.1"}}\n',
+        })
+        for repo in ("SylphxAI/sylphx", "EpiowAI/epiow", "Cubeage/tycoon-engine", "OzyrixLtd/website"):
+            with self.subTest(clean_repo=repo):
+                status, output, rows = self.scan(base, clean, repo)
+                self.assertEqual(status, 0, output)
+                self.assertEqual([r for r in rows if r[2] == hq.NO_NEW_RSA_RULE], [])
+
+        bad = self.commit({
+            "crates/auth/Cargo.toml": '[package]\nname = "auth"\n[dependencies]\njsonwebtoken = "9"\nrsa = "0.9"\n',
+            "web/package.json": '{"name":"web","dependencies":{"solid-js":"^1.9.0","node-rsa":"^1.1.1"}}\n',
+            "crates/auth/src/signer.rs": (
+                "pub fn mint(pem: &[u8]) {\n"
+                "    let _k = rsa::RsaPrivateKey::new(&mut rng, 2048);\n"
+                "    let _enc = EncodingKey::from_rsa_pem(pem);\n"
+                "    let _hdr = Header::new(Algorithm::RS256);\n"
+                "}\n"
+            ),
+            "web/src/keygen.ts": (
+                "export function makeKey() {\n"
+                "  return crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });\n"
+                "}\n"
+            ),
+            "scripts/rotate.sh": "openssl genrsa -out private.pem 2048\nssh-keygen -t rsa -b 4096 -f id_rsa\n",
+            "scripts/mint.py": "key = rsa.generate_private_key(public_exponent=65537, key_size=2048)\n",
+        })
+        status, output, rows = self.scan(clean, bad, "SylphxAI/sylphx")
+        self.assertEqual(status, 1, output)
+        rsa_rows = [(p, l) for p, l, r in rows if r == hq.NO_NEW_RSA_RULE]
+        self.assertEqual(rsa_rows, [
+            ("crates/auth/Cargo.toml", 5),
+            ("crates/auth/src/signer.rs", 2),
+            ("crates/auth/src/signer.rs", 3),
+            ("crates/auth/src/signer.rs", 4),
+            ("scripts/mint.py", 1),
+            ("scripts/rotate.sh", 1),
+            ("scripts/rotate.sh", 2),
+            ("web/package.json", 1),
+            ("web/src/keygen.ts", 2),
         ])
 
 
