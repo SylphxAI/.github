@@ -78,7 +78,8 @@ TREE_RATCHET_CATEGORIES = {SHADOW_INSTRUCTION_CATEGORY, RETIRED_HOST_CATEGORY, R
                           "no-mega-crate-growth", "no-integration-test-binary-bloat",
                           "no-sequential-sql-migrations",
                           "no-hardcoded-merge-runner", "no-pr-label-runner-routing",
-                          "no-unsafe-browser-launch-flags", "no-new-rsa"}
+                          "no-unsafe-browser-launch-flags", "no-new-rsa",
+                          "keel-proprietary-perimeter"}
 RETIRED_HOSTS = re.compile(
     r"(?<![a-z0-9_.-])(?:api\.(?:identity|commerce|compute|data|events|observability|sandboxes)\.sylphx\.com"
     r"|(?:api\.)?sandboxes\.sylphx\.net|(?:api\.)?models\.sylphx\.ai"
@@ -1344,6 +1345,11 @@ def ratchets_for(repository):
         return (*base, (platform_ratchets.infra_workload_path, "own",
                         lambda path, text, old, lines: platform_ratchets.infra_workload_findings(
                             path, text, old, lines, architecture)))
+    if repository == platform_ratchets.KEEL_REPO:
+        keel_check = lambda path, text, old, lines, root_toml=None, old_root_toml=None: platform_ratchets.keel_proprietary_findings(
+            path, text, old, lines, architecture, root_toml_text=root_toml, old_root_toml_text=old_root_toml)
+        keel_check._needs_keel_root_toml = True
+        base = (*base, (platform_ratchets.keel_proprietary_path, False, keel_check))
     if repository in platform_ratchets.ENGINES:
         scope, engine = platform_ratchets.engine_path, True
     elif platform_ratchets.product_repository(repository, architecture.CATALOG_DATA):
@@ -1375,14 +1381,23 @@ def new_line_findings(head, base, changed, repository=""):
     head._prefetch(candidates)
     old_paths = regular_paths(before, candidates)
     base._prefetch(old_paths)
-    craton_root_toml = head.read_model_source("Cargo.toml") if repository.lower() == platform_ratchets.CRATON else None
+    repo_low = repository.lower()
+    craton_root_toml = head.read_model_source("Cargo.toml") if repo_low == platform_ratchets.CRATON else None
+    keel_root_toml = head.read_model_source("Cargo.toml") if repo_low == platform_ratchets.KEEL_REPO else None
+    keel_old_root_toml = (
+        base.read_model_source("Cargo.toml")
+        if repo_low == platform_ratchets.KEEL_REPO and "Cargo.toml" in before
+        else None
+    )
     for path, (lines, checks) in candidates.items():
         text = head.read_model_source(path) or ""
         old = (base.read_model_source(path) or "") if path in old_paths else ""
         if "\0" not in text:
             for check in checks:
-                if repository.lower() == platform_ratchets.CRATON and check is ratchets[-1][2]:
+                if repo_low == platform_ratchets.CRATON and check is ratchets[-1][2]:
                     found = check(path, text, old, lines, root_toml=craton_root_toml)
+                elif getattr(check, "_needs_keel_root_toml", False):
+                    found = check(path, text, old, lines, root_toml=keel_root_toml, old_root_toml=keel_old_root_toml)
                 else:
                     found = check(path, text, old, lines)
                 for line, rule, reason in found:

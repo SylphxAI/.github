@@ -18,8 +18,10 @@ MIGRATION_STATE_RULE = "no-operational-state-in-migrations"
 INFRA_WORKLOAD_RULE = "no-product-workloads-in-infra"
 BROWSER_FLAGS_RULE = "no-unsafe-browser-launch-flags"
 NO_NEW_RSA_RULE = "no-new-rsa"
+KEEL_PROPRIETARY_RULE = "keel-proprietary-perimeter"
 INFRA_REPO = "sylphxai/infra"
 CRATON = "sylphxai/craton"
+KEEL_REPO = "sylphxai/keel"
 GROUP_ORGS = frozenset({"sylphxai", "epiowai", "cubeage", "ozyrixltd"})
 MARK_OWNERS = frozenset({"sylphxai/readme-mark", "sylphxai/sylphx"})
 CNAME_OWNERS = frozenset({"sylphxai/sylphx", "sylphxai/infra"})
@@ -1977,3 +1979,105 @@ def no_new_rsa_findings(path, text, old, added, architecture):
             )
         ):
             yield line_no, NO_NEW_RSA_RULE, RSA_REASON
+
+
+KEEL_PROPRIETARY_REASON = (
+    "SylphxAI/keel is closed-source commercial engine IP (DM #380); core crates must publish "
+    "exclusively to private SylphxAI/cargo-index (publish = false or [\"sylphx-private\"]), "
+    "never public crates.io or OSS MIT/Apache licenses."
+)
+
+
+def keel_proprietary_path(path):
+    parts = PurePosixPath(path).parts
+    if not parts:
+        return False
+    low_parts = tuple(seg.lower() for seg in parts)
+    if CRATON_OSS_LICENSE_FILE.match(parts[-1]):
+        return True
+    if low_parts[:2] == (".github", "workflows") and PurePosixPath(path).suffix.lower() in {".yml", ".yaml"}:
+        return True
+    if parts[-1] == "Cargo.toml":
+        if any(seg in {"tests", "test", "fixtures", "benches", "examples"} for seg in low_parts[:-1]):
+            return False
+        return path == "Cargo.toml" or (low_parts[0] == "crates" and len(parts) == 3)
+    return False
+
+
+def _keel_manifest_violations(path, text, root_toml_text):
+    if not text:
+        return []
+    try:
+        parsed = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return [(1, "malformed-toml", "Malformed Cargo.toml in SylphxAI/keel.")]
+    out = []
+    is_root = path == "Cargo.toml"
+    is_member = PurePosixPath(path).parts[0] == "crates" and len(PurePosixPath(path).parts) == 3
+    for section_name, section in (
+        ("workspace.package", parsed.get("workspace", {}).get("package")),
+        ("package", parsed.get("package")),
+    ):
+        if not isinstance(section, dict):
+            continue
+        lic = section.get("license")
+        if isinstance(lic, str) and CRATON_OSS_LICENSE.search(lic):
+            out.append((_dep_line(text, "license"), f"oss-license:{section_name}",
+                        f"Forbid OSS license '{lic}' in [{section_name}]. {KEEL_PROPRIETARY_REASON}"))
+        lic_file = section.get("license-file")
+        if isinstance(lic_file, str) and CRATON_OSS_LICENSE_FILE.match(PurePosixPath(lic_file).name):
+            out.append((_dep_line(text, "license-file"), f"oss-license-file:{section_name}",
+                        f"Forbid OSS license-file '{lic_file}' in [{section_name}]. {KEEL_PROPRIETARY_REASON}"))
+        if section_name == "workspace.package" and "publish" in section and not _valid_craton_workspace_publish(section["publish"]):
+            out.append((_dep_line(text, "publish"), "workspace-publish",
+                        f"[workspace.package].publish must be false or [\"sylphx-private\"]. {KEEL_PROPRIETARY_REASON}"))
+    if is_root:
+        wp = parsed.get("workspace", {}).get("package")
+        if isinstance(wp, dict) and "publish" not in wp:
+            out.append((1, "workspace-publish-missing",
+                        f"Root [workspace.package] must explicitly set publish = false or [\"sylphx-private\"]. {KEEL_PROPRIETARY_REASON}"))
+    pkg_table = parsed.get("package")
+    if isinstance(pkg_table, dict) and is_member:
+        pub = pkg_table.get("publish")
+        inherited_ok = pub == {"workspace": True} and _root_craton_publish_valid(root_toml_text)
+        explicit_ok = _valid_craton_workspace_publish(pub)
+        if not explicit_ok and not inherited_ok:
+            line = _dep_line(text, "publish") if "publish" in pkg_table else 1
+            out.append((line, "member-publish",
+                        f"Every SylphxAI/keel crate must set publish = false, publish = [\"sylphx-private\"], or publish.workspace = true (with valid root workspace publish). {KEEL_PROPRIETARY_REASON}"))
+    return out
+
+
+def keel_proprietary_findings(path, text, old, added, architecture, root_toml_text=None, old_root_toml_text=None):
+    """DM #380: lock SylphxAI/keel closed-source perimeter (shrink-only during #7592 transition, fail-closed after)."""
+    parts = PurePosixPath(path).parts
+    if not parts:
+        return
+    if CRATON_OSS_LICENSE_FILE.match(parts[-1]):
+        if not old:
+            yield 1, KEEL_PROPRIETARY_RULE, f"Remove MIT/Apache license file '{parts[-1]}'. {KEEL_PROPRIETARY_REASON}"
+        return
+    if parts[:2] == (".github", "workflows") and PurePosixPath(path).suffix.lower() in {".yml", ".yaml"}:
+        clean_head, _ = architecture.project_portability.views(text, ".yaml", architecture.source_views)
+        head_lines = {clean_head.count("\n", 0, m.start()) + 1 for m in CRATON_PUBLISH_WORKFLOW.finditer(clean_head)}
+        if not head_lines:
+            return
+        if old:
+            clean_old, _ = architecture.project_portability.views(old, ".yaml", architecture.source_views)
+            old_has_match = bool(CRATON_PUBLISH_WORKFLOW.search(clean_old))
+            report_lines = sorted(head_lines & added) if (old_has_match and added is not None) else sorted(head_lines)
+            if old_has_match and not added:
+                return
+        else:
+            report_lines = sorted(head_lines)
+        for line in report_lines:
+            yield line, KEEL_PROPRIETARY_RULE, f"Forbid public cargo publish / crates.io workflows in SylphxAI/keel. {KEEL_PROPRIETARY_REASON}"
+        return
+    if parts[-1] == "Cargo.toml":
+        head_viols = _keel_manifest_violations(path, text, root_toml_text)
+        if not head_viols:
+            return
+        base_keys = {k for _, k, _ in _keel_manifest_violations(path, old, old_root_toml_text)} if old else set()
+        for line, key, reason in head_viols:
+            if key not in base_keys:
+                yield line, KEEL_PROPRIETARY_RULE, reason
