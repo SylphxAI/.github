@@ -1,0 +1,74 @@
+# optimistic-merge: advisory (post-check merge-queue silent-drop self-heal; never gates PRs)
+name: Merge queue silent-drop guard
+
+on:
+  workflow_run:
+    workflows: [Project control]
+    types: [completed]
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Re-enqueue CLEAN auto-merge PRs whose mergeQueueEntry is null
+        type: boolean
+        default: false
+      min-age-seconds:
+        description: Minimum age in seconds before re-enqueuing
+        type: number
+        default: 0
+  workflow_call:
+    inputs:
+      apply:
+        description: Re-enqueue CLEAN auto-merge PRs whose mergeQueueEntry is null
+        type: boolean
+        default: true
+      min-age-seconds:
+        description: Minimum age in seconds before re-enqueuing
+        type: number
+        default: 0
+    secrets:
+      token:
+        description: Optional repository token with pull-requests and contents write (defaults to github.token)
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: merge-queue-guard-${{ github.repository_id }}
+  cancel-in-progress: false
+
+jobs:
+  repair:
+    # Run event-driven on successful CI completion, trunk push, manual dispatch, or reusable call.
+    if: >-
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') &&
+      (github.event_name == 'workflow_call' || github.event_name == 'workflow_run' || (github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch))
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Check out shared merge-queue guard at immutable workflow revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: SylphxAI/.github
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - name: Detect and repair silent merge-queue drops
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.token || github.token }}
+          TARGET_REPOSITORY: ${{ github.repository }}
+          APPLY_REPAIR: ${{ github.event_name == 'workflow_dispatch' && inputs.apply || (github.event_name == 'workflow_call' && inputs.apply) || github.event_name == 'workflow_run' || github.event_name == 'push' }}
+          MIN_AGE_SECONDS: ${{ format('{0}', inputs.min-age-seconds) || '0' }}
+        run: |
+          set -euo pipefail
+          args=(--repo "$TARGET_REPOSITORY" --min-age-seconds "$MIN_AGE_SECONDS")
+          if [[ "$APPLY_REPAIR" == true ]]; then
+            args+=(--apply)
+          fi
+          python3 -I scripts/repair_merge_queue_drops.py "${args[@]}"
