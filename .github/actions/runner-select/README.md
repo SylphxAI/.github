@@ -20,7 +20,7 @@ jobs:
     runs-on: ${{ needs.plan.outputs.runner-standard }}
 ```
 
-## Priority Policy (Single SSOT)
-- Priority dispatch (`-merge` when provisioned for the calling org in `policy/merge-runner-labels.json`) activates automatically for `merge_group`, `push`, `release`, `workflow_dispatch`, and pull requests carrying `priority:p0`, `priority:revenue`, `ci:priority`, `sev0`, or `sev-0`.
+## Priority Policy (Single Zero-Knowledge SSOT — `DM #712` / `DM #1153`)
+- Priority dispatch (`-merge` when provisioned for the calling org in `policy/merge-runner-labels.json`) activates strictly from authoritative GitHub event context (`merge_group`, `push`, `release`, `workflow_dispatch`) — **never** from client-mutable PR labels (`ci:priority`, `priority:p0`, `priority:revenue`) or caller overrides (enforced at 0s by `no-pr-label-runner-routing`).
 - Public repositories automatically resolve to `ubuntu-latest`.
 - `scripts/merge_lane.py` statically evaluates `${{ needs.<plan>.outputs.<key> }}` wired to `runner-select@*`, preserving full R8 merge-lane and `no-pr-xlarge-gate` verification.
