@@ -1259,5 +1259,58 @@ class PlatformGitTest(unittest.TestCase):
             ("web/src/keygen.ts", 2),
         ])
 
+    def test_no_new_rsa_catches_android_keytool_multiline_workflows_and_java_keygen(self):
+        base = self.commit({
+            "tools/android/package.sh": "#!/usr/bin/env bash\nset -euo pipefail\n",
+        })
+        ec_clean = self.commit({
+            # Exact EC replacement from Cubeage/apex-drift-keel#19 must pass
+            "tools/android/package.sh": (
+                "#!/usr/bin/env bash\n"
+                "keytool -genkeypair -storetype PKCS12 -keystore bench.p12 -alias bench "
+                "-keyalg EC -groupname secp256r1 -sigalg SHA256withECDSA -validity 1\n"
+            ),
+            # YAML comment must pass
+            ".github/workflows/android.yml": "# Never run keytool -genkeypair -keyalg RSA\nname: Android\n",
+            # Quarantined Google Play upload adapter stays exempt
+            "scripts/google_play/upload.sh": "keytool -genkeypair -keystore upload.jks -keyalg RSA -keysize 2048\n",
+        })
+        status, output, rows = self.scan(base, ec_clean, "Cubeage/apex-drift-keel")
+        self.assertEqual(status, 0, output)
+        self.assertEqual([r for r in rows if r[2] == hq.NO_NEW_RSA_RULE], [])
+
+        bad = self.commit({
+            # Exact single-line keytool regression caught by Cubeage/apex-drift-keel#19
+            "tools/android/package.sh": (
+                "#!/usr/bin/env bash\n"
+                "keytool -genkeypair -keystore bench.jks -alias bench -keyalg RSA -keysize 2048 "
+                "-validity 1 -storepass android -keypass android -dname CN=Benchmark\n"
+            ),
+            # Multi-line backslash-continued keytool inside workflow YAML
+            ".github/workflows/android.yml": (
+                "name: Android\n"
+                "jobs:\n"
+                "  apk:\n"
+                "    steps:\n"
+                "      - run: |\n"
+                "          keytool -genkeypair \\\n"
+                "            -keystore debug.jks \\\n"
+                "            -keyalg RSA \\\n"
+                "            -keysize 2048\n"
+            ),
+            # Gradle/Kotlin KeyPairGenerator RSA + openssl req -newkey rsa:2048
+            "android/build.gradle.kts": 'val kpg = KeyPairGenerator.getInstance("RSA")\n',
+            "scripts/csr.sh": "openssl req -x509 -newkey rsa:2048 -keyout k.pem -out c.pem\n",
+        })
+        status, output, rows = self.scan(ec_clean, bad, "Cubeage/apex-drift-keel")
+        self.assertEqual(status, 1, output)
+        rsa_rows = [(p, l) for p, l, r in rows if r == hq.NO_NEW_RSA_RULE]
+        self.assertEqual(rsa_rows, [
+            (".github/workflows/android.yml", 8),
+            ("android/build.gradle.kts", 1),
+            ("scripts/csr.sh", 1),
+            ("tools/android/package.sh", 2),
+        ])
+
 
 del GitTest  # use its Git fixture without collecting its independent test cases

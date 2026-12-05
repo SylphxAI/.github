@@ -1689,7 +1689,7 @@ def unsafe_browser_flags_path(path):
 
 
 def _strip_inline_comment(line, suffix):
-    if suffix in {".py", ".sh", ".bash", ".zsh"}:
+    if suffix in {".py", ".sh", ".bash", ".zsh", ".yml", ".yaml"}:
         in_sq = in_dq = False
         for idx, ch in enumerate(line):
             if ch == "'" and not in_dq:
@@ -1783,8 +1783,10 @@ def unsafe_browser_flags_findings(path, text, added, architecture):
             )
 
 
-RSA_SOURCE_SUFFIXES = BROWSER_FLAG_SOURCE_SUFFIXES | {".go", ".swift", ".kt", ".java"}
-RSA_EXCLUDED_DIRS = BROWSER_FLAG_EXCLUDED_DIRS - {"scripts"}
+RSA_SOURCE_SUFFIXES = BROWSER_FLAG_SOURCE_SUFFIXES | {
+    ".go", ".swift", ".kt", ".java", ".gradle", ".kts", ".yml", ".yaml",
+}
+RSA_EXCLUDED_DIRS = BROWSER_FLAG_EXCLUDED_DIRS - {"scripts", ".github"}
 RSA_MANIFEST_NAMES = frozenset({"cargo.toml", "package.json"})
 RSA_FORBIDDEN_NPM_PKGS = frozenset({"node-rsa", "jsencrypt", "rsa-pem-from-mod-exp"})
 RSA_EXTERNAL_INTEROP_PATH_RE = re.compile(
@@ -1811,11 +1813,20 @@ RSA_JS_KEYGEN_RE = re.compile(
     r"""|\bgenerateKey\s*\(\s*\{[^}\n]*\bname\s*:\s*["'`]RSA(?:SSA-PKCS1-v1_5|-OAEP|-PSS)["'`]""",
     re.I,
 )
-RSA_PY_GO_KEYGEN_RE = re.compile(r"\brsa\.(?:generate_private_key|GenerateKey)\s*\(")
+RSA_PY_GO_KEYGEN_RE = re.compile(
+    r"\brsa\.(?:generate_private_key|GenerateKey)\s*\("
+    r"""|\bKeyPairGenerator\.getInstance\s*\(\s*["']RSA["']"""
+)
 RSA_CLI_KEYGEN_RE = re.compile(
     r"\bopenssl\s+genrsa\b"
     r"|\bopenssl\s+genpkey\b[^\n]*-algorithm\s+RSA\b"
-    r"|\bssh-keygen\b[^\n]*-t\s+rsa\b",
+    r"""|\bopenssl\s+req\b[^\n]*-newkey\s+["']?rsa(?::\d+)?\b"""
+    r"|\bssh-keygen\b[^\n]*-t\s+rsa\b"
+    r"""|\bkeytool\b[^\n]*-keyalg(?:=|\s+)["']?RSA\b""",
+    re.I,
+)
+RSA_CLI_CONTINUATION_FLAG_RE = re.compile(
+    r"""(?:-keyalg(?:=|\s+)["']?RSA|-algorithm\s+RSA|-newkey\s+["']?rsa(?::\d+)?|-t\s+rsa)\b""",
     re.I,
 )
 RSA_REASON = (
@@ -1826,6 +1837,22 @@ RSA_REASON = (
 )
 
 
+def _cli_continuation_command(lines, line_no, suffix):
+    """Join preceding backslash-continued shell lines up to line_no (bounded to 12 lines)."""
+    parts = [_strip_inline_comment(lines[line_no - 1], suffix).rstrip()]
+    idx = line_no - 2
+    steps = 0
+    while idx >= 0 and steps < 12:
+        prev = _strip_inline_comment(lines[idx], suffix).rstrip()
+        if not prev.endswith("\\"):
+            break
+        parts.append(prev[:-1].rstrip())
+        idx -= 1
+        steps += 1
+    parts.reverse()
+    return " ".join(parts)
+
+
 def no_new_rsa_path(path):
     low = path.lower()
     p = PurePosixPath(low)
@@ -1833,7 +1860,9 @@ def no_new_rsa_path(path):
     if not parts or any(seg in RSA_EXCLUDED_DIRS for seg in parts[:-1]):
         return False
     name = parts[-1]
-    if CONTAMINATION_TEST_OR_HISTORICAL_NAME.search(name) or CONTAMINATION_GUARD_PATH.search(name):
+    if CONTAMINATION_TEST_OR_HISTORICAL_NAME.search(name) or any(
+        CONTAMINATION_GUARD_PATH.search(part) for part in parts
+    ):
         return False
     return name in RSA_MANIFEST_NAMES or p.suffix in RSA_SOURCE_SUFFIXES
 
@@ -1942,5 +1971,9 @@ def no_new_rsa_findings(path, text, old, added, architecture):
             or RSA_JS_KEYGEN_RE.search(code)
             or RSA_PY_GO_KEYGEN_RE.search(code)
             or RSA_CLI_KEYGEN_RE.search(code)
+            or (
+                RSA_CLI_CONTINUATION_FLAG_RE.search(code)
+                and RSA_CLI_KEYGEN_RE.search(_cli_continuation_command(lines, line_no, suffix))
+            )
         ):
             yield line_no, NO_NEW_RSA_RULE, RSA_REASON
