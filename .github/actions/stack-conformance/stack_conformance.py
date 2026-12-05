@@ -75,8 +75,9 @@ TREE_RATCHET_CATEGORIES = {SHADOW_INSTRUCTION_CATEGORY, RETIRED_HOST_CATEGORY, R
                           "no-bespoke-observability-sdk", "no-silent-error-swallow", "no-silent-conflict-swallow",
                           "no-operational-state-in-migrations", "no-product-workloads-in-infra",
                           "no-pr-xlarge-gate", "no-cancel-in-progress-trunk-verify",
-                          "no-mega-crate-growth", "no-sequential-sql-migrations",
-                          "no-hardcoded-merge-runner",
+                          "no-mega-crate-growth", "no-integration-test-binary-bloat",
+                          "no-sequential-sql-migrations",
+                          "no-hardcoded-merge-runner", "no-pr-label-runner-routing",
                           "no-unsafe-browser-launch-flags", "no-new-rsa"}
 RETIRED_HOSTS = re.compile(
     r"(?<![a-z0-9_.-])(?:api\.(?:identity|commerce|compute|data|events|observability|sandboxes)\.sylphx\.com"

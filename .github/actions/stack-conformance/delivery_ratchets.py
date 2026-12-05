@@ -9,9 +9,17 @@ import re
 PR_RUNNER = "no-pr-xlarge-gate"
 TRUNK_CANCEL = "no-cancel-in-progress-trunk-verify"
 CRATE_GROWTH = "no-mega-crate-growth"
+TEST_BINARY_BLOAT = "no-integration-test-binary-bloat"
 MIGRATION_NAME = "no-sequential-sql-migrations"
 HARDCODED_MERGE_RUNNER = "no-hardcoded-merge-runner"
+PR_LABEL_RUNNER_ROUTING = "no-pr-label-runner-routing"
 HARDCODED_MERGE_LABEL = re.compile(r"\bsylphx-linux-(?:small|standard|large|xlarge|2xlarge|review|poller)-merge\b")
+PR_LABEL_RUNNER_EXPR = re.compile(
+    r"\bgithub\.event\.pull_request\.labels\b|['\"](?:ci:priority|priority:p0|priority:revenue|sev0|sev-0)['\"]",
+    re.I,
+)
+MAX_CRATE_RS_FILES = 250
+MAX_INTEGRATION_TEST_BINARIES = 10
 WORKFLOW_PATH = re.compile(r"^\.github/workflows/[^/]+\.ya?ml$")
 BIG_RUNNERS = frozenset(f"sylphx-linux-{size}{suffix}" for size in ("xlarge", "2xlarge") for suffix in ("", "-merge"))
 PRE_MERGE = {"pull_request", "pull_request_target", "merge_group"}
@@ -51,6 +59,19 @@ def _raw_merge_labels(value):
     elif isinstance(value, dict):
         for v in value.values():
             found.update(_raw_merge_labels(v))
+    return found
+
+
+def _raw_pr_label_routing(value):
+    found = set()
+    if isinstance(value, str):
+        found.update(m.group(0).lower() for m in PR_LABEL_RUNNER_EXPR.finditer(value))
+    elif isinstance(value, list):
+        for item in value:
+            found.update(_raw_pr_label_routing(item))
+    elif isinstance(value, dict):
+        for v in value.values():
+            found.update(_raw_pr_label_routing(v))
     return found
 
 
@@ -102,6 +123,14 @@ def workflow_debt(workflows, *, repository=""):
                         f"plan job and reference ${{{{ needs.plan.outputs.runner-<size> }}}} instead.",
                         job_lines.get(path, {}).get(job_id, 1),
                     )
+                if _raw_pr_label_routing(job["runs-on"]):
+                    debt[(path, PR_LABEL_RUNNER_ROUTING, job_id)] = row(
+                        path,
+                        PR_LABEL_RUNNER_ROUTING,
+                        f"Job {job_id!r} routes runners from pull_request labels in runs-on (DM #1153 Zero-Knowledge violation). "
+                        f"Derive dispatch strictly from authoritative event context via runner-select@main; never self-promote via PR labels.",
+                        job_lines.get(path, {}).get(job_id, 1),
+                    )
     for path, document in documents.items():
         trigger = document.get("on")
         event_map = trigger if isinstance(trigger, dict) else dict.fromkeys(gh.events(document))
@@ -138,8 +167,8 @@ def workflow_findings(head, base, current, previous, changed, *, repository=""):
         yield after[rule]
 
 
-def crate_counts(tree, paths, skip):
-    """Assign each Rust source to the nearest actual package, not its workspace."""
+def _crate_stats(tree, paths, skip):
+    """Return (rs_counts, integration_test_binary_counts) per nearest actual Cargo package."""
     manifests = sorted(p for p in paths if PurePosixPath(p).name == "Cargo.toml" and not skip(p))
     tree._prefetch(manifests)
     roots = set()
@@ -149,27 +178,50 @@ def crate_counts(tree, paths, skip):
         if re.search(r"(?m)^\s*\[\s*package\s*\]\s*(?:#.*)?$", text):
             roots.add(str(PurePosixPath(path).parent))
     counts = Counter()
+    test_binaries = Counter()
     for path in paths:
         if not path.endswith(".rs") or skip(path):
             continue
-        for directory in PurePosixPath(path).parents:
-            if str(directory) in roots:
-                counts[str(directory)] += 1
+        posix = PurePosixPath(path)
+        for directory in posix.parents:
+            root = str(directory)
+            if root in roots:
+                counts[root] += 1
+                rel = posix.relative_to(directory).parts
+                # Cargo auto-discovers tests/<name>.rs and tests/<dir>/main.rs as separate test binaries.
+                if len(rel) == 2 and rel[0] == "tests":
+                    test_binaries[root] += 1
+                elif len(rel) == 3 and rel[0] == "tests" and rel[2] == "main.rs":
+                    test_binaries[root] += 1
                 break
+    return counts, test_binaries
+
+
+def crate_counts(tree, paths, skip):
+    """Assign each Rust source to the nearest actual package, not its workspace."""
+    counts, _ = _crate_stats(tree, paths, skip)
     return counts
 
 
 def crate_findings(head, base, current, previous, added, removed, skip):
     if not any(path.endswith(".rs") or PurePosixPath(path).name == "Cargo.toml" for path in added | removed):
         return
-    before = crate_counts(base, previous, skip)
-    if not any(n >= 250 for n in before.values()):
+    after, after_bins = _crate_stats(head, current, skip)
+    has_big_crate = any(n >= MAX_CRATE_RS_FILES for n in after.values())
+    has_many_bins = any(n > MAX_INTEGRATION_TEST_BINARIES for n in after_bins.values())
+    if not has_big_crate and not has_many_bins:
         return
-    after = crate_counts(head, current, skip)
-    for root in sorted(before):
-        if before[root] >= 250 and after[root] > before[root]:
+    before, before_bins = _crate_stats(base, previous, skip)
+    for root in sorted(after):
+        prev = before.get(root, 0)
+        if after[root] >= MAX_CRATE_RS_FILES and after[root] > prev:
             yield row(str(PurePosixPath(root, "Cargo.toml")), CRATE_GROWTH,
-                      f"Rust package grew from {before[root]} to {after[root]} .rs files. Extract a crate or reduce its net file count.")
+                      f"Rust package grew from {prev} to {after[root]} .rs files (ceiling: <{MAX_CRATE_RS_FILES}). Extract a crate or reduce its net file count.")
+    for root in sorted(after_bins):
+        prev = before_bins.get(root, 0)
+        if after_bins[root] > MAX_INTEGRATION_TEST_BINARIES and after_bins[root] > prev:
+            yield row(str(PurePosixPath(root, "Cargo.toml")), TEST_BINARY_BLOAT,
+                      f"Rust package integration test binaries grew from {prev} to {after_bins[root]} (ceiling: <={MAX_INTEGRATION_TEST_BINARIES}). Consolidate tests/*.rs into grouped harnesses (tests/<group>/main.rs or tests/<group>.rs + submodule directory) to prevent multi-GB linker bloat.")
 
 
 def migration_path(path, skip):

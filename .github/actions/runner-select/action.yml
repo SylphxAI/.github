@@ -1,10 +1,10 @@
 name: runner-select
 description: >
-  Centralized transitional GitHub Actions priority-runner selector (DM #712).
+  Centralized transitional GitHub Actions priority-runner selector (DM #712 / DM #1153).
   Computes per-size runner labels once inside a lightweight sylphx-linux-control
-  plan job from event context, priority PR labels (priority:p0, priority:revenue,
-  ci:priority, sev0), and policy/merge-runner-labels.json so product repositories
-  never hand-code -merge runner labels or priority ternaries.
+  plan job strictly from authoritative GitHub event context (merge_group, push,
+  release, workflow_dispatch) and policy/merge-runner-labels.json — zero PR-label
+  self-promotion or hardcoded -merge literals in product repositories.
 
 inputs:
   event-name:
@@ -19,14 +19,6 @@ inputs:
     description: Calling repository visibility (public or private).
     required: false
     default: ${{ github.event.repository.visibility || 'private' }}
-  pr-labels-json:
-    description: JSON array of pull request label names.
-    required: false
-    default: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-  priority-override:
-    description: Set true on emergency manual workflow_dispatch runs.
-    required: false
-    default: "false"
 
 outputs:
   priority:
@@ -63,6 +55,4 @@ runs:
         RUNNER_SELECT_EVENT: ${{ inputs.event-name }}
         RUNNER_SELECT_OWNER: ${{ inputs.repository-owner }}
         RUNNER_SELECT_VISIBILITY: ${{ inputs.repository-visibility }}
-        RUNNER_SELECT_PR_LABELS_JSON: ${{ inputs.pr-labels-json }}
-        RUNNER_SELECT_PRIORITY_OVERRIDE: ${{ inputs.priority-override }}
       run: python3 "$GITHUB_ACTION_PATH/runner_select.py"
