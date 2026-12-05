@@ -46,6 +46,19 @@ def self_hosted_expression(parts):
         return False
     if len(parts) == 1:
         return parts[0].startswith("'") and literal_self_hosted(parts[0][1:-1])
+    # A parenthesized condition may select a literal self-hosted label;
+    # only the fallback needs independent proof. The condition cannot be
+    # the result of this expression, regardless of its truth value.
+    if parts and parts[0] == '(':
+        depth = 0
+        for index, token in enumerate(parts):
+            depth += (token == '(') - (token == ')')
+            if depth == 0:
+                tail = parts[index + 1:]
+                return (len(tail) >= 6 and tail[0] == '&&' and tail[1].startswith("'")
+                        and literal_self_hosted(tail[1][1:-1]) and tail[2:4] == ('||', '(')
+                        and tail[-1] == ')' and self_hosted_expression(tail[4:-1]))
+        return False
     # Free-form inputs are constrained before they can become a runner label.
     return (len(parts) == 10 and parts[:2] == ('startsWith', '(')
             and bool(INPUT.fullmatch(parts[2]))
