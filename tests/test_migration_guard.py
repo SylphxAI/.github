@@ -609,6 +609,141 @@ jobs:
         self.assertEqual(result, 1, output)
         self.assertIn("above 9 already on the base", output)
 
+    def _run_workflow_step(self, dirs: str, *, dialect: str = "postgres", runtime: str = "") -> tuple[int, str]:
+        env = {
+            "GITHUB_WORKSPACE": str(self.root),
+            "GITHUB_WORKFLOW_REF": "SylphxAI/example/.github/workflows/migration-guard.yml@refs/pull/1/merge",
+            "GITHUB_JOB": "migration-guard",
+            "MIGRATION_BASE": self.base,
+            "MIGRATION_HEAD": "HEAD",
+            "MIGRATION_DIALECT": dialect,
+            "MIGRATION_DIRECTORIES": dirs,
+            "MIGRATION_CONCURRENT_INDEX_RUNTIME": runtime,
+        }
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            result = guard.main([], env)
+        return result, output.getvalue()
+
+    def _write_two_step_workflow(self, first_dirs: str, second_dirs: str, *,
+                                 second_dialect: str = "postgres", second_if: str = "",
+                                 second_runtime: str = "atlas-qualified-v1"):
+        first_scope = "\n".join("            " + line for line in first_dirs.splitlines())
+        second_scope = "\n".join("            " + line for line in second_dirs.splitlines())
+        cond = f"        if: {second_if}\n" if second_if else ""
+        runtime_line = f"          concurrent-index-runtime: {second_runtime}\n" if second_runtime else ""
+        self.write(".github/workflows/migration-guard.yml", f"""name: Migration Guard
+jobs:
+  migration-guard:
+    steps:
+      - uses: SylphxAI/.github/.github/actions/migration-guard@main
+        with:
+          dialect: postgres
+          migration-directories: |
+{first_scope}
+      - uses: SylphxAI/.github/.github/actions/migration-guard@main
+{cond}        with:
+          dialect: {second_dialect}
+{runtime_line}          migration-directories: |
+{second_scope}
+""")
+
+    def test_multi_step_workflow_scope_transfer_preserves_history_and_checks_new_sql(self):
+        self.write("services/ai/migrations/0001_init.sql", "CREATE TABLE ai_items (id int PRIMARY KEY);\n")
+        self.write("services/data/schema/migrations/0001_init.sql",
+                   "CREATE TABLE data_items (id int PRIMARY KEY, owner_id int REFERENCES ai_items(id) ON DELETE CASCADE, due_at timestamptz);\n")
+        self.write("services/workflows/migrations/0001_init.sql", "CREATE TABLE wf_runs (id int PRIMARY KEY);\n")
+        self._write_two_step_workflow(
+            "services/ai/migrations\nservices/data/schema/migrations",
+            "services/workflows/migrations",
+        )
+        self.base = self.commit()
+
+        # Move services/data/schema/migrations from step 1 to step 2 (atlas-qualified-v1) and add a new concurrent index migration.
+        self._write_two_step_workflow(
+            "services/ai/migrations",
+            "services/data/schema/migrations\nservices/workflows/migrations",
+        )
+        self.write(
+            "services/data/schema/migrations/0002_reclaim_idx.sql",
+            ConcurrentIndexTests().source(),
+        )
+        self.commit()
+
+        rc1, out1 = self._run_workflow_step("services/ai/migrations")
+        self.assertEqual(rc1, 0, out1)
+        self.assertIn("0 new SQL migration file", out1)
+
+        rc2, out2 = self._run_workflow_step(
+            "services/data/schema/migrations\nservices/workflows/migrations",
+            runtime="atlas-qualified-v1",
+        )
+        self.assertEqual(rc2, 0, out2)
+        self.assertIn("1 new SQL migration file", out2)
+
+        # Mutating a historical file in the transferred directory fails immutability in both steps.
+        self.write("services/data/schema/migrations/0001_init.sql", "CREATE TABLE data_items (id int PRIMARY KEY);\n")
+        self.commit()
+        rc1_mut, out1_mut = self._run_workflow_step("services/ai/migrations")
+        self.assertEqual(rc1_mut, 1, out1_mut)
+        self.assertIn("services/data/schema/migrations/0001_init.sql: merged migration", out1_mut)
+        rc2_mut, out2_mut = self._run_workflow_step(
+            "services/data/schema/migrations\nservices/workflows/migrations",
+            runtime="atlas-qualified-v1",
+        )
+        self.assertEqual(rc2_mut, 1, out2_mut)
+        self.assertIn("services/data/schema/migrations/0001_init.sql: merged migration", out2_mut)
+
+    def test_multi_step_workflow_refuses_unscoped_adoption_expressions_conditionals_and_dialect_crossing(self):
+        # Unscoped directory adopted into step 2 still has its historical destructive SQL checked.
+        self.write("services/ai/migrations/0001_init.sql", "CREATE TABLE ai_items (id int PRIMARY KEY);\n")
+        self.write("services/workflows/migrations/0001_init.sql", "CREATE TABLE wf_runs (id int PRIMARY KEY);\n")
+        self.write("services/new/migrations/0001_drop.sql", "DROP TABLE accounts;\n")
+        self._write_two_step_workflow("services/ai/migrations", "services/workflows/migrations")
+        self.base = self.commit()
+        self._write_two_step_workflow("services/ai/migrations", "services/workflows/migrations\nservices/new/migrations")
+        self.commit()
+        rc, out = self._run_workflow_step("services/workflows/migrations\nservices/new/migrations", runtime="atlas-qualified-v1")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("services/new/migrations/0001_drop.sql:1: DROP TABLE", out)
+
+        # Expression in any base guard step refuses workflow scope edits.
+        self._write_two_step_workflow("services/ai/migrations", "${{ inputs.dirs }}")
+        self.base = self.commit()
+        self._write_two_step_workflow("services/ai/migrations", "services/workflows/migrations")
+        self.commit()
+        rc, out = self._run_workflow_step("services/workflows/migrations", runtime="atlas-qualified-v1")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("literal base migration-directories", out)
+
+        # Conditional step-level `if:` on a base guard step refuses workflow scope edits.
+        self._write_two_step_workflow("services/ai/migrations", "services/workflows/migrations", second_if="false")
+        self.base = self.commit()
+        self._write_two_step_workflow("services/ai/migrations", "services/workflows/migrations")
+        self.commit()
+        rc, out = self._run_workflow_step("services/workflows/migrations", runtime="atlas-qualified-v1")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("literal base migration-directories", out)
+
+        # Cross-dialect transfer (mysql -> postgres) never grandfathers mysql SQL as historical postgres SQL.
+        self.write("services/legacy_mysql/0001_drop.sql", "DROP TABLE legacy_accounts;\n")
+        self._write_two_step_workflow(
+            "services/ai/migrations",
+            "services/legacy_mysql",
+            second_dialect="mysql",
+            second_runtime="",
+        )
+        self.base = self.commit()
+        self._write_two_step_workflow(
+            "services/ai/migrations\nservices/legacy_mysql",
+            "services/workflows/migrations",
+            second_dialect="mysql",
+            second_runtime="",
+        )
+        self.commit()
+        rc, out = self._run_workflow_step("services/ai/migrations\nservices/legacy_mysql", dialect="postgres")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("services/legacy_mysql/0001_drop.sql:1: DROP TABLE", out)
+
     def test_numbered_migration_must_follow_merged_chain_even_with_marker(self):
         self.write("db/0000_backdated.sql", "-- contract: release-1\nSELECT 1;")
         self.commit()
