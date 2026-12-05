@@ -28,9 +28,19 @@ on:
         description: Minimum age in seconds before re-enqueuing
         type: number
         default: 0
+      app-id:
+        description: Optional GitHub App id holding the caller's installation (defaults to vars.SYLPHX_BUILDER_APP_ID)
+        type: string
+        default: ''
     secrets:
       token:
         description: Optional repository token with pull-requests and contents write (defaults to github.token)
+        required: false
+      app-private-key:
+        description: Optional private key for the GitHub App (defaults to SYLPHX_BUILDER_PRIVATE_KEY)
+        required: false
+      SYLPHX_BUILDER_PRIVATE_KEY:
+        description: Optional org builder App private key so re-enqueued PRs start merge_group workflows
         required: false
 
 permissions:
@@ -58,10 +68,34 @@ jobs:
           repository: SylphxAI/.github
           ref: ${{ job.workflow_sha }}
           persist-credentials: false
+      - name: Detect write-token path
+        id: key
+        shell: bash
+        env:
+          APP_ID: ${{ inputs.app-id || vars.SYLPHX_BUILDER_APP_ID }}
+          APP_KEY: ${{ secrets.app-private-key || secrets.SYLPHX_BUILDER_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$APP_ID" && -n "$APP_KEY" ]]; then
+            echo "path=app" >> "$GITHUB_OUTPUT"
+          else
+            echo "path=token" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Mint repository-scoped App token
+        id: app-token
+        if: steps.key.outputs.path == 'app'
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ inputs.app-id || vars.SYLPHX_BUILDER_APP_ID }}
+          private-key: ${{ secrets.app-private-key || secrets.SYLPHX_BUILDER_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
       - name: Detect and repair silent merge-queue drops
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.token || github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.token || github.token }}
           TARGET_REPOSITORY: ${{ github.repository }}
           APPLY_REPAIR: ${{ github.event_name == 'workflow_dispatch' && inputs.apply || (github.event_name == 'workflow_call' && inputs.apply) || github.event_name == 'workflow_run' || github.event_name == 'push' }}
           MIN_AGE_SECONDS: ${{ format('{0}', inputs.min-age-seconds) || '0' }}
