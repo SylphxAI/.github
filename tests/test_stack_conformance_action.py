@@ -39,7 +39,7 @@ class StackConformanceActionTest(unittest.TestCase):
         self.git("commit", "-qm", "fixture")
         return self.git("rev-parse", "HEAD")
 
-    def run_action(self, event_name, *, pr_base="", mq_base="", repo=None, repository="example/app", **overrides):
+    def run_action(self, event_name, *, pr_base="", mq_base="", repo=None, repository="example/app", visibility="private", **overrides):
         manifest = yaml.safe_load((ACTION / "action.yml").read_text())
         step, = manifest["runs"]["steps"]
         inputs = {name: metadata["default"] for name, metadata in manifest["inputs"].items()}
@@ -49,6 +49,7 @@ class StackConformanceActionTest(unittest.TestCase):
             "github": {"token": "", "sha": self.head, "event": {
                 "pull_request": {"base": {"sha": pr_base}},
                 "merge_group": {"base_sha": mq_base},
+                "repository": {"visibility": visibility},
                 "before": self.base,
             }},
         }

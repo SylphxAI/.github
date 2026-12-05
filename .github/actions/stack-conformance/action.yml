@@ -82,6 +82,7 @@ runs:
         AUTH_SURFACE: ${{ inputs.auth-surface }}
         AUTH_BASELINE: ${{ inputs.auth-baseline }}
         GH_TOKEN: ${{ inputs.token }}
+        GITHUB_REPOSITORY_VISIBILITY: ${{ github.event.repository.visibility }}
         STACK_CONFORMANCE_CHECKER_COMMIT: ${{ github.action_ref || github.sha }}
       run: |
         # Delivered customer repositories are hands-off; an unreadable property

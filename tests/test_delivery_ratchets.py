@@ -33,14 +33,15 @@ class DeliveryRatchetsTest(unittest.TestCase):
         self.git('commit', '-qm', 'Fixture', '--allow-empty')
         return self.git('rev-parse', 'HEAD')
 
-    def findings(self):
+    def findings(self, *, visibility=''):
         current = self.commit()
         head, base = (sc.Tree(str(self.repo), ref) for ref in (current, self.base))
         self.addCleanup(head.close)
         self.addCleanup(base.close)
         changed = sc.added_lines(str(self.repo), self.base, current, 'Cubeage/game')
         return {(finding['rule'], finding['path']) for finding in R.findings(
-            head, base, changed, sc.regular_paths, sc.skipped)}
+            head, base, changed, sc.regular_paths, sc.skipped,
+            repository='Cubeage/game', visibility=visibility)}
 
     def test_new_large_matrix_runner_in_local_reusable_workflow(self):
         self.write(SHARED, '''on: workflow_call
@@ -132,6 +133,7 @@ jobs:
         categories = {
             R.PR_RUNNER, R.TRUNK_CANCEL, R.CRATE_GROWTH, R.TEST_BINARY_BLOAT,
             R.MIGRATION_NAME, R.HARDCODED_MERGE_RUNNER, R.PR_LABEL_RUNNER_ROUTING,
+            R.PUBLIC_ONLY_JOB_GATE,
         }
         records = {rule + ' some/path' for rule in categories}
         self.assertEqual(sc.tree_ratchet_records(records), records)
@@ -242,3 +244,36 @@ jobs:
             '    runs-on: ${{ needs.plan.outputs.runner-2xlarge }}\n'
         ))
         self.assertEqual(self.findings(), {(R.PR_RUNNER, WORKFLOW)})
+
+    def test_public_only_job_gate_in_private_repo_ratchet(self):
+        safe = (
+            'on: [push, pull_request]\n'
+            'jobs:\n'
+            '  dual:\n'
+            "    if: (github.event.repository.visibility == 'public' || (github.event.repository.visibility == 'private' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)))\n"
+            '    runs-on: sylphx-linux-control\n'
+            '  priv_only:\n'
+            "    if: github.event.repository.visibility == 'private'\n"
+            '    runs-on: sylphx-linux-control\n'
+        )
+        self.write(WORKFLOW, safe)
+        self.assertEqual(self.findings(visibility='private'), set())
+        self.base = self.commit()
+        # TryIt-style public-only job gate inside a private repo silently skips releases -> blocked
+        trapped = safe + (
+            '  ios_release:\n'
+            "    if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'\n"
+            '    runs-on: sylphx-linux-control\n'
+        )
+        self.write(WORKFLOW, trapped)
+        self.assertEqual(self.findings(visibility='private'), {(R.PUBLIC_ONLY_JOB_GATE, WORKFLOW)})
+        # On a genuinely public repository, the same gate is allowed
+        self.assertEqual(self.findings(visibility='public'), set())
+        # Negated private check (!= 'private') is also caught in private repos
+        negated = safe + (
+            '  not_private:\n'
+            "    if: ${{ github.event.repository.visibility != 'private' }}\n"
+            '    runs-on: sylphx-linux-control\n'
+        )
+        self.write(WORKFLOW, negated)
+        self.assertEqual(self.findings(visibility='private'), {(R.PUBLIC_ONLY_JOB_GATE, WORKFLOW)})

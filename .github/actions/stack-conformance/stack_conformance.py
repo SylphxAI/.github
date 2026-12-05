@@ -78,6 +78,7 @@ TREE_RATCHET_CATEGORIES = {SHADOW_INSTRUCTION_CATEGORY, RETIRED_HOST_CATEGORY, R
                           "no-mega-crate-growth", "no-integration-test-binary-bloat",
                           "no-sequential-sql-migrations",
                           "no-hardcoded-merge-runner", "no-pr-label-runner-routing",
+                          "no-public-only-job-gate-in-private-repo",
                           "no-unsafe-browser-launch-flags", "no-new-rsa",
                           "keel-proprietary-perimeter"}
 RETIRED_HOSTS = re.compile(
@@ -1696,7 +1697,10 @@ def cmd_check(args) -> int:
         report["new_line_ratchets"] = list(new_line_findings(head, base_tree, changed, args.repository)) if base_tree is not None else []
         if base_tree is not None and args.repository.lower().partition("/")[0] in platform_ratchets.GROUP_ORGS:
             report["new_line_ratchets"].extend(delivery_ratchets.findings(
-                head, base_tree, changed, regular_paths, skipped, repository=args.repository))
+                head, base_tree, changed, regular_paths, skipped,
+                repository=args.repository,
+                visibility=getattr(args, "visibility", ""),
+            ))
         for row in report["new_line_ratchets"]:
             message = f"{row['rule']}: {row['reason']}"
             print(f"::error file={workflow_escape(row['path'], True)},line={row['line']}::{workflow_escape(message)}")
@@ -1786,6 +1790,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--baseline", default=BASELINE)
     c.add_argument("--repository", default=os.environ.get("GITHUB_REPOSITORY", ""),
                    help="owner/name of the checked repository (default $GITHUB_REPOSITORY)")
+    c.add_argument("--visibility", default=os.environ.get("GITHUB_REPOSITORY_VISIBILITY", ""),
+                   help="Visibility of the checked repository (private/public; default $GITHUB_REPOSITORY_VISIBILITY)")
     c.add_argument("--source-provenance-policy", default=str(source_provenance.POLICY), help="Shared-checker-owned source provenance registry; not an action input")
     c.add_argument("--shared-source", help="Optional offline shared checkout for rule adoption evidence")
     c.add_argument("--model-aliases", help="Optional pinned catalog alias declaration; default permits the <provider>/<line>-latest contract")
