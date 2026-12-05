@@ -3731,9 +3731,23 @@ def workflow_scope(env: dict[str, str]) -> tuple[str, str] | None:
     return None
 
 
+def _literal_step_bool(value, default: bool = False) -> bool | None:
+    if value is None or value == "":
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and "${{" not in value:
+        lowered = value.strip().lower()
+        if lowered in {"true", "false"}:
+            return lowered == "true"
+    return None
+
+
 def base_workflow_directories(root: Path, old_tree: dict[str, tuple[str, str]],
                               new_tree: dict[str, tuple[str, str]],
-                              workflow: tuple[str, str]) -> list[str] | None:
+                              workflow: tuple[str, str],
+                              dialect: str = "",
+                              dialect_from_suffix: bool = False) -> list[str] | None:
     path, job = workflow
     entry = old_tree.get(path)
     if entry is None:
@@ -3751,16 +3765,42 @@ def base_workflow_directories(root: Path, old_tree: dict[str, tuple[str, str]],
     jobs = document.get("jobs") if isinstance(document, dict) else None
     definition = jobs.get(job) if isinstance(jobs, dict) else None
     steps = definition.get("steps") if isinstance(definition, dict) else None
-    guards = [step.get("with", {}) for step in (steps if isinstance(steps, list) else [])
-              if isinstance(step, dict) and str(step.get("uses", "")).partition("@")[0].lower() == SHARED_GUARD]
-    if not guards:
+    guard_steps = [step for step in (steps if isinstance(steps, list) else [])
+                   if isinstance(step, dict) and str(step.get("uses", "")).partition("@")[0].lower() == SHARED_GUARD]
+    if not guard_steps:
         return None  # E.g. a reusable caller; don't infer a scope from other files.
-    if len(guards) == 1 and isinstance(guards[0], dict):
-        value = guards[0].get("migration-directories", "")
-        if isinstance(value, str) and "${{" not in value:
-            return directories(value, allow_empty=True)
+    combined: list[str] = []
+    valid = True
+    for step in guard_steps:
+        if step.get("if") is not None:
+            valid = False
+            break
+        params = step.get("with", {})
+        if not isinstance(params, dict):
+            valid = False
+            break
+        value = params.get("migration-directories", "")
+        if not isinstance(value, str) or "${{" in value:
+            valid = False
+            break
+        raw_dialect = params.get("dialect", "")
+        if not isinstance(raw_dialect, str) or "${{" in raw_dialect:
+            valid = False
+            break
+        step_dialect = raw_dialect.strip().lower()
+        step_suffix = _literal_step_bool(params.get("dialect-from-suffix"), default=False)
+        if step_dialect not in {"postgres", "mysql"} or step_suffix is None:
+            valid = False
+            break
+        if dialect and (step_dialect != dialect or step_suffix != dialect_from_suffix):
+            continue
+        for directory in directories(value, allow_empty=True):
+            if directory not in combined:
+                combined.append(directory)
+    if valid:
+        return combined
     if entry != new_tree.get(path):
-        raise ValueError(f"{path}: changing migration scope requires one guard step with literal base migration-directories")
+        raise ValueError(f"{path}: changing migration scope requires guard steps with literal base migration-directories")
     return None
 
 
@@ -3920,7 +3960,11 @@ def check_range(root: Path, base: str, head: str, dirs: list[str], dialect: str,
     # count; merge groups and pushes already have an ancestral base.
     ancestor = git(root, "merge-base", base, head).strip()
     old_tree, new_tree = tree_files(root, ancestor), tree_files(root, head)
-    base_dirs = base_workflow_directories(root, old_tree, new_tree, workflow) if workflow else dirs
+    base_dirs = (
+        base_workflow_directories(root, old_tree, new_tree, workflow,
+                                  dialect=dialect, dialect_from_suffix=dialect_from_suffix)
+        if workflow else dirs
+    )
 
     def migrations(tree, scope):
         return {p: blob for p, blob in tree.items() if p.lower().endswith(".sql")
