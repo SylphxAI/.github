@@ -80,7 +80,7 @@ TREE_RATCHET_CATEGORIES = {SHADOW_INSTRUCTION_CATEGORY, RETIRED_HOST_CATEGORY, R
                           "no-hardcoded-merge-runner", "no-pr-label-runner-routing",
                           "no-public-only-job-gate-in-private-repo",
                           "no-unsafe-browser-launch-flags", "no-new-rsa",
-                          "keel-proprietary-perimeter"}
+                          "keel-proprietary-perimeter", "no-legacy-ai-completions-endpoint"}
 RETIRED_HOSTS = re.compile(
     r"(?<![a-z0-9_.-])(?:api\.(?:identity|commerce|compute|data|events|observability|sandboxes)\.sylphx\.com"
     r"|(?:api\.)?sandboxes\.sylphx\.net|(?:api\.)?models\.sylphx\.ai"
@@ -1328,6 +1328,9 @@ def ratchets_for(repository):
             (platform_ratchets.no_new_rsa_path, False,
              lambda path, text, old, lines: platform_ratchets.no_new_rsa_findings(
                  path, text, old, lines, architecture)),
+            (lambda path: platform_ratchets.legacy_ai_completions_path(path, repository=repository), "own",
+             lambda path, text, _old, lines: platform_ratchets.legacy_ai_completions_findings(
+                 path, text, lines, architecture, repository=repository)),
         )
         if platform_ratchets.observability_app_repository(repository):
             base = (
