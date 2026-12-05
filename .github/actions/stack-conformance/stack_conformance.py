@@ -80,7 +80,8 @@ TREE_RATCHET_CATEGORIES = {SHADOW_INSTRUCTION_CATEGORY, RETIRED_HOST_CATEGORY, R
                           "no-hardcoded-merge-runner", "no-pr-label-runner-routing",
                           "no-public-only-job-gate-in-private-repo",
                           "no-unsafe-browser-launch-flags", "no-new-rsa",
-                          "keel-proprietary-perimeter", "no-legacy-ai-completions-endpoint"}
+                          "keel-proprietary-perimeter", "no-legacy-ai-completions-endpoint",
+                          "no-cell-asymmetry-drift"}
 RETIRED_HOSTS = re.compile(
     r"(?<![a-z0-9_.-])(?:api\.(?:identity|commerce|compute|data|events|observability|sandboxes)\.sylphx\.com"
     r"|(?:api\.)?sandboxes\.sylphx\.net|(?:api\.)?models\.sylphx\.ai"
@@ -1346,9 +1347,22 @@ def ratchets_for(repository):
                         lambda path, text, _old, lines, root_toml=None: platform_ratchets.craton_findings(
                             path, text, lines, architecture, root_toml_text=root_toml)))
     if repository == platform_ratchets.INFRA_REPO:
-        return (*base, (platform_ratchets.infra_workload_path, "own",
-                        lambda path, text, old, lines: platform_ratchets.infra_workload_findings(
-                            path, text, old, lines, architecture)))
+        return (
+            *base,
+            (platform_ratchets.infra_workload_path, "own",
+             lambda path, text, old, lines: platform_ratchets.infra_workload_findings(
+                 path, text, old, lines, architecture)),
+            (lambda path: platform_ratchets.cell_symmetry_path(path, repository=repository), False,
+             lambda path, text, old, lines: platform_ratchets.cell_symmetry_findings(
+                 path, text, old, lines, architecture, repository=repository)),
+        )
+    if repository == platform_ratchets.SYLPHX_REPO:
+        base = (
+            *base,
+            (lambda path: platform_ratchets.cell_symmetry_path(path, repository=repository), False,
+             lambda path, text, old, lines: platform_ratchets.cell_symmetry_findings(
+                 path, text, old, lines, architecture, repository=repository)),
+        )
     if repository == platform_ratchets.KEEL_REPO:
         keel_check = lambda path, text, old, lines, root_toml=None, old_root_toml=None: platform_ratchets.keel_proprietary_findings(
             path, text, old, lines, architecture, root_toml_text=root_toml, old_root_toml_text=old_root_toml)
