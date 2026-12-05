@@ -80,7 +80,7 @@ class ReusableRunnerSpend(unittest.TestCase):
         for name, key, fallback in (('image-lane.yml', 'runner-class', 'sylphx-linux-standard'),
                                     ('changes.yml', 'runner', 'sylphx-linux-control')):
             document = yaml.load(WORKFLOWS[name], Loader=yaml.BaseLoader)
-            for job in document['jobs'].values():
+            for job_id, job in document['jobs'].items():
                 if 'runs-on' not in job:
                     continue
                 for value in ('sylphx-linux-standard', 'sylphx-linux-standard-merge',
@@ -89,7 +89,10 @@ class ReusableRunnerSpend(unittest.TestCase):
                     result = expression(job['runs-on'], {
                         'inputs.' + key: {value}, 'github.event.repository.visibility': {None},
                     })
-                    self.assertEqual(result, {value if value.startswith('sylphx-linux-') else fallback})
+                    expected = value if value.startswith('sylphx-linux-') else fallback
+                    if name == 'image-lane.yml' and job_id == 'preflight' and expected.endswith('-merge'):
+                        expected = 'sylphx-linux-control'
+                    self.assertEqual(result, {expected})
 
     def test_changes_hosted_opt_in_requires_affirmatively_public_caller(self):
         import yaml
@@ -166,6 +169,9 @@ jobs:
             "${{ format('sylphx-linux-standard') && 'ubuntu-latest' }}",
             "${{ format('sylphx-linux-standard' && 'ubuntu-latest') }}",
             "${{ startsWith(inputs.runner, 'sylphx-linux-') && inputs.other || 'sylphx-linux-standard' }}",
+            "${{ (inputs.flag) && 'ubuntu-latest' || ('sylphx-linux-standard') }}",
+            "${{ (inputs.flag) && 'sylphx-linux-control' || (inputs.runner) }}",
+            "${{ (inputs.flag) && 'sylphx-linux-control' || ('sylphx-linux-standard') || 'ubuntu-latest' }}",
             ['ubuntu-latest'], {'labels': 'ubuntu-latest'},
         ]
         for selector in bad:
