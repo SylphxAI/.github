@@ -14,7 +14,7 @@ ORGANIZATIONS = {'SylphxAI', 'Cubeage', 'EpiowAI', 'OzyrixLtd'}
 # Architectural layers are decisions; consumer names come only from the census.
 LAYERS = {
     **{'SylphxAI/' + name: sorted(ORGANIZATIONS) for name in (
-        'anyagents', 'keel', 'keel-engine', 'solid-web', 'sylphx', 'sylphx-cell',
+        'anyagents', 'craton', 'keel', 'solid-web', 'sylphx', 'sylphx-cell',
         'sylphx-data', 'sylphx-fabric', 'sylphx-os', 'sylphx-vcs',
     )},
     **{'Cubeage/' + name: ['Cubeage']
