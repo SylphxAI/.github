@@ -19,6 +19,7 @@ INFRA_WORKLOAD_RULE = "no-product-workloads-in-infra"
 BROWSER_FLAGS_RULE = "no-unsafe-browser-launch-flags"
 NO_NEW_RSA_RULE = "no-new-rsa"
 KEEL_PROPRIETARY_RULE = "keel-proprietary-perimeter"
+LEGACY_AI_COMPLETIONS_RULE = "no-legacy-ai-completions-endpoint"
 INFRA_REPO = "sylphxai/infra"
 CRATON = "sylphxai/craton"
 KEEL_REPO = "sylphxai/keel"
@@ -2081,3 +2082,61 @@ def keel_proprietary_findings(path, text, old, added, architecture, root_toml_te
         for line, key, reason in head_viols:
             if key not in base_keys:
                 yield line, KEEL_PROPRIETARY_RULE, reason
+
+
+LEGACY_AI_COMPLETIONS_SUFFIXES = frozenset({
+    ".rs", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts",
+    ".py", ".go", ".swift", ".kt", ".kts", ".java",
+})
+LEGACY_AI_COMPLETIONS_RE = re.compile(
+    r"(?:['\"`][^'\"`\n]*/(?:chat/completions|v1/completions)\b|\.\s*chat\s*\.\s*completions\s*\.\s*create\s*\()",
+    re.I,
+)
+LEGACY_AI_COMPLETIONS_GATEWAY_EXEMPT = (
+    ("sylphxai/sylphx", "services/ai/"),
+    ("sylphxai/anyagents", "crates/anyagents-gateway/"),
+    ("sylphxai/anyagents", "crates/anyagents/src/gateway.rs"),
+)
+LEGACY_AI_COMPLETIONS_REASON = (
+    "Chairman HQ #893: internal first-party callers must use the canonical POST /v1/responses "
+    "endpoint on our AI infrastructure; legacy /v1/chat/completions and /v1/completions callers are forbidden."
+)
+
+
+def legacy_ai_completions_path(path, repository=""):
+    repo = repository.strip().lower()
+    if repo == "sylphxai/.github":
+        return False
+    low = path.lower()
+    p = PurePosixPath(low)
+    if p.suffix not in LEGACY_AI_COMPLETIONS_SUFFIXES:
+        return False
+    for ex_repo, ex_prefix in LEGACY_AI_COMPLETIONS_GATEWAY_EXEMPT:
+        if repo == ex_repo and (low == ex_prefix or low.startswith(ex_prefix)):
+            return False
+    parts = p.parts
+    if not parts or any(seg in CONTAMINATION_EXEMPT_DIRS for seg in parts[:-1]):
+        return False
+    name = parts[-1]
+    if CONTAMINATION_TEST_OR_HISTORICAL_NAME.search(name) or CONTAMINATION_GUARD_PATH.search(name):
+        return False
+    return True
+
+
+def legacy_ai_completions_findings(path, text, added, architecture, *, repository=""):
+    """HQ #893: forbid new legacy /chat/completions and /v1/completions callers across internal projects."""
+    if not added or not legacy_ai_completions_path(path, repository=repository):
+        return
+    suffix = PurePosixPath(path.lower()).suffix
+    lines = text.splitlines()
+    cfg_test_line = _rust_cfg_test_start(lines) if suffix == ".rs" else None
+    for line_no in sorted(added):
+        if not (1 <= line_no <= len(lines)):
+            continue
+        if cfg_test_line is not None and line_no >= cfg_test_line:
+            continue
+        code = _strip_inline_comment(lines[line_no - 1], suffix)
+        if not code.strip() or NEGATIVE_CODE_LINE.search(code):
+            continue
+        if LEGACY_AI_COMPLETIONS_RE.search(code):
+            yield line_no, LEGACY_AI_COMPLETIONS_RULE, LEGACY_AI_COMPLETIONS_REASON
