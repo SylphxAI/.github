@@ -166,6 +166,35 @@ class MergeLane(unittest.TestCase):
             self.assertEqual(expression('${{ ' + value + ' }}', {}), expected)
         self.assertEqual(expression("${{ false && inputs.unknown || 'ok' }}", {}), {'ok'})
 
+    def test_central_runner_select_action_resolves_statically_per_event_and_org(self):
+        text = (
+            'on: [pull_request, merge_group, push, schedule]\n'
+            'jobs:\n'
+            '  plan:\n'
+            '    runs-on: sylphx-linux-control\n'
+            '    outputs:\n'
+            '      runner-standard: ${{ steps.runners.outputs.standard }}\n'
+            '      runner-large: ${{ steps.runners.outputs.large }}\n'
+            '    steps:\n'
+            '      - id: runners\n'
+            '        uses: SylphxAI/.github/.github/actions/runner-select@main\n'
+            '  build:\n'
+            '    needs: plan\n'
+            '    runs-on: ${{ needs.plan.outputs.runner-standard }}\n'
+            '  heavy:\n'
+            '    needs: plan\n'
+            '    runs-on: ${{ needs.plan.outputs.runner-large }}\n'
+        )
+        self.assertEqual(merge_lane_findings({'ci.yml': text}, private=True, org='SylphxAI', check_all_events=True), [])
+        self.assertEqual(merge_lane_findings({'ci.yml': text}, private=True, org='Cubeage', check_all_events=True), [])
+        self.assertEqual(merge_lane_findings({'ci.yml': text}, private=False, org='SylphxAI', check_all_events=True), [])
+        by_event = {(e.job, e.event): e.values for e in runner_evaluations({'ci.yml': text}, private=True, org='Cubeage')}
+        self.assertEqual(by_event[('build', 'merge_group')], {M})
+        self.assertEqual(by_event[('build', 'pull_request')], {P, M})
+        self.assertEqual(by_event[('build', 'schedule')], {P})
+        # Cubeage has no large-merge twin, so runner-select resolves cleanly to plain large
+        self.assertEqual(by_event[('heavy', 'merge_group')], {'sylphx-linux-large'})
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -46,12 +46,15 @@ permissions:
 
 jobs:
   plan:
-    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}
+    runs-on: sylphx-linux-control
     timeout-minutes: 10
     outputs:
       base: ${{ steps.range.outputs.base }}
       run: ${{ steps.range.outputs.run }}
+      runner-standard: ${{ steps.runners.outputs.standard }}
     steps:
+      - id: runners
+        uses: SylphxAI/.github/.github/actions/runner-select@main
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.inputs.code-merge || github.sha }}
@@ -68,7 +71,7 @@ jobs:
   integration:
     needs: plan
     if: fromJSON(needs.plan.outputs.run).integration
-    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}
+    runs-on: ${{ needs.plan.outputs.runner-standard }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -91,7 +94,7 @@ jobs:
   e2e:
     needs: plan
     if: fromJSON(needs.plan.outputs.run).e2e
-    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}
+    runs-on: ${{ needs.plan.outputs.runner-standard }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

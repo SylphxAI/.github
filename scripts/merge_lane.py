@@ -22,7 +22,12 @@ RUNNER_CONTRACT = json.loads((Path(__file__).resolve().parents[1] / 'policy/merg
 MERGE_LABELS = {label for labels in RUNNER_CONTRACT['orgs'].values() for label in labels}
 SIZES = '|'.join(re.escape(label.removeprefix('sylphx-linux-').removesuffix('-merge')) for label in sorted(MERGE_LABELS))
 POOL = re.compile(r'sylphx-linux-(' + SIZES + r')(-merge)?$')
-TOKEN = re.compile(r"\s*(?:('(?:''|[^'])*')|(\&\&|\|\||==|!=|[!(),])|([A-Za-z_][\w-]*(?:\.(?:[\w-]+|\*))*)|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?))")
+RUNNER_SELECT_USE = re.compile(r'^(?:SylphxAI/\.github/|\./)\.github/actions/runner-select(?:@.+)?$')
+RUNNER_SELECT_OUTPUT = re.compile(
+    r'^\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.outputs\.(control|small|standard|large|xlarge|2xlarge)\s*\}\}$'
+)
+PRIORITY_EVENTS = frozenset({'merge_group', 'push', 'release', 'workflow_dispatch'})
+TOKEN = re.compile(r"\s*(?:('(?:''|[^'])*')|(\&\&|\|\||==|!=|[!(),])|([A-Za-z_][\w-]*(?:\.(?:[\w-]+|\*))*)|(-?\d+(?:\.\d+)?(?:[eE][+-]?[0-9]+)?))")
 UNKNOWN = object()
 
 
@@ -314,7 +319,66 @@ def runner_values(value, context, errors=None):
     return set()
 
 
-def runner_evaluations(workflows, *, private=None, repository_present=True, only_events=None):
+def _served_merge_for_org(org):
+    if org is None:
+        return MERGE_LABELS
+    low = org.strip().lower()
+    for name, labels in RUNNER_CONTRACT['orgs'].items():
+        if name.lower() == low:
+            return set(labels)
+    return set()
+
+
+def _runner_select_outputs(document, current, org):
+    """Statically resolve `needs.<job>.outputs.<key>` wired to `.github/actions/runner-select`."""
+    resolved = {}
+    jobs = document.get('jobs') or {}
+    events_in_ctx = current.get('github.event_name', set())
+    visibilities = current.get('github.repository_visibility', {'private', 'public'})
+    supported = _served_merge_for_org(org)
+    for job_id, job in jobs.items():
+        if not isinstance(job, dict):
+            continue
+        select_step_ids = {
+            step.get('id')
+            for step in (job.get('steps') or [])
+            if isinstance(step, dict) and isinstance(step.get('id'), str)
+            and isinstance(step.get('uses'), str) and RUNNER_SELECT_USE.fullmatch(step['uses'].strip())
+        }
+        if not select_step_ids:
+            continue
+        for out_key, out_val in (job.get('outputs') or {}).items():
+            if not isinstance(out_val, str):
+                continue
+            match = RUNNER_SELECT_OUTPUT.fullmatch(out_val.strip())
+            if not match or match.group(1) not in select_step_ids:
+                continue
+            size = match.group(2)
+            labels = set()
+            for vis in visibilities:
+                if vis == 'public':
+                    labels.add('ubuntu-latest')
+                elif size == 'control':
+                    labels.add('sylphx-linux-control')
+                else:
+                    plain = f'sylphx-linux-{size}'
+                    merge = f'{plain}-merge'
+                    has_merge = merge in supported
+                    for ev in events_in_ctx:
+                        if ev in PRIORITY_EVENTS:
+                            labels.add(merge if has_merge else plain)
+                        elif ev in {'pull_request', 'pull_request_target'}:
+                            labels.add(plain)
+                            if has_merge:
+                                labels.add(merge)
+                        else:
+                            labels.add(plain)
+            if labels:
+                resolved[f'needs.{job_id}.outputs.{out_key}'] = labels
+    return resolved
+
+
+def runner_evaluations(workflows, *, private=None, repository_present=True, only_events=None, org=None):
     """Evaluate each triggering event, inheriting it through local calls.
 
     Unknown payload fields and caller-supplied inputs explore every reachable
@@ -348,6 +412,7 @@ def runner_evaluations(workflows, *, private=None, repository_present=True, only
             if isinstance(properties, dict):
                 value = properties.get('default', {'boolean': False, 'number': 0}.get(properties.get('type'), ''))
                 current.setdefault('inputs.' + key, expression(value, current))
+        current.update(_runner_select_outputs(document, current, org))
         signature = (name, tuple(sorted((key, tuple(sorted((type(v).__name__, repr(v)) for v in values))) for key, values in current.items())))
         if signature in seen:
             return
@@ -360,7 +425,7 @@ def runner_evaluations(workflows, *, private=None, repository_present=True, only
                     continue
                 use = job.get('uses', '')
                 if isinstance(use, str) and use.startswith('./.github/workflows/'):
-                    called = {key: values for key, values in expanded.items() if not key.startswith('inputs.')}
+                    called = {key: values for key, values in expanded.items() if not key.startswith(('inputs.', 'needs.'))}
                     for key, value in (job.get('with') or {}).items():
                         called['inputs.' + key] = expression(value, expanded)
                     visit(use.removeprefix('./.github/workflows/'), called, ancestry | {name})
@@ -382,8 +447,8 @@ def merge_lane_findings(workflows, *, private=None, org=None, notes=None, evalua
                         check_all_events=False):
     """Apply R8 to merge groups; workflow-lint also refuses unknown other events."""
     findings = {}
-    supported = set(RUNNER_CONTRACT['orgs'].get(org, [])) if org is not None else MERGE_LABELS
-    for evaluated in runner_evaluations(workflows, private=private) if evaluations is None else evaluations:
+    supported = _served_merge_for_org(org)
+    for evaluated in runner_evaluations(workflows, private=private, org=org) if evaluations is None else evaluations:
         name, line, job_id, event, selector, values, errors = evaluated
         if event != 'merge_group' and not check_all_events:
             continue

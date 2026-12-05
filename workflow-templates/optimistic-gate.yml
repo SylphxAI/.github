@@ -38,23 +38,20 @@ permissions:
   pull-requests: read
 
 jobs:
-  # Merge-group jobs run on the merge lane (`-merge` runners, never behind the
-  # pull-request backlog); pull requests on the ordinary pool. An xlarge job
-  # uses the same form with sylphx-linux-xlarge-merge / sylphx-linux-xlarge.
-  # A repository whose own policy check reads a static runner label refuses
-  # this expression: name the label that repository already allows (or the
-  # profile's label of the same size class) on every gate lane instead, and
-  # declare it in policy/optimistic-merge.json under an exemption waiving R8
-  # (docs/optimistic-merge.md, Runners).
-  # Plan against the actual PR or queue base, not HEAD~1.
+  # Resolve transitional priority runners centrally via runner-select@main inside
+  # the lightweight sylphx-linux-control plan job (DM #712). Downstream jobs
+  # reference needs.plan.outputs.runner-<size> with zero hardcoded -merge labels.
   plan:
-    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}
+    runs-on: sylphx-linux-control
     timeout-minutes: 10
     outputs:
       base: ${{ steps.range.outputs.base }}
       run: ${{ steps.range.outputs.run }}
       pr-reused: ${{ steps.pr-reuse.outputs.pr-reused }}
+      runner-standard: ${{ steps.runners.outputs.standard }}
     steps:
+      - id: runners
+        uses: SylphxAI/.github/.github/actions/runner-select@main
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.inputs.code-merge || github.sha }}
@@ -81,7 +78,7 @@ jobs:
   lint:
     needs: plan
     if: fromJSON(needs.plan.outputs.run).lint
-    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}
+    runs-on: ${{ needs.plan.outputs.runner-standard }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -98,7 +95,7 @@ jobs:
   test:
     needs: plan
     if: fromJSON(needs.plan.outputs.run).test
-    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}
+    runs-on: ${{ needs.plan.outputs.runner-standard }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -113,7 +110,7 @@ jobs:
   migration-guard:
     needs: plan
     if: fromJSON(needs.plan.outputs.run)['migration-guard']
-    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}
+    runs-on: ${{ needs.plan.outputs.runner-standard }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -138,7 +135,7 @@ jobs:
   # .github/stack-departures.txt baseline. Fixed departures emit notices.
   stack:
     needs: plan
-    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}
+    runs-on: ${{ needs.plan.outputs.runner-standard }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

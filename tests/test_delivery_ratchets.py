@@ -129,6 +129,58 @@ jobs:
         self.assertEqual(self.findings(), {(R.MIGRATION_NAME, path) for path in bad})
 
     def test_rule_categories_cannot_be_recorded_as_departures(self):
-        categories = {R.PR_RUNNER, R.TRUNK_CANCEL, R.CRATE_GROWTH, R.MIGRATION_NAME}
+        categories = {R.PR_RUNNER, R.TRUNK_CANCEL, R.CRATE_GROWTH, R.MIGRATION_NAME, R.HARDCODED_MERGE_RUNNER}
         records = {rule + ' some/path' for rule in categories}
         self.assertEqual(sc.tree_ratchet_records(records), records)
+
+    def test_hardcoded_merge_runner_blocks_new_literals_but_allows_runner_select_and_grandfathered(self):
+        legacy = (
+            'on: [pull_request, merge_group]\n'
+            'jobs:\n'
+            '  existing:\n'
+            "    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}\n"
+        )
+        self.write(WORKFLOW, legacy)
+        self.base = self.commit()
+        # Untouched existing -merge stays allowed
+        self.write(WORKFLOW, legacy + '    steps: []\n')
+        self.assertEqual(self.findings(), set())
+        # Migrating to centralized runner-select@main passes cleanly
+        centralized = (
+            'on: [pull_request, merge_group]\n'
+            'jobs:\n'
+            '  plan:\n'
+            '    runs-on: sylphx-linux-control\n'
+            '    outputs:\n'
+            '      runner-standard: ${{ steps.runners.outputs.standard }}\n'
+            '    steps:\n'
+            '      - id: runners\n'
+            '        uses: SylphxAI/.github/.github/actions/runner-select@main\n'
+            '  existing:\n'
+            '    needs: plan\n'
+            '    runs-on: ${{ needs.plan.outputs.runner-standard }}\n'
+        )
+        self.write(WORKFLOW, centralized)
+        self.assertEqual(self.findings(), set())
+        # Adding a brand-new hardcoded -merge job is refused at 0s
+        self.write(WORKFLOW, centralized + (
+            '  sneaky:\n'
+            "    runs-on: ${{ contains(github.event.pull_request.labels.*.name, 'priority:p0') && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}\n"
+        ))
+        self.assertEqual(self.findings(), {(R.HARDCODED_MERGE_RUNNER, WORKFLOW)})
+        # Selecting xlarge via runner-select on pull_request is still caught by no-pr-xlarge-gate
+        self.write(WORKFLOW, (
+            'on: [pull_request, merge_group]\n'
+            'jobs:\n'
+            '  plan:\n'
+            '    runs-on: sylphx-linux-control\n'
+            '    outputs:\n'
+            '      runner-xlarge: ${{ steps.runners.outputs.xlarge }}\n'
+            '    steps:\n'
+            '      - id: runners\n'
+            '        uses: SylphxAI/.github/.github/actions/runner-select@main\n'
+            '  heavy:\n'
+            '    needs: plan\n'
+            '    runs-on: ${{ needs.plan.outputs.runner-xlarge }}\n'
+        ))
+        self.assertEqual(self.findings(), {(R.PR_RUNNER, WORKFLOW)})

@@ -10,6 +10,8 @@ PR_RUNNER = "no-pr-xlarge-gate"
 TRUNK_CANCEL = "no-cancel-in-progress-trunk-verify"
 CRATE_GROWTH = "no-mega-crate-growth"
 MIGRATION_NAME = "no-sequential-sql-migrations"
+HARDCODED_MERGE_RUNNER = "no-hardcoded-merge-runner"
+HARDCODED_MERGE_LABEL = re.compile(r"\bsylphx-linux-(?:small|standard|large|xlarge|2xlarge|review|poller)-merge\b")
 WORKFLOW_PATH = re.compile(r"^\.github/workflows/[^/]+\.ya?ml$")
 BIG_RUNNERS = frozenset(f"sylphx-linux-{size}{suffix}" for size in ("xlarge", "2xlarge") for suffix in ("", "-merge"))
 PRE_MERGE = {"pull_request", "pull_request_target", "merge_group"}
@@ -39,7 +41,20 @@ def starts_on_main(config):
     return not any(fnmatch.fnmatchcase("main", p) for p in (config.get("branches-ignore") or []))
 
 
-def workflow_debt(workflows):
+def _raw_merge_labels(value):
+    found = set()
+    if isinstance(value, str):
+        found.update(HARDCODED_MERGE_LABEL.findall(value))
+    elif isinstance(value, list):
+        for item in value:
+            found.update(_raw_merge_labels(item))
+    elif isinstance(value, dict):
+        for v in value.values():
+            found.update(_raw_merge_labels(v))
+    return found
+
+
+def workflow_debt(workflows, *, repository=""):
     # Use the same GitHub event, job-if, matrix and runner selector semantics
     # as workflow-lint; local reusable jobs inherit the event of their caller.
     import yaml
@@ -48,6 +63,7 @@ def workflow_debt(workflows):
     spec.loader.exec_module(gh)
 
     documents = {}
+    job_lines = {}
     for path, text in workflows.items():
         try:
             docs = yaml.load(text, Loader=gh.WorkflowLoader)
@@ -56,13 +72,36 @@ def workflow_debt(workflows):
             continue
         if isinstance(docs, dict) and isinstance(docs.get("jobs"), dict):
             documents[path] = docs
+            try:
+                node = yaml.compose(text, Loader=yaml.BaseLoader)
+                fields = dict((k.value, v) for k, v in node.value) if isinstance(node, yaml.MappingNode) else {}
+                jnode = fields.get("jobs")
+                if isinstance(jnode, yaml.MappingNode):
+                    job_lines[path] = {k.value: v.start_mark.line + 1 for k, v in jnode.value}
+            except yaml.YAMLError:
+                pass
     debt = {}
-    for result in gh.runner_evaluations({path: workflows[path] for path in documents}, only_events=PRE_MERGE):
+    org = repository.split("/", 1)[0] if "/" in repository else None
+    for result in gh.runner_evaluations({path: workflows[path] for path in documents}, only_events=PRE_MERGE, org=org):
         for label in sorted(BIG_RUNNERS.intersection(result.values)):
             path = ".github/workflows/" + result.file
             debt[(path, PR_RUNNER, result.job, label)] = row(path, PR_RUNNER,
                 f"Job {result.job!r} can select {label} before merge. Use standard/large or move the heavy lane off the write path.",
                 result.line)
+    if repository.strip().lower() != "sylphxai/.github":
+        for path, document in documents.items():
+            for job_id, job in document["jobs"].items():
+                if not isinstance(job, dict) or "runs-on" not in job:
+                    continue
+                for label in sorted(_raw_merge_labels(job["runs-on"])):
+                    debt[(path, HARDCODED_MERGE_RUNNER, job_id, label)] = row(
+                        path,
+                        HARDCODED_MERGE_RUNNER,
+                        f"Job {job_id!r} hardcodes {label!r} in runs-on (DM #712). Call "
+                        f"SylphxAI/.github/.github/actions/runner-select@main in a sylphx-linux-control "
+                        f"plan job and reference ${{{{ needs.plan.outputs.runner-<size> }}}} instead.",
+                        job_lines.get(path, {}).get(job_id, 1),
+                    )
     for path, document in documents.items():
         trigger = document.get("on")
         event_map = trigger if isinstance(trigger, dict) else dict.fromkeys(gh.events(document))
@@ -86,15 +125,15 @@ def workflow_debt(workflows):
     return debt
 
 
-def workflow_findings(head, base, current, previous, changed):
+def workflow_findings(head, base, current, previous, changed, *, repository=""):
     if not any(WORKFLOW_PATH.fullmatch(path) for path in changed):
         return
     head_files = sorted(p for p in current if WORKFLOW_PATH.fullmatch(p))
     base_files = sorted(p for p in previous if WORKFLOW_PATH.fullmatch(p))
     head._prefetch(head_files)
     base._prefetch(base_files)
-    after = workflow_debt({p: head.read(p, encoding_errors="replace") for p in head_files})
-    before = workflow_debt({p: base.read(p, encoding_errors="replace") for p in base_files})
+    after = workflow_debt({p: head.read(p, encoding_errors="replace") for p in head_files}, repository=repository)
+    before = workflow_debt({p: base.read(p, encoding_errors="replace") for p in base_files}, repository=repository)
     for rule in sorted(after.keys() - before.keys()):
         yield after[rule]
 
@@ -172,10 +211,10 @@ def migration_findings(current, added, skip):
             yield row(path, MIGRATION_NAME, f"Migration ID {key} also belongs to {', '.join(p for p in paths if p != path)}. Assign a unique timestamp or ULID.")
 
 
-def findings(head, base, changed, regular_paths, skip):
+def findings(head, base, changed, regular_paths, skip, *, repository=""):
     current = regular_paths(head.entries(), head.entries())
     previous = regular_paths(base.entries(), base.entries())
     added, removed = current - previous, previous - current
-    yield from workflow_findings(head, base, current, previous, changed)
+    yield from workflow_findings(head, base, current, previous, changed, repository=repository)
     yield from crate_findings(head, base, current, previous, added, removed, skip)
     yield from migration_findings(current, added, skip)
