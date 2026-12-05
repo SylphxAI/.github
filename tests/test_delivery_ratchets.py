@@ -129,20 +129,69 @@ jobs:
         self.assertEqual(self.findings(), {(R.MIGRATION_NAME, path) for path in bad})
 
     def test_rule_categories_cannot_be_recorded_as_departures(self):
-        categories = {R.PR_RUNNER, R.TRUNK_CANCEL, R.CRATE_GROWTH, R.MIGRATION_NAME, R.HARDCODED_MERGE_RUNNER}
+        categories = {
+            R.PR_RUNNER, R.TRUNK_CANCEL, R.CRATE_GROWTH, R.TEST_BINARY_BLOAT,
+            R.MIGRATION_NAME, R.HARDCODED_MERGE_RUNNER, R.PR_LABEL_RUNNER_ROUTING,
+        }
         records = {rule + ' some/path' for rule in categories}
         self.assertEqual(sc.tree_ratchet_records(records), records)
 
-    def test_hardcoded_merge_runner_blocks_new_literals_but_allows_runner_select_and_grandfathered(self):
+    def test_mega_crate_blocks_first_time_crossing_250_and_new_giant_crate(self):
+        self.write('edge/Cargo.toml', '[package]\nname = "edge"\n')
+        for n in range(249):
+            self.write(f'edge/src/{n}.rs', '')
+        self.base = self.commit()
+        # Crossing 249 -> 250 must fail immediately
+        self.write('edge/src/249.rs', '')
+        self.assertEqual(self.findings(), {(R.CRATE_GROWTH, 'edge/Cargo.toml')})
+        (self.repo / 'edge/src/249.rs').unlink()
+        self.assertEqual(self.findings(), set())
+        # Creating a brand-new crate with 250 .rs files must fail immediately
+        self.write('giant/Cargo.toml', '[package]\nname = "giant"\n')
+        for n in range(250):
+            self.write(f'giant/src/{n}.rs', '')
+        self.assertEqual(self.findings(), {(R.CRATE_GROWTH, 'giant/Cargo.toml')})
+
+    def test_integration_test_binary_bloat_ratchet_and_grouped_harnesses(self):
+        self.write('svc/Cargo.toml', '[package]\nname = "svc"\n')
+        for n in range(10):
+            self.write(f'svc/tests/t{n}.rs', 'fn t() {}\n')
+        self.write('legacy/Cargo.toml', '[package]\nname = "legacy"\n')
+        for n in range(14):
+            self.write(f'legacy/tests/l{n}.rs', 'fn t() {}\n')
+        self.base = self.commit()
+        # Staying at <=10 binaries or adding submodule helpers under tests/group/ passes
+        self.write('svc/tests/common/mod.rs', 'pub fn helper() {}\n')
+        self.write('svc/tests/common/fixtures.rs', 'pub fn fx() {}\n')
+        self.assertEqual(self.findings(), set())
+        # Adding an 11th top-level integration test binary fails
+        self.write('svc/tests/t10.rs', 'fn t() {}\n')
+        self.assertEqual(self.findings(), {(R.TEST_BINARY_BLOAT, 'svc/Cargo.toml')})
+        (self.repo / 'svc/tests/t10.rs').unlink()
+        # Adding a tests/<dir>/main.rs binary also counts and fails at 11
+        self.write('svc/tests/extra/main.rs', 'fn t() {}\n')
+        self.assertEqual(self.findings(), {(R.TEST_BINARY_BLOAT, 'svc/Cargo.toml')})
+        (self.repo / 'svc/tests/extra/main.rs').unlink()
+        # Existing bloated crate (>10) fails on growth, passes when consolidating into grouped harness
+        self.write('legacy/tests/l14.rs', 'fn t() {}\n')
+        self.assertEqual(self.findings(), {(R.TEST_BINARY_BLOAT, 'legacy/Cargo.toml')})
+        for n in range(15):
+            (self.repo / f'legacy/tests/l{n}.rs').unlink()
+        self.write('legacy/tests/all/main.rs', 'mod a;\n')
+        for n in range(15):
+            self.write(f'legacy/tests/all/case_{n}.rs', 'fn t() {}\n')
+        self.assertEqual(self.findings(), set())
+
+    def test_hardcoded_merge_runner_and_pr_label_routing_ratchets(self):
         legacy = (
             'on: [pull_request, merge_group]\n'
             'jobs:\n'
             '  existing:\n'
-            "    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}\n"
+            "    runs-on: ${{ (github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'ci:priority')) && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}\n"
         )
         self.write(WORKFLOW, legacy)
         self.base = self.commit()
-        # Untouched existing -merge stays allowed
+        # Untouched existing legacy expression stays allowed
         self.write(WORKFLOW, legacy + '    steps: []\n')
         self.assertEqual(self.findings(), set())
         # Migrating to centralized runner-select@main passes cleanly
@@ -162,12 +211,21 @@ jobs:
         )
         self.write(WORKFLOW, centralized)
         self.assertEqual(self.findings(), set())
-        # Adding a brand-new hardcoded -merge job is refused at 0s
+        # Adding a brand-new hardcoded -merge + PR-label job trips both ratchets at 0s
         self.write(WORKFLOW, centralized + (
             '  sneaky:\n'
             "    runs-on: ${{ contains(github.event.pull_request.labels.*.name, 'priority:p0') && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}\n"
         ))
-        self.assertEqual(self.findings(), {(R.HARDCODED_MERGE_RUNNER, WORKFLOW)})
+        self.assertEqual(self.findings(), {
+            (R.HARDCODED_MERGE_RUNNER, WORKFLOW),
+            (R.PR_LABEL_RUNNER_ROUTING, WORKFLOW),
+        })
+        # Even without -merge, PR-label runner routing alone is blocked (DM #1153)
+        self.write(WORKFLOW, centralized + (
+            '  label_router:\n'
+            "    runs-on: ${{ contains(github.event.pull_request.labels.*.name, 'ci:priority') && 'sylphx-linux-large' || 'sylphx-linux-standard' }}\n"
+        ))
+        self.assertEqual(self.findings(), {(R.PR_LABEL_RUNNER_ROUTING, WORKFLOW)})
         # Selecting xlarge via runner-select on pull_request is still caught by no-pr-xlarge-gate
         self.write(WORKFLOW, (
             'on: [pull_request, merge_group]\n'

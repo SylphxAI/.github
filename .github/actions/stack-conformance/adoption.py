@@ -191,7 +191,10 @@ def source_profile(tree):
                           and isinstance(node.value.value, str) and any(isinstance(target, ast.Name)
                           and target.id in declarations for target in node.targets)}
     if ("delivery_ratchets", "findings") in calls:
-        declarations = {"PR_RUNNER", "TRUNK_CANCEL", "CRATE_GROWTH", "MIGRATION_NAME", "HARDCODED_MERGE_RUNNER"}
+        declarations = {
+            "PR_RUNNER", "TRUNK_CANCEL", "CRATE_GROWTH", "TEST_BINARY_BLOAT",
+            "MIGRATION_NAME", "HARDCODED_MERGE_RUNNER", "PR_LABEL_RUNNER_ROUTING",
+        }
         rules |= {node.value.value for node in ast.parse(line_sources["delivery_ratchets"]).body
                   if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
                   and any(isinstance(target, ast.Name) and target.id in declarations for target in node.targets)}
