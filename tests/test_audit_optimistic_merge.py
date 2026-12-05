@@ -303,14 +303,18 @@ class RowFailureTest(unittest.TestCase):
 
     def test_r8_merge_group_job_on_the_pull_request_pool_fails(self) -> None:
         facts = conformant()
+        target = "runs-on: ${{ needs.plan.outputs.runner-standard }}\n"
+        self.assertIn(target, facts["files"]["ci.yml"])
         facts["files"]["ci.yml"] = facts["files"]["ci.yml"].replace(
-            "${{ github.event_name == 'merge_group' && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}",
-            "sylphx-linux-standard", 1)
+            target, "runs-on: sylphx-linux-standard\n", 1)
         rows = run_rows(facts)
         self.assertEqual(failing(rows), {"R8"}, rows)
         self.assertIn("ci.yml", rows["R8"]["detail"])
         facts["files"]["ci.yml"] = facts["files"]["ci.yml"].replace(
-            "runs-on: sylphx-linux-standard\n", "runs-on: ${{ github.event_name == 'merge_group' && "
+            "runs-on: sylphx-linux-standard\n", target, 1)
+        self.assertEqual(failing(run_rows(facts)), set())
+        facts["files"]["ci.yml"] = facts["files"]["ci.yml"].replace(
+            target, "runs-on: ${{ github.event_name == 'merge_group' && "
             "'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}\n", 1)
         self.assertEqual(failing(run_rows(facts)), set())
 
