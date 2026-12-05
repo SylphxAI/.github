@@ -828,11 +828,14 @@ class StandardFitRegressionTests(unittest.TestCase):
                               'SylphxAI/tryit': 1180846641, 'EpiowAI/epiow-legacy': 1287699702}.items():
             self.assertEqual(repos[name]['id'], repo_id)
             self.assertIn((name, repo_id), {(r['repository'], r['repository_id']) for r in data['products']})
-        for name in ('anyagents', 'sylphx', 'sylphx-os', 'sylphx-fabric', 'sylphx-data',
+        for name in ('anyagents', 'craton', 'sylphx', 'sylphx-os', 'sylphx-fabric', 'sylphx-data',
                      'sylphx-cell', 'sylphx-vcs', 'solid-web'):
             self.assertIn('SylphxAI/' + name, data['shared_layers'])
-        for name in ('pixzy', 'tryit', 'suite', 'partners'):
+        for name in ('pixzy', 'tryit', 'suite', 'partners', 'growth', 'karaoke'):
             self.assertIn('SylphxAI/' + name, {r['repository'] for r in data['products']})
+        for full_name in ('EpiowAI/epiow-desk', 'Cubeage/apex-drift-keel', 'Cubeage/mythboard-keel'):
+            self.assertIn(full_name, {r['repository'] for r in data['products']})
+        self.assertFalse(repos['SylphxAI/growth']['archived'])
         self.assertNotIn('SylphxAI/cloud', repos)
         self.assertFalse(any(name.startswith('Hypothesis-Idea/') for name in repos))
 
