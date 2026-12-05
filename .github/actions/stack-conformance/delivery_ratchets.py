@@ -13,6 +13,7 @@ TEST_BINARY_BLOAT = "no-integration-test-binary-bloat"
 MIGRATION_NAME = "no-sequential-sql-migrations"
 HARDCODED_MERGE_RUNNER = "no-hardcoded-merge-runner"
 PR_LABEL_RUNNER_ROUTING = "no-pr-label-runner-routing"
+PUBLIC_ONLY_JOB_GATE = "no-public-only-job-gate-in-private-repo"
 HARDCODED_MERGE_LABEL = re.compile(r"\bsylphx-linux-(?:small|standard|large|xlarge|2xlarge|review|poller)-merge\b")
 PR_LABEL_RUNNER_EXPR = re.compile(
     r"\bgithub\.event\.pull_request\.labels\b|['\"](?:ci:priority|priority:p0|priority:revenue|sev0|sev-0)['\"]",
@@ -75,7 +76,7 @@ def _raw_pr_label_routing(value):
     return found
 
 
-def workflow_debt(workflows, *, repository=""):
+def workflow_debt(workflows, *, repository="", visibility=""):
     # Use the same GitHub event, job-if, matrix and runner selector semantics
     # as workflow-lint; local reusable jobs inherit the event of their caller.
     import yaml
@@ -131,6 +132,25 @@ def workflow_debt(workflows, *, repository=""):
                         f"Derive dispatch strictly from authoritative event context via runner-select@main; never self-promote via PR labels.",
                         job_lines.get(path, {}).get(job_id, 1),
                     )
+        if visibility.strip().lower() == "private":
+            priv_ctx = {"github.event.repository.visibility": {"private"}}
+            pub_ctx = {"github.event.repository.visibility": {"public"}}
+            for path, document in documents.items():
+                for job_id, job in document["jobs"].items():
+                    if not isinstance(job, dict):
+                        continue
+                    cond = job.get("if")
+                    if not isinstance(cond, str) or "visibility" not in cond.lower():
+                        continue
+                    if not gh.runnable(job, priv_ctx) and gh.runnable(job, pub_ctx):
+                        debt[(path, PUBLIC_ONLY_JOB_GATE, job_id)] = row(
+                            path,
+                            PUBLIC_ONLY_JOB_GATE,
+                            f"Job {job_id!r} requires repository visibility == 'public' in a private repository, "
+                            f"silently skipping execution forever (Charter Law 5 / HQ #884). Remove the public-only "
+                            f"gate or support private self-hosted execution.",
+                            job_lines.get(path, {}).get(job_id, 1),
+                        )
     for path, document in documents.items():
         trigger = document.get("on")
         event_map = trigger if isinstance(trigger, dict) else dict.fromkeys(gh.events(document))
@@ -154,15 +174,15 @@ def workflow_debt(workflows, *, repository=""):
     return debt
 
 
-def workflow_findings(head, base, current, previous, changed, *, repository=""):
+def workflow_findings(head, base, current, previous, changed, *, repository="", visibility=""):
     if not any(WORKFLOW_PATH.fullmatch(path) for path in changed):
         return
     head_files = sorted(p for p in current if WORKFLOW_PATH.fullmatch(p))
     base_files = sorted(p for p in previous if WORKFLOW_PATH.fullmatch(p))
     head._prefetch(head_files)
     base._prefetch(base_files)
-    after = workflow_debt({p: head.read(p, encoding_errors="replace") for p in head_files}, repository=repository)
-    before = workflow_debt({p: base.read(p, encoding_errors="replace") for p in base_files}, repository=repository)
+    after = workflow_debt({p: head.read(p, encoding_errors="replace") for p in head_files}, repository=repository, visibility=visibility)
+    before = workflow_debt({p: base.read(p, encoding_errors="replace") for p in base_files}, repository=repository, visibility=visibility)
     for rule in sorted(after.keys() - before.keys()):
         yield after[rule]
 
@@ -263,10 +283,10 @@ def migration_findings(current, added, skip):
             yield row(path, MIGRATION_NAME, f"Migration ID {key} also belongs to {', '.join(p for p in paths if p != path)}. Assign a unique timestamp or ULID.")
 
 
-def findings(head, base, changed, regular_paths, skip, *, repository=""):
+def findings(head, base, changed, regular_paths, skip, *, repository="", visibility=""):
     current = regular_paths(head.entries(), head.entries())
     previous = regular_paths(base.entries(), base.entries())
     added, removed = current - previous, previous - current
-    yield from workflow_findings(head, base, current, previous, changed, repository=repository)
+    yield from workflow_findings(head, base, current, previous, changed, repository=repository, visibility=visibility)
     yield from crate_findings(head, base, current, previous, added, removed, skip)
     yield from migration_findings(current, added, skip)
