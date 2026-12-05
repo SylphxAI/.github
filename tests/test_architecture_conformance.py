@@ -794,6 +794,37 @@ class StandardFitRegressionTests(unittest.TestCase):
                 self.assertEqual(self.evaluate({'tests/a.ts': source}, 'Cubeage/product')['findings'], [])
         self.assertEqual(self.evaluate({'src/a.ts': 'const endpoint = "https://api.stripe.com.evil.invalid";\n'}, 'Cubeage/product')['findings'], [])
 
+    def test_google_play_store_publish_distinguished_from_play_billing(self):
+        # Play Store app-bundle (.aab) publishing endpoints paired with /upload/androidpublisher
+        # (e.g. keel publish --store play) are store publishing, not Play Billing / Money.
+        publish_src = (
+            'pub struct Endpoints { pub play_api: String, pub play_upload: String, pub asc_api: String }\n'
+            'impl Default for Endpoints { fn default() -> Self { Self {\n'
+            '    play_api: "https://androidpublisher.googleapis.com/androidpublisher/v3".into(),\n'
+            '    play_upload: "https://androidpublisher.googleapis.com/upload/androidpublisher/v3".into(),\n'
+            '    asc_api: "https://api.appstoreconnect.apple.com".into(),\n'
+            '} } }\n'
+        )
+        self.assertEqual(self.evaluate({'crates/keel-cli/src/publish/mod.rs': publish_src}, 'SylphxAI/keel')['findings'], [])
+
+        # Direct Play Store edits/bundles endpoint without billing terms is store publishing.
+        edits_src = 'const U = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/com.example/edits";\n'
+        self.assertEqual(self.evaluate({'src/publish.ts': edits_src}, 'SylphxAI/keel')['findings'], [])
+
+        # Play Billing / IAP endpoints MUST still fail C2 provider-bypass.
+        billing_src = 'const U = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/com.example/purchases/products/p/tokens/t";\n'
+        self.assertEqual(self.evaluate({'src/iap.ts': billing_src}, 'Cubeage/product')['findings'][0]['class'], 'C2')
+
+        # Fail closed: smuggling any Play Billing path alongside /upload/androidpublisher still trips C2.
+        mixed_src = (
+            'const UP = "https://androidpublisher.googleapis.com/upload/androidpublisher/v3";\n'
+            'const API = "https://androidpublisher.googleapis.com/androidpublisher/v3";\n'
+            'const CHECK = `${API}/applications/${pkg}/purchases/subscriptions/${token}`;\n'
+        )
+        findings = self.evaluate({'src/mixed.ts': mixed_src}, 'Cubeage/product')['findings']
+        self.assertEqual(len(findings), 2)
+        self.assertTrue(all(f['class'] == 'C2' for f in findings))
+
     def test_catalog_covers_products_missing_from_old_ten_name_list(self):
         for name in ['kalkas', 'tryit', 'tachyn']:
             source = 'const TENANT = "' + name + '";\n'
