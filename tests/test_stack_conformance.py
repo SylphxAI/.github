@@ -331,6 +331,42 @@ class DecideTest(unittest.TestCase):
         self.assertEqual(parsed, {"ts-server api/package.json hono"})
         self.assertIsNone(sc.parse_baseline(None))
 
+    def test_approved_departure_relocation_requires_exact_repo_base_presence_and_source_removal(self):
+        src = "sqlite-runtime crates/sylphx-agent-kernel/Cargo.toml rusqlite"
+        dest = "sqlite-runtime crates/spiron-cli/Cargo.toml rusqlite"
+        notices = []
+        self.assertEqual(
+            sc.decide([dest], set(), set(), previous={src}, repository="SylphxAI/sylphx", notice=notices.append),
+            [],
+        )
+        self.assertTrue(any("approved departure relocation" in n and src in n for n in notices))
+        # Duplicating the departure in both crates must still fail.
+        dup_errors = sc.decide([src, dest], set(), set(), previous={src}, repository="SylphxAI/sylphx")
+        self.assertTrue(any("new departure" in e and dest in e for e in dup_errors))
+        # Source must have existed at base.
+        absent_errors = sc.decide([dest], set(), set(), previous=set(), repository="SylphxAI/sylphx")
+        self.assertTrue(any("new departure" in e and dest in e for e in absent_errors))
+        # Different repository cannot claim the relocation.
+        other_repo_errors = sc.decide([dest], set(), set(), previous={src}, repository="EpiowAI/epiow")
+        self.assertTrue(any("new departure" in e and dest in e for e in other_repo_errors))
+        # Base-less audit cannot accept an unrecorded relocation.
+        baseless_errors = sc.decide([dest], set(), set(), previous=None, repository="SylphxAI/sylphx")
+        self.assertTrue(any("new departure" in e and dest in e for e in baseless_errors))
+        # Unapproved destination in the same repo must still fail.
+        unapproved = "sqlite-runtime services/ai/crates/ai-server/Cargo.toml rusqlite"
+        unapproved_errors = sc.decide([unapproved], set(), set(), previous={src}, repository="SylphxAI/sylphx")
+        self.assertTrue(any("new departure" in e and unapproved in e for e in unapproved_errors))
+        # Recording dest in baseline without a recorded src at base still fails baseline growth.
+        unrecorded_grow = sc.decide([dest], {dest}, set(), previous={src}, repository="SylphxAI/sylphx")
+        self.assertTrue(any("baseline grew" in e and dest in e for e in unrecorded_grow))
+        # Recorded 1-to-1 baseline swap passes only when src is removed from both source and baseline.
+        self.assertEqual(
+            sc.decide([dest], {dest}, {src}, previous={src}, repository="SylphxAI/sylphx"),
+            [],
+        )
+        both_recorded = sc.decide([dest], {src, dest}, {src}, previous={src}, repository="SylphxAI/sylphx")
+        self.assertTrue(any("baseline grew" in e and dest in e for e in both_recorded))
+
 
 class KeelGameGuardTest(unittest.TestCase):
     MANIFEST = '[package]\nname = "example-game"\n[dependencies]\nkeel = "0.1"\n'
@@ -1338,6 +1374,32 @@ app.get("/partner-api/v1-preview/demo", handle);
         shrunk = self.commit({"apps/b/sylphx.toml": TOML.format(engine="sylphx", dockerfile="none")})
         rc, out = self.check(sharded, shrunk)
         self.assertEqual(rc, 0, out)
+
+    def test_approved_sqlite_relocation_from_kernel_to_spiron_cli(self):
+        with_sqlite = '[package]\nname = "pkg"\n[dependencies]\nrusqlite = { version = "0.32", features = ["bundled"], optional = true }\n'
+        without_sqlite = '[package]\nname = "pkg"\n[dependencies]\nserde = "1"\n'
+        base = self.commit({
+            "crates/sylphx-agent-kernel/Cargo.toml": with_sqlite,
+            "crates/spiron-cli/Cargo.toml": without_sqlite,
+        })
+        duplicated = self.commit({
+            "crates/spiron-cli/Cargo.toml": with_sqlite,
+        })
+        rc, out = self.check(base, duplicated, repository="SylphxAI/sylphx")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("new departure from the default stack: 'sqlite-runtime crates/spiron-cli/Cargo.toml rusqlite'", out)
+
+        relocated = self.commit({
+            "crates/sylphx-agent-kernel/Cargo.toml": without_sqlite,
+            "crates/spiron-cli/Cargo.toml": with_sqlite,
+        })
+        rc, out = self.check(base, relocated, repository="SylphxAI/sylphx")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("approved departure relocation", out)
+
+        rc, out = self.check(base, relocated, repository="EpiowAI/epiow")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("new departure from the default stack: 'sqlite-runtime crates/spiron-cli/Cargo.toml rusqlite'", out)
 
 
 if __name__ == "__main__":

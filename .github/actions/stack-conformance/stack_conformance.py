@@ -1202,9 +1202,20 @@ def stack_convergence_departure(line: str) -> bool:
             or (kind == "migrations" and detail.lower().endswith(" atlas")))
 
 
+# Reviewed 1-to-1 legacy departure relocations owned by the shared checker.
+# A destination is accepted only when its exact source was present at base and
+# deleted from head; duplicating the departure in both places still fails.
+APPROVED_DEPARTURE_RELOCATIONS = {
+    (
+        "sylphxai/sylphx",
+        "sqlite-runtime crates/spiron-cli/Cargo.toml rusqlite",
+    ): "sqlite-runtime crates/sylphx-agent-kernel/Cargo.toml rusqlite",
+}
+
+
 def decide(found: list[str], head_baseline: set[str] | None,
            base_baseline: set[str] | None, *, previous=None, allow_convergence_seed=False,
-           notice=lambda _: None) -> list[str]:
+           repository: str = "", notice=lambda _: None) -> list[str]:
     """Compare independently scanned findings; validate baseline growth separately.
 
     New records still require rule-scoped adoption (or initial seeding for
@@ -1213,11 +1224,22 @@ def decide(found: list[str], head_baseline: set[str] | None,
     head = head_baseline or set()
     base = base_baseline or set()
     present = set(found)
+    repo_key = repository.lower()
+    relocated = {}
+    if previous is not None and repo_key:
+        for dest in present:
+            src = APPROVED_DEPARTURE_RELOCATIONS.get((repo_key, dest))
+            if src is not None and src in previous and src not in present:
+                relocated[dest] = src
     allowed = head & base
     if previous is not None:
         allowed &= previous
     errors = []
     for line in sorted(head - base):
+        src = relocated.get(line)
+        if src is not None and src in base and src not in head:
+            allowed.add(line)
+            continue
         inherited = previous is None or line in previous
         if stack_convergence_departure(line):
             can_seed = allow_convergence_seed and previous is not None and line in present
@@ -1233,6 +1255,8 @@ def decide(found: list[str], head_baseline: set[str] | None,
             continue
         if previous is not None and line in previous:
             notice(f"inherited departure from the default stack: '{line}' (already present at base)")
+        elif line in relocated:
+            notice(f"approved departure relocation: '{line}' (moved from removed base departure '{relocated[line]}')")
         else:
             errors.append(f"new departure from the default stack: '{line}' ({STACK_STANDARD}; {CLEAN_CUT})")
     for line in sorted(head - present):
@@ -1439,7 +1463,8 @@ def cmd_check(args) -> int:
 
         def legacy_decide(found, current, old, *, previous=None):
             return decide(found, current, old, previous=previous, notice=notices.append,
-                          allow_convergence_seed=adoption.STACK_CONVERGENCE_RULE in introduced)
+                          allow_convergence_seed=adoption.STACK_CONVERGENCE_RULE in introduced,
+                          repository=args.repository)
 
         base_baseline = None
         base_architecture_baseline = set()
