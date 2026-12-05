@@ -285,7 +285,8 @@ jobs:
   preflight:
     if: ${{ inputs.pull-probe-image == '' && inputs.pull-probe-digest == '' }}
     name: preflight
-    runs-on: ${{ startsWith(inputs.runner-class, 'sylphx-linux-') && inputs.runner-class || 'sylphx-linux-standard' }}
+    # The protected release builds opt into a merge twin; only the build needs that shape.
+    runs-on: ${{ (startsWith(inputs.runner-class, 'sylphx-linux-') && endsWith(inputs.runner-class, '-merge')) && 'sylphx-linux-control' || (startsWith(inputs.runner-class, 'sylphx-linux-') && inputs.runner-class || 'sylphx-linux-standard') }}
     timeout-minutes: 6
     permissions:
       contents: read
