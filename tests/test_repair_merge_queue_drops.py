@@ -201,6 +201,11 @@ class TestRepairMergeQueueDrops(unittest.TestCase):
         self.assertIn("workflow_run", triggers)
         self.assertIn("workflow_call", triggers)
         self.assertIn("push", triggers)
+        wc = triggers["workflow_call"]
+        self.assertIn("app-id", wc["inputs"])
+        self.assertIn("app-private-key", wc["secrets"])
+        self.assertIn("SYLPHX_BUILDER_PRIVATE_KEY", wc["secrets"])
+        self.assertIn("token", wc["secrets"])
         self.assertFalse(wf["concurrency"]["cancel-in-progress"])
         job = wf["jobs"]["repair"]
         self.assertLessEqual(job["timeout-minutes"], 10)
@@ -210,6 +215,16 @@ class TestRepairMergeQueueDrops(unittest.TestCase):
         self.assertFalse(checkout["with"]["persist-credentials"])
         self.assertEqual(checkout["with"]["repository"], "SylphxAI/.github")
         self.assertEqual(checkout["with"]["ref"], "${{ job.workflow_sha }}")
+        app_step = job["steps"][2]
+        self.assertIn("actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510", app_step["uses"])
+        self.assertEqual(app_step["with"]["repositories"], "${{ github.event.repository.name }}")
+        self.assertEqual(app_step["with"]["permission-contents"], "write")
+        self.assertEqual(app_step["with"]["permission-pull-requests"], "write")
+        repair_step = job["steps"][3]
+        self.assertEqual(
+            repair_step["env"]["GH_TOKEN"],
+            "${{ steps.app-token.outputs.token || secrets.token || github.token }}",
+        )
 
 
 if __name__ == "__main__":
