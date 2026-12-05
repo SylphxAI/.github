@@ -69,6 +69,9 @@ class RunnerSelectTest(unittest.TestCase):
             self.assertEqual(lines["standard"], "sylphx-linux-standard-merge")
             self.assertEqual(lines["large"], "sylphx-linux-large-merge")
             self.assertEqual(json.loads(lines["runners"])["standard"], "sylphx-linux-standard-merge")
+            self.assertEqual(lines["runner-2xlarge"], "sylphx-linux-2xlarge")
+            self.assertNotIn("2xlarge", lines)
+            self.assertEqual(json.loads(lines["runners"])["2xlarge"], lines["runner-2xlarge"])
 
 
 if __name__ == "__main__":

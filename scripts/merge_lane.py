@@ -24,7 +24,7 @@ SIZES = '|'.join(re.escape(label.removeprefix('sylphx-linux-').removesuffix('-me
 POOL = re.compile(r'sylphx-linux-(' + SIZES + r')(-merge)?$')
 RUNNER_SELECT_USE = re.compile(r'^(?:SylphxAI/\.github/|\./)\.github/actions/runner-select(?:@.+)?$')
 RUNNER_SELECT_OUTPUT = re.compile(
-    r'^\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.outputs\.(control|small|standard|large|xlarge|2xlarge)\s*\}\}$'
+    r'^\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.outputs\.(control|small|standard|large|xlarge|runner-2xlarge)\s*\}\}$'
 )
 PRIORITY_EVENTS = frozenset({'merge_group', 'push', 'release', 'workflow_dispatch'})
 TOKEN = re.compile(r"\s*(?:('(?:''|[^'])*')|(\&\&|\|\||==|!=|[!(),])|([A-Za-z_][\w-]*(?:\.(?:[\w-]+|\*))*)|(-?\d+(?:\.\d+)?(?:[eE][+-]?[0-9]+)?))")
@@ -353,7 +353,7 @@ def _runner_select_outputs(document, current, org):
             match = RUNNER_SELECT_OUTPUT.fullmatch(out_val.strip())
             if not match or match.group(1) not in select_step_ids:
                 continue
-            size = match.group(2)
+            size = match.group(2).removeprefix("runner-")
             labels = set()
             for vis in visibilities:
                 if vis == 'public':

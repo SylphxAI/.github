@@ -20,6 +20,8 @@ jobs:
     runs-on: ${{ needs.plan.outputs.runner-standard }}
 ```
 
+Use `steps.runners.outputs.runner-2xlarge` for the 2xlarge scalar: GitHub expression properties cannot start with a digit. The JSON map still keys this size as `2xlarge`.
+
 ## Priority Policy (Single Zero-Knowledge SSOT — `DM #712` / `DM #1153`)
 - Priority dispatch (`-merge` when provisioned for the calling org in `policy/merge-runner-labels.json`) activates strictly from authoritative GitHub event context (`merge_group`, `push`, `release`, `workflow_dispatch`) — **never** from client-mutable PR labels (`ci:priority`, `priority:p0`, `priority:revenue`) or caller overrides (enforced at 0s by `no-pr-label-runner-routing`).
 - Public repositories automatically resolve to `ubuntu-latest`.

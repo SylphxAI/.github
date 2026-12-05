@@ -39,9 +39,9 @@ outputs:
   xlarge:
     description: Selected xlarge runner label (trunk/verify only; forbidden on PR gates).
     value: ${{ steps.select.outputs.xlarge }}
-  2xlarge:
+  runner-2xlarge:
     description: Selected 2xlarge runner label (trunk/verify only; forbidden on PR gates).
-    value: ${{ steps.select.outputs.2xlarge }}
+    value: ${{ steps.select.outputs.runner-2xlarge }}
   runners:
     description: JSON object mapping size class to selected runner label.
     value: ${{ steps.select.outputs.runners }}
