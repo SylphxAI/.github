@@ -101,6 +101,22 @@ _PROVIDER_HOST_RE = re.compile(
     r'https?://(?:api\.stripe\.com|rest\.nexmo\.com|(?:buy|sandbox)\.itunes\.apple\.com|androidpublisher\.googleapis\.com|fcm\.googleapis\.com|(?:api\.|queue\.)?fal\.ai|api\.replicate\.com)(?=[:/"\x27\s]|$)',
     re.I,
 )
+_PLAY_UPLOAD_URL_RE = re.compile(
+    r'https?://androidpublisher\.googleapis\.com/upload/androidpublisher(?:/|["\x27\s]|$)',
+    re.I,
+)
+_PLAY_PUBLISH_PATH_RE = re.compile(
+    r'^/(?:upload/androidpublisher(?:/|["\x27\s?]|$)|androidpublisher/v\d+(?:\.\d+)?/applications/[^"\x27\s]+/(?:edits|bundles|apks|tracks|listings|deobfuscationfiles|testers)(?:/|["\x27\s?]|$))',
+    re.I,
+)
+_PLAY_BASE_API_PATH_RE = re.compile(
+    r'^/androidpublisher/v\d+(?:\.\d+)?/?(?:["\x27\s]|$)',
+    re.I,
+)
+_PLAY_BILLING_SIGNAL_RE = re.compile(
+    r'(?:/(?:purchases|subscriptions|subscriptionsv2|inappproducts|voidedpurchases|monetization|orders|externaltransactions)(?:/|["\x27\s?]|$)|\b(?:purchases|subscriptions|subscriptionsv2|inappproducts|voidedpurchases|externaltransactions|verifyreceipt|acknowledge|consume)\b)',
+    re.I,
+)
 _ENV_READS_RE = re.compile(
     r'''(?:\b(?:std::)?env::var(?:_os)?\s*\(\s*|\bos\.(?:getenv\s*\(|environ(?:\.get\s*\(|\s*\[))\s*|\bprocess\.env\s*\[\s*)["']([A-Z][A-Z0-9_]+)["']|\bprocess\.env\.([A-Z][A-Z0-9_]+)'''
 )
@@ -388,6 +404,22 @@ def owns_provider(repository, path, capability):
         return True
     return bool(_service_owner_re(capability).search(path)
                 or capability == "money" and path.startswith("kernel/billing/"))
+
+
+def _is_google_play_store_publish(clean, clean_lower, match):
+    """Distinguish Google Play Store app-bundle publishing from Play Billing/Money.
+
+    Google hosts both store artifact upload (/upload/androidpublisher, /edits, /bundles,
+    /apks, /tracks) and Play Billing (/purchases, /subscriptions, /monetization) on
+    androidpublisher.googleapis.com (unlike Apple's separate api.appstoreconnect.apple.com
+    vs buy.itunes.apple.com). Fail closed if any billing signal appears in the file.
+    """
+    if _PLAY_BILLING_SIGNAL_RE.search(clean_lower):
+        return False
+    tail = clean[match.end():match.end() + 256]
+    if _PLAY_PUBLISH_PATH_RE.match(tail):
+        return True
+    return bool(_PLAY_BASE_API_PATH_RE.match(tail) and _PLAY_UPLOAD_URL_RE.search(clean))
 
 
 def with_occurrences(rows):
@@ -852,7 +884,10 @@ def scan_file(path, text, repository, declared, retired_routes, *, tree=None, _v
                 add(m.start(), "C2", "provider-bypass", "Product uses provider capability directly; use its ordinary platform operation")
     if "://" in clean_lower:
         for m in _PROVIDER_HOST_RE.finditer(clean):
-            capability = "money" if any(s in m.group().lower() for s in ("stripe", "itunes", "androidpublisher")) else "ai" if any(s in m.group().lower() for s in ("fal.ai", "replicate")) else "notify"
+            matched_lower = m.group().lower()
+            if "androidpublisher" in matched_lower and _is_google_play_store_publish(clean, clean_lower, m):
+                continue
+            capability = "money" if any(s in matched_lower for s in ("stripe", "itunes", "androidpublisher")) else "ai" if any(s in matched_lower for s in ("fal.ai", "replicate")) else "notify"
             if owns_provider(repository, path, capability):
                 continue
             # Literal host in executable code; comments/docstrings were removed.
