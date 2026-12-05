@@ -426,7 +426,8 @@ class PlatformGitTest(unittest.TestCase):
                 if r["rule"] in {hq.APP_RULE, hq.ENGINE_RULE, hq.CRATON_RULE, hq.CONTAMINATION_RULE,
                                  hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE, hq.CONFLICT_SWALLOW_RULE,
                                  hq.MIGRATION_STATE_RULE, hq.INFRA_WORKLOAD_RULE, hq.BROWSER_FLAGS_RULE,
-                                 hq.NO_NEW_RSA_RULE, hq.KEEL_PROPRIETARY_RULE}]
+                                 hq.NO_NEW_RSA_RULE, hq.KEEL_PROPRIETARY_RULE,
+                                 hq.LEGACY_AI_COMPLETIONS_RULE}]
         return status, output, [(r["path"], r["line"], r["rule"]) for r in rows]
 
     def test_axis_a_uses_product_classification_not_org_or_repo_prefix(self):
@@ -1372,6 +1373,50 @@ class PlatformGitTest(unittest.TestCase):
             ("crates/keel-new/Cargo.toml", 1),
             ("crates/keel-new/Cargo.toml", 4),
         ])
+
+    def test_no_legacy_ai_completions_endpoint_ratchet(self):
+        base = self.commit({
+            "crates/app/src/ai.rs": 'pub const EP: &str = "/v1/responses";\n',
+        })
+        clean = self.commit({
+            "crates/app/src/ai.rs": (
+                '// Legacy /v1/chat/completions is retired; always use Responses API.\n'
+                'pub fn url(base: &str) -> String { format!("{base}/v1/responses") }\n'
+                '#[cfg(test)]\nmod tests {\n  const LEGACY: &str = "/v1/chat/completions";\n}\n'
+            ),
+            "web/src/ai.ts": 'export const endpoint = `${base}/v1/responses`;\n',
+        })
+        status, output, rows = self.scan(base, clean, "SylphxAI/growth")
+        self.assertEqual(status, 0, output)
+        self.assertEqual([r for r in rows if r[2] == hq.LEGACY_AI_COMPLETIONS_RULE], [])
+
+        # Gateway / BYO protocol-proxy servers stay exempt
+        gw_head = self.commit({
+            "services/ai/crates/ai-server/src/routes.rs": 'const LEGACY: &str = "/v1/chat/completions";\n',
+        })
+        status, output, rows = self.scan(base, gw_head, "SylphxAI/sylphx")
+        self.assertEqual(status, 0, output)
+        self.assertEqual([r for r in rows if r[2] == hq.LEGACY_AI_COMPLETIONS_RULE], [])
+
+        # Internal product apps across all 4 orgs fail at 0s on new legacy completions callers
+        bad = self.commit({
+            "crates/app/src/ai.rs": 'let url = format!("{}/v1/chat/completions", base);\n',
+            "crates/app/src/old.rs": 'let url = format!("{}/v1/completions", base);\n',
+            "web/src/client.ts": 'await openai.chat.completions.create({ model });\n',
+            "scripts/art.py": 'resp = post("/chat/completions", payload)\n',
+        })
+        for repo in ("SylphxAI/growth", "EpiowAI/epiow-minutes", "Cubeage/cubeage-platform"):
+            with self.subTest(repo=repo):
+                status, output, rows = self.scan(clean, bad, repo)
+                self.assertEqual(status, 1, output)
+                hits = sorted((p, l) for p, l, r in rows if r == hq.LEGACY_AI_COMPLETIONS_RULE)
+                self.assertEqual(hits, [
+                    ("crates/app/src/ai.rs", 1),
+                    ("crates/app/src/old.rs", 1),
+                    ("scripts/art.py", 1),
+                    ("services/ai/crates/ai-server/src/routes.rs", 1),
+                    ("web/src/client.ts", 1),
+                ])
 
 
 del GitTest  # use its Git fixture without collecting its independent test cases
