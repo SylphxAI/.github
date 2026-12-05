@@ -427,7 +427,7 @@ class PlatformGitTest(unittest.TestCase):
                                  hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE, hq.CONFLICT_SWALLOW_RULE,
                                  hq.MIGRATION_STATE_RULE, hq.INFRA_WORKLOAD_RULE, hq.BROWSER_FLAGS_RULE,
                                  hq.NO_NEW_RSA_RULE, hq.KEEL_PROPRIETARY_RULE,
-                                 hq.LEGACY_AI_COMPLETIONS_RULE}]
+                                 hq.LEGACY_AI_COMPLETIONS_RULE, hq.CELL_SYMMETRY_RULE}]
         return status, output, [(r["path"], r["line"], r["rule"]) for r in rows]
 
     def test_axis_a_uses_product_classification_not_org_or_repo_prefix(self):
@@ -1417,6 +1417,80 @@ class PlatformGitTest(unittest.TestCase):
                     ("services/ai/crates/ai-server/src/routes.rs", 1),
                     ("web/src/client.ts", 1),
                 ])
+
+    def test_no_cell_asymmetry_drift_ratchet(self):
+        # 1. SylphxAI/infra: shrinking deferred.yaml & retiring hands-spill passes; adding new deferral or hands-spill fails at 0s
+        infra_base = self.commit({
+            "infra/cells/fr1/deferred/deferred.yaml": (
+                "apps:\n"
+                "  openbao.yaml:\n"
+                "    gate: G4\n"
+                "  platform-egress.yaml: {gate: G4}\n"
+                "patches: {}\n"
+            ),
+            "infra/cells/fr1/addons/kustomization.yaml": "resources:\n  - openbao.yaml\n",
+        })
+        shrunk = self.commit({
+            "infra/cells/fr1/deferred/deferred.yaml": (
+                "apps:\n"
+                "  platform-egress.yaml: {gate: G4}\n"
+                "patches: {}\n"
+            ),
+            "infra/cells/fr1/addons/kustomization.yaml": "resources:\n  - openbao.yaml\n  - edge.yaml\n",
+        })
+        status, output, rows = self.scan(infra_base, shrunk, "SylphxAI/infra")
+        self.assertEqual(status, 0, output)
+        self.assertEqual([r for r in rows if r[2] == hq.CELL_SYMMETRY_RULE], [])
+
+        regressed_infra = self.commit({
+            "infra/cells/fr1/deferred/deferred.yaml": (
+                "apps:\n"
+                "  platform-egress.yaml: {gate: G4}\n"
+                "  new-deferred-gate.yaml:\n"
+                "    gate: G9\n"
+                "patches: {}\n"
+            ),
+            "infra/cells/us1/addons/hands-spill.yaml": "kind: Application\nmetadata:\n  name: hands-spill\n",
+            "infra/cells/fr1/addons/kustomization.yaml": "resources:\n  - openbao.yaml\n  - hands-spill.yaml\n",
+        })
+        status, output, rows = self.scan(shrunk, regressed_infra, "SylphxAI/infra")
+        self.assertEqual(status, 1, output)
+        sym_rows = sorted((p, l) for p, l, r in rows if r == hq.CELL_SYMMETRY_RULE)
+        self.assertEqual(sym_rows, [
+            ("infra/cells/fr1/addons/kustomization.yaml", 3),
+            ("infra/cells/fr1/deferred/deferred.yaml", 3),
+            ("infra/cells/us1/addons/hands-spill.yaml", 1),
+        ])
+
+        # 2. SylphxAI/sylphx: flipping gra/gra-c1 active/ready passes; downgrading active->coming-soon or ready->reserved fails at 0s
+        cells_base = self.commit({
+            "contracts/cells.toml": (
+                '[[region]]\nslug = "gra"\ninitial_status = "coming-soon"\n'
+                '[[cell]]\nid = "gra-c1"\n[cell.initial]\nstatus = "reserved"\n'
+            ),
+        })
+        cells_promoted = self.commit({
+            "contracts/cells.toml": (
+                '[[region]]\nslug = "gra"\ninitial_status = "active"\n'
+                '[[cell]]\nid = "gra-c1"\n[cell.initial]\nstatus = "ready"\n'
+            ),
+        })
+        status, output, rows = self.scan(cells_base, cells_promoted, "SylphxAI/sylphx")
+        self.assertEqual(status, 0, output)
+        self.assertEqual([r for r in rows if r[2] == hq.CELL_SYMMETRY_RULE], [])
+
+        cells_downgraded = self.commit({
+            "contracts/cells.toml": (
+                '[[region]]\nslug = "gra"\ninitial_status = "coming-soon"\n'
+                '[[cell]]\nid = "gra-c1"\n[cell.initial]\nstatus = "reserved"\n'
+            ),
+        })
+        status, output, rows = self.scan(cells_promoted, cells_downgraded, "SylphxAI/sylphx")
+        self.assertEqual(status, 1, output)
+        self.assertEqual(sorted((p, l) for p, l, r in rows if r == hq.CELL_SYMMETRY_RULE), [
+            ("contracts/cells.toml", 2),
+            ("contracts/cells.toml", 5),
+        ])
 
 
 del GitTest  # use its Git fixture without collecting its independent test cases

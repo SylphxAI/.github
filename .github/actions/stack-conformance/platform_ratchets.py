@@ -20,6 +20,8 @@ BROWSER_FLAGS_RULE = "no-unsafe-browser-launch-flags"
 NO_NEW_RSA_RULE = "no-new-rsa"
 KEEL_PROPRIETARY_RULE = "keel-proprietary-perimeter"
 LEGACY_AI_COMPLETIONS_RULE = "no-legacy-ai-completions-endpoint"
+CELL_SYMMETRY_RULE = "no-cell-asymmetry-drift"
+SYLPHX_REPO = "sylphxai/sylphx"
 INFRA_REPO = "sylphxai/infra"
 CRATON = "sylphxai/craton"
 KEEL_REPO = "sylphxai/keel"
@@ -2140,3 +2142,120 @@ def legacy_ai_completions_findings(path, text, added, architecture, *, repositor
             continue
         if LEGACY_AI_COMPLETIONS_RE.search(code):
             yield line_no, LEGACY_AI_COMPLETIONS_RULE, LEGACY_AI_COMPLETIONS_REASON
+
+
+CELL_DEFERRED_PATH_RE = re.compile(r"^infra/cells/[^/]+/deferred/deferred\.ya?ml$", re.I)
+CELL_KUSTOMIZATION_PATH_RE = re.compile(r"^infra/cells/[^/]+/addons/kustomization\.ya?ml$", re.I)
+CELL_HANDS_SPILL_PATH_RE = re.compile(r"^infra/cells/[^/]+/(?:addons/)?hands-spill(?:/|\.ya?ml$)", re.I)
+CELL_DEFERRED_APP_KEY_RE = re.compile(r"^[ \t]{2}([A-Za-z0-9_.-]+\.ya?ml)\s*:")
+CELL_HANDS_SPILL_LINE_RE = re.compile(r"\bhands-spill(?:\.ya?ml)?\b", re.I)
+CELL_SYMMETRY_REASON = (
+    "DM #10831 / #10834 (tsk_01m9437rtveadbvc76hgnqadvn): every production cell must remain an equal, "
+    "symmetric, shared-nothing customer deployment cell; cell deferral lists are strictly shrink-only "
+    "and cross-cell hands-spill push workarounds or region/cell status downgrades are forbidden."
+)
+
+
+def cell_symmetry_path(path, repository=""):
+    repo = repository.strip().lower()
+    if repo == INFRA_REPO:
+        return bool(
+            CELL_DEFERRED_PATH_RE.match(path)
+            or CELL_KUSTOMIZATION_PATH_RE.match(path)
+            or CELL_HANDS_SPILL_PATH_RE.match(path)
+        )
+    if repo == SYLPHX_REPO:
+        return path == "contracts/cells.toml"
+    return False
+
+
+def _deferred_app_keys(text):
+    if not text:
+        return {}
+    keys = {}
+    in_apps = False
+    for idx, raw in enumerate(text.splitlines(), 1):
+        code = _strip_inline_comment(raw, ".yaml")
+        stripped = code.strip()
+        if not stripped:
+            continue
+        if not raw.startswith((" ", "\t")):
+            in_apps = stripped == "apps:"
+            continue
+        if in_apps:
+            m = CELL_DEFERRED_APP_KEY_RE.match(code)
+            if m:
+                keys[m.group(1)] = idx
+    return keys
+
+
+def _cells_toml_statuses(text):
+    if not text:
+        return {}, {}
+    try:
+        parsed = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return {}, {}
+    regions = {}
+    for reg in parsed.get("region") or []:
+        if isinstance(reg, dict) and isinstance(reg.get("slug"), str):
+            st = reg.get("initial_status")
+            if isinstance(st, str):
+                regions[reg["slug"]] = st.strip().lower()
+    cells = {}
+    for cell in parsed.get("cell") or []:
+        if isinstance(cell, dict) and isinstance(cell.get("id"), str):
+            init = cell.get("initial")
+            st = init.get("status") if isinstance(init, dict) else None
+            if isinstance(st, str):
+                cells[cell["id"]] = st.strip().lower()
+    return regions, cells
+
+
+def cell_symmetry_findings(path, text, old, added, architecture, *, repository=""):
+    """DM #10831/#10834: lock FR-1/multi-cell deferred.yaml shrink-only, forbid new hands-spill workarounds, and block active->coming-soon or ready->reserved downgrades."""
+    repo = repository.strip().lower()
+    if repo == INFRA_REPO:
+        if CELL_DEFERRED_PATH_RE.match(path):
+            before = _deferred_app_keys(old)
+            after = _deferred_app_keys(text)
+            for app, line_no in sorted(after.items(), key=lambda item: (item[1], item[0])):
+                if app not in before:
+                    yield line_no, CELL_SYMMETRY_RULE, (
+                        f"Cannot add new deferred cell app '{app}' to {path} (strictly shrink-only). {CELL_SYMMETRY_REASON}"
+                    )
+            return
+        if CELL_HANDS_SPILL_PATH_RE.match(path):
+            if not old:
+                yield 1, CELL_SYMMETRY_RULE, (
+                    f"Cannot add cross-cell spillover manifest '{path}'. {CELL_SYMMETRY_REASON}"
+                )
+            return
+        if CELL_KUSTOMIZATION_PATH_RE.match(path) and added:
+            lines = text.splitlines()
+            for line_no in sorted(added):
+                if 1 <= line_no <= len(lines):
+                    code = _strip_inline_comment(lines[line_no - 1], ".yaml")
+                    if CELL_HANDS_SPILL_LINE_RE.search(code):
+                        yield line_no, CELL_SYMMETRY_RULE, (
+                            f"Cannot register cross-cell 'hands-spill' workaround in {path}. {CELL_SYMMETRY_REASON}"
+                        )
+            return
+    if repo == SYLPHX_REPO and path == "contracts/cells.toml":
+        old_regions, old_cells = _cells_toml_statuses(old)
+        new_regions, new_cells = _cells_toml_statuses(text)
+        lines = text.splitlines()
+        for slug, prev in sorted(old_regions.items()):
+            curr = new_regions.get(slug)
+            if prev == "active" and curr in {"coming-soon", "reserved"}:
+                line_no = next((i for i, l in enumerate(lines, 1) if f'"{slug}"' in l), 1)
+                yield line_no, CELL_SYMMETRY_RULE, (
+                    f"Cannot downgrade active region '{slug}' back to '{curr}' in contracts/cells.toml. {CELL_SYMMETRY_REASON}"
+                )
+        for cid, prev in sorted(old_cells.items()):
+            curr = new_cells.get(cid)
+            if prev == "ready" and curr in {"reserved", "coming-soon"}:
+                line_no = next((i for i, l in enumerate(lines, 1) if f'"{cid}"' in l), 1)
+                yield line_no, CELL_SYMMETRY_RULE, (
+                    f"Cannot downgrade ready cell '{cid}' back to '{curr}' in contracts/cells.toml. {CELL_SYMMETRY_REASON}"
+                )
