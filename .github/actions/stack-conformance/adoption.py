@@ -184,7 +184,7 @@ def source_profile(tree):
                                                            "OBSERVABILITY_SDK_RULE", "SILENT_SWALLOW_RULE",
                                                            "CONFLICT_SWALLOW_RULE", "MIGRATION_STATE_RULE",
                                                            "INFRA_WORKLOAD_RULE", "BROWSER_FLAGS_RULE",
-                                                           "NO_NEW_RSA_RULE"})):
+                                                           "NO_NEW_RSA_RULE", "KEEL_PROPRIETARY_RULE"})):
             if name in line_sources:
                 rules |= {node.value.value for node in ast.parse(line_sources[name]).body
                           if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)

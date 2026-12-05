@@ -426,7 +426,7 @@ class PlatformGitTest(unittest.TestCase):
                 if r["rule"] in {hq.APP_RULE, hq.ENGINE_RULE, hq.CRATON_RULE, hq.CONTAMINATION_RULE,
                                  hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE, hq.CONFLICT_SWALLOW_RULE,
                                  hq.MIGRATION_STATE_RULE, hq.INFRA_WORKLOAD_RULE, hq.BROWSER_FLAGS_RULE,
-                                 hq.NO_NEW_RSA_RULE}]
+                                 hq.NO_NEW_RSA_RULE, hq.KEEL_PROPRIETARY_RULE}]
         return status, output, [(r["path"], r["line"], r["rule"]) for r in rows]
 
     def test_axis_a_uses_product_classification_not_org_or_repo_prefix(self):
@@ -1310,6 +1310,67 @@ class PlatformGitTest(unittest.TestCase):
             ("android/build.gradle.kts", 1),
             ("scripts/csr.sh", 1),
             ("tools/android/package.sh", 2),
+        ])
+
+    def test_keel_proprietary_perimeter_blocks_crates_io_and_oss_while_allowing_private_index_and_craton(self):
+        # 1. Pre-#7592 transition base (still has publish = ["crates-io"] and legacy release.yml)
+        legacy_base = self.commit({
+            "Cargo.toml": '[workspace]\nmembers = ["crates/keel"]\n[workspace.package]\nlicense-file = "LICENSE"\npublish = ["crates-io"]\n',
+            "crates/keel/Cargo.toml": '[package]\nname = "sylphx-keel"\nversion = "0.1.0"\npublish.workspace = true\n',
+            ".github/workflows/release.yml": "name: Release\njobs:\n  pub:\n    runs-on: sylphx-linux-standard\n    steps:\n      - run: cargo publish --locked\n",
+        })
+        # Unrelated edit during pre-#7592 transition stays unblocked
+        unrelated = self.commit({
+            "crates/keel/Cargo.toml": '[package]\nname = "sylphx-keel"\nversion = "0.1.1"\npublish.workspace = true\n',
+        })
+        status, output, rows = self.scan(legacy_base, unrelated, "SylphxAI/keel")
+        self.assertEqual(status, 0, output)
+        self.assertEqual([r for r in rows if r[2] == hq.KEEL_PROPRIETARY_RULE], [])
+
+        # #7592-style cutover to private SylphxAI/cargo-index passes cleanly
+        private_main = self.commit({
+            "Cargo.toml": '[workspace]\nmembers = ["crates/keel"]\n[workspace.package]\nlicense-file = "LICENSE"\npublish = ["sylphx-private"]\n',
+            "crates/keel/Cargo.toml": '[package]\nname = "sylphx-keel"\nversion = "0.1.0"\npublish.workspace = true\n[dependencies]\ncraton-space = { version = "=0.3.0", registry = "sylphx-private" }\n',
+            ".github/workflows/private-release.yml": (
+                "name: Private Release\n"
+                "on: [workflow_dispatch]\n"
+                "jobs:\n"
+                "  publish:\n"
+                "    runs-on: sylphx-linux-standard\n"
+                "    steps:\n"
+                "      - run: python3 tools/private_registry.py --publish\n"
+            ),
+            # Fixture Cargo.toml under tests/fixtures stays exempt
+            "crates/keel-pack/tests/fixtures/sample/Cargo.toml": '[package]\nname = "fixture"\nversion = "0.1.0"\n',
+        })
+        status, output, rows = self.scan(legacy_base, private_main, "SylphxAI/keel")
+        self.assertEqual(status, 0, output)
+        self.assertEqual([r for r in rows if r[2] == hq.KEEL_PROPRIETARY_RULE], [])
+
+        # 2. Once private_main lands, ANY regression to crates.io, missing publish, or OSS license fails at 0s
+        bad = self.commit({
+            "Cargo.toml": '[workspace]\nmembers = ["crates/keel", "crates/keel-new"]\n[workspace.package]\nlicense-file = "LICENSE"\npublish = ["crates-io"]\n',
+            "crates/keel-new/Cargo.toml": '[package]\nname = "sylphx-keel-new"\nversion = "0.1.0"\nlicense = "MIT"\n',
+            "LICENSE-APACHE": "Apache License 2.0\n",
+            ".github/workflows/private-release.yml": (
+                "name: Private Release\n"
+                "on: [workflow_dispatch]\n"
+                "jobs:\n"
+                "  publish:\n"
+                "    runs-on: sylphx-linux-standard\n"
+                "    steps:\n"
+                "      - run: cargo publish --registry crates-io\n"
+            ),
+        })
+        status, output, rows = self.scan(private_main, bad, "SylphxAI/keel")
+        self.assertEqual(status, 1, output)
+        keel_rows = sorted((p, l) for p, l, r in rows if r == hq.KEEL_PROPRIETARY_RULE)
+        self.assertEqual(keel_rows, [
+            (".github/workflows/private-release.yml", 7),
+            ("Cargo.toml", 5),
+            ("LICENSE-APACHE", 1),
+            ("crates/keel-new/Cargo.toml", 1),
+            ("crates/keel-new/Cargo.toml", 4),
         ])
 
 
