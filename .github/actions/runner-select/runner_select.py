@@ -59,7 +59,8 @@ def write_outputs(priority: bool, runners: dict[str, str], output_path: str | No
     lines = [
         f"priority={'true' if priority else 'false'}",
         f"control={runners['control']}",
-        *(f"{size}={runners[size]}" for size in SIZES),
+        *(f"{size}={runners[size]}" for size in SIZES if size != "2xlarge"),
+        f"runner-2xlarge={runners['2xlarge']}",
         f"runners={json.dumps(runners, sort_keys=True, separators=(',', ':'))}",
     ]
     payload = "\n".join(lines) + "\n"
