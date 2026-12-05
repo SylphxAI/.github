@@ -431,13 +431,15 @@ class PlatformGitTest(unittest.TestCase):
     def test_axis_a_uses_product_classification_not_org_or_repo_prefix(self):
         base = self.commit({"README.md": "Fixture\n"})
         head = self.commit({APP_PATH: f'const base = "{URL}";\nconst old = "api.storage.sylphx.com";\n'})
-        for repository in (APP, "SYLPHXAI/NUTRI", "EpiowAI/epiow", "Cubeage/hk-mahjong-tycoon",
+        for repository in (APP, "SYLPHXAI/NUTRI", "SylphxAI/growth", "SylphxAI/karaoke",
+                           "EpiowAI/epiow", "EpiowAI/epiow-desk", "Cubeage/hk-mahjong-tycoon",
+                           "Cubeage/apex-drift-keel", "Cubeage/mythboard-keel",
                            "Cubeage/cubeage-platform", "OzyrixLtd/website"):
             with self.subTest(repository=repository):
                 status, output, rows = self.scan(base, head, repository)
                 self.assertEqual(status, 1, output)
                 self.assertEqual(rows, [(APP_PATH, i, hq.APP_RULE) for i in (1, 2)])
-        for repository in (ENGINE, "SylphxAI/keel", "SylphxAI/anyagents", "SylphxAI/infra", "SylphxAI/.github",
+        for repository in (ENGINE, "SylphxAI/keel", "SylphxAI/anyagents", "SylphxAI/craton", "SylphxAI/infra", "SylphxAI/.github",
                            "SylphxAI/sylphx-data", "SylphxAI/keel-engine", "example/unclassified"):
             with self.subTest(repository=repository):
                 status, output, rows = self.scan(base, head, repository)
