@@ -340,18 +340,23 @@ jobs:
             '    steps:\n'
             '      - run: sylphx migrate lint --dir db/sql\n'
         )
-        # Seed pre-existing repo without lint CI
+        # Seed repo without lint CI: zero-exemption hard-fail fires even on unrelated PRs & base-less full-tree scans
         self.write('sylphx.toml', manifest)
         self.write('db/sql/20261201000000_init.sql', 'SELECT 1;\n')
         self.write('db/migrator/migrate-legacy-lint.json', '{"findings":[]}\n')
         self.write(WORKFLOW, ci_no_lint)
         self.base = self.commit()
 
-        # Unrelated change does not block pre-existing repo
-        self.write('README.md', 'docs\n')
-        self.assertEqual(self.findings(), set())
+        self.write('README.md', 'unrelated docs\n')
+        self.assertEqual(self.findings(), {(R.SYLPHX_MIGRATE_LINT_PARITY, 'sylphx.toml')})
+        head_tree = sc.Tree(str(self.repo), 'HEAD')
+        self.addCleanup(head_tree.close)
+        self.assertEqual(
+            {(f['rule'], f['path']) for f in R.full_tree_findings(head_tree, sc.regular_paths, repository='SylphxAI/app')},
+            {(R.SYLPHX_MIGRATE_LINT_PARITY, 'sylphx.toml')},
+        )
 
-        # Adding a new SQL migration without pre-merge sylphx migrate lint fails at 0s
+        # Adding a new SQL migration without pre-merge sylphx migrate lint also fails at 0s
         self.write('db/sql/20261206180000_add_col.sql', 'ALTER TABLE t ADD COLUMN x INT;\n')
         self.assertEqual(self.findings(), {(R.SYLPHX_MIGRATE_LINT_PARITY, 'sylphx.toml')})
 
