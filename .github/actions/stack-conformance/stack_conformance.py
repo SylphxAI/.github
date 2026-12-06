@@ -81,7 +81,7 @@ TREE_RATCHET_CATEGORIES = {SHADOW_INSTRUCTION_CATEGORY, RETIRED_HOST_CATEGORY, R
                           "no-public-only-job-gate-in-private-repo",
                           "no-unsafe-browser-launch-flags", "no-new-rsa",
                           "keel-proprietary-perimeter", "no-legacy-ai-completions-endpoint",
-                          "no-cell-asymmetry-drift"}
+                          "no-cell-asymmetry-drift", "no-string-matched-retry-whitelist", "no-public-saas-plumbing-leak"}
 RETIRED_HOSTS = re.compile(
     r"(?<![a-z0-9_.-])(?:api\.(?:identity|commerce|compute|data|events|observability|sandboxes)\.sylphx\.com"
     r"|(?:api\.)?sandboxes\.sylphx\.net|(?:api\.)?models\.sylphx\.ai"
@@ -1331,6 +1331,12 @@ def ratchets_for(repository):
                  path, text, old, lines, architecture)),
             (lambda path: platform_ratchets.legacy_ai_completions_path(path, repository=repository), "own",
              lambda path, text, _old, lines: platform_ratchets.legacy_ai_completions_findings(
+                 path, text, lines, architecture, repository=repository)),
+            (lambda path: platform_ratchets.retry_string_whitelist_path(path, repository=repository), "own",
+             lambda path, text, _old, lines: platform_ratchets.retry_string_whitelist_findings(
+                 path, text, lines, architecture, repository=repository)),
+            (lambda path: platform_ratchets.public_saas_plumbing_path(path, repository=repository), "own",
+             lambda path, text, _old, lines: platform_ratchets.public_saas_plumbing_findings(
                  path, text, lines, architecture, repository=repository)),
         )
         if platform_ratchets.observability_app_repository(repository):

@@ -21,6 +21,8 @@ NO_NEW_RSA_RULE = "no-new-rsa"
 KEEL_PROPRIETARY_RULE = "keel-proprietary-perimeter"
 LEGACY_AI_COMPLETIONS_RULE = "no-legacy-ai-completions-endpoint"
 CELL_SYMMETRY_RULE = "no-cell-asymmetry-drift"
+RETRY_STRING_WHITELIST_RULE = "no-string-matched-retry-whitelist"
+PUBLIC_SAAS_PLUMBING_RULE = "no-public-saas-plumbing-leak"
 SYLPHX_REPO = "sylphxai/sylphx"
 INFRA_REPO = "sylphxai/infra"
 CRATON = "sylphxai/craton"
@@ -2259,3 +2261,144 @@ def cell_symmetry_findings(path, text, old, added, architecture, *, repository="
                 yield line_no, CELL_SYMMETRY_RULE, (
                     f"Cannot downgrade ready cell '{cid}' back to '{curr}' in contracts/cells.toml. {CELL_SYMMETRY_REASON}"
                 )
+
+
+# HQ #934 / #939 (R&D Std 2 A12, A14, G14): 0s ratchets enforcing Default Auto-Resume
+# (ban raw-error-string retry/recovery whitelisting) and Public SaaS API Surface Purity
+# (ban exposing internal infra/recovery plumbing on customer-facing /v1/* routes or schemas).
+RETRY_STRING_SUFFIXES = frozenset({".rs", ".ts", ".tsx", ".js", ".jsx", ".py", ".go"})
+RETRY_STRING_WAIVER_RE = re.compile(r"retry-string-waiver\s*:\s*\S+", re.I)
+RETRY_STRING_DIAGNOSTIC_RE = re.compile(
+    r'["\'](?:'
+    r'[^"\']*\bos error 17\b[^"\']*'
+    r'|[^"\']*\bFile exists \(os error[^"\']*'
+    r'|[^"\']*\bEXEC_OUTCOME_UNKNOWN\b[^"\']*'
+    r'|[^"\']*\bsandbox turn lease ended\b[^"\']*'
+    r'|[^"\']*\bheartbeat timed out\b[^"\']*'
+    r'|[^"\']*\bconnection reset\b[^"\']*'
+    r'|[^"\']*\bbroken pipe\b[^"\']*'
+    r')["\']',
+    re.I,
+)
+RETRY_STRING_MATCH_OP_RE = re.compile(
+    r"(?:\.(?:contains|starts_with|strip_prefix|ends_with|includes|match)\s*\(|==|=>|\bin\s+)",
+    re.I,
+)
+RETRY_STRING_WHITELIST_REASON = (
+    "HQ #934 (R&D Std 2 A12 & G14): invert recovery polarity to closed typed FaultClass::{Transient, Terminal(TerminalRefusal)} "
+    "(Default = Auto-Resume, e.g. craton-flow::durable); never whitelist infra recovery by matching raw English OS/HTTP error strings."
+)
+
+PUBLIC_PLUMBING_SUFFIXES = frozenset({".rs", ".ts", ".tsx", ".proto", ".json", ".yaml", ".yml"})
+PUBLIC_PLUMBING_WAIVER_RE = re.compile(r"public-plumbing-waiver\s*:\s*\S+", re.I)
+PUBLIC_PLUMBING_INTERNAL_DIRS = frozenset({"internal", "admin", "sre", "operator", "ops", "debug"})
+PUBLIC_PLUMBING_ROUTE_RE = re.compile(
+    r'["\']/v1/(?!internal/|admin/|operator/|sre/)[^"\']*(?:'
+    r'/wake(?:[/?\"\']|$)'
+    r'|/unstick(?:[/?\"\']|$)'
+    r'|/repair(?:[/?\"\']|$)'
+    r'|/reconcile(?:[/?\"\']|$)'
+    r'|/reset[-_]session(?:[/?\"\']|$)'
+    r'|:placeCellWake(?:[/?\"\']|$)'
+    r'|/resume[_-]pending(?:[/?\"\']|$)'
+    r')',
+    re.I,
+)
+PUBLIC_PLUMBING_PROTO_RPC_RE = re.compile(
+    r"^\s*rpc\s+(?:Wake\w*|\w*CellWake|Unstick\w*|ResetSession|ResumePending)\s*\(",
+)
+PUBLIC_PLUMBING_FIELD_RE = re.compile(
+    r'(?:^\s*pub\s+(?:needs_resume|sandbox_binding|sandbox_recycle|unsettled_outbound|last_failed_turn)\s*:'
+    r'|["\'](?:needs_resume|sandbox_binding|sandbox_recycle|unsettled_outbound|last_failed_turn)["\']\s*:)',
+)
+PUBLIC_SAAS_PLUMBING_REASON = (
+    "HQ #939 (R&D Std 2 A14 & G14): customer-facing SaaS APIs, MCP tools, SDKs, and schemas must expose strictly "
+    "business intent (status: active|paused|action_required|completed|cancelled|archived; actions: pause|resume|cancel) "
+    "and never leak internal recovery/sandbox/process plumbing (/wake, reset_session, needs_resume, sandbox_binding, etc.)."
+)
+
+
+def retry_string_whitelist_path(path, repository=""):
+    repo = repository.strip().lower()
+    if repo == "sylphxai/.github":
+        return False
+    low = path.lower()
+    p = PurePosixPath(low)
+    if p.suffix not in RETRY_STRING_SUFFIXES:
+        return False
+    parts = p.parts
+    if not parts or any(seg in CONTAMINATION_EXEMPT_DIRS for seg in parts[:-1]):
+        return False
+    name = parts[-1]
+    if CONTAMINATION_TEST_OR_HISTORICAL_NAME.search(name) or CONTAMINATION_GUARD_PATH.search(name):
+        return False
+    return True
+
+
+def retry_string_whitelist_findings(path, text, added, architecture, *, repository=""):
+    """HQ #934: forbid new raw-error-string retry/recovery whitelists in production source."""
+    if not added or not retry_string_whitelist_path(path, repository=repository):
+        return
+    suffix = PurePosixPath(path.lower()).suffix
+    lines = text.splitlines()
+    cfg_test_line = _rust_cfg_test_start(lines) if suffix == ".rs" else None
+    for line_no in sorted(added):
+        if not (1 <= line_no <= len(lines)):
+            continue
+        if cfg_test_line is not None and line_no >= cfg_test_line:
+            continue
+        raw = lines[line_no - 1]
+        if RETRY_STRING_WAIVER_RE.search(raw):
+            continue
+        code = _strip_inline_comment(raw, suffix)
+        if not code.strip() or NEGATIVE_CODE_LINE.search(code):
+            continue
+        if RETRY_STRING_DIAGNOSTIC_RE.search(code) and RETRY_STRING_MATCH_OP_RE.search(code):
+            yield line_no, RETRY_STRING_WHITELIST_RULE, RETRY_STRING_WHITELIST_REASON
+
+
+def public_saas_plumbing_path(path, repository=""):
+    repo = repository.strip().lower()
+    if repo == "sylphxai/.github":
+        return False
+    low = path.lower()
+    p = PurePosixPath(low)
+    if p.suffix not in PUBLIC_PLUMBING_SUFFIXES:
+        return False
+    parts = p.parts
+    if not parts:
+        return False
+    if any(seg in CONTAMINATION_EXEMPT_DIRS or seg in PUBLIC_PLUMBING_INTERNAL_DIRS for seg in parts[:-1]):
+        return False
+    name = parts[-1]
+    if CONTAMINATION_TEST_OR_HISTORICAL_NAME.search(name) or CONTAMINATION_GUARD_PATH.search(name):
+        return False
+    if p.suffix in {".json", ".yaml", ".yml"} and "openapi" not in low and "contract" not in low:
+        return False
+    return True
+
+
+def public_saas_plumbing_findings(path, text, added, architecture, *, repository=""):
+    """HQ #939: forbid new customer-facing /v1/* recovery/sandbox plumbing routes, RPCs, or public response fields."""
+    if not added or not public_saas_plumbing_path(path, repository=repository):
+        return
+    suffix = PurePosixPath(path.lower()).suffix
+    lines = text.splitlines()
+    cfg_test_line = _rust_cfg_test_start(lines) if suffix == ".rs" else None
+    for line_no in sorted(added):
+        if not (1 <= line_no <= len(lines)):
+            continue
+        if cfg_test_line is not None and line_no >= cfg_test_line:
+            continue
+        raw = lines[line_no - 1]
+        if PUBLIC_PLUMBING_WAIVER_RE.search(raw):
+            continue
+        code = _strip_inline_comment(raw, suffix)
+        if not code.strip() or NEGATIVE_CODE_LINE.search(code):
+            continue
+        if (
+            PUBLIC_PLUMBING_ROUTE_RE.search(code)
+            or (suffix == ".proto" and PUBLIC_PLUMBING_PROTO_RPC_RE.search(code))
+            or PUBLIC_PLUMBING_FIELD_RE.search(code)
+        ):
+            yield line_no, PUBLIC_SAAS_PLUMBING_RULE, PUBLIC_SAAS_PLUMBING_REASON

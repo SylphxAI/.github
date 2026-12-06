@@ -427,7 +427,8 @@ class PlatformGitTest(unittest.TestCase):
                                  hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE, hq.CONFLICT_SWALLOW_RULE,
                                  hq.MIGRATION_STATE_RULE, hq.INFRA_WORKLOAD_RULE, hq.BROWSER_FLAGS_RULE,
                                  hq.NO_NEW_RSA_RULE, hq.KEEL_PROPRIETARY_RULE,
-                                 hq.LEGACY_AI_COMPLETIONS_RULE, hq.CELL_SYMMETRY_RULE}]
+                                 hq.LEGACY_AI_COMPLETIONS_RULE, hq.CELL_SYMMETRY_RULE,
+                                 hq.RETRY_STRING_WHITELIST_RULE, hq.PUBLIC_SAAS_PLUMBING_RULE}]
         return status, output, [(r["path"], r["line"], r["rule"]) for r in rows]
 
     def test_axis_a_uses_product_classification_not_org_or_repo_prefix(self):
@@ -1491,6 +1492,95 @@ class PlatformGitTest(unittest.TestCase):
             ("contracts/cells.toml", 2),
             ("contracts/cells.toml", 5),
         ])
+
+
+    def test_no_string_matched_retry_whitelist_ratchet(self):
+        base = self.commit({
+            "crates/worker/src/retry.rs": "pub enum FaultClass { Transient, Terminal }\n",
+        })
+        clean = self.commit({
+            "crates/worker/src/retry.rs": (
+                "// Never match raw OS error strings like os error 17; use FaultClass.\n"
+                "pub fn should_retry(class: FaultClass) -> bool { matches!(class, FaultClass::Transient) }\n"
+                "pub fn format_err() -> String { \"EXEC_OUTCOME_UNKNOWN\".to_owned() }\n"
+                "#[cfg(test)]\nmod tests {\n"
+                "  fn ok(e: &str) -> bool { e.contains(\"os error 17\") }\n"
+                "}\n"
+            ),
+        })
+        status, output, rows = self.scan(base, clean, "SylphxAI/anyagents")
+        self.assertEqual(status, 0, output)
+        self.assertEqual([r for r in rows if r[2] == hq.RETRY_STRING_WHITELIST_RULE], [])
+
+        bad = self.commit({
+            "crates/worker/src/retry.rs": (
+                "pub fn classify(err: &str) -> Option<&'static str> {\n"
+                "    if err.contains(\"EXEC_OUTCOME_UNKNOWN\") { return Some(\"exec\"); }\n"
+                "    match err.trim() {\n"
+                "        \"cannot admit: File exists (os error 17)\" => Some(\"lock\"),\n"
+                "        _ => None,\n"
+                "    }\n"
+                "}\n"
+            ),
+            "web/src/retry.ts": "export const retryable = (e: string) => e.includes('connection reset');\n",
+        })
+        for repo in ("SylphxAI/anyagents", "EpiowAI/epiow-minutes", "Cubeage/hk-mahjong-tycoon"):
+            with self.subTest(repo=repo):
+                status, output, rows = self.scan(clean, bad, repo)
+                self.assertEqual(status, 1, output)
+                hits = sorted((p, l) for p, l, r in rows if r == hq.RETRY_STRING_WHITELIST_RULE)
+                self.assertEqual(hits, [
+                    ("crates/worker/src/retry.rs", 2),
+                    ("crates/worker/src/retry.rs", 4),
+                    ("web/src/retry.ts", 1),
+                ])
+
+    def test_no_public_saas_plumbing_leak_ratchet(self):
+        base = self.commit({
+            "crates/api/src/routes.rs": 'pub const PAUSE: &str = "/v1/agents/{id}/pause";\n',
+        })
+        clean = self.commit({
+            "crates/api/src/routes.rs": (
+                'pub const RESUME: &str = "/v1/agents/{id}/resume";\n'
+                'pub const INTERNAL: &str = "/v1/internal/agents/{id}/wake";\n'
+                'pub struct AgentView { pub status: String }\n'
+            ),
+            "crates/api/src/admin/recovery.rs": (
+                'pub const ADMIN_WAKE: &str = "/v1/agents/{id}/wake";\n'
+                'pub struct AdminDebug { pub sandbox_binding: Option<String> }\n'
+            ),
+            "contracts/v1/agent.proto": "service AgentService { rpc ResumeAgent(Req) returns (Res); }\n",
+        })
+        status, output, rows = self.scan(base, clean, "SylphxAI/anyagents")
+        self.assertEqual(status, 0, output)
+        self.assertEqual([r for r in rows if r[2] == hq.PUBLIC_SAAS_PLUMBING_RULE], [])
+
+        bad = self.commit({
+            "crates/api/src/routes.rs": (
+                'pub const WAKE: &str = "/v1/agents/{id}/wake";\n'
+                'pub const RESET: &str = "/v1/agents/{id}/reset_session";\n'
+                'pub struct PublicAgent {\n'
+                '    pub sandbox_binding: Option<String>,\n'
+                '    pub needs_resume: bool,\n'
+                '}\n'
+            ),
+            "contracts/v1/cell.proto": "service CellService {\n  rpc PlaceCellWake(Req) returns (Res);\n}\n",
+            "services/app/contract/openapi.json": '{"properties": {"last_failed_turn": {"type": "string"}}}\n',
+        })
+        for repo in ("SylphxAI/anyagents", "SylphxAI/sylphx", "EpiowAI/epiow-desk"):
+            with self.subTest(repo=repo):
+                status, output, rows = self.scan(clean, bad, repo)
+                self.assertEqual(status, 1, output)
+                hits = sorted((p, l) for p, l, r in rows if r == hq.PUBLIC_SAAS_PLUMBING_RULE)
+                self.assertEqual(hits, [
+                    ("contracts/v1/cell.proto", 2),
+                    ("crates/api/src/routes.rs", 1),
+                    ("crates/api/src/routes.rs", 2),
+                    ("crates/api/src/routes.rs", 4),
+                    ("crates/api/src/routes.rs", 5),
+                    ("services/app/contract/openapi.json", 1),
+                ])
+
 
 
 del GitTest  # use its Git fixture without collecting its independent test cases
