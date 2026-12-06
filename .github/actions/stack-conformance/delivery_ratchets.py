@@ -219,16 +219,16 @@ def workflow_debt(workflows, *, repository="", visibility=""):
 
 
 def full_tree_findings(head, regular_paths, *, repository="", visibility=""):
-    """Zero-exemption full-repo workflow hard-fail rules (runs with or without a base commit)."""
+    """Zero-exemption full-repo hard-fail rules (runs with or without a base commit)."""
     current = regular_paths(head.entries(), head.entries())
     head_files = sorted(p for p in current if WORKFLOW_PATH.fullmatch(p))
-    if not head_files:
-        return
-    head._prefetch(head_files)
-    after = workflow_debt({p: head.read(p, encoding_errors="replace") for p in head_files}, repository=repository, visibility=visibility)
-    for key in sorted(after):
-        if key[1] in HARD_FAIL_WORKFLOW_RULES:
-            yield after[key]
+    if head_files:
+        head._prefetch(head_files)
+        after = workflow_debt({p: head.read(p, encoding_errors="replace") for p in head_files}, repository=repository, visibility=visibility)
+        for key in sorted(after):
+            if key[1] in HARD_FAIL_WORKFLOW_RULES:
+                yield after[key]
+    yield from sylphx_migrate_lint_findings(head, current)
 
 
 def workflow_findings(head, base, current, previous, changed, *, repository="", visibility=""):
@@ -439,52 +439,23 @@ def _has_premerge_sylphx_migrate_lint(tree, paths):
     return False
 
 
-def _path_in_mig_dir(path, mig_dir):
-    if not path.lower().endswith(".sql"):
-        return False
-    if mig_dir in ("", "."):
-        return True
-    prefix = mig_dir.rstrip("/") + "/"
-    return path.startswith(prefix)
-
-
-def sylphx_migrate_lint_findings(head, base, current, previous, added, removed, changed, skip):
-    """DM #10996/#10997 (G15): require pre-merge sylphx migrate lint CI parity for engine = 'sylphx' repos."""
+def sylphx_migrate_lint_findings(head, current):
+    """DM #10996/#10997 (G15): zero-exemption full-repo hard-fail requiring pre-merge
+    sylphx migrate lint CI parity for every [database.migrations] engine = 'sylphx' repo."""
     cfg = _parse_sylphx_migrate_config(head, current)
     if cfg is None:
         return
-    mig_dir, baseline = cfg
-    touched = set(changed) | set(added) | set(removed)
-    touched_contract = (
-        "sylphx.toml" in touched
-        or (bool(baseline) and baseline in touched)
-        or any(_path_in_mig_dir(p, mig_dir) and not skip(p) for p in touched)
-    )
-    touched_workflows = any(WORKFLOW_PATH.fullmatch(p) for p in touched)
-    if not touched_contract and not touched_workflows:
-        return
+    mig_dir, _baseline = cfg
     if _has_premerge_sylphx_migrate_lint(head, current):
         return
-    if touched_contract:
-        yield row(
-            "sylphx.toml",
-            SYLPHX_MIGRATE_LINT_PARITY,
-            f"sylphx.toml declares [database.migrations] engine = 'sylphx' (dir={mig_dir!r}), "
-            f"but no pull_request/merge_group workflow runs `sylphx migrate lint` (DM #10996/#10997 G15). "
-            f"Add `uses: SylphxAI/.github/.github/actions/sylphx-migrate-lint@main` so deploy-blocking MIG* "
-            f"findings fail pre-merge instead of silently pinning Production.",
-        )
-        return
-    # Workflow-only edit: block removing pre-existing sylphx migrate lint parity.
-    prev_cfg = _parse_sylphx_migrate_config(base, previous)
-    if prev_cfg is not None and _has_premerge_sylphx_migrate_lint(base, previous):
-        yield row(
-            "sylphx.toml",
-            SYLPHX_MIGRATE_LINT_PARITY,
-            f"Workflow change removed pre-merge `sylphx migrate lint` parity for [database.migrations] "
-            f"engine = 'sylphx' (dir={mig_dir!r}, DM #10996/#10997 G15). Keep "
-            f"`SylphxAI/.github/.github/actions/sylphx-migrate-lint@main` active on pull_request/merge_group.",
-        )
+    yield row(
+        "sylphx.toml",
+        SYLPHX_MIGRATE_LINT_PARITY,
+        f"sylphx.toml declares [database.migrations] engine = 'sylphx' (dir={mig_dir!r}), "
+        f"but no pull_request/merge_group workflow runs `sylphx migrate lint` (DM #10996/#10997 G15 zero-exemption hard-fail). "
+        f"Add `uses: SylphxAI/.github/.github/actions/sylphx-migrate-lint@main` so deploy-blocking MIG* "
+        f"findings fail pre-merge instead of silently pinning Production.",
+    )
 
 
 def findings(head, base, changed, regular_paths, skip, *, repository="", visibility=""):
@@ -494,4 +465,4 @@ def findings(head, base, changed, regular_paths, skip, *, repository="", visibil
     yield from workflow_findings(head, base, current, previous, changed, repository=repository, visibility=visibility)
     yield from crate_findings(head, base, current, previous, added, removed, skip)
     yield from migration_findings(current, added, skip)
-    yield from sylphx_migrate_lint_findings(head, base, current, previous, added, removed, changed, skip)
+    yield from sylphx_migrate_lint_findings(head, current)
