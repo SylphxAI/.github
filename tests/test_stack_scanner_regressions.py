@@ -438,6 +438,24 @@ class ScannerWalkTests(unittest.TestCase):
                 for index in range(32):
                     self.assertEqual(tree.read(f'src/input-{index}.ts'), f'export const value = 1; // input {index}\n')
 
+    def test_checkout_blob_none_diffs_changed_markdown_without_lazy_fetch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            origin = self.blobless_origin(root)
+            base = self.git(origin, 'rev-parse', 'HEAD~1').strip()
+            clone = root / 'clone'
+            self.clone_blobless(origin, clone, sparse=False)
+            self.git(clone, 'fetch', '--depth=1', '--filter=blob:none', 'origin', base)
+            result, fetches = self.run_blobless_check(root, clone, base, repository='Cubeage/hk-mahjong-tycoon')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(len(fetches), 1)
+            self.assertIn('--stdin', fetches[0]['argv'])
+            missing = self.git(clone, 'rev-list', '--objects', '--missing=print', '--no-walk', base)
+            base_doc_oid = self.git(clone, 'rev-parse', f'{base}:docs/api/v2-protocol.md').strip()
+            base_readme_oid = self.git(clone, 'rev-parse', f'{base}:README.md').strip()
+            self.assertNotIn('?' + base_doc_oid, missing)
+            self.assertNotIn('?' + base_readme_oid, missing)
+
     def test_unavailable_promisor_fails_after_one_explicit_fetch(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
@@ -473,6 +491,8 @@ class ScannerWalkTests(unittest.TestCase):
             files.update({f'tests/publish{suffix}': f'# harmless {revision} {suffix}\n'
                           for suffix in sc.no_force_push.SHELL | sc.no_force_push.SOURCE})
             files.update({'docs/example.py': f'print("{revision}")\n',
+                          'docs/api/v2-protocol.md': f'# V2 Protocol ({revision})\n',
+                          'README.md': f'# Sample Repo ({revision})\n',
                           'tests/fixtures/action.yml': f'name: {revision}\n',
                           'tests/fixtures/package.json': json.dumps({'name': revision})})
             for name, content in files.items():
@@ -492,11 +512,11 @@ class ScannerWalkTests(unittest.TestCase):
             self.git(clone, 'sparse-checkout', 'disable')
         self.git(clone, 'checkout', '--force', 'main')
 
-    def run_blobless_check(self, root, clone, base=''):
+    def run_blobless_check(self, root, clone, base='', *, repository='example/app'):
         trace = root / (clone.name + '-trace.jsonl')
         started = time.monotonic()
         result = subprocess.run(['python3', str(ACTION / 'stack_conformance.py'), 'check', '--repo', str(clone),
-            '--base', base, '--head', 'HEAD', '--repository', 'example/app', '--shared-source', str(ROOT),
+            '--base', base, '--head', 'HEAD', '--repository', repository, '--shared-source', str(ROOT),
             '--report', str(root / 'report.json')], capture_output=True, text=True, timeout=5,
             env={**os.environ, 'GIT_TRACE2_EVENT': str(trace)})
         self.assertLess(time.monotonic() - started, 5)

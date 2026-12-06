@@ -111,14 +111,12 @@ runs:
         # Reuse the same pinned YAML parser as migration-guard and workflow-lint.
         case "${GITHUB_REPOSITORY,,}" in
           sylphxai/*|epiowai/*|cubeage/*|ozyrixltd/*)
-            if [ -n "$BASE" ]; then
-              deps="$RUNNER_TEMP/workflow-lint-pyyaml-6.0.4"
-              if ! PYTHONPATH="$deps${PYTHONPATH:+:$PYTHONPATH}" python3 -c 'import yaml; assert yaml.__version__ == "6.0.4"' 2>/dev/null; then
-                python3 -m pip install --disable-pip-version-check --no-input \
-                  --only-binary=:all: --target "$deps" 'PyYAML==6.0.4'
-              fi
-              export PYTHONPATH="$deps${PYTHONPATH:+:$PYTHONPATH}"
+            deps="$RUNNER_TEMP/workflow-lint-pyyaml-6.0.4"
+            if ! PYTHONPATH="$deps${PYTHONPATH:+:$PYTHONPATH}" python3 -c 'import yaml; assert yaml.__version__ == "6.0.4"' 2>/dev/null; then
+              python3 -m pip install --disable-pip-version-check --no-input \
+                --only-binary=:all: --target "$deps" 'PyYAML==6.0.4'
             fi
+            export PYTHONPATH="$deps${PYTHONPATH:+:$PYTHONPATH}"
             ;;
         esac
         python3 "$GITHUB_ACTION_PATH/stack_conformance.py" check --base "$BASE" --head "$HEAD_REV" --baseline "$BASELINE" --report "$report" "${model_policy[@]}"
