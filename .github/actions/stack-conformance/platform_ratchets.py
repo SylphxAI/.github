@@ -1669,6 +1669,13 @@ BROWSER_FLAG_EXCLUDED_DIRS = frozenset({
     "dist", "build", "target", ".next", ".output",
 })
 BROWSER_NO_SANDBOX_RE = re.compile(r"""(?:["'`]\s*--no-sandbox\s*["'`]|(?<!\S)--no-sandbox(?!\S))""")
+BROWSER_ALWAYS_UNSAFE_FLAG_RE = re.compile(
+    r"""(?:["'`]\s*(--(?:no-zygote|disable-gpu-sandbox|disable-web-security|ignore-certificate-errors))\s*["'`]|(?<!\S)(--(?:no-zygote|disable-gpu-sandbox|disable-web-security|ignore-certificate-errors))(?!\S))"""
+)
+BROWSER_INTERACTIVE_INFOBAR_GPU_FLAG_RE = re.compile(
+    r"""(?:["'`]\s*(--enable-unsafe-(?:webgpu|swiftshader))\s*["'`]|(?<!\S)(--enable-unsafe-(?:webgpu|swiftshader))(?!\S))"""
+)
+BROWSER_HEADLESS_HINT_RE = re.compile(r"""--headless(?:=\w+)?""", re.I)
 BROWSER_EXT_DEBUG_LITERAL_RE = re.compile(r"""["'`]\s*--enable-unsafe-extension-debugging\s*["'`]""")
 BROWSER_EXT_DEBUG_CONST_RE = re.compile(r"\b(?:pub(?:\([^)]*\))?\s+)?(?:const|static|let)\s+[A-Z0-9_]*EXTENSION_(?:DEBUGGING|FLAG)[A-Z0-9_]*\b")
 BROWSER_EXT_DEBUG_CALL_RE = re.compile(r"\.\s*enable_extension_debugging\s*\(")
@@ -1733,14 +1740,21 @@ def _rust_cfg_test_start(lines):
 
 
 def unsafe_browser_flags_findings(path, text, added, architecture):
-    """DM #10590/#10592: forbid new --no-sandbox, unconditional --enable-unsafe-extension-debugging,
-    and LC_ALL=C.UTF-8 clobbering LANG in production browser launch code."""
+    """DM #10590/#10592 & DM #10996/#10997 (G15): forbid new --no-sandbox, sandbox/TLS-weakening flags,
+    non-headless --enable-unsafe-webgpu/--enable-unsafe-swiftshader yellow-infobar flags, unconditional
+    --enable-unsafe-extension-debugging, and LC_ALL=C.UTF-8 clobbering LANG in production browser launch code."""
     if not added:
         return
     suffix = PurePosixPath(path.lower()).suffix
     lines = text.splitlines()
     cfg_test_line = _rust_cfg_test_start(lines) if suffix == ".rs" else None
     is_browser_file = bool(BROWSER_CONTEXT_HINT_RE.search(path) or BROWSER_CONTEXT_HINT_RE.search(text))
+    prod_code = "\n".join(
+        _strip_inline_comment(l, suffix)
+        for idx, l in enumerate(lines, 1)
+        if cfg_test_line is None or idx < cfg_test_line
+    )
+    is_headless_harness = bool(BROWSER_HEADLESS_HINT_RE.search(prod_code))
 
     for line_no in sorted(added):
         if not (1 <= line_no <= len(lines)):
@@ -1756,6 +1770,25 @@ def unsafe_browser_flags_findings(path, text, added, architecture):
             yield line_no, BROWSER_FLAGS_RULE, (
                 "Passing --no-sandbox disables Chromium renderer isolation and triggers warning infobars "
                 "(DM #10590); run Chromium with native Linux userns + seccomp-BPF instead."
+            )
+            continue
+
+        always_bad = BROWSER_ALWAYS_UNSAFE_FLAG_RE.search(code)
+        if always_bad:
+            flag = always_bad.group(1) or always_bad.group(2)
+            yield line_no, BROWSER_FLAGS_RULE, (
+                f"Passing {flag} weakens Chromium isolation/security and triggers unsupported-flag warning "
+                f"infobars (DM #10996/#10997 G15); remove it from production browser launch args."
+            )
+            continue
+
+        gpu_infobar = BROWSER_INTERACTIVE_INFOBAR_GPU_FLAG_RE.search(code)
+        if gpu_infobar and not is_headless_harness:
+            flag = gpu_infobar.group(1) or gpu_infobar.group(2)
+            yield line_no, BROWSER_FLAGS_RULE, (
+                f"Passing {flag} on non-headless Chromium triggers a visible yellow warning infobar on user "
+                f"takeover (DM #10989/#10996 G15); omit it from interactive browser launches and verify "
+                f"0-infobar takeover + warm-lease config-hash recycling."
             )
             continue
 

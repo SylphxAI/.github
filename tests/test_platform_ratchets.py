@@ -1191,6 +1191,57 @@ class PlatformGitTest(unittest.TestCase):
             ("crates/browser/src/unconditional_ext.rs", 5),
         ])
 
+    def test_dm10996_chromium_yellow_infobar_flags_ratchet(self):
+        base = self.commit({
+            "crates/browser/src/interactive.rs": "pub fn args() -> Vec<&'static str> { vec![] }\n",
+            "crates/cli/src/headless_smoke.rs": "pub fn args() -> Vec<&'static str> { vec![] }\n",
+        })
+        # Headless CI/CLI harness using --headless may use software WebGPU flags without yellow infobar
+        headless_ok = self.commit({
+            "crates/browser/src/interactive.rs": "pub fn args() -> Vec<&'static str> { vec![] }\n",
+            "crates/cli/src/headless_smoke.rs": (
+                "pub fn args() -> Vec<&'static str> {\n"
+                "    vec![\"--headless=new\", \"--enable-unsafe-webgpu\", \"--enable-unsafe-swiftshader\"]\n"
+                "}\n"
+            ),
+        })
+        status, output, rows = self.scan(base, headless_ok, "SylphxAI/keel")
+        self.assertEqual(status, 0, output)
+        self.assertEqual([r for r in rows if r[2] == hq.BROWSER_FLAGS_RULE], [])
+
+        # Non-headless interactive browser adding yellow-infobar or sandbox/TLS-weakening flags MUST fail
+        bad = self.commit({
+            "crates/browser/src/interactive.rs": (
+                "pub fn args() -> Vec<&'static str> {\n"
+                "    vec![\n"
+                "        \"--enable-unsafe-webgpu\",\n"
+                "        \"--enable-unsafe-swiftshader\",\n"
+                "        \"--disable-web-security\",\n"
+                "        \"--ignore-certificate-errors\",\n"
+                "        \"--no-zygote\",\n"
+                "        \"--disable-gpu-sandbox\",\n"
+                "    ]\n"
+                "}\n"
+            ),
+            "crates/cli/src/headless_smoke.rs": (
+                "pub fn args() -> Vec<&'static str> {\n"
+                "    vec![\"--headless=new\", \"--disable-web-security\"]\n"
+                "}\n"
+            ),
+        })
+        status, output, rows = self.scan(headless_ok, bad, "SylphxAI/anyagents")
+        self.assertEqual(status, 1, output)
+        brows = [(p, l) for p, l, r in rows if r == hq.BROWSER_FLAGS_RULE]
+        self.assertEqual(brows, [
+            ("crates/browser/src/interactive.rs", 3),
+            ("crates/browser/src/interactive.rs", 4),
+            ("crates/browser/src/interactive.rs", 5),
+            ("crates/browser/src/interactive.rs", 6),
+            ("crates/browser/src/interactive.rs", 7),
+            ("crates/browser/src/interactive.rs", 8),
+            ("crates/cli/src/headless_smoke.rs", 2),
+        ])
+
     def test_no_new_rsa_blocks_new_deps_and_keygen_but_allows_external_verify_and_quarantine(self):
         base = self.commit({
             "crates/legacy/Cargo.toml": '[package]\nname = "legacy"\n[dependencies]\nrsa = "0.9"\n',

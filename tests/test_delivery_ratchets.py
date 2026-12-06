@@ -133,7 +133,7 @@ jobs:
         categories = {
             R.PR_RUNNER, R.TRUNK_CANCEL, R.CRATE_GROWTH, R.TEST_BINARY_BLOAT,
             R.MIGRATION_NAME, R.HARDCODED_MERGE_RUNNER, R.PR_LABEL_RUNNER_ROUTING,
-            R.PUBLIC_ONLY_JOB_GATE,
+            R.PUBLIC_ONLY_JOB_GATE, R.SYLPHX_MIGRATE_LINT_PARITY,
         }
         records = {rule + ' some/path' for rule in categories}
         self.assertEqual(sc.tree_ratchet_records(records), records)
@@ -307,3 +307,74 @@ jobs:
         )
         self.write(WORKFLOW, negated)
         self.assertEqual(self.findings(visibility='private'), {(R.PUBLIC_ONLY_JOB_GATE, WORKFLOW)})
+
+    def test_sylphx_migrate_lint_ci_parity_ratchet(self):
+        manifest = (
+            'version = "1"\n'
+            '[database.migrations]\n'
+            'engine = "sylphx"\n'
+            'dir = "db/sql"\n'
+            'legacy_lint_baseline = "db/migrator/migrate-legacy-lint.json"\n'
+        )
+        ci_no_lint = (
+            'on: [pull_request, merge_group]\n'
+            'jobs:\n'
+            '  test:\n'
+            '    runs-on: sylphx-linux-control\n'
+            '    steps:\n'
+            '      - run: echo ok\n'
+        )
+        ci_with_action = (
+            'on: [pull_request, merge_group]\n'
+            'jobs:\n'
+            '  migrations:\n'
+            '    runs-on: sylphx-linux-control\n'
+            '    steps:\n'
+            '      - uses: SylphxAI/.github/.github/actions/sylphx-migrate-lint@main\n'
+        )
+        ci_with_cmd = (
+            'on: [pull_request]\n'
+            'jobs:\n'
+            '  migrations:\n'
+            '    runs-on: sylphx-linux-control\n'
+            '    steps:\n'
+            '      - run: sylphx migrate lint --dir db/sql\n'
+        )
+        # Seed pre-existing repo without lint CI
+        self.write('sylphx.toml', manifest)
+        self.write('db/sql/20261201000000_init.sql', 'SELECT 1;\n')
+        self.write('db/migrator/migrate-legacy-lint.json', '{"findings":[]}\n')
+        self.write(WORKFLOW, ci_no_lint)
+        self.base = self.commit()
+
+        # Unrelated change does not block pre-existing repo
+        self.write('README.md', 'docs\n')
+        self.assertEqual(self.findings(), set())
+
+        # Adding a new SQL migration without pre-merge sylphx migrate lint fails at 0s
+        self.write('db/sql/20261206180000_add_col.sql', 'ALTER TABLE t ADD COLUMN x INT;\n')
+        self.assertEqual(self.findings(), {(R.SYLPHX_MIGRATE_LINT_PARITY, 'sylphx.toml')})
+
+        # Wiring reusable sylphx-migrate-lint@main action passes cleanly
+        self.write(WORKFLOW, ci_with_action)
+        self.assertEqual(self.findings(), set())
+        self.base = self.commit()
+
+        # Explicit CLI command on pull_request also passes cleanly
+        self.write(WORKFLOW, ci_with_cmd)
+        self.assertEqual(self.findings(), set())
+
+        # Push-only workflow (not pull_request/merge_group) fails when stripping pre-merge parity
+        self.write(WORKFLOW, ci_with_action.replace('[pull_request, merge_group]', '[push]'))
+        self.assertEqual(self.findings(), {(R.SYLPHX_MIGRATE_LINT_PARITY, 'sylphx.toml')})
+
+        # Local reusable workflow called from pull_request passes cleanly
+        self.write(SHARED, 'on: workflow_call\njobs:\n  lint:\n    runs-on: sylphx-linux-control\n    steps:\n      - uses: SylphxAI/.github/.github/actions/sylphx-migrate-lint@main\n')
+        self.write(WORKFLOW, 'on: [pull_request]\njobs:\n  call:\n    uses: ./.github/workflows/jobs.yml\n')
+        self.assertEqual(self.findings(), set())
+
+        # Non-sylphx migration engine is not affected
+        self.write('sylphx.toml', '[database.migrations]\nengine = "atlas"\ndir = "db/sql"\n')
+        self.write(WORKFLOW, ci_no_lint)
+        self.write('db/sql/20261206180100_atlas.sql', 'SELECT 1;\n')
+        self.assertEqual(self.findings(), set())
