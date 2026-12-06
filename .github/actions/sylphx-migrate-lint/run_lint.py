@@ -160,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dir", dest="mig_dir", default=os.environ.get("SYLPHX_MIGRATE_LINT_DIR", ""))
     parser.add_argument("--legacy-lint-baseline", default=os.environ.get("SYLPHX_MIGRATE_LINT_BASELINE", ""))
     parser.add_argument("--cli-version", default=os.environ.get("SYLPHX_MIGRATE_LINT_CLI_VERSION", ""))
-    parser.add_argument("--sylphx-bin", default=os.environ.get("SYLPHX_MIGRATE_LINT_BIN", ""))
+    parser.add_argument("--sylphx-bin", default="")
     args = parser.parse_args(argv)
 
     try:
