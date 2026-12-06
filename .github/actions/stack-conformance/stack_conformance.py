@@ -416,7 +416,7 @@ def fetch_missing_blobs(repo, rev, objects):
 class Tree:
     """Read-only view of one git revision."""
 
-    def __init__(self, repo: str, rev: str, progress=None, blob_cache=None):
+    def __init__(self, repo: str, rev: str, progress=None, blob_cache=None, extra_paths=()):
         self.repo, self.rev = repo, rev
         self._missing = missing_git_objects(repo, rev)
         self._progress = progress
@@ -437,7 +437,14 @@ class Tree:
                 self._blobs[path] = oid
         self._reader = None
         self._finish = None
-        self._prefetch()
+        self._prefetch(extra_paths, link_oids=self._link_oids(extra_paths))
+
+    def _link_oids(self, paths):
+        return {
+            entry[1]
+            for path in paths
+            if (entry := self._entries.get(path)) is not None and entry[0] == SYMLINK_MODE
+        }
 
     def entries(self):
         """All tracked leaf identities, including symlinks and gitlinks."""
@@ -652,8 +659,9 @@ def link_errors(tree, repository, baseline=BASELINE, source_roots=()):
         yield f"tracked symlink {path!r} {reason}"
 
 
-def git(repo: str, *args: str) -> str:
-    r = subprocess.run(["git", "-C", repo, *args], capture_output=True)
+def git(repo: str, *args: str, no_lazy_fetch: bool = False) -> str:
+    env = {**os.environ, "GIT_NO_LAZY_FETCH": "1"} if no_lazy_fetch else None
+    r = subprocess.run(["git", "-C", repo, *args], capture_output=True, env=env)
     if r.returncode != 0:
         raise SystemExit(f"git {' '.join(args)} failed in {repo}: {r.stderr.decode(errors='replace').strip()}")
     # NUL-delimited tree and diff paths must preserve literal CR and LF bytes.
@@ -1428,14 +1436,12 @@ def new_line_findings(head, base, changed, repository=""):
                     yield {"path": path, "line": line, "rule": rule, "reason": reason}
 
 
-def added_lines(repo, base, head, repository=""):
-    """NUL-delimited names and hunk line numbers; source text is never logged."""
-    if not base:
-        return None
-    paths = git(repo, "diff", "--name-only", "--no-renames", "-z", base, head, "--").split("\0")
-    changed = {}
+def changed_diff_paths(repo, base, head, repository=""):
+    """Classify changed paths via blob-free tree diff into (all_paths, diff_paths)."""
+    paths = [p for p in git(repo, "diff", "--name-only", "--no-renames", "-z", base, head, "--").split("\0") if p]
     ratchets = ratchets_for(repository)
-    for path in filter(None, paths):
+    diff_paths = set()
+    for path in paths:
         # Only structural source/configuration consumes line hunks. Retain
         # other changed names for contract/schema rescan triggers, but never
         # materialize an unrelated binary asset just to calculate its diff.
@@ -1444,12 +1450,31 @@ def added_lines(repo, base, head, repository=""):
             (line_scope and any(needs_lines is True and scope(path) for scope, needs_lines, _ in ratchets))
             or any(needs_lines == "own" and scope(path) for scope, needs_lines, _ in ratchets)
         )
-        if (not needs_diff
-                and (architecture.excluded(path)
-                     or pathlib.PurePosixPath(path).suffix not in architecture.SOURCE | architecture.CONFIG)):
+        if (needs_diff
+                or (not architecture.excluded(path)
+                    and pathlib.PurePosixPath(path).suffix in architecture.SOURCE | architecture.CONFIG)):
+            diff_paths.add(path)
+    return paths, diff_paths
+
+
+def added_lines(repo, base, head, repository="", *, head_tree=None, base_tree=None):
+    """NUL-delimited names and hunk line numbers; source text is never logged."""
+    if not base:
+        return None
+    paths, diff_paths = changed_diff_paths(repo, base, head, repository)
+    if diff_paths:
+        if base_tree is not None:
+            base_tree._prefetch(diff_paths, link_oids=base_tree._link_oids(diff_paths))
+        if head_tree is not None:
+            head_tree._prefetch(diff_paths, link_oids=head_tree._link_oids(diff_paths))
+    no_lazy_fetch = base_tree is not None or head_tree is not None
+    changed = {}
+    for path in paths:
+        if path not in diff_paths:
             changed[path] = set()
             continue
-        diff = git(repo, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--unified=0", base, head, "--", path)
+        diff = git(repo, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+                   "--unified=0", base, head, "--", path, no_lazy_fetch=no_lazy_fetch)
         lines = set()
         for match in re.finditer(r"(?m)^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", diff):
             start, count = int(match[1]), int(match[2] if match[2] is not None else 1)
@@ -1525,7 +1550,10 @@ def cmd_check(args) -> int:
                               refs=(args.base,), failure="base commit is unavailable: fetch failed for " + args.base)
             if not has_rev(args.repo, args.base):
                 raise SystemExit("base commit is unavailable; check did not review the change")
-            base_tree = Tree(args.repo, args.base, progress=reads, blob_cache=blob_cache)
+            _, diff_paths = changed_diff_paths(args.repo, args.base, args.head, args.repository)
+            if diff_paths:
+                head._prefetch(diff_paths, link_oids=head._link_oids(diff_paths))
+            base_tree = Tree(args.repo, args.base, progress=reads, blob_cache=blob_cache, extra_paths=diff_paths)
             base_text = read_baseline(base_tree, args.baseline)
             base_lines = (base_text or "").splitlines()
             base_baseline = parse_baseline(base_text)
@@ -1639,7 +1667,7 @@ def cmd_check(args) -> int:
         today = datetime.date.fromisoformat(args.today) if args.today else datetime.datetime.now(
             datetime.timezone.utc).date()
         checker_commit = None
-        changed = added_lines(args.repo, args.base, args.head, args.repository)
+        changed = added_lines(args.repo, args.base, args.head, args.repository, head_tree=head, base_tree=base_tree)
         try:
             checker_commit = checker_revision()
             progress("scanning head architecture rules")
@@ -1718,12 +1746,19 @@ def cmd_check(args) -> int:
         deal_rows = [row for row in report["findings"] if row["rule"] == "deal-randomness"]
         report["deal_randomness"] = {"raw_emissions": len(deal_rows), "warnings": sum(row["disposition"] == "warning" for row in deal_rows), "refusals": sum(row["disposition"] == "regression" for row in deal_rows)}
         report["new_line_ratchets"] = list(new_line_findings(head, base_tree, changed, args.repository)) if base_tree is not None else []
-        if base_tree is not None and args.repository.lower().partition("/")[0] in platform_ratchets.GROUP_ORGS:
-            report["new_line_ratchets"].extend(delivery_ratchets.findings(
-                head, base_tree, changed, regular_paths, skipped,
-                repository=args.repository,
-                visibility=getattr(args, "visibility", ""),
-            ))
+        if args.repository.lower().partition("/")[0] in platform_ratchets.GROUP_ORGS:
+            if base_tree is not None:
+                report["new_line_ratchets"].extend(delivery_ratchets.findings(
+                    head, base_tree, changed, regular_paths, skipped,
+                    repository=args.repository,
+                    visibility=getattr(args, "visibility", ""),
+                ))
+            else:
+                report["new_line_ratchets"].extend(delivery_ratchets.full_tree_findings(
+                    head, regular_paths,
+                    repository=args.repository,
+                    visibility=getattr(args, "visibility", ""),
+                ))
         for row in report["new_line_ratchets"]:
             message = f"{row['rule']}: {row['reason']}"
             print(f"::error file={workflow_escape(row['path'], True)},line={row['line']}::{workflow_escape(message)}")

@@ -185,18 +185,37 @@ jobs:
         self.assertEqual(self.findings(), set())
 
     def test_hardcoded_merge_runner_and_pr_label_routing_ratchets(self):
-        legacy = (
+        legacy_merge_only = (
+            'on: [pull_request, merge_group]\n'
+            'jobs:\n'
+            '  existing:\n'
+            "    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}\n"
+        )
+        self.write(WORKFLOW, legacy_merge_only)
+        self.base = self.commit()
+        # Untouched pre-existing hardcoded -merge (without PR labels) remains forward-ratcheted
+        self.write(WORKFLOW, legacy_merge_only + '    steps: []\n')
+        self.assertEqual(self.findings(), set())
+        # Rule #45 (no-pr-label-runner-routing) is zero-exemption hard-fail: even pre-existing
+        # untouched PR-label routing on base fails unconditionally on any PR or trunk audit.
+        legacy_pr_label = (
             'on: [pull_request, merge_group]\n'
             'jobs:\n'
             '  existing:\n'
             "    runs-on: ${{ (github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'ci:priority')) && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}\n"
         )
-        self.write(WORKFLOW, legacy)
+        self.write(WORKFLOW, legacy_pr_label)
         self.base = self.commit()
-        # Untouched existing legacy expression stays allowed
-        self.write(WORKFLOW, legacy + '    steps: []\n')
-        self.assertEqual(self.findings(), set())
-        # Migrating to centralized runner-select@main passes cleanly
+        self.write('README.md', 'unrelated change\n')
+        self.assertEqual(self.findings(), {(R.PR_LABEL_RUNNER_ROUTING, WORKFLOW)})
+        # Base-less full-tree audit also hard-fails Rule #45 with zero exemptions (even on SylphxAI/.github).
+        head_tree = sc.Tree(str(self.repo), 'HEAD')
+        self.addCleanup(head_tree.close)
+        self.assertEqual(
+            {(f['rule'], f['path']) for f in R.full_tree_findings(head_tree, sc.regular_paths, repository='SylphxAI/.github')},
+            {(R.PR_LABEL_RUNNER_ROUTING, WORKFLOW)},
+        )
+        # Migrating to centralized runner-select@main passes cleanly (non-runner PR label flags allowed)
         centralized = (
             'on: [pull_request, merge_group]\n'
             'jobs:\n'
@@ -210,8 +229,11 @@ jobs:
             '  existing:\n'
             '    needs: plan\n'
             '    runs-on: ${{ needs.plan.outputs.runner-standard }}\n'
+            '    env:\n'
+            "      EMPTY_OK: ${{ contains(github.event.pull_request.labels.*.name, 'empty-ok') }}\n"
         )
         self.write(WORKFLOW, centralized)
+        self.base = self.commit()
         self.assertEqual(self.findings(), set())
         # Adding a brand-new hardcoded -merge + PR-label job trips both ratchets at 0s
         self.write(WORKFLOW, centralized + (
@@ -226,6 +248,14 @@ jobs:
         self.write(WORKFLOW, centralized + (
             '  label_router:\n'
             "    runs-on: ${{ contains(github.event.pull_request.labels.*.name, 'ci:priority') && 'sylphx-linux-large' || 'sylphx-linux-standard' }}\n"
+        ))
+        self.assertEqual(self.findings(), {(R.PR_LABEL_RUNNER_ROUTING, WORKFLOW)})
+        # Indirect plan-job priority-label runner routing is also blocked
+        self.write(WORKFLOW, centralized + (
+            '  sneaky_plan:\n'
+            '    runs-on: sylphx-linux-control\n'
+            '    steps:\n'
+            "      - run: echo \"${{ contains(github.event.pull_request.labels.*.name, 'priority:p0') && 'sylphx-linux-large' || 'sylphx-linux-standard' }}\"\n"
         ))
         self.assertEqual(self.findings(), {(R.PR_LABEL_RUNNER_ROUTING, WORKFLOW)})
         # Selecting 2xlarge via runner-select on pull_request is still caught by no-pr-xlarge-gate

@@ -19,6 +19,15 @@ PR_LABEL_RUNNER_EXPR = re.compile(
     r"\bgithub\.event\.pull_request\.labels\b|['\"](?:ci:priority|priority:p0|priority:revenue|sev0|sev-0)['\"]",
     re.I,
 )
+PRIORITY_LABEL_LITERAL = re.compile(
+    r"['\"](?:ci:priority|priority:p0|priority:revenue|sev0|sev-0)['\"]",
+    re.I,
+)
+RUNNER_LABEL_TOKEN = re.compile(
+    r"\bsylphx-linux-(?:small|standard|large|xlarge|2xlarge|control|review|poller|io)(?:-merge)?\b|runner-select",
+    re.I,
+)
+HARD_FAIL_WORKFLOW_RULES = frozenset({PR_LABEL_RUNNER_ROUTING})
 MAX_CRATE_RS_FILES = 250
 MAX_INTEGRATION_TEST_BINARIES = 10
 WORKFLOW_PATH = re.compile(r"^\.github/workflows/[^/]+\.ya?ml$")
@@ -76,6 +85,29 @@ def _raw_pr_label_routing(value):
     return found
 
 
+def _strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+    elif isinstance(value, dict):
+        for v in value.values():
+            yield from _strings(v)
+
+
+def _indirect_pr_label_runner_routing(job):
+    """Catch jobs that compute runner labels from PR priority labels in env/outputs/steps."""
+    texts = [s for k, v in job.items() if k != "runs-on" for s in _strings(v)]
+    if not texts:
+        return False
+    combined = "\n".join(texts)
+    return bool(
+        PRIORITY_LABEL_LITERAL.search(combined)
+        and ("github.event.pull_request.labels" in combined.lower() or RUNNER_LABEL_TOKEN.search(combined))
+    )
+
+
 def workflow_debt(workflows, *, repository="", visibility=""):
     # Use the same GitHub event, job-if, matrix and runner selector semantics
     # as workflow-lint; local reusable jobs inherit the event of their caller.
@@ -110,6 +142,19 @@ def workflow_debt(workflows, *, repository="", visibility=""):
             debt[(path, PR_RUNNER, result.job, label)] = row(path, PR_RUNNER,
                 f"Job {result.job!r} can select {label} before merge. Use standard/large or move the heavy lane off the write path.",
                 result.line)
+    # Rule #45 (DM #1153 / DM #1169): zero-exemption full-repo hard-fail across all 4 Orgs.
+    for path, document in documents.items():
+        for job_id, job in document["jobs"].items():
+            if not isinstance(job, dict):
+                continue
+            if ("runs-on" in job and _raw_pr_label_routing(job["runs-on"])) or _indirect_pr_label_runner_routing(job):
+                debt[(path, PR_LABEL_RUNNER_ROUTING, job_id)] = row(
+                    path,
+                    PR_LABEL_RUNNER_ROUTING,
+                    f"Job {job_id!r} routes runners from pull_request labels (DM #1153 / Rule #45 zero-exemption hard-fail). "
+                    f"Derive dispatch strictly from authoritative event context via runner-select@main; never self-promote via PR labels.",
+                    job_lines.get(path, {}).get(job_id, 1),
+                )
     if repository.strip().lower() != "sylphxai/.github":
         for path, document in documents.items():
             for job_id, job in document["jobs"].items():
@@ -122,14 +167,6 @@ def workflow_debt(workflows, *, repository="", visibility=""):
                         f"Job {job_id!r} hardcodes {label!r} in runs-on (DM #712). Call "
                         f"SylphxAI/.github/.github/actions/runner-select@main in a sylphx-linux-control "
                         f"plan job and reference ${{{{ needs.plan.outputs.runner-<size> }}}} instead.",
-                        job_lines.get(path, {}).get(job_id, 1),
-                    )
-                if _raw_pr_label_routing(job["runs-on"]):
-                    debt[(path, PR_LABEL_RUNNER_ROUTING, job_id)] = row(
-                        path,
-                        PR_LABEL_RUNNER_ROUTING,
-                        f"Job {job_id!r} routes runners from pull_request labels in runs-on (DM #1153 Zero-Knowledge violation). "
-                        f"Derive dispatch strictly from authoritative event context via runner-select@main; never self-promote via PR labels.",
                         job_lines.get(path, {}).get(job_id, 1),
                     )
         if visibility.strip().lower() == "private":
@@ -174,17 +211,38 @@ def workflow_debt(workflows, *, repository="", visibility=""):
     return debt
 
 
+def full_tree_findings(head, regular_paths, *, repository="", visibility=""):
+    """Zero-exemption full-repo workflow hard-fail rules (runs with or without a base commit)."""
+    current = regular_paths(head.entries(), head.entries())
+    head_files = sorted(p for p in current if WORKFLOW_PATH.fullmatch(p))
+    if not head_files:
+        return
+    head._prefetch(head_files)
+    after = workflow_debt({p: head.read(p, encoding_errors="replace") for p in head_files}, repository=repository, visibility=visibility)
+    for key in sorted(after):
+        if key[1] in HARD_FAIL_WORKFLOW_RULES:
+            yield after[key]
+
+
 def workflow_findings(head, base, current, previous, changed, *, repository="", visibility=""):
+    head_files = sorted(p for p in current if WORKFLOW_PATH.fullmatch(p))
+    if not head_files:
+        return
+    head._prefetch(head_files)
+    after = workflow_debt({p: head.read(p, encoding_errors="replace") for p in head_files}, repository=repository, visibility=visibility)
+    # Zero-exemption hard-fail workflow rules fire unconditionally on the full repo tree.
+    emitted = set()
+    for key in sorted(after):
+        if key[1] in HARD_FAIL_WORKFLOW_RULES:
+            emitted.add(key)
+            yield after[key]
     if not any(WORKFLOW_PATH.fullmatch(path) for path in changed):
         return
-    head_files = sorted(p for p in current if WORKFLOW_PATH.fullmatch(p))
     base_files = sorted(p for p in previous if WORKFLOW_PATH.fullmatch(p))
-    head._prefetch(head_files)
     base._prefetch(base_files)
-    after = workflow_debt({p: head.read(p, encoding_errors="replace") for p in head_files}, repository=repository, visibility=visibility)
     before = workflow_debt({p: base.read(p, encoding_errors="replace") for p in base_files}, repository=repository, visibility=visibility)
-    for rule in sorted(after.keys() - before.keys()):
-        yield after[rule]
+    for key in sorted(after.keys() - before.keys() - emitted):
+        yield after[key]
 
 
 def _crate_stats(tree, paths, skip):
