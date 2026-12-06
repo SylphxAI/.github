@@ -950,6 +950,45 @@ class LiveSurfaceOracleTest(unittest.TestCase):
             self.assertIn("sourcemap", {ev["probe_kind"] for ev in events})
             self.assertIn("Live Surface Oracle — PASS", summary.read_text(encoding="utf-8"))
 
+    def test_expected_revision_sha_and_x_sylphx_revision_sha_parity(self):
+        def sylphx_hdr_app(path, headers, origin):
+            return html_route(
+                CLEAN_HTML,
+                headers=[("X-Sylphx-Revision-Sha", "121d3df86d2337c2566d8fde1d420592d88a9ac2")],
+            )
+
+        with serve(sylphx_hdr_app) as (origin, _):
+            # Prefix and full SHA match pass and populate wide_event release_sha
+            ok_report = oracle.run_oracle(oracle.OracleConfig(
+                url=origin,
+                sitemap_max=0,
+                expected_revision_sha="121d3df86d23",
+            ))
+            self.assertTrue(ok_report["ok"], ok_report["failures"])
+            self.assertEqual(ok_report["wide_events"][0]["release_sha"], "121d3df86d2337c2566d8fde1d420592d88a9ac2")
+
+            # Drifted revision fails with revision_drift + incident_packet
+            drift_report = oracle.run_oracle(oracle.OracleConfig(
+                url=origin,
+                sitemap_max=0,
+                expected_revision_sha="deadbeef1234",
+            ))
+            self.assertFalse(drift_report["ok"])
+            self.assertEqual(error_codes(drift_report), {"revision_drift"})
+            self.assertEqual(drift_report["wide_events"][0]["actuator_hint"], "incident_packet")
+
+        def missing_hdr_app(path, headers, origin):
+            return html_route(CLEAN_HTML)
+
+        with serve(missing_hdr_app) as (origin, _):
+            miss_report = oracle.run_oracle(oracle.OracleConfig(
+                url=origin,
+                sitemap_max=0,
+                expected_revision_sha="121d3df86d23",
+            ))
+            self.assertFalse(miss_report["ok"])
+            self.assertEqual(error_codes(miss_report), {"revision_sha_missing"})
+
 
 if __name__ == "__main__":
     unittest.main()

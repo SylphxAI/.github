@@ -52,6 +52,11 @@ on:
         required: false
         type: boolean
         default: false
+      expected_revision_sha:
+        description: Optional expected commit SHA (7-40 hex) to assert against x-revision-sha / x-sylphx-revision-sha.
+        required: false
+        type: string
+        default: ''
   workflow_call:
     inputs:
       url:
@@ -158,6 +163,11 @@ on:
         required: false
         type: string
         default: ''
+      expected_revision_sha:
+        description: Optional expected commit SHA (7-40 hex) to assert against x-revision-sha / x-sylphx-revision-sha.
+        required: false
+        type: string
+        default: ''
       timeout:
         description: Per-request HTTP timeout in seconds.
         required: false
@@ -208,6 +218,7 @@ jobs:
           NDJSON: ${{ inputs.ndjson && 'true' || 'false' }}
           SERVICE_NAME: ${{ inputs.service }}
           RELEASE_SHA: ${{ inputs.release_sha }}
+          EXPECTED_REVISION_SHA: ${{ inputs.expected_revision_sha }}
           TIMEOUT_SECONDS: ${{ format('{0}', inputs.timeout) || '10' }}
           CONCURRENCY: ${{ format('{0}', inputs.concurrency) || '8' }}
         run: |
@@ -236,5 +247,6 @@ jobs:
           if [[ "$NDJSON" == 'true' ]]; then args+=(--ndjson); fi
           if [[ -n "$SERVICE_NAME" ]]; then args+=(--service="$SERVICE_NAME"); fi
           if [[ -n "$RELEASE_SHA" ]]; then args+=(--release-sha="$RELEASE_SHA"); fi
+          if [[ -n "${EXPECTED_REVISION_SHA:-}" ]]; then args+=(--expected-revision-sha="$EXPECTED_REVISION_SHA"); fi
           if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then args+=(--summary-out="$GITHUB_STEP_SUMMARY"); fi
           python3 -I live-surface-oracle/scripts/live_surface_oracle.py "${args[@]}"

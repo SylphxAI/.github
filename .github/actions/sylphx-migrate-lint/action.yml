@@ -1,0 +1,39 @@
+name: Sylphx Migrate Lint
+description: Pre-merge sylphx migrate lint parity gate driven directly from sylphx.toml (dir, legacy_lint_baseline, and pinned @sylphx/cli version).
+
+inputs:
+  manifest:
+    description: Path to sylphx.toml relative to working-directory.
+    required: false
+    default: sylphx.toml
+  dir:
+    description: Optional override for migration directory (defaults to [database.migrations].dir in sylphx.toml).
+    required: false
+    default: ''
+  legacy-lint-baseline:
+    description: Optional override for legacy lint baseline JSON (defaults to [database.migrations].legacy_lint_baseline in sylphx.toml).
+    required: false
+    default: ''
+  cli-version:
+    description: Optional pinned @sylphx/cli version (auto-detected from [database.migrations.build].dockerfile when empty).
+    required: false
+    default: ''
+  working-directory:
+    description: Repository subdirectory containing sylphx.toml.
+    required: false
+    default: '.'
+
+runs:
+  using: composite
+  steps:
+    - name: Run sylphx migrate lint with deploy manifest parity
+      shell: bash
+      env:
+        SYLPHX_MIGRATE_LINT_MANIFEST: ${{ inputs.manifest }}
+        SYLPHX_MIGRATE_LINT_DIR: ${{ inputs.dir }}
+        SYLPHX_MIGRATE_LINT_BASELINE: ${{ inputs.legacy-lint-baseline }}
+        SYLPHX_MIGRATE_LINT_CLI_VERSION: ${{ inputs.cli-version }}
+        SYLPHX_MIGRATE_LINT_WORKDIR: ${{ inputs.working-directory }}
+      run: |
+        set -euo pipefail
+        python3 -I "$GITHUB_ACTION_PATH/run_lint.py"

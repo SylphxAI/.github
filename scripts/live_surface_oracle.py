@@ -334,6 +334,7 @@ class OracleConfig:
     forbid_patterns: tuple[str, ...] = ()
     service: str = ""
     release_sha: str = ""
+    expected_revision_sha: str = ""
     trace_id: str = ""
     timeout: float = DEFAULT_TIMEOUT_SECONDS
     concurrency: int = DEFAULT_CONCURRENCY
@@ -917,7 +918,12 @@ def evaluate_response(
     cache_control = ", ".join(_header_values(resp.headers, "cache-control"))
     hsts = ", ".join(_header_values(resp.headers, "strict-transport-security"))
     req_id_vals = [v.strip() for v in _header_values(resp.headers, "x-request-id") if v.strip()]
-    rev_sha_vals = [v.strip() for v in _header_values(resp.headers, "x-revision-sha") if v.strip()]
+    rev_sha_vals = [
+        v.strip()
+        for header_name in ("x-revision-sha", "x-sylphx-revision-sha")
+        for v in _header_values(resp.headers, header_name)
+        if v.strip()
+    ]
     extra_secrets = (config.auth_cookie,) if config.auth_negative and config.auth_cookie else ()
     request_id = scrub_text(req_id_vals[0], extra_secrets) if req_id_vals else None
     revision_sha = rev_sha_vals[0] if rev_sha_vals else None
@@ -992,6 +998,37 @@ def evaluate_response(
             probe_kind=probe_kind,
             message=f"expected HTTP {expected_str}, got {resp.status}",
         ))
+
+    # 0. Prod Release Freshness Parity (DM #10996/#10997 G15)
+    expected_rev = config.expected_revision_sha.strip()
+    if probe_kind == "base" and expected_rev:
+        if not re.fullmatch(r"[0-9a-fA-F]{7,40}", expected_rev):
+            raise ValueError(f"--expected-revision-sha must be 7-40 hex chars (got {expected_rev!r})")
+        if not revision_sha:
+            result.findings.append(Finding(
+                code="revision_sha_missing",
+                severity="error",
+                url=resp.url,
+                probe_kind=probe_kind,
+                message=(
+                    f"missing x-revision-sha / x-sylphx-revision-sha header; "
+                    f"cannot prove live serving matches expected revision {expected_rev!r}"
+                ),
+            ))
+        else:
+            obs_norm = revision_sha.strip().lower()
+            exp_norm = expected_rev.lower()
+            if not (obs_norm.startswith(exp_norm) or exp_norm.startswith(obs_norm)):
+                result.findings.append(Finding(
+                    code="revision_drift",
+                    severity="error",
+                    url=resp.url,
+                    probe_kind=probe_kind,
+                    message=(
+                        f"live revision SHA {revision_sha!r} drifted from expected "
+                        f"admitted revision {expected_rev!r}"
+                    ),
+                ))
 
     # 1. Strict-Transport-Security
     if config.require_hsts:
@@ -1911,6 +1948,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Release commit SHA emitted in sylphx.wide_event.v1 records (falls back to x-revision-sha header).",
     )
     parser.add_argument(
+        "--expected-revision-sha",
+        default="",
+        help="Fail with revision_drift / revision_sha_missing if base URL x-revision-sha / x-sylphx-revision-sha does not match.",
+    )
+    parser.add_argument(
         "--trace-id",
         default="",
         help="Optional 32-hex W3C trace_id shared across wide events for this run (auto-generated when omitted).",
@@ -1970,6 +2012,7 @@ def main(argv: list[str] | None = None) -> int:
             forbid_patterns=tuple(forbid_list),
             service=args.service,
             release_sha=args.release_sha,
+            expected_revision_sha=args.expected_revision_sha,
             trace_id=args.trace_id,
             timeout=args.timeout,
             concurrency=args.concurrency,

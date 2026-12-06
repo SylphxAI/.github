@@ -5,6 +5,7 @@ import fnmatch
 import importlib.util
 from pathlib import Path, PurePosixPath
 import re
+import tomllib
 
 PR_RUNNER = "no-pr-xlarge-gate"
 TRUNK_CANCEL = "no-cancel-in-progress-trunk-verify"
@@ -14,6 +15,12 @@ MIGRATION_NAME = "no-sequential-sql-migrations"
 HARDCODED_MERGE_RUNNER = "no-hardcoded-merge-runner"
 PR_LABEL_RUNNER_ROUTING = "no-pr-label-runner-routing"
 PUBLIC_ONLY_JOB_GATE = "no-public-only-job-gate-in-private-repo"
+SYLPHX_MIGRATE_LINT_PARITY = "sylphx-migrate-lint-ci-parity"
+SYLPHX_MIGRATE_LINT_ACTION_RE = re.compile(
+    r"^(?:sylphxai/\.github/|\./)\.github/actions/sylphx-migrate-lint(?:@|$)",
+    re.I,
+)
+SYLPHX_MIGRATE_LINT_CMD_RE = re.compile(r"\bsylphx\s+migrate\s+lint\b")
 HARDCODED_MERGE_LABEL = re.compile(r"\bsylphx-linux-(?:small|standard|large|xlarge|2xlarge|review|poller)-merge\b")
 PR_LABEL_RUNNER_EXPR = re.compile(
     r"\bgithub\.event\.pull_request\.labels\b|['\"](?:ci:priority|priority:p0|priority:revenue|sev0|sev-0)['\"]",
@@ -341,6 +348,145 @@ def migration_findings(current, added, skip):
             yield row(path, MIGRATION_NAME, f"Migration ID {key} also belongs to {', '.join(p for p in paths if p != path)}. Assign a unique timestamp or ULID.")
 
 
+def _parse_sylphx_migrate_config(tree, paths):
+    """Return (mig_dir, baseline_path) if sylphx.toml declares engine = 'sylphx', else None."""
+    if "sylphx.toml" not in paths:
+        return None
+    tree._prefetch(["sylphx.toml"])
+    text = tree.read("sylphx.toml", encoding_errors="replace") or ""
+    try:
+        data = tomllib.loads(text)
+    except ValueError:
+        return None
+    db = data.get("database")
+    if not isinstance(db, dict):
+        return None
+    mig = db.get("migrations")
+    if not isinstance(mig, dict):
+        return None
+    if str(mig.get("engine", "")).strip().lower() != "sylphx":
+        return None
+    mig_dir = str(mig.get("dir", "migrations")).strip().strip("/")
+    baseline = str(mig.get("legacy_lint_baseline", "")).strip().strip("/")
+    return mig_dir or "migrations", baseline
+
+
+def _step_invokes_sylphx_migrate_lint(step):
+    if not isinstance(step, dict):
+        return False
+    uses = step.get("uses")
+    if isinstance(uses, str) and SYLPHX_MIGRATE_LINT_ACTION_RE.search(uses.strip()):
+        return True
+    run = step.get("run")
+    if isinstance(run, str):
+        for line in run.splitlines():
+            code = line.split("#", 1)[0]
+            if SYLPHX_MIGRATE_LINT_CMD_RE.search(code):
+                return True
+    return False
+
+
+def _has_premerge_sylphx_migrate_lint(tree, paths):
+    """Return True if at least one pre-merge workflow runs sylphx migrate lint (directly or via local reusable workflow)."""
+    import yaml
+
+    wf_paths = sorted(p for p in paths if WORKFLOW_PATH.fullmatch(p))
+    if not wf_paths:
+        return False
+    tree._prefetch(wf_paths)
+    spec = importlib.util.spec_from_file_location("delivery_merge_lane", Path(__file__).resolve().parents[3] / "scripts/merge_lane.py")
+    gh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gh)
+
+    docs = {}
+    for p in wf_paths:
+        text = tree.read(p, encoding_errors="replace") or ""
+        try:
+            doc = yaml.load(text, Loader=gh.WorkflowLoader)
+        except yaml.YAMLError:
+            continue
+        if isinstance(doc, dict) and isinstance(doc.get("jobs"), dict):
+            docs[p] = doc
+
+    direct_lint = set()
+    calls = defaultdict(set)
+    for p, doc in docs.items():
+        for job in doc["jobs"].values():
+            if not isinstance(job, dict):
+                continue
+            uses = job.get("uses")
+            if isinstance(uses, str):
+                target = uses.strip().split("@", 1)[0].removeprefix("./")
+                if target in docs:
+                    calls[p].add(target)
+            steps = job.get("steps")
+            if isinstance(steps, list) and any(_step_invokes_sylphx_migrate_lint(s) for s in steps):
+                direct_lint.add(p)
+
+    # Fixed-point propagation across local reusable workflows (uses: ./.github/workflows/*.yml).
+    lint_wfs = set(direct_lint)
+    changed_fp = True
+    while changed_fp:
+        changed_fp = False
+        for caller, targets in calls.items():
+            if caller not in lint_wfs and (targets & lint_wfs):
+                lint_wfs.add(caller)
+                changed_fp = True
+
+    for p in lint_wfs:
+        if PRE_MERGE.intersection(gh.events(docs[p])):
+            return True
+    return False
+
+
+def _path_in_mig_dir(path, mig_dir):
+    if not path.lower().endswith(".sql"):
+        return False
+    if mig_dir in ("", "."):
+        return True
+    prefix = mig_dir.rstrip("/") + "/"
+    return path.startswith(prefix)
+
+
+def sylphx_migrate_lint_findings(head, base, current, previous, added, removed, changed, skip):
+    """DM #10996/#10997 (G15): require pre-merge sylphx migrate lint CI parity for engine = 'sylphx' repos."""
+    cfg = _parse_sylphx_migrate_config(head, current)
+    if cfg is None:
+        return
+    mig_dir, baseline = cfg
+    touched = set(changed) | set(added) | set(removed)
+    touched_contract = (
+        "sylphx.toml" in touched
+        or (bool(baseline) and baseline in touched)
+        or any(_path_in_mig_dir(p, mig_dir) and not skip(p) for p in touched)
+    )
+    touched_workflows = any(WORKFLOW_PATH.fullmatch(p) for p in touched)
+    if not touched_contract and not touched_workflows:
+        return
+    if _has_premerge_sylphx_migrate_lint(head, current):
+        return
+    if touched_contract:
+        yield row(
+            "sylphx.toml",
+            SYLPHX_MIGRATE_LINT_PARITY,
+            f"sylphx.toml declares [database.migrations] engine = 'sylphx' (dir={mig_dir!r}), "
+            f"but no pull_request/merge_group workflow runs `sylphx migrate lint` (DM #10996/#10997 G15). "
+            f"Add `uses: SylphxAI/.github/.github/actions/sylphx-migrate-lint@main` so deploy-blocking MIG* "
+            f"findings fail pre-merge instead of silently pinning Production.",
+        )
+        return
+    # Workflow-only edit: block removing pre-existing sylphx migrate lint parity.
+    prev_cfg = _parse_sylphx_migrate_config(base, previous)
+    if prev_cfg is not None and _has_premerge_sylphx_migrate_lint(base, previous):
+        yield row(
+            "sylphx.toml",
+            SYLPHX_MIGRATE_LINT_PARITY,
+            f"Workflow change removed pre-merge `sylphx migrate lint` parity for [database.migrations] "
+            f"engine = 'sylphx' (dir={mig_dir!r}, DM #10996/#10997 G15). Keep "
+            f"`SylphxAI/.github/.github/actions/sylphx-migrate-lint@main` active on pull_request/merge_group.",
+        )
+
+
 def findings(head, base, changed, regular_paths, skip, *, repository="", visibility=""):
     current = regular_paths(head.entries(), head.entries())
     previous = regular_paths(base.entries(), base.entries())
@@ -348,3 +494,4 @@ def findings(head, base, changed, regular_paths, skip, *, repository="", visibil
     yield from workflow_findings(head, base, current, previous, changed, repository=repository, visibility=visibility)
     yield from crate_findings(head, base, current, previous, added, removed, skip)
     yield from migration_findings(current, added, skip)
+    yield from sylphx_migrate_lint_findings(head, base, current, previous, added, removed, changed, skip)

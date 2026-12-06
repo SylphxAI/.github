@@ -81,7 +81,8 @@ TREE_RATCHET_CATEGORIES = {SHADOW_INSTRUCTION_CATEGORY, RETIRED_HOST_CATEGORY, R
                           "no-public-only-job-gate-in-private-repo",
                           "no-unsafe-browser-launch-flags", "no-new-rsa",
                           "keel-proprietary-perimeter", "no-legacy-ai-completions-endpoint",
-                          "no-cell-asymmetry-drift", "no-string-matched-retry-whitelist", "no-public-saas-plumbing-leak"}
+                          "no-cell-asymmetry-drift", "no-string-matched-retry-whitelist", "no-public-saas-plumbing-leak",
+                          "sylphx-migrate-lint-ci-parity"}
 RETIRED_HOSTS = re.compile(
     r"(?<![a-z0-9_.-])(?:api\.(?:identity|commerce|compute|data|events|observability|sandboxes)\.sylphx\.com"
     r"|(?:api\.)?sandboxes\.sylphx\.net|(?:api\.)?models\.sylphx\.ai"
