@@ -385,12 +385,28 @@ class UnavailableHandlerTest(unittest.TestCase):
     def test_unavailable_baseline_is_never_a_revert_base(self):
         for base in ("exception", "", "unknown"):
             with self.subTest(base=base):
-                self.env["BASE_RESULT"] = base
+                self.env.update(BASE_RESULT=base, CANDIDATE_TIMEOUT_MINUTES="20", REVERT_WINDOW="true")
                 result = self.execute("Trace the culprit among the unverified commits")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(self.state("base"), "")
                 self.assertFalse((self.work / "state/quiet").exists())
                 self.assertFalse((self.root / "git.called").exists())
+
+    def test_unit_only_baseline_window_is_reported_even_when_window_revert_is_enabled(self):
+        state = self.work / "state"
+        state.mkdir(exist_ok=True)
+        (state / "proof-verdict").write_text("failure")
+        (state / "base").write_text("b" * 40)
+        (state / "base-unit-run").write_text("42")
+        (state / "unit-baseline-only").write_text("yes")
+        (state / "revert-all.json").write_text(json.dumps([SHA]))
+        self.env.update(PROOF_RESULT="failure", MODE="revert", REVERT_WINDOW="true")
+        with (self.work / "lib.sh").open("a") as lib:
+            lib.write('\nreport_window() { state_set test-report "$*"; }\n')
+        result = self.execute("Revert the culprit or report it")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("baseline only cleared specific units", self.state("test-report"))
+        self.assertFalse((self.root / "git.called").exists())
 
     def test_destructive_guard_requires_failure_and_baseline(self):
         state = self.work / "state"
