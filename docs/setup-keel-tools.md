@@ -3,7 +3,7 @@
 `.github/actions/setup-keel-tools` puts the two tools a Keel title's web pack
 needs on `PATH`:
 
-- `keel`, installed from the exact public version when `KEEL_PIN` is `x.y.z`,
+- `keel`, installed from the exact registry version when `KEEL_PIN` is `x.y.z`,
   or built from source when it is a full commit. `keel pack` is
   the only packer, and the shell it writes must be the one the title was
   migrated against, so the CLI is never taken from another revision.
@@ -14,8 +14,10 @@ Each tool has a separate cache under `$RUNNER_TEMP/keel-tools`, keyed by
 runner OS and arch, the installer's hash and that tool's version (plus
 `features` for Keel). Moving a Keel pin reuses a present/restored wasm-bindgen cache; changing the
 wasm-bindgen version reuses Keel. Cache misses build the missing tools from source.
-Each install carries a stamp written after success, and caches are saved
-straight after installation. The shared `bin` output exposes both tools and
+Each install carries a stamp written after success. Public/source Keel and
+public wasm-bindgen caches are saved straight after installation. Private Keel
+installs and their managed toolchain stay on the job runner; they are not saved
+to Actions cache, which fork PRs can read from the base branch. The shared `bin` output exposes both tools and
 their companion executables. A fully warm run logs `keel tools from cache`.
 
 ## Use
@@ -31,8 +33,9 @@ Inputs, all optional:
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `pin` | empty | Full source commit or exact public `x.y.z`; empty reads `pin-file`. |
-| `pin-file` | `KEEL_PIN` | File holding the full source commit or public version. |
+| `pin` | empty | Full source commit or exact `x.y.z`; empty reads `pin-file`. |
+| `pin-file` | `KEEL_PIN` | File holding the full source commit or exact version. |
+| `registry` | `auto` | `auto` selects crates.io through `0.1.7448` and `sylphx-private` above it. `sylphx-private` explicitly selects private for any version pin. |
 | `wasm-bindgen` | `auto` | `auto` reads `cargo-lock`; `none` skips it; or an exact `x.y.z`. |
 | `cargo-lock` | `Cargo.lock` | Lockfile read when `wasm-bindgen` is `auto`. |
 | `keel-src` | empty | An existing Keel checkout at the pin to build from; empty clones SylphxAI/keel. |
@@ -40,7 +43,7 @@ Inputs, all optional:
 | `working-directory` | `.` | Directory holding `pin-file` and `cargo-lock`. |
 
 Outputs: `bin` (the directory on `PATH`) and `cache-hit` (`true` when every
-requested tool was restored).
+requested tool was restored from Actions cache; always `false` for private Keel).
 
 A title that packs GPU textures sets `features: texture-encoder`, because
 `cargo install` without it builds the keel CLI without that feature (a weight
@@ -53,14 +56,34 @@ This replaces each title's own copy: an inline `cargo install --path
 wasm-bindgen install step, or a `scripts/install-keel-tools.sh`. A title moves
 by deleting its copy and calling this action at a pinned SHA.
 
-For a public registry title, write its exact engine version to `KEEL_PIN`
-(for example, `0.1.5938`). Registry mode runs
-`cargo install sylphx-keel-cli --version =0.1.5938 --locked --root ...`,
-checks `keel --version` before stamping or exposing it, and checks restored
-binaries too. It does not clone Keel or require a source checkout.
-The shared pin check verifies that the title's manifest and lock use that
-same public version; it also verifies the facade and CLI publication and
-source lineage.
+## Registry versions
+
+Write the exact engine version to `KEEL_PIN`. Versions through `0.1.7448`
+install from crates.io; newer versions (including `0.1.7548`) install from
+`sylphx-private`. A source SHA still builds from source. Registry installs run
+`cargo install sylphx-keel-cli --version =<pin> --locked --registry <registry> --root ...`
+and verify `keel --version` before stamping or exposing the binary. The shared
+pin check separately verifies the manifest/lock registry, published packages
+and source lineage.
+
+For private versions, configure Cargo **before** calling this action:
+
+```toml
+# .cargo/config.toml under working-directory, or $CARGO_HOME/config.toml
+[registries.sylphx-private]
+index = "sparse+https://raw.githubusercontent.com/SylphxAI/cargo-index/main/"
+credential-provider = "cargo:token"
+```
+
+Supply the job-scoped, contents-read credential for the index via
+`CARGO_REGISTRIES_SYLPHX_PRIVATE_TOKEN` (use a `Bearer ` prefix with the
+GitHub sparse index). Mint and mask it in the caller's authorized credential
+step, not in this action. `working-directory`'s `.cargo/config` takes precedence
+if both local filenames exist. Cargo also supports setting the index through
+`CARGO_REGISTRIES_SYLPHX_PRIVATE_INDEX` and using a configured credential
+provider. A missing or unreadable private registry fails the install; it never
+tries crates.io for that version. Set `registry: sylphx-private` only if you
+also want an older version resolved from private; it must exist there.
 
 ## Consumer proof and cache misses
 
@@ -86,8 +109,9 @@ belongs in the tool-reuse regression.
 
 ## Managed release toolchain
 
-After exposing the CLI and wasm-bindgen, the action restores `~/.keel/tools`,
-runs `keel setup`, then saves the tools immediately (before a title pack can
+After exposing the CLI and wasm-bindgen, the action runs `keel setup`. For
+public versions and source pins it restores `~/.keel/tools` before setup,
+then saves the tools immediately (before a title pack can
 fail). This includes Binaryen's versioned `wasm-opt` and `wasm-split` install
 and any Keel-managed wasm-bindgen prebuilt. It excludes home credentials,
 locks, downloads and project data. A custom `KEEL_HOME` is respected.

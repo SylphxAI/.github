@@ -1,6 +1,6 @@
 name: setup-keel-tools
 description: >
-  Puts the keel CLI, from the exact public version or source commit a title pins, and the wasm-bindgen
+  Puts the keel CLI, from the exact registry version or source commit a title pins, and the wasm-bindgen
   CLI, at the version the title's Cargo.lock pins, on PATH. Each has a separate
   cache per runner OS and arch, its own revision/features and this action's
   installer, so moving one pin never rebuilds the other tool; a warm run
@@ -10,11 +10,17 @@ description: >
 
 inputs:
   pin:
-    description: The full Keel source commit or exact public x.y.z version. Empty reads pin-file.
+    description: The full Keel source commit or exact x.y.z version. Empty reads pin-file.
     default: ""
   pin-file:
-    description: File holding the full source commit or public x.y.z version, relative to working-directory.
+    description: File holding the full source commit or exact x.y.z version, relative to working-directory.
     default: KEEL_PIN
+  registry:
+    description: >
+      "auto" uses crates.io through 0.1.7448 and sylphx-private for newer versions.
+      "sylphx-private" also selects the private registry for older version pins.
+      Private installs require a Cargo index and read credentials before this action.
+    default: auto
   wasm-bindgen:
     description: >
       "auto" installs the version Cargo.lock pins for the wasm-bindgen crate,
@@ -52,6 +58,7 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         KEEL_PIN: ${{ inputs.pin }}
+        KEEL_REGISTRY: ${{ inputs.registry }}
         KEEL_PIN_FILE: ${{ inputs.pin-file }}
         WASM_BINDGEN: ${{ inputs.wasm-bindgen }}
         CARGO_LOCK: ${{ inputs.cargo-lock }}
@@ -62,12 +69,16 @@ runs:
         keel="$(bash "$INSTALLER" key keel)"
         bindgen="$(bash "$INSTALLER" key wasm-bindgen)"
         script="$(sha256sum "$INSTALLER" | cut -c1-12)"
+        echo "distribution=$(bash "$INSTALLER" key distribution)" >> "$GITHUB_OUTPUT"
         echo "keel-key=keel-tools-${RUNNER_OS}-${RUNNER_ARCH}-${keel}-${script}" >> "$GITHUB_OUTPUT"
         echo "bindgen-key=keel-tools-${RUNNER_OS}-${RUNNER_ARCH}-${bindgen}-${script}" >> "$GITHUB_OUTPUT"
         echo "wasm-bindgen=${bindgen#wasm-bindgen-}" >> "$GITHUB_OUTPUT"
         echo "root=${RUNNER_TEMP}/keel-tools" >> "$GITHUB_OUTPUT"
         echo "toolchain-root=${KEEL_HOME:-$HOME/.keel}/tools" >> "$GITHUB_OUTPUT"
+    # Base-branch Actions caches are readable by pull requests, including forks.
+    # Do not publish private registry binaries (or their toolchain) to that cache.
     - id: restore-keel
+      if: steps.key.outputs.distribution != 'sylphx-private'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.key.outputs.root }}/keel
@@ -82,6 +93,7 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         KEEL_PIN: ${{ inputs.pin }}
+        KEEL_REGISTRY: ${{ inputs.registry }}
         KEEL_PIN_FILE: ${{ inputs.pin-file }}
         WASM_BINDGEN: ${{ inputs.wasm-bindgen }}
         CARGO_LOCK: ${{ inputs.cargo-lock }}
@@ -94,7 +106,7 @@ runs:
         ROOT: ${{ steps.key.outputs.root }}
       run: bash "$INSTALLER" install "$ROOT"
     # Saved right after a build, so a later failing step still leaves it for the next run.
-    - if: steps.restore-keel.outputs.cache-hit != 'true'
+    - if: steps.key.outputs.distribution != 'sylphx-private' && steps.restore-keel.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.key.outputs.root }}/keel
@@ -108,6 +120,7 @@ runs:
     # pins: keel setup resolves its own versioned tool directories and verifies
     # checksums on a miss. Never cache credentials, locks or project state.
     - id: restore-toolchain
+      if: steps.key.outputs.distribution != 'sylphx-private'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.key.outputs.toolchain-root }}
@@ -128,7 +141,7 @@ runs:
         "$ROOT/bin/keel" setup
     # Persist before packing: even a later title failure must leave these tools
     # available to the next run, not depend on the cache action's success-only post.
-    - if: steps.restore-toolchain.outputs.cache-hit != 'true'
+    - if: steps.key.outputs.distribution != 'sylphx-private' && steps.restore-toolchain.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.key.outputs.toolchain-root }}
