@@ -18,40 +18,51 @@ API = "https://api.example"
 
 
 class AccessReadyTests(unittest.TestCase):
-    def test_refusal_reports_status_public_body_and_redacts_credentials(self):
-        token = "same-issued-key"
-        body = {"code": "PERMISSION_DENIED", "detail": "refused Bearer " + token,
-                "request_id": "req_test", "api_key": "must-not-be-logged",
-                "token": "also-private", "other": "not-a-public-error-field"}
-        result = subprocess.CompletedProcess([], 0, json.dumps(body) + "\n403", "")
-        with patch.object(ready.subprocess, "run", return_value=result), \
-                self.assertRaises(ready.ReadinessError) as caught:
-            ready.read_identity(API + "/v1/whoami", token, allow_propagation=True, timeout=7)
+    def test_refusal_fails_fast_even_with_non_json_and_failed_transport(self):
+        result = self.response(403, b"private-body", b"text/html; private-header", exit_code=18)
+        with patch.object(ready.subprocess, "run", return_value=result) as run, \
+                patch.object(ready.time, "sleep") as sleep, self.assertRaises(ready.ReadinessError) as caught:
+            self.read()
+        run.assert_called_once()
+        sleep.assert_not_called()
         self.assertEqual(caught.exception.status, 403)
-        self.assertEqual(caught.exception.code, "PERMISSION_DENIED")
-        message = str(caught.exception)
-        for expected in ("HTTP 403", "PERMISSION_DENIED", "req_test", "[REDACTED]"):
-            self.assertIn(expected, message)
-        for private in (token, "must-not-be-logged", "also-private", "not-a-public-error-field"):
-            self.assertNotIn(private, message)
+        self.assertEqual(str(caught.exception), "Access readiness refused (HTTP 403, content-type=text/html, attempts=1)")
 
-    def test_excerpt_is_bounded_single_line_and_redacts_before_truncating(self):
-        token = "same-issued-key"
-        body = {"error": {"code": "UNAUTHENTICATED", "message": "\\\"\n" + token + " " * 600 + token}}
-        excerpt = ready.refusal_excerpt(body, token)
-        self.assertLessEqual(len(excerpt), 512)
-        self.assertNotIn("\n", excerpt)
-        self.assertNotIn(token, excerpt)
-        self.assertIn("UNAUTHENTICATED", excerpt)
-        self.assertIn("[REDACTED]", excerpt)
-        other_token = "gh" + "p_" + "x" * 32
-        self.assertNotIn(other_token, ready.refusal_excerpt({"detail": other_token}, token))
+    @staticmethod
+    def response(status, body, media=b"application/json", exit_code=0):
+        return subprocess.CompletedProcess([], exit_code, body + f"\n{status:03d}\n".encode() + media, b"private-stderr")
 
-    def test_issued_credential_is_redacted_before_json_escaping(self):
-        token = 'synthetic"\\issued-key'
-        excerpt = ready.refusal_excerpt({"code": "DENIED", "detail": "refused " + token}, token)
-        self.assertNotIn(json.dumps(token)[1:-1], excerpt)
-        self.assertEqual(json.loads(excerpt)["detail"], "refused [REDACTED]")
+    def read(self, timeout=7):
+        return ready.read_identity(API + "/v1/whoami", "same-issued-key", allow_propagation=True, timeout=timeout)
+
+    def test_transient_failures_recover_with_backoff(self):
+        responses = [self.response(502, b"<html>", b"text/html"),
+                     self.response(200, b"\xff"),
+                     subprocess.TimeoutExpired(["curl"], 1),
+                     self.response(200, b'{"principal":"prn_test"}')]
+        with patch.object(ready.subprocess, "run", side_effect=responses) as run, \
+                patch.object(ready.time, "sleep") as sleep:
+            self.assertEqual(self.read(), {"principal": "prn_test"})
+        self.assertEqual(run.call_count, 4)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [0.25, 0.5, 1])
+
+    def test_exhausted_transient_failures_report_only_safe_metadata(self):
+        result = self.response(502, b"same-issued-key", b"private-header")
+        with patch.object(ready.subprocess, "run", return_value=result) as run, \
+                patch.object(ready.time, "sleep"), self.assertRaises(ready.ReadinessError) as caught:
+            self.read()
+        self.assertEqual(run.call_count, 4)
+        self.assertEqual(str(caught.exception), "Access readiness server error (HTTP 502, content-type=other, attempts=4)")
+
+    def test_transport_retries_only_within_remaining_budget(self):
+        failure = self.response(0, b"", b"", exit_code=7)
+        with patch.object(ready.subprocess, "run", return_value=failure) as run, \
+                patch.object(ready.time, "monotonic", side_effect=[0, 0, 0.8]), \
+                patch.object(ready.time, "sleep") as sleep, self.assertRaises(ready.ReadinessError) as caught:
+            self.read(timeout=1)
+        run.assert_called_once()
+        sleep.assert_not_called()
+        self.assertIn("attempts=1", str(caught.exception))
 
     def test_cli_reports_safe_reason_and_keeps_failure_exit(self):
         for error, expected in ((ready.ReadinessError("Access readiness refused with HTTP 401; response={\"code\": \"UNAUTHENTICATED\"}"), "HTTP 401"),
@@ -74,14 +85,14 @@ class AccessReadyTests(unittest.TestCase):
             curl.write_text("#!" + sys.executable + "\nimport json, sys\n"
                             "sys.stdin.read()\n"
                             "print(json.dumps({'code':'PERMISSION_DENIED', 'detail':'refused same-issued-key', 'request_id':'req_test'}))\n"
-                            "sys.stdout.write('403')\n")
+                            "sys.stdout.write('403\\napplication/json')\n")
             curl.chmod(0o700)
             result = subprocess.run([sys.executable, str(ROOT / ".github/actions/_shared/access_ready.py"),
                                      "--api-url", API], input=json.dumps(issued), capture_output=True, text=True,
                                     env={**os.environ, "PATH": directory + os.pathsep + os.environ.get("PATH", "")}, timeout=5)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, "")
-        for expected in ("HTTP 403", "PERMISSION_DENIED", "req_test", "no Broker request was sent"):
+        for expected in ("HTTP 403", "content-type=application/json", "attempts=1", "no Broker request was sent"):
             self.assertIn(expected, result.stderr)
         self.assertNotIn("same-issued-key", result.stderr)
 
@@ -138,11 +149,11 @@ class AccessReadyTests(unittest.TestCase):
             with self.subTest(status=status,body=body):
                 def curl(args,**kwargs):
                     self.assertNotIn("same-key"," ".join(args))
-                    self.assertIn("same-key",kwargs["input"])
-                    self.assertEqual(args[args.index("--max-time")+1],"7")
+                    self.assertIn(b"same-key",kwargs["input"])
+                    self.assertEqual(float(args[args.index("--max-time")+1]), kwargs["timeout"])
                     self.assertEqual(kwargs["timeout"],7)
-                    return subprocess.CompletedProcess(args,0,json.dumps(body)+"\n"+str(status),"")
-                with patch.object(ready.subprocess,"run",side_effect=curl):
+                    return self.response(status, json.dumps(body).encode())
+                with patch.object(ready.subprocess,"run",side_effect=curl), patch.object(ready.time,"monotonic",return_value=0):
                     if accepted:
                         self.assertEqual(ready.read_identity(API+"/v1/whoami","same-key",allow_propagation=True,timeout=7),body)
                     else:
