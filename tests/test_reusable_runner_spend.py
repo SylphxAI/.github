@@ -32,7 +32,7 @@ jobs:
 
 class ReusableRunnerSpend(unittest.TestCase):
     def test_entire_reusable_library_and_all_actions_match_spend_contract(self):
-        # unittest discovery in Project control makes this a required CI check.
+        # Test discovery in Project control makes this a required CI check.
         self.assertEqual(library_findings(ROOT), [])
 
     def test_private_caller_passing_literal_ubuntu_latest_stays_self_hosted(self):
