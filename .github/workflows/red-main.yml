@@ -1389,12 +1389,10 @@ jobs:
             echo "::error::trusted revert baseline unavailable"
             exit 1
           fi
-          if [[ ! "$base" =~ ^[a-f0-9]{40}$ ]]; then
-            say "**Unverified:** no trusted baseline was found within 200 ancestors; escalating with no revert authorization."
-            echo "::error::no trusted revert baseline"
+          if [ -n "$base" ] && [[ ! "$base" =~ ^[a-f0-9]{40}$ ]]; then
+            say "**Unverified:** the trusted baseline lookup returned invalid proof; escalating with no revert authorization."
             exit 1
           fi
-          state_set base "$base"
           if [ "$base" = "$HEAD_SHA" ]; then
             say "**No action:** \`$HEAD_SHA\` is itself the newest passing commit, so no unverified commit is a candidate."
             exit 0
@@ -1402,9 +1400,9 @@ jobs:
           # Per-unit baseline. A unit that newly fails inside a trunk that was
           # already red is traced from the newest earlier completed run it did
           # not fail in, not from the last fully verified commit (which can be
-          # hundreds of commits back). Any doubt keeps the fully verified
-          # baseline above; the lanes of the candidate runs then narrow to the
-          # jobs of those units, and each candidate is judged on them alone.
+          # hundreds of commits back or outside the bounded search). A
+          # clearing ancestor can support a direct culprit trace even without
+          # aggregate success, but not a whole-window revert on its own.
           dispatch_lanes="$FAILED_LANES"
           unit_mode=no
           unit_why="no confirmed unit"
@@ -1421,9 +1419,13 @@ jobs:
                     unit_mode=yes
                     dispatch_lanes=$(cut -f3 "$WORK_DIR/target-units.tsv" | sort -u | paste -sd, -)
                     state_set base-unit-run "$unit_run"
-                    say "Per-unit baseline: $unit_count failing unit(s) (\`$(cut -f2 "$WORK_DIR/target-units.tsv" | head -3 | paste -sd, -)\`) last did not fail in verify run $unit_run at \`${unit_base:0:9}\`; the last fully verified commit is \`${base:0:9}\`."
+                    say "Per-unit baseline: $unit_count failing unit(s) (\`$(cut -f2 "$WORK_DIR/target-units.tsv" | head -3 | paste -sd, -)\`) last did not fail in verify run $unit_run at \`${unit_base:0:9}\`."
+                    if [ -z "$base" ]; then
+                      state_set unit-baseline-only yes
+                      window_fate="reported to ops and nothing is reverted (no fully verified baseline)"
+                      say "No fully verified baseline within 200 ancestors: only a traced culprit can be reverted."
+                    fi
                     base="$unit_base"
-                    state_set base "$base"
                   else
                     unit_why="the per-unit baseline \`${unit_base:0:9}\` is not an ancestor of the failing commit"
                   fi ;;
@@ -1431,9 +1433,15 @@ jobs:
               esac
             fi
             if [ "$unit_mode" = no ]; then
-              say "Per-unit baseline unavailable ($unit_why): using the last fully verified commit."
+              say "Per-unit baseline unavailable ($unit_why)."
             fi
           fi
+          if [ -z "$base" ]; then
+            say "**Unverified:** no trusted baseline was found (no fully verified commit within 200 ancestors and no clearing ancestor for a confirmed unit); escalating with no revert authorization."
+            echo "::error::no trusted revert baseline"
+            exit 1
+          fi
+          state_set base "$base"
           compare=$(gh api "repos/$REPO/compare/$base...$HEAD_SHA" \
             --jq '.total_commits, (.commits[] | [.sha, (.commit.message | split("\n")[0])] | @tsv)' 2>"$WORK_DIR/compare.err") || {
             state_set incomplete "candidate comparison failed"
@@ -1793,7 +1801,11 @@ jobs:
           # revert-window false: only a traced culprit is reverted. A window
           # (no single culprit named) takes the notify path below.
           not_reverted="this repository is in notify mode or holds no builder App key"
-          if [ -z "$culprit" ] && [ "$REVERT_WINDOW" = false ]; then
+          if [ -z "$culprit" ] && [ "$(state_get unit-baseline-only)" = yes ]; then
+            not_reverted="no single culprit was traced and the baseline only cleared specific units"
+            say "No single culprit was named: the $count commit(s) are reported, nothing is reverted (no fully verified baseline)."
+            MODE=notify
+          elif [ -z "$culprit" ] && [ "$REVERT_WINDOW" = false ]; then
             not_reverted="no single culprit was named and this repository reverts only a traced culprit (revert-window: false)"
             say "No single culprit was named: the $count unverified commit(s) are reported, nothing is reverted (revert-window is false)."
             MODE=notify

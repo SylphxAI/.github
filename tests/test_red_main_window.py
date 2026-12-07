@@ -424,7 +424,7 @@ class TraceStepTest(unittest.TestCase):
         self.junit.write_text(FAKE_JUNIT)
 
     def run_trace(self, scenario, confirmed, candidates, candidate_junit=None, verified_base=0, failed_lanes="",
-                  mode="revert", annotations=None):
+                  mode="revert", annotations=None, expected_rc=0):
         self.trace_attempt = getattr(self, "trace_attempt", 0) + 1
         chain = [sha(n) for n in range(0, scenario.last + 1)]
         candidate_run = {sha(n): str(9_000 + n) for n in range(1, scenario.last + 1)}
@@ -453,11 +453,11 @@ class TraceStepTest(unittest.TestCase):
                    RUN_ID=str(run_id(scenario.last)), RUN_URL="u", FAILED_LANES=failed_lanes,
                    TOKEN_MODE="no", MODE=mode, ACTIONS_TOKEN="fixture", GH_TOKEN="fixture",
                    GITHUB_RUN_ID="123456", GITHUB_RUN_ATTEMPT=str(self.trace_attempt),
-                   VERIFIED_BASE=sha(verified_base))
+                   VERIFIED_BASE=sha(verified_base) if verified_base is not None else "")
         env["RUN_STORE_JUNIT"] = str(self.junit)
         done = subprocess.run(["bash", "-c", TRACE], env=env, cwd=self.root, capture_output=True,
                               text=True, timeout=60)
-        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.returncode, expected_rc, done.stdout + done.stderr)
         return done
 
     def state(self, name):
@@ -499,6 +499,29 @@ class TraceStepTest(unittest.TestCase):
         lanes = {d["inputs"]["lanes"] for d in self.dispatched()}
         self.assertEqual(lanes, {WEB})
         self.assertEqual(len(self.dispatched()), 6)
+
+    def test_confirmed_unit_can_trace_a_culprit_without_any_fully_verified_commit(self):
+        s = Scenario(10)
+        for n in range(1, 11):
+            s.add(n, [GPU] + ([WEB] if n >= 9 else []))
+        self.run_trace(s, [lane(GPU), lane(WEB)], {9: ([WEB], None), 10: ([WEB], None)},
+                       verified_base=None, failed_lanes=f"{GPU},{WEB},{AGGREGATE}")
+        self.assertEqual(self.state("base"), sha(8))
+        self.assertEqual(self.state("base-unit-run"), str(run_id(8)))
+        self.assertEqual(self.state("unit-baseline-only"), "yes")
+        self.assertEqual(self.state("culprit"), sha(9))
+        self.assertEqual([d["inputs"]["lanes"] for d in self.dispatched()], [WEB, WEB])
+
+    def test_no_verified_commit_and_no_clearing_unit_leaves_no_revert_authorization(self):
+        s = Scenario(10)
+        for n in range(1, 11):
+            s.add(n, [GPU])
+        result = self.run_trace(s, [lane(GPU)], {}, verified_base=None,
+                                failed_lanes=f"{GPU},{AGGREGATE}", expected_rc=1)
+        self.assertIn("no trusted revert baseline", result.stdout)
+        self.assertEqual(self.state("base"), "")
+        self.assertEqual(self.state("base-unit-run"), "")
+        self.assertEqual(self.dispatched(), [])
 
     def test_a_candidate_that_fails_only_the_old_test_counts_as_passed_for_the_new_one(self):
         others = ["keel_render_wgpu::t0", "keel_render_wgpu::t1"]
