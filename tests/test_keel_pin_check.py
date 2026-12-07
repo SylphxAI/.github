@@ -500,5 +500,119 @@ class PublicRegistryIdentityTest(unittest.TestCase):
                 self.assertIsNone(sha)
                 self.assertIn(expected, reason)
 
+
+class PrivateRegistryPinCheckTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.fx = Fixture(pathlib.Path(cls._tmp.name))
+        cls.n = 0
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def graph(self, version='0.1.7530'):
+        return {
+            'KEEL_PIN': version + '\n',
+            'Cargo.toml': (
+                '[dependencies]\n'
+                f'keel = {{ package = "sylphx-keel-engine", version = "={version}", registry = "sylphx-private" }}\n'
+            ),
+            'Cargo.lock': (
+                f'[[package]]\nname="sylphx-keel-engine"\nversion="{version}"\n'
+                f'source="{kpc.PRIVATE_REGISTRY_SOURCE}"\n'
+            ),
+        }
+
+    def check(self, files, source=None):
+        type(self).n += 1
+        repo = self.fx.title(f"private{self.n}", files)
+        self.fx.keel._cache.clear()
+        with unittest.mock.patch.object(kpc, 'registry_commit', return_value=(source or self.fx.c3, None)) as mocked:
+            result = run_check(self.fx, repo)
+            return result, mocked
+
+    def test_exact_private_pin_and_graph_pass_and_use_private_channel(self):
+        (errors, warnings, _), mocked = self.check(self.graph())
+        self.assertEqual((errors, warnings), ([], []))
+        self.assertTrue(mocked.called)
+        self.assertEqual(mocked.call_args.kwargs.get('channel'), 'private')
+
+    def test_versions_above_public_cutoff_cannot_resolve_from_crates_io(self):
+        files = {
+            'Cargo.toml': '[dependencies]\nkeel = { package = "sylphx-keel-engine", version = "=0.1.7530" }\n',
+            'Cargo.lock': (
+                '[[package]]\nname="sylphx-keel-engine"\nversion="0.1.7530"\n'
+                f'source="{kpc.REGISTRY_SOURCE}"\n'
+            ),
+        }
+        (errors, _, _), _ = self.check(files)
+        self.assertTrue(any('0.1.7448' in error for error in errors), errors)
+
+    def test_mixed_public_and_private_registries_and_unknown_registries_fail(self):
+        mixed = self.graph('0.1.7448')
+        mixed['Cargo.lock'] += (
+            '[[package]]\nname="sylphx-keel-ui"\nversion="0.1.7448"\n'
+            f'source="{kpc.REGISTRY_SOURCE}"\n'
+        )
+        (errors, _, _), _ = self.check(mixed)
+        self.assertTrue(any('cannot mix crates.io and sylphx-private' in error for error in errors), errors)
+
+        unknown = self.graph('0.1.7530')
+        unknown['Cargo.toml'] = unknown['Cargo.toml'].replace('sylphx-private', 'rogue-reg')
+        (errors, _, _), _ = self.check(unknown)
+        self.assertTrue(any('sylphx-private' in error for error in errors), errors)
+
+    def private_responses(self, *, version='0.1.7530', yanked=False, bad_checksum=False, mismatched_source=False):
+        result = {}
+        for i, package in enumerate(('sylphx-keel-engine', 'sylphx-keel-cli')):
+            source = ('b' if mismatched_source and i else 'a') * 40
+            data = json.dumps({'git': {'sha1': source, 'dirty': False}}).encode()
+            stream = io.BytesIO()
+            with tarfile.open(fileobj=stream, mode='w:gz') as archive:
+                info = tarfile.TarInfo(f'{package}-{version}/.cargo_vcs_info.json')
+                info.size = len(data)
+                archive.addfile(info, io.BytesIO(data))
+            archive_bytes = stream.getvalue()
+            checksum = hashlib.sha256(archive_bytes).hexdigest()
+            index_line = json.dumps({
+                'name': package,
+                'vers': version,
+                'cksum': '0' * 64 if bad_checksum else checksum,
+                'yanked': yanked,
+            })
+            result[f'{kpc.PRIVATE_INDEX_BASE}/{kpc.sparse_index_path(package)}'] = (index_line + '\n').encode()
+            result[f'{kpc.PRIVATE_INDEX_BASE}/artifacts/{package}/{version}/{package}-{version}.crate'] = archive_bytes
+        return result
+
+    def test_private_sparse_index_checksum_and_auth_verification(self):
+        sha, reason = kpc.registry_commit('0.1.7530', channel='private', token='')
+        self.assertIsNone(sha)
+        self.assertIn('token is missing', reason)
+
+        responses = self.private_responses()
+        seen_headers = []
+
+        def fake_read(url, **kw):
+            seen_headers.append(kw.get('headers', ()))
+            return responses[url]
+
+        with unittest.mock.patch.object(kpc.curl_retry, 'read', side_effect=fake_read):
+            self.assertEqual(kpc.registry_commit('0.1.7530', channel='private', token='tok-secret'), ('a' * 40, None))
+        self.assertTrue(all('Authorization: Bearer tok-secret' in h for h in seen_headers))
+
+        for options, expected in [
+            ({'yanked': True}, 'yanked'),
+            ({'bad_checksum': True}, 'checksum'),
+            ({'mismatched_source': True}, 'different source commits'),
+        ]:
+            with self.subTest(options=options):
+                bad = self.private_responses(**options)
+                with unittest.mock.patch.object(kpc.curl_retry, 'read', side_effect=lambda url, **kw: bad[url]):
+                    sha, reason = kpc.registry_commit('0.1.7530', channel='private', token='tok-secret')
+                    self.assertIsNone(sha)
+                    self.assertIn(expected, reason)
+
 if __name__ == "__main__":
     unittest.main()
