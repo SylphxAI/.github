@@ -1,9 +1,11 @@
-"""Fail-closed exact-tree check reuse for native GitHub.com merge groups."""
+"""Fail-closed tree check reuse for native GitHub.com merge groups."""
 
+import importlib.util
 import json
 import os
 import re
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from urllib.parse import quote, urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -101,6 +103,18 @@ def green_check(rows, age, now):
                 for row in rows.values()), no_green)
 
 
+def subtree_proof(cwd, base, source, queue, source_tree, queue_tree):
+    # Python isolated mode deliberately excludes cwd and the script directory.
+    # Load only the action-owned sibling, never a module from the checkout.
+    spec = importlib.util.spec_from_file_location("subtrees", Path(__file__).with_name("subtrees.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    try:
+        module.prove(cwd, base, source, queue, source_tree, queue_tree)
+    except module.Unsupported as miss:
+        raise Miss(str(miss)) from None
+
+
 def verify(get, env, payload, now):
     name = env["CHECK_NAME"]
     app_id = int(env["CHECK_APP_ID"])
@@ -127,12 +141,14 @@ def verify(get, env, payload, now):
     pr_path = f"{root}/pulls/{locator[1]}"
     base_path = f"{root}/git/ref/heads/{quote(branch)}"
 
-    def pull_head():
+    def pull_head(same_repo=False):
         pr = get(pr_path)
         require(pr["number"] == int(locator[1]) and pr["state"] == "open"
                 and pr["base"]["ref"] == branch
                 and pr["base"]["repo"]["full_name"] == repo, "pull_request_changed")
         require(sha(pr["base"]["sha"]) == base, "base_changed")
+        if same_repo:
+            require(pr["head"]["repo"]["full_name"] == repo, "not_same_repository")
         return sha(pr["head"]["sha"])
 
     source = pull_head()
@@ -141,15 +157,26 @@ def verify(get, env, payload, now):
     # located PR. A stacked queue parent (or an unknown shape) isn't reusable.
     require(parents == [base] or parents == [base, source], "unverified_queue_parents")
     source_tree, _ = git_commit(get, root, source)
-    require(source_tree == tree, "tree_mismatch")
+    disjoint = source_tree != tree
+    require(not disjoint or env.get("CHECK_ALLOW_DISJOINT") == "true", "tree_mismatch")
+    if disjoint:
+        require(pull_head(same_repo=True) == source, "pull_request_changed")
+        subtree_proof(env["GITHUB_WORKSPACE"], base, source, head, source_tree, tree)
+        # Disjointness only proves composability. The new base must also have
+        # passed the trusted suite; otherwise it may already be broken.
+        base_rows = check_rows(get, root, base, name, app_id)
+        require(base_rows, "no_green_check_for_base")
+        green_check(base_rows, age, now)
     rows = check_rows(get, root, source, name, app_id)
     green_check(rows, age, now)
-    require(pull_head() == source, "pull_request_changed")
+    require(pull_head(same_repo=disjoint) == source, "pull_request_changed")
     require(check_rows(get, root, source, name, app_id) == rows, "check_runs_changed")
+    if disjoint:
+        require(check_rows(get, root, base, name, app_id) == base_rows, "check_runs_changed")
     current = get(base_path)
     require(current["ref"] == ref and current["object"]["type"] == "commit")
     require(sha(current["object"]["sha"]) == base, "base_changed")
-    return source, tree
+    return source, tree, "disjoint_subtrees_verified" if disjoint else "tree_verified"
 
 
 def evaluate(env, get=None, now=None):
@@ -162,8 +189,8 @@ def evaluate(env, get=None, now=None):
         if get is None:
             require(env.get("CHECK_TOKEN"), "invalid_input")
             get = github_get(env["CHECK_TOKEN"])
-        source, tree = verify(get, env, payload, now or datetime.now(timezone.utc))
-        return "true", source, tree, "tree_verified"
+        source, tree, reason = verify(get, env, payload, now or datetime.now(timezone.utc))
+        return "true", source, tree, reason
     except Miss as miss:
         return "false", "", "", str(miss)
     except Exception:
