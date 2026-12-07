@@ -10,11 +10,11 @@ from urllib.parse import urlsplit
 
 
 class ReadinessError(Exception):
-    def __init__(self, message, *, status=None, code=""):
+    def __init__(self, message, *, status=None):
         super().__init__(message)
         # Structured HTTP metadata lets callers diagnose the step without
         # parsing or printing the provider's diagnostic text.
-        self.status, self.code = status, code
+        self.status = status
 
 
 def issued_subject(issued):
@@ -37,19 +37,12 @@ READINESS_MARGIN_SECONDS = 180
 PROPAGATION_CODES = ("key_not_yet_propagated", "NOT_YET_PROPAGATED")
 
 
-def refusal_excerpt(value, token):
-    """Only public error fields, with credential echoes removed before truncation."""
-    error = value.get("error") if isinstance(value.get("error"), dict) else value
-    fields = {key: error[key] for key in ("code", "title", "detail", "message", "request_id")
-              if isinstance(error.get(key), (str, int, bool))}
-    for key, field in fields.items():
-        if isinstance(field, str):
-            # Redact before JSON escaping, which can change the credential's bytes.
-            field = field.replace(token, "[REDACTED]")
-            field = re.sub(r"(?i)Bearer\s+[^\s\"\\]+", "Bearer [REDACTED]", field)
-            fields[key] = re.sub(r"sylphx_(?:sk|pk)_[A-Za-z0-9_]+|gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+",
-                                 "[REDACTED]", field)
-    return json.dumps(fields, ensure_ascii=True)[:512]
+# Only the idempotent whoami read is retried, never key issuance or Broker writes.
+READ_BACKOFF_SECONDS = (0.25, 0.5, 1)
+READ_TIMEOUT_SECONDS = 10
+TRANSIENT_CURL_EXITS = frozenset({5, 6, 7, 16, 18, 28, 52, 55, 56, 92})
+SAFE_MEDIA_TYPES = frozenset({b"application/json", b"application/problem+json",
+                              b"text/html", b"text/plain", b"application/octet-stream"})
 
 
 def wait_for_identity(read, token, active_after_ms, api_url):
@@ -74,27 +67,60 @@ def wait_for_identity(read, token, active_after_ms, api_url):
 def read_identity(endpoint, token, *, allow_propagation, timeout):
     # Header travels on stdin, never argv, a token URL or a credential file.
     config = 'header = "Authorization: Bearer ' + token.replace('\\', '\\\\').replace('"', '\\"') + '"\n'
-    result = subprocess.run(["curl", "-sS", "--max-time", str(timeout), "-K", "-",
-                             "--user-agent", "Sylphx-access-readiness/1", "--url", endpoint,
-                             "--write-out", "\n%{http_code}"], input=config,
-                            capture_output=True, text=True, timeout=timeout)
-    if result.returncode:
-        raise ReadinessError("Access readiness read failed at the network (curl exit " + str(result.returncode) + ")")
-    try:
-        body, status = result.stdout.rsplit("\n", 1)
-        value = json.loads(body)
-        status = int(status)
-    except (ValueError, TypeError):
-        raise ReadinessError("Access readiness returned an invalid response") from None
-    if not isinstance(value, dict):
-        raise ReadinessError("Access readiness returned an invalid identity")
-    if status == 200:
-        return value
-    if allow_propagation and status == 401 and value.get("code") in PROPAGATION_CODES:
-        return value
-    raise ReadinessError("Access readiness refused with HTTP " + str(status)
-                         + "; response=" + refusal_excerpt(value, token),
-                         status=status, code=value.get("code", ""))
+    deadline = time.monotonic() + timeout
+    error = ReadinessError("Access readiness deadline exhausted (HTTP unavailable, content-type=unavailable, attempts=0)")
+    for attempt in range(1, len(READ_BACKOFF_SECONDS) + 2):
+        budget = min(READ_TIMEOUT_SECONDS, deadline - time.monotonic())
+        if budget <= 0:
+            break
+        status, content_type = None, "unavailable"
+        try:
+            result = subprocess.run(["curl", "-sS", "--max-time", str(budget), "-K", "-",
+                                     "--user-agent", "Sylphx-access-readiness/1", "--url", endpoint,
+                                     "--write-out", "\n%{http_code}\n%{content_type}"], input=config.encode(),
+                                    capture_output=True, timeout=budget)
+        except subprocess.TimeoutExpired:
+            reason, retryable = "read timed out", True
+        else:
+            # Classify status before decoding the body, even if curl failed.
+            # Only emit fixed media-type labels, never provider body or stderr.
+            fields = result.stdout.rsplit(b"\n", 2)
+            if len(fields) == 3 and re.fullmatch(rb"[1-5][0-9]{2}", fields[1]):
+                body, raw_status, media = fields
+                status = int(raw_status)
+                media = media.split(b";", 1)[0].strip().lower()
+                content_type = media.decode("ascii") if media in SAFE_MEDIA_TYPES else ("other" if media else "missing")
+            value = None
+            if status in (200, 401) and not result.returncode:
+                try:
+                    value = json.loads(body)
+                except (ValueError, RecursionError):
+                    pass
+            if status == 401 and allow_propagation and isinstance(value, dict) and value.get("code") in PROPAGATION_CODES:
+                return value
+            if status is not None and 400 <= status < 500:
+                reason, retryable = "refused", False
+            elif status is not None and 500 <= status < 600:
+                reason, retryable = "server error", True
+            elif result.returncode:
+                reason = f"transport failed (curl exit {result.returncode})"
+                retryable = result.returncode in TRANSIENT_CURL_EXITS
+            elif status == 200 and isinstance(value, dict):
+                return value
+            elif status in (200, None):
+                reason, retryable = "returned an invalid response", True
+            else:
+                reason, retryable = "returned an unexpected status", False
+        error = ReadinessError(
+            f"Access readiness {reason} (HTTP {status or 'unavailable'}, "
+            f"content-type={content_type}, attempts={attempt})", status=status)
+        if not retryable or attempt > len(READ_BACKOFF_SECONDS):
+            break
+        delay = READ_BACKOFF_SECONDS[attempt - 1]
+        if time.monotonic() + delay >= deadline:
+            break
+        time.sleep(delay)
+    raise error
 
 
 def main():
