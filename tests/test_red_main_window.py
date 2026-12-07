@@ -341,7 +341,8 @@ elif "/actions/runs/" in path and "/jobs" in path:
     if rows is None:
         print("HTTP 404", file=sys.stderr); sys.exit(1)
     page = int(path.rsplit("page=", 1)[1]) if "page=" in path else 1
-    print(json.dumps({"total_count": len(rows), "jobs": rows[(page - 1) * 100: page * 100]}))
+    size = int(path.split("per_page=", 1)[1].split("&", 1)[0]) if "per_page=" in path else 30
+    print(json.dumps({"total_count": len(rows), "jobs": rows[(page - 1) * size: page * size]}))
 elif path.startswith(base + "check-runs/") and "/annotations" in path:
     check = path[len(base + "check-runs/"):].split("/")[0]
     default = [{"annotation_level": "failure", "message": "Process completed with exit code 1."}]

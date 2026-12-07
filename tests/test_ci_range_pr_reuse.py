@@ -71,7 +71,7 @@ def proof_case(tmp_path, monkeypatch):
         'actions/runs/40': run,
         f'actions/workflows/4/runs?event=pull_request&head_sha={HEAD}&per_page=100&page=1':
             dict(total_count=1, workflow_runs=[run]),
-        'actions/runs/40/jobs?filter=latest&per_page=100&page=1': dict(total_count=2, jobs=jobs),
+        'actions/runs/40/jobs?filter=latest&per_page=30&page=1': dict(total_count=2, jobs=jobs),
         f'git/commits/{MERGE}': commit,
         **checks,
     }
@@ -116,7 +116,7 @@ def test_same_tree_different_commit_authenticates_through_action_entrypoint(proo
 def test_unproven_tree_falls_back(proof_case, monkeypatch, scenario):
     execute, payload, paths, calls, _ = proof_case
     run = paths['actions/runs/40']
-    jobs_path = 'actions/runs/40/jobs?filter=latest&per_page=100&page=1'
+    jobs_path = 'actions/runs/40/jobs?filter=latest&per_page=30&page=1'
     listing = next(p for p in paths if '/workflows/4/runs?' in p)
     if scenario == 'event':
         monkeypatch.setenv('GITHUB_EVENT_NAME', 'workflow_dispatch')

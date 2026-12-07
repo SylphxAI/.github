@@ -163,6 +163,22 @@ class ProofTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "exhausted"):
                 proof.paged("p", "workflow_runs", limit=2)
 
+    def test_jobs_reject_incomplete_counts_and_cross_page_duplicates(self):
+        row = run()
+        verified, _ = objects(row)
+        first = dict(total_count=31, jobs=[verified] + [{"id": i} for i in range(1, 30)])
+        for last, error in (
+            (dict(total_count=32, jobs=[{"id": 30}]), "count/page inconsistent"),
+            (dict(total_count=31, jobs=[]), "count/page inconsistent"),
+            (dict(total_count=31, jobs=[{"id": 1}]), "identity unavailable or repeated"),
+        ):
+            with self.subTest(last=last), patch.object(proof, "api", side_effect=[first, last]) as api, \
+                    patch.object(proof, "authenticated_job") as authenticated:
+                with self.assertRaisesRegex(ValueError, error):
+                    proof.checked_verdict(row, REPO, "main", "verify.yml")
+                self.assertEqual(api.call_count, 2)
+                authenticated.assert_not_called()
+
     def test_omitted_newest_same_sha_producer_never_exposes_older_proof(self):
         old = run(1)
         job, check = objects(old, "success")
@@ -589,6 +605,23 @@ class ProofReadRetryTest(unittest.TestCase):
         self.assertEqual(len(jobs), 2)
         self.assertEqual(jobs[0], jobs[1])
         self.assertEqual(sum("/check-runs/" in path for path in requests), 1)
+
+    def test_jobs_complete_all_pages_with_retry_before_authenticating_verdict(self):
+        row = run()
+        verified, check = objects(row)
+        jobs = [{"id": i} for i in range(1, 123)] + [verified]
+        job_path = f"repos/{REPO}/actions/runs/1/jobs?filter=latest&per_page=30&page="
+        responses = [self.reply(200, dict(total_count=123, jobs=jobs[i:i + 30]))
+                     for i in range(0, len(jobs), 30)]
+        responses.insert(1, self.reply(502))  # Retry the same page, not the next one.
+        responses.append(self.reply(200, check))
+        with patch.object(proof.subprocess, "run", side_effect=responses) as gh, \
+                patch.object(proof.time, "sleep") as sleep:
+            self.assertEqual(proof.checked_verdict(row, REPO, "main", "verify.yml"), "success")
+        sleep.assert_called_once_with(1)
+        self.assertEqual([call.args[0][2] for call in gh.call_args_list],
+                         [f"{job_path}{i}" for i in (1, 2, 2, 3, 4, 5)] + [
+                             f"repos/{REPO}/check-runs/30"])
 
     def test_persistent_jobs_502_never_accepts_an_older_base(self):
         forge = Forge(count=4, verdicts={1: "success", 2: "success"})
