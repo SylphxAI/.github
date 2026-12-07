@@ -1136,3 +1136,22 @@ class BypassAuditTests(unittest.TestCase):
                           fail={"SylphxAI/example": amq.Forbidden("HTTP 403")})
         rc, _ = self.run_audit(gh, "--repo", "SylphxAI/example")
         self.assertEqual(rc, 2)
+
+
+class DirectTrunkWriteLock(unittest.TestCase):
+    def test_cli_rejects_apply_and_rollback_before_transport(self):
+        for args in (["--apply", "--backup-dir", "unused"], ["--rollback", "unused"]):
+            with self.subTest(args=args), self.assertRaises(SystemExit) as exc:
+                amq.main(args)
+            self.assertEqual(exc.exception.code, 2)
+
+    def test_transport_rejects_ruleset_mutation(self):
+        with self.assertRaisesRegex(RuntimeError, "read-only"):
+            amq.Gh().rest("repos/SylphxAI/example/rulesets/1", "PUT", {"enforcement": "active"})
+
+    def test_shipped_policy_keeps_only_integrity_rules(self):
+        trunk = SHIPPED_POLICY["trunk_policy"]
+        self.assertEqual(trunk["mode"], "direct-trunk")
+        self.assertEqual(set(trunk["integrity_rules"]), {"deletion", "non_fast_forward"})
+        self.assertEqual(trunk["admission_rules"], [])
+        self.assertEqual(trunk["hands_off"], {"repos": ["SylphxAI/bgca"], "sylphx_delivery": "delivered"})

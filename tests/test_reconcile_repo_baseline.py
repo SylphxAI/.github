@@ -319,7 +319,9 @@ def test_configuration_refuses_missing_secrets_in_cli_and_workflow(app_env, monk
     job = yaml.safe_load((repo_root / ".github/workflows/repository-baseline.yml").read_text())["jobs"]["reconcile"]
     assert job["environment"] == "repository-baseline"
     step = next(step for step in job["steps"] if step.get("name") == "Reconcile repository baseline")
-    assert set(step["env"]) == set(app_env) | {"APPLY_BASELINE"}
+    assert set(step["env"]) == set(app_env)
+    assert "--dry-run" in step["run"]
+    assert "--apply" not in step["run"]
     result = subprocess.run(["bash", "-c", step["run"]], cwd=repo_root,
                             env={**os.environ, "APPLY_BASELINE": "false"}, capture_output=True, text=True)
     assert result.returncode == 2
