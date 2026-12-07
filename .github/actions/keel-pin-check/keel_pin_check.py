@@ -51,6 +51,10 @@ import curl_retry
 
 VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
 REGISTRY_SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
+PRIVATE_REGISTRY_NAME = "sylphx-private"
+PRIVATE_REGISTRY_SOURCE = "sparse+https://raw.githubusercontent.com/SylphxAI/cargo-index/main/"
+PRIVATE_INDEX_BASE = "https://raw.githubusercontent.com/SylphxAI/cargo-index/main"
+PUBLIC_CUTOFF_VERSION = (0, 1, 7448)
 HEX_RE = re.compile(r"[0-9a-f]{7,40}")
 TAG_RE = re.compile(r"keel-(verified|weekly)-(\d{4}-\d{2}-\d{2})(?:-(\d+))?")
 KEEL_URL = re.compile(r"SylphxAI/keel(?:\.git)?(?![\w-])")
@@ -134,12 +138,30 @@ def read_tree(root, rev):
 
 # ---------------------------------------------------------------- finding pins
 
+def parse_version(version):
+    return tuple(int(part) for part in version.split("."))
+
+
+def sparse_index_path(package):
+    name = package.lower()
+    if len(name) == 1:
+        return f"1/{name}"
+    if len(name) == 2:
+        return f"2/{name}"
+    if len(name) == 3:
+        return f"3/{name[0]}/{name}"
+    return f"{name[:2]}/{name[2:4]}/{name}"
+
+
 def pins_in_pin_file(path, text):
     for no, line in enumerate(text.splitlines(), 1):
         s = line.strip()
         if s and not s.startswith("#"):
             value = s.split()[0]
-            return [Pin(path, no, "registry" if VERSION_RE.fullmatch(value) else "ref", value)]
+            if VERSION_RE.fullmatch(value):
+                kind = "registry-private" if parse_version(value) > PUBLIC_CUTOFF_VERSION else "registry"
+                return [Pin(path, no, kind, value)]
+            return [Pin(path, no, "ref", value)]
     return []
 
 
@@ -189,8 +211,18 @@ def registry_manifest_pins(path, text):
                     if isinstance(spec, dict) and any(k in spec for k in ("git", "path", "workspace")):
                         continue
                     version = spec.get("version", "") if isinstance(spec, dict) else spec
+                    registry = spec.get("registry") if isinstance(spec, dict) else None
                     exact = isinstance(version, str) and version.startswith("=") and VERSION_RE.fullmatch(version[1:])
-                    pins.append(Pin(path, 1, "registry" if exact else "registry-range", str(version).removeprefix("=")))
+                    raw_version = str(version).removeprefix("=")
+                    if not exact:
+                        kind = "registry-range"
+                    elif registry is None:
+                        kind = "registry-public-cutoff" if parse_version(raw_version) > PUBLIC_CUTOFF_VERSION else "registry"
+                    elif registry == PRIVATE_REGISTRY_NAME:
+                        kind = "registry-private"
+                    else:
+                        kind = "registry-source"
+                    pins.append(Pin(path, 1, kind, raw_version))
             elif isinstance(value, dict):
                 visit(value)
 
@@ -227,9 +259,18 @@ def pins_in_lock(path, text):
         except tomllib.TOMLDecodeError as error:
             raise Refused(f"{path}: invalid Cargo lock: {error}") from error
         for package in packages:
-            if package.get("name", "").startswith("sylphx-keel-") and package.get("source", "").startswith("registry+"):
-                kind = "registry" if package["source"] == REGISTRY_SOURCE else "registry-source"
-                pins.append(Pin(path, 1, kind, package.get("version", "")))
+            source = package.get("source", "")
+            if package.get("name", "").startswith("sylphx-keel-") and source.startswith(("registry+", "sparse+")):
+                ver = package.get("version", "")
+                if source == PRIVATE_REGISTRY_SOURCE:
+                    kind = "registry-private"
+                elif source == REGISTRY_SOURCE:
+                    kind = ("registry-public-cutoff"
+                            if VERSION_RE.fullmatch(ver) and parse_version(ver) > PUBLIC_CUTOFF_VERSION
+                            else "registry")
+                else:
+                    kind = "registry-source"
+                pins.append(Pin(path, 1, kind, ver))
     return pins
 
 
@@ -281,8 +322,51 @@ def ensure_keel(keel_dir, remote, main_ref):
          "+refs/tags/keel-verified-*:refs/tags/keel-verified-*", "+refs/tags/keel-weekly-*:refs/tags/keel-weekly-*"], d)
 
 
-def registry_commit(version):
-    """Read the checksum-verified public facade and CLI source identities."""
+def verify_crate_vcs_sha(package, version, archive, expected_checksum):
+    if not isinstance(expected_checksum, str) or hashlib.sha256(archive).hexdigest() != expected_checksum:
+        raise ValueError("published archive checksum differs from registry metadata")
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as source:
+        member = source.extractfile(f"{package}-{version}/.cargo_vcs_info.json")
+        if member is None:
+            raise ValueError("package has no source identity")
+        sha = json.load(member)["git"]["sha1"]
+    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError("invalid package source commit")
+    return sha
+
+
+def private_registry_commit(version, token):
+    """Read the checksum-verified sylphx-private facade and CLI source identities."""
+    if not token:
+        return None, (f"private {PRIVATE_REGISTRY_NAME} token is missing "
+                      "(grant the reader App read-only Contents access to SylphxAI/cargo-index)")
+    headers = ("User-Agent: keel-pin-check", f"Authorization: Bearer {token}")
+    commits = []
+    for package in ("sylphx-keel-engine", "sylphx-keel-cli"):
+        def read(url):
+            return curl_retry.read(url, label="private-crate-source", headers=headers)
+        try:
+            index_raw = read(f"{PRIVATE_INDEX_BASE}/{sparse_index_path(package)}").decode("utf-8")
+            matches = [json.loads(line) for line in index_raw.splitlines() if line.strip()]
+            entry = next(
+                (row for row in reversed(matches) if row.get("name") == package and row.get("vers") == version),
+                None,
+            )
+            if entry is None or entry.get("yanked") is not False:
+                raise ValueError("exact package/version is absent or yanked")
+            archive = read(f"{PRIVATE_INDEX_BASE}/artifacts/{package}/{version}/{package}-{version}.crate")
+            commits.append(verify_crate_vcs_sha(package, version, archive, entry.get("cksum")))
+        except (OSError, KeyError, TypeError, ValueError, UnicodeDecodeError, tarfile.TarError) as error:
+            return None, f"private {package} {version} could not be verified: {error}"
+    if len(set(commits)) != 1:
+        return None, "private facade and CLI were published from different source commits"
+    return commits[0], None
+
+
+def registry_commit(version, *, channel="public", token=""):
+    """Read the checksum-verified published facade and CLI source identities."""
+    if channel == "private":
+        return private_registry_commit(version, token)
     commits = []
     for package in ("sylphx-keel-engine", "sylphx-keel-cli"):
         def read(url):
@@ -292,16 +376,7 @@ def registry_commit(version):
             if item.get("crate") != package or item.get("num") != version or item.get("yanked") is not False:
                 raise ValueError("exact package/version is absent or yanked")
             archive = read(f"https://static.crates.io/crates/{package}/{package}-{version}.crate")
-            if hashlib.sha256(archive).hexdigest() != item.get("checksum"):
-                raise ValueError("published archive checksum differs from registry metadata")
-            with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as source:
-                member = source.extractfile(f"{package}-{version}/.cargo_vcs_info.json")
-                if member is None:
-                    raise ValueError("package has no source identity")
-                sha = json.load(member)["git"]["sha1"]
-            if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
-                raise ValueError("invalid package source commit")
-            commits.append(sha)
+            commits.append(verify_crate_vcs_sha(package, version, archive, item.get("checksum")))
         except (OSError, KeyError, TypeError, ValueError, tarfile.TarError) as error:
             return None, f"public {package} {version} could not be verified: {error}"
     if len(set(commits)) != 1:
@@ -310,8 +385,8 @@ def registry_commit(version):
 
 
 class Keel:
-    def __init__(self, keel_dir, main_ref):
-        self.dir, self.main_ref = keel_dir, main_ref
+    def __init__(self, keel_dir, main_ref, cargo_index_token=""):
+        self.dir, self.main_ref, self.cargo_index_token = keel_dir, main_ref, cargo_index_token
         if git(["rev-parse", "--verify", "--quiet", main_ref + "^{commit}"], keel_dir, check=False).returncode != 0:
             raise Refused(f"{main_ref} is not in the Keel clone at {keel_dir}; fetch Keel's main first")
         self.tag_commit = {}   # tag name -> commit
@@ -329,12 +404,16 @@ class Keel:
     def newest_tag(self):
         return max(self.tag_commit, key=tag_key) if self.tag_commit else None
 
-    def resolve(self, value):
+    def resolve(self, value, channel="public"):
         """(full sha or None, why not). A tag name resolves through Keel's tags, a hex string as a commit."""
-        if value in self._cache:
-            return self._cache[value]
+        key = (value, channel) if VERSION_RE.fullmatch(value) else value
+        if key in self._cache:
+            return self._cache[key]
         if VERSION_RE.fullmatch(value):
-            res = registry_commit(value)
+            if channel == "private":
+                res = registry_commit(value, channel="private", token=self.cargo_index_token)
+            else:
+                res = registry_commit(value)
         elif TAG_RE.fullmatch(value):
             sha = self.tag_commit.get(value)
             res = (sha, None) if sha else (None, "not a keel-verified-* or keel-weekly-* tag Keel has")
@@ -344,7 +423,7 @@ class Keel:
             res = (sha, None) if p.returncode == 0 and sha else (None, "not on Keel main (it is in no history of main or of a verified or weekly tag)")
         else:
             res = (None, "neither a commit nor a keel tag")
-        self._cache[value] = res
+        self._cache[key] = res
         return res
 
     def on_main(self, sha):
@@ -375,20 +454,35 @@ def judge(pins, keel):
     versions = {p.value for p in registry}
     if len(versions) > 1:
         findings.append(("error", registry[0], f"multiple Keel registry versions are pinned: {', '.join(sorted(versions))}"))
+    cargo_channels = {
+        p.kind for p in registry
+        if p.file.endswith(("Cargo.toml", "Cargo.lock")) and p.kind in ("registry", "registry-private")
+    }
+    if len(cargo_channels) > 1:
+        findings.append(("error", registry[0], "Keel packages cannot mix crates.io and sylphx-private in one graph"))
     if registry and any(p.kind == "ref" and p.file.endswith(("Cargo.toml", "Cargo.lock")) for p in pins):
         findings.append(("error", registry[0], "Keel registry packages and Git engine dependencies cannot share one graph"))
+    default_channel = "private" if cargo_channels == {"registry-private"} else "public"
     for pin in pins:
         if pin.kind == "registry-range":
             findings.append(("error", pin, f"{pin.where()} must pin an exact registry version as =x.y.z"))
             continue
+        if pin.kind == "registry-public-cutoff":
+            findings.append(("error", pin, f"{pin.where()} resolves Keel {pin.value} from crates.io, but public Keel publishing stopped at 0.1.7448; pin registry = \"{PRIVATE_REGISTRY_NAME}\""))
+            continue
         if pin.kind == "registry-source":
-            findings.append(("error", pin, f"{pin.where()} must resolve Keel packages from crates.io"))
+            findings.append(("error", pin, f"{pin.where()} must resolve Keel packages from crates.io (<=0.1.7448) or {PRIVATE_REGISTRY_NAME}"))
             continue
         if pin.kind == "branch":
             what = "follows Keel's default branch" if pin.value == "(default branch)" else f"follows the branch {pin.value}"
             findings.append(("error", pin, f"{pin.where()} {what}; pin a keel-verified-* tag's commit, never a moving branch"))
             continue
-        sha, why = keel.resolve(pin.value)
+        if pin.kind == "registry-private":
+            sha, why = keel.resolve(pin.value, channel="private")
+        elif pin.kind == "registry":
+            sha, why = keel.resolve(pin.value, channel=default_channel)
+        else:
+            sha, why = keel.resolve(pin.value)
         if sha is None:
             unresolved.setdefault((pin.value, why), []).append(pin)
         else:
@@ -523,12 +617,16 @@ def main(argv=None):
     ap.add_argument("--keel-dir", required=True, help="bare clone of Keel (created by --keel-remote when missing)")
     ap.add_argument("--keel-remote", default="", help="fetch Keel main and its tags from here into --keel-dir")
     ap.add_argument("--keel-main", default="refs/heads/main", help="ref in --keel-dir that is Keel main")
+    ap.add_argument("--cargo-index-token-file", default="", help="file containing a read-only token for SylphxAI/cargo-index (sylphx-private)")
     ap.add_argument("--summary", default=os.environ.get("GITHUB_STEP_SUMMARY", ""), help="file to append a markdown summary to")
     args = ap.parse_args(argv)
     try:
+        cargo_index_token = ""
+        if args.cargo_index_token_file:
+            cargo_index_token = Path(args.cargo_index_token_file).read_text(encoding="utf-8").strip()
         if args.keel_remote:
             ensure_keel(args.keel_dir, args.keel_remote, args.keel_main)
-        keel = Keel(args.keel_dir, args.keel_main)
+        keel = Keel(args.keel_dir, args.keel_main, cargo_index_token=cargo_index_token)
         if args.command == "audit":
             if not args.repos or not args.work_dir:
                 raise Refused("audit needs --work-dir and at least one repository URL")

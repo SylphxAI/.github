@@ -1,7 +1,8 @@
 name: keel-pin-check
 description: >
-  Accepts an exact public x.y.z version or a full source commit. Public versions require one registry graph,
-  non-yanked checksum-verified facade and CLI packages, and their matching source lineage.
+  Accepts an exact published x.y.z version (crates.io <= 0.1.7448 or sylphx-private > 0.1.7448) or a full source commit.
+  Published versions require one registry graph, non-yanked checksum-verified facade and CLI packages, and their matching
+  source lineage on Keel main.
   Fails a pull request that moves a repository's Keel pin to a commit that is not on Keel main, a branch,
   or a second commit, and warns when the pinned commit is not a keel-verified-* or keel-weekly-* tag
   (the consumer guide: a title pins a weekly tag, never a moving main and never an arbitrary commit).
@@ -14,7 +15,7 @@ description: >
 
 inputs:
   reader-app-id:
-    description: Read-only GitHub App id that can read the Keel repository (the CUBEAGE_CI_READER_APP_ID secret for Cubeage titles).
+    description: Read-only GitHub App id that can read SylphxAI/keel (and SylphxAI/cargo-index for sylphx-private pins; e.g. CUBEAGE_CI_READER_APP_ID).
     required: true
   reader-app-key:
     description: Private key of the read-only App.
@@ -53,21 +54,41 @@ runs:
         repositories: keel
         permission-contents: read
 
+    - name: Mint read-only Cargo index token
+      id: cargo-index-token
+      continue-on-error: true
+      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      with:
+        app-id: ${{ inputs.reader-app-id }}
+        private-key: ${{ inputs.reader-app-key }}
+        owner: SylphxAI
+        repositories: cargo-index
+        permission-contents: read
+
     - name: Check the Keel pins
       shell: bash
       env:
         KEEL_TOKEN: ${{ steps.keel-token.outputs.token }}
+        CARGO_INDEX_TOKEN: ${{ steps.cargo-index-token.outputs.token }}
         ACTION_PATH: ${{ github.action_path }}
         KEEL_DIR: ${{ runner.temp }}/keel-pin-check
+        TOKEN_FILE: ${{ runner.temp }}/keel-pin-check-cargo-index.token
         BASE: ${{ inputs.base }}
         HEAD_REV: ${{ inputs.head }}
       run: |
         set -euo pipefail
         : "${KEEL_TOKEN:?missing read token for the Keel repository}"
+        trap 'rm -f "$TOKEN_FILE"' EXIT
+        rm -f "$TOKEN_FILE"
+        extra_args=()
+        if [ -n "${CARGO_INDEX_TOKEN:-}" ]; then
+          (umask 077 && printf '%s' "$CARGO_INDEX_TOKEN" > "$TOKEN_FILE")
+          extra_args+=(--cargo-index-token-file "$TOKEN_FILE")
+        fi
         # The token travels in the environment only, never in an argument.
         export GIT_CONFIG_COUNT=1
         export GIT_CONFIG_KEY_0="url.https://x-access-token:${KEEL_TOKEN}@github.com/SylphxAI/keel.insteadOf"
         export GIT_CONFIG_VALUE_0="https://github.com/SylphxAI/keel"
         rm -rf "$KEEL_DIR"
         python3 "$ACTION_PATH/keel_pin_check.py" check --head "$HEAD_REV" --base "$BASE" \
-          --keel-dir "$KEEL_DIR" --keel-remote https://github.com/SylphxAI/keel
+          --keel-dir "$KEEL_DIR" --keel-remote https://github.com/SylphxAI/keel "${extra_args[@]}"
