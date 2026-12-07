@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs the keel CLI at a title's source revision or public version and, unless
+# Installs the keel CLI at a title's source revision or exact registry version and, unless
 # disabled, the wasm-bindgen CLI (at the version the title's Cargo.lock pins
 # for the wasm-bindgen crate) into one root, and puts its bin/ on PATH.
 #
@@ -11,7 +11,8 @@
 #   install-keel-tools.sh install DIR    # install into DIR
 #
 # Environment (all optional):
-#   KEEL_PIN        full source commit or exact public x.y.z; default: KEEL_PIN_FILE
+#   KEEL_PIN        full source commit or exact x.y.z; default: KEEL_PIN_FILE
+#   KEEL_REGISTRY   "auto" (default) or "sylphx-private" for a version pin
 #   KEEL_PIN_FILE   default: KEEL_PIN
 #   WASM_BINDGEN    "auto" (from CARGO_LOCK, the default), "none", or x.y.z
 #   CARGO_LOCK      default: Cargo.lock
@@ -30,10 +31,30 @@ if [ -z "$pin" ]; then
   pin="$(tr -d '[:space:]' < "$pin_file")"
 fi
 distribution=source
+registry="${KEEL_REGISTRY:-auto}"
+case "$registry" in
+  auto|sylphx-private) ;;
+  *) echo "unsupported Keel registry '$registry': use auto or sylphx-private" >&2; exit 1 ;;
+esac
 if [[ "$pin" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  distribution=registry
+  # Match keel-pin-check's numeric (major, minor, patch) comparison against
+  # (0, 1, 7448). Trim leading zeroes; compare the patch by length first to
+  # avoid octal interpretation and integer overflow in Bash arithmetic.
+  IFS=. read -r major minor patch <<< "$pin"
+  major="${major#"${major%%[!0]*}"}"
+  minor="${minor#"${minor%%[!0]*}"}"
+  patch="${patch#"${patch%%[!0]*}"}"
+  if [[ "$registry" = sylphx-private || -n "$major" || ${#minor} -gt 1 || "$minor" = [2-9] ]] \
+    || [[ "$minor" = 1 && ( ${#patch} -gt 4 || ( ${#patch} -eq 4 && "$patch" > 7448 ) ) ]]; then
+    distribution=sylphx-private
+  else
+    distribution=crates-io
+  fi
 elif [[ ! "$pin" =~ ^[0-9a-f]{40}$ ]]; then
   echo "the Keel pin must be a full commit sha or exact x.y.z: '$pin'" >&2
+  exit 1
+elif [ "$registry" != auto ]; then
+  echo "the sylphx-private registry requires an exact x.y.z Keel pin, not a source commit" >&2
   exit 1
 fi
 
@@ -51,13 +72,16 @@ features="${KEEL_FEATURES:-}"
 features="${features//,/ }"
 features="$(printf '%s' "$features" | tr -s '[:space:]' ' ' | sed -e 's/^ //' -e 's/ $//')"
 
-stamp="keel=$pin wasm-bindgen=$bindgen"
+registry_suffix=""
+[ "$distribution" != sylphx-private ] || registry_suffix="-$distribution"
+stamp="keel=$pin$registry_suffix wasm-bindgen=$bindgen"
 [ -z "$features" ] || stamp="$stamp features=$features"
-keel_stamp="keel=$pin${features:+ features=$features}"
+keel_stamp="keel=$pin$registry_suffix${features:+ features=$features}"
 if [ "$mode" = key ]; then
   case "${2:-all}" in
-    all) echo "keel-$pin-wasm-bindgen-$bindgen${features:+ features=$features}" ;;
-    keel) echo "keel-$pin${features:+ features=$features}" ;;
+    all) echo "keel-$pin$registry_suffix-wasm-bindgen-$bindgen${features:+ features=$features}" ;;
+    keel) echo "keel-$pin$registry_suffix${features:+ features=$features}" ;;
+    distribution) echo "$distribution" ;;
     wasm-bindgen) echo "wasm-bindgen-$bindgen" ;;
     *) echo "unknown tool: $2" >&2; exit 2 ;;
   esac
@@ -91,8 +115,25 @@ if [ "$(cat "$keel_root/stamp" 2>/dev/null || true)" != "$keel_stamp" ] || [ ! -
   # Bash 3.2 treats an empty array as unset under nounset.
   feature_args=()
   if [ -n "$features" ]; then feature_args=(--features "$features"); fi
-  if [ "$distribution" = registry ]; then
-    cargo install sylphx-keel-cli --version "=$pin" --locked --root "$keel_root" ${feature_args[@]+"${feature_args[@]}"}
+  if [ "$distribution" = sylphx-private ]; then
+    # Registry installs discover config from CARGO_HOME, not from the project.
+    # Explicitly load local Cargo config when present, as Cargo prefers the
+    # extensionless file if both exist. Let Cargo validate the index and auth.
+    config_args=()
+    if [ -f .cargo/config ]; then
+      config_args=(--config "$PWD/.cargo/config")
+    elif [ -f .cargo/config.toml ]; then
+      config_args=(--config "$PWD/.cargo/config.toml")
+    fi
+    cargo install sylphx-keel-cli --version "=$pin" --locked --root "$keel_root" \
+      --registry sylphx-private ${config_args[@]+"${config_args[@]}"} ${feature_args[@]+"${feature_args[@]}"} || {
+      status=$?
+      echo "Could not install Keel $pin from sylphx-private. Configure the sylphx-private Cargo index and read credentials before setup-keel-tools (see docs/setup-keel-tools.md). No crates.io fallback." >&2
+      exit "$status"
+    }
+  elif [ "$distribution" = crates-io ]; then
+    cargo install sylphx-keel-cli --version "=$pin" --locked --root "$keel_root" \
+      --registry crates-io ${feature_args[@]+"${feature_args[@]}"}
   else
     src="${KEEL_SRC:-}"
     cloned=""
@@ -109,7 +150,7 @@ if [ "$(cat "$keel_root/stamp" 2>/dev/null || true)" != "$keel_stamp" ] || [ ! -
   fi
   [ -x "$keel_root/bin/keel" ] || { echo "no keel binary in $keel_root/bin" >&2; exit 1; }
 fi
-if [ "$distribution" = registry ]; then
+if [ "$distribution" != source ]; then
   have="$("$keel_root/bin/keel" --version)"
   [ "$have" = "keel $pin" ] || { echo "installed $have, expected keel $pin" >&2; exit 1; }
 fi
