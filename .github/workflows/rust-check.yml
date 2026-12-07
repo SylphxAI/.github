@@ -61,7 +61,34 @@ on:
         required: false
         type: string
         default: ''
+      private-cargo:
+        description: Enable authenticated sparse access to the sylphx-private Cargo registry.
+        type: boolean
+        default: false
+      private-cargo-repository:
+        description: OWNER/REPO serving the sparse index from its main branch.
+        type: string
+        default: SylphxAI/cargo-index
+      private-cargo-trust-policy:
+        description: Broker read trust policy. Empty uses the explicit PRIVATE_CARGO_TOKEN secret instead.
+        type: string
+        default: ''
+      private-cargo-ci-name:
+        description: Optional Access CI declaration name for the Broker exchange.
+        type: string
+        default: ''
+      private-cargo-access-org:
+        description: Optional canonical Access org ID for a tenant-managed CI policy.
+        type: string
+        default: ''
+      private-cargo-setup-keel:
+        description: Install private Keel tools using KEEL_PIN and Cargo.lock in the workspace.
+        type: boolean
+        default: false
     secrets:
+      PRIVATE_CARGO_TOKEN:
+        description: Raw contents-read GitHub token for the sparse index (no Bearer prefix); used only without a Broker trust policy.
+        required: false
       GIT_DEPS_APP_ID:
         description: Id of the caller's own reader App, installed on the owners in git-deps.
         required: false
@@ -103,6 +130,21 @@ jobs:
           if [ ! -w "${HOME:-/}" ] || [ "${HOME:-/root}" = /root ]; then
             mkdir -p "$RUNNER_TEMP/home" && echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
           fi
+      - name: Validate private Cargo setup
+        if: inputs.private-cargo || inputs.private-cargo-setup-keel
+        env:
+          PRIVATE_CARGO: ${{ inputs.private-cargo }}
+          LEGACY_REGISTRY: ${{ inputs.registry }}
+          INDEX_REPOSITORY: ${{ inputs.private-cargo-repository }}
+          TRUST_POLICY: ${{ inputs.private-cargo-trust-policy }}
+          CI_NAME: ${{ inputs.private-cargo-ci-name }}
+          ACCESS_ORG: ${{ inputs.private-cargo-access-org }}
+        run: |
+          set -euo pipefail
+          [[ "$PRIVATE_CARGO" == true ]] || { echo "::error::private-cargo-setup-keel requires private-cargo"; exit 2; }
+          [[ -z "$LEGACY_REGISTRY" ]] || { echo "::error::private-cargo and registry are mutually exclusive"; exit 2; }
+          [[ "$INDEX_REPOSITORY" =~ ^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$ && "${INDEX_REPOSITORY#*/}" != . && "${INDEX_REPOSITORY#*/}" != .. ]] || { echo "::error::private-cargo-repository must be OWNER/REPO"; exit 2; }
+          [[ -n "$TRUST_POLICY" || ( -z "$CI_NAME" && -z "$ACCESS_ORG" ) ]] || { echo "::error::Broker CI inputs require private-cargo-trust-policy"; exit 2; }
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 10
@@ -218,10 +260,51 @@ jobs:
           echo "::warning::sccache setup failed; compiling cold. Compiler and test failures remain blocking."
           echo "RUSTC_WRAPPER=" >> "$GITHUB_ENV"
           echo "### Rust compile cache unavailable: compiling cold" >> "$GITHUB_STEP_SUMMARY"
+      - name: Exchange OIDC for private Cargo read access
+        id: private-cargo-broker
+        if: inputs.private-cargo && inputs.private-cargo-trust-policy != ''
+        uses: SylphxAI/.github/.github/actions/broker-write-token@6df73fb4a263948e79fab475e4b2e330a804e810
+        with:
+          trust-policy: ${{ inputs.private-cargo-trust-policy }}
+          access-org: ${{ inputs.private-cargo-access-org }}
+          ci-name: ${{ inputs.private-cargo-ci-name }}
+          repository: ${{ inputs.private-cargo-repository }}
+          read-only: 'true'
+          permissions: '{"contents":"read"}'
+      - name: Verify private Cargo credential is available
+        if: inputs.private-cargo
+        env:
+          INDEX_TOKEN: ${{ (inputs.private-cargo-trust-policy == '' && secrets.PRIVATE_CARGO_TOKEN) || steps.private-cargo-broker.outputs.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$INDEX_TOKEN" =~ ^[A-Za-z0-9_]+$ ]]; then
+            echo "::error::Expected a raw private Cargo token from Broker, or PRIVATE_CARGO_TOKEN when no trust policy is set"
+            exit 2
+          fi
+      - name: Install private Keel tools
+        if: inputs.private-cargo-setup-keel
+        uses: SylphxAI/.github/.github/actions/setup-keel-tools@6df73fb4a263948e79fab475e4b2e330a804e810
+        env:
+          CARGO_REGISTRIES_SYLPHX_PRIVATE_INDEX: ${{ format('sparse+https://raw.githubusercontent.com/{0}/main/', inputs.private-cargo-repository) }}
+          CARGO_REGISTRIES_SYLPHX_PRIVATE_CREDENTIAL_PROVIDER: cargo:token
+          CARGO_REGISTRIES_SYLPHX_PRIVATE_TOKEN: ${{ format('Bearer {0}', (inputs.private-cargo-trust-policy == '' && secrets.PRIVATE_CARGO_TOKEN) || steps.private-cargo-broker.outputs.token) }}
+        with:
+          registry: sylphx-private
+          working-directory: ${{ inputs.workspace }}
       - name: cargo check
+        env:
+          PRIVATE_CARGO: ${{ inputs.private-cargo }}
+          PRIVATE_INDEX: ${{ format('sparse+https://raw.githubusercontent.com/{0}/main/', inputs.private-cargo-repository) }}
+          PRIVATE_INDEX_TOKEN: ${{ inputs.private-cargo && ((inputs.private-cargo-trust-policy == '' && secrets.PRIVATE_CARGO_TOKEN) || steps.private-cargo-broker.outputs.token) || '' }}
         working-directory: ${{ inputs.workspace }}
         run: |
           set -uo pipefail
+          if [[ "$PRIVATE_CARGO" == true ]]; then
+            export CARGO_REGISTRIES_SYLPHX_PRIVATE_INDEX="$PRIVATE_INDEX"
+            export CARGO_REGISTRIES_SYLPHX_PRIVATE_CREDENTIAL_PROVIDER=cargo:token
+            export CARGO_REGISTRIES_SYLPHX_PRIVATE_TOKEN="Bearer $PRIVATE_INDEX_TOKEN"
+          fi
+          unset PRIVATE_INDEX_TOKEN
           args=(check --locked --color never)
           if [ -z "$IN_PACKAGES" ]; then args+=(--workspace); else
             for p in $IN_PACKAGES; do args+=(-p "$p"); done
