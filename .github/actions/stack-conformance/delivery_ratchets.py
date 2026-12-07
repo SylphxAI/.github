@@ -1,6 +1,6 @@
 """Forward-only CI, Cargo package size, and SQL migration identity checks."""
 from collections import Counter, defaultdict
-from datetime import datetime
+from datetime import date, datetime
 import fnmatch
 import importlib.util
 from pathlib import Path, PurePosixPath
@@ -16,6 +16,24 @@ HARDCODED_MERGE_RUNNER = "no-hardcoded-merge-runner"
 PR_LABEL_RUNNER_ROUTING = "no-pr-label-runner-routing"
 PUBLIC_ONLY_JOB_GATE = "no-public-only-job-gate-in-private-repo"
 SYLPHX_MIGRATE_LINT_PARITY = "sylphx-migrate-lint-ci-parity"
+DUAL_MIGRATION_DIRS = "no-dual-migration-dirs"
+UNBOUNDED_DUAL_TRACK = "no-unbounded-dual-track"
+DUAL_TRACK_MAX_DAYS = 14
+DUAL_TRACK_EXTS = frozenset({".rs", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go"})
+DUAL_TRACK_SKIP_PARTS = frozenset({
+    "test", "tests", "__tests__", "spec", "specs", "fixture", "fixtures",
+    "example", "examples", "bench", "benches", "vendor", "third_party",
+    "docs", "migrations", "migrations_pg", "drizzle", ".github",
+})
+DUAL_TRACK_STEM = re.compile(
+    r"(?:^|[_-])(?:compat[_-]?shim|dual[_-]?track|dual[_-]?write"
+    r"|legacy[_-]?(?:adapter|bridge|compat|fallback|handler|http|kata|proxy|route|router|runtime|server|client|shim|store|v1)"
+    r")(?=$|[_-])|^legacy$|[_-]legacy$",
+    re.I | re.ASCII,
+)
+DUAL_TRACK_BRIDGE_RE = re.compile(
+    r"\bdual-track-bridge:\s*(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})\b",
+)
 SYLPHX_MIGRATE_LINT_ACTION_RE = re.compile(
     r"^(?:sylphxai/\.github/|\./)\.github/actions/sylphx-migrate-lint(?:@|$)",
     re.I,
@@ -458,6 +476,153 @@ def sylphx_migrate_lint_findings(head, current):
     )
 
 
+def _declared_migration_dir(tree, paths):
+    """Return normalized [database.migrations].dir from sylphx.toml if declared, else None."""
+    if "sylphx.toml" not in paths:
+        return None
+    tree._prefetch(["sylphx.toml"])
+    text = tree.read("sylphx.toml", encoding_errors="replace") or ""
+    try:
+        data = tomllib.loads(text)
+    except ValueError:
+        return None
+    db = data.get("database")
+    if not isinstance(db, dict):
+        return None
+    mig = db.get("migrations")
+    if not isinstance(mig, dict):
+        return None
+    raw_dir = mig.get("dir")
+    if not isinstance(raw_dir, str) or not raw_dir.strip():
+        return None
+    return PurePosixPath(raw_dir.strip().strip("/")).as_posix()
+
+
+def _is_root_competing_migration_file(path, skip):
+    if not path.lower().endswith(".sql") or skip(path):
+        return False
+    parent = PurePosixPath(path).parent.as_posix()
+    return parent in {"migrations", "migrations_pg", "drizzle", "db/migrations", "db/sql", "prisma/migrations", "migrations/drizzle"}
+
+
+def dual_migration_dir_findings(head, current, added, skip):
+    """HQ #965 (G16): forbid adding SQL migrations outside the canonical [database.migrations] dir or creating db/sql + db/migrations dual trees."""
+    declared = _declared_migration_dir(head, current)
+    new_sql = sorted(p for p in added if p.lower().endswith(".sql") and not skip(p))
+    if not new_sql:
+        return
+    # Case 1: sylphx.toml declares a single canonical root migration dir -> reject newly added SQL in competing root migration dirs.
+    if declared:
+        for path in new_sql:
+            parent = PurePosixPath(path).parent.as_posix()
+            if parent != declared and _is_root_competing_migration_file(path, skip):
+                yield row(
+                    path,
+                    DUAL_MIGRATION_DIRS,
+                    f"sylphx.toml declares canonical [database.migrations] dir = {declared!r}, "
+                    f"so adding SQL into competing directory {parent!r} creates a dual-track schema tree. "
+                    f"Add migrations strictly under {declared!r} (HQ #965 G16).",
+                )
+    # Case 2: same <scope>/db/ parent carrying BOTH db/sql/*.sql and db/migrations/*.sql simultaneously.
+    db_dirs = defaultdict(set)
+    for path in current:
+        if not path.lower().endswith(".sql") or skip(path):
+            continue
+        parts = PurePosixPath(path).parent.parts
+        if len(parts) >= 2 and parts[-2] == "db" and parts[-1] in {"sql", "migrations"}:
+            scope = PurePosixPath(*parts[:-2]).as_posix() if len(parts) > 2 else ""
+            db_dirs[scope].add(PurePosixPath(*parts).as_posix())
+    for path in new_sql:
+        parts = PurePosixPath(path).parent.parts
+        if len(parts) >= 2 and parts[-2] == "db" and parts[-1] in {"sql", "migrations"}:
+            scope = PurePosixPath(*parts[:-2]).as_posix() if len(parts) > 2 else ""
+            parent = PurePosixPath(*parts).as_posix()
+            if len(db_dirs[scope]) > 1 and (not declared or parent != declared):
+                dirs = ", ".join(sorted(db_dirs[scope]))
+                yield row(
+                    path,
+                    DUAL_MIGRATION_DIRS,
+                    f"Competing SQL migration directories under '{scope or '<repo-root>'}/db/' ({dirs}). "
+                    f"Consolidate onto one canonical migration directory (HQ #965 G16).",
+                )
+
+
+def _is_dual_track_prod_source(path, skip):
+    if skip(path):
+        return False
+    p = PurePosixPath(path)
+    if p.suffix.lower() not in DUAL_TRACK_EXTS:
+        return False
+    lower_parts = {part.lower() for part in p.parts[:-1]}
+    if lower_parts & DUAL_TRACK_SKIP_PARTS:
+        return False
+    stem = p.stem.lower()
+    if (
+        stem.startswith("test_")
+        or stem.endswith(("_test", "_tests", ".test", ".spec"))
+        or ".test." in p.name.lower()
+        or ".spec." in p.name.lower()
+    ):
+        return False
+    return True
+
+
+def _parse_bridge_span(header_text):
+    """Return ('missing', None) | ('invalid', msg) | ('ok', span_days)."""
+    m = DUAL_TRACK_BRIDGE_RE.search(header_text)
+    if not m:
+        return "missing", None
+    try:
+        start = date.fromisoformat(m.group(1))
+        end = date.fromisoformat(m.group(2))
+    except ValueError:
+        return "invalid", f"Invalid ISO date in '{m.group(0)}'; expected YYYY-MM-DD..YYYY-MM-DD."
+    span = (end - start).days
+    if span <= 0 or span > DUAL_TRACK_MAX_DAYS:
+        return "invalid", (
+            f"Dual-track bridge '{m.group(0)}' spans {span}d (allowed: 1..={DUAL_TRACK_MAX_DAYS}d). "
+            f"Execute a one-shot clean-cut instead of long-lived dual-tracks (HQ #965 G16)."
+        )
+    return "ok", span
+
+
+def dual_track_findings(head, current, added, changed, skip):
+    """HQ #965 (G16): block newly added unbounded legacy/compat/dual-track production source modules (>14d)."""
+    added_dual = sorted(
+        p for p in added
+        if _is_dual_track_prod_source(p, skip) and DUAL_TRACK_STEM.search(PurePosixPath(p).stem)
+    )
+    changed_prod = sorted(
+        p for p in changed
+        if p in current and p not in added_dual and _is_dual_track_prod_source(p, skip)
+    )
+    to_read = added_dual + changed_prod
+    if not to_read:
+        return
+    head._prefetch(to_read)
+    for path in added_dual:
+        text = head.read(path, encoding_errors="replace") or ""
+        header = "\n".join(text.splitlines()[:40])
+        status, info = _parse_bridge_span(header)
+        if status == "missing":
+            yield row(
+                path,
+                UNBOUNDED_DUAL_TRACK,
+                f"Newly added legacy/dual-track module '{path}' lacks a bounded "
+                f"'dual-track-bridge: YYYY-MM-DD..YYYY-MM-DD' header (max {DUAL_TRACK_MAX_DAYS}d). "
+                f"Cut over directly and delete the predecessor in the same PR (HQ #965 G16).",
+            )
+        elif status == "invalid":
+            yield row(path, UNBOUNDED_DUAL_TRACK, info)
+    for path in changed_prod:
+        text = head.read(path, encoding_errors="replace") or ""
+        header = "\n".join(text.splitlines()[:40])
+        if "dual-track-bridge:" in header:
+            status, info = _parse_bridge_span(header)
+            if status == "invalid":
+                yield row(path, UNBOUNDED_DUAL_TRACK, info)
+
+
 def findings(head, base, changed, regular_paths, skip, *, repository="", visibility=""):
     current = regular_paths(head.entries(), head.entries())
     previous = regular_paths(base.entries(), base.entries())
@@ -465,4 +630,6 @@ def findings(head, base, changed, regular_paths, skip, *, repository="", visibil
     yield from workflow_findings(head, base, current, previous, changed, repository=repository, visibility=visibility)
     yield from crate_findings(head, base, current, previous, added, removed, skip)
     yield from migration_findings(current, added, skip)
+    yield from dual_migration_dir_findings(head, current, added, skip)
+    yield from dual_track_findings(head, current, added, changed, skip)
     yield from sylphx_migrate_lint_findings(head, current)

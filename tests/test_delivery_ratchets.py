@@ -134,6 +134,7 @@ jobs:
             R.PR_RUNNER, R.TRUNK_CANCEL, R.CRATE_GROWTH, R.TEST_BINARY_BLOAT,
             R.MIGRATION_NAME, R.HARDCODED_MERGE_RUNNER, R.PR_LABEL_RUNNER_ROUTING,
             R.PUBLIC_ONLY_JOB_GATE, R.SYLPHX_MIGRATE_LINT_PARITY,
+            R.DUAL_MIGRATION_DIRS, R.UNBOUNDED_DUAL_TRACK,
         }
         records = {rule + ' some/path' for rule in categories}
         self.assertEqual(sc.tree_ratchet_records(records), records)
@@ -383,3 +384,63 @@ jobs:
         self.write(WORKFLOW, ci_no_lint)
         self.write('db/sql/20261206180100_atlas.sql', 'SELECT 1;\n')
         self.assertEqual(self.findings(), set())
+
+    def test_no_dual_migration_dirs_blocks_competing_trees_same_scope(self):
+        # Repo declares canonical [database.migrations] dir = "db/sql" (like SylphxAI/growth).
+        self.write('sylphx.toml', '[database.migrations]\nengine = "atlas"\ndir = "db/sql"\n')
+        self.write('db/sql/20261201000000_core.sql', 'SELECT 1;\n')
+        self.write('services/money/migrations/20261201000000_init.sql', 'SELECT 1;\n')
+        self.base = self.commit()
+
+        # Adding another migration inside the declared canonical directory passes.
+        self.write('db/sql/20261207080000_add_idx.sql', 'SELECT 1;\n')
+        self.assertEqual(self.findings(), set())
+
+        # Adding a SQL migration into a competing root directory (migrations/ alongside declared db/sql/) fails.
+        self.write('migrations/20261207080100_dual.sql', 'SELECT 1;\n')
+        self.assertEqual(self.findings(), {(R.DUAL_MIGRATION_DIRS, 'migrations/20261207080100_dual.sql')})
+
+        # Independent service migration addition still passes when competing root file is removed.
+        (self.repo / 'migrations/20261207080100_dual.sql').unlink()
+        self.write('services/auth/migrations/20261207080200_role.sql', 'SELECT 1;\n')
+        self.assertEqual(self.findings(), set())
+
+        # Competing db/migrations alongside db/sql inside the same service fails even without sylphx.toml.
+        self.write('services/auth/db/sql/20261207080300_a.sql', 'SELECT 1;\n')
+        self.base = self.commit()
+        self.write('services/auth/db/migrations/20261207080400_b.sql', 'SELECT 1;\n')
+        self.assertEqual(
+            self.findings(),
+            {(R.DUAL_MIGRATION_DIRS, 'services/auth/db/migrations/20261207080400_b.sql')},
+        )
+
+    def test_no_unbounded_dual_track_requires_14d_bridge_or_clean_cut(self):
+        self.write('crates/app/src/lib.rs', 'pub fn ok() {}\n')
+        self.base = self.commit()
+
+        # Ordinary non-legacy filenames and enforcement guards (e.g. delegated.rs, legacy-guard.ts) pass.
+        self.write('crates/app/src/delegated.rs', 'pub fn delegated() {}\n')
+        self.write('src/security/legacy-guard.ts', 'export const guard = true;\n')
+        self.assertEqual(self.findings(), set())
+
+        # Test files are exempt.
+        self.write('crates/app/tests/legacy_compat.rs', 'fn t() {}\n')
+        self.write('crates/app/src/legacy_helper_test.rs', 'fn t() {}\n')
+        self.assertEqual(self.findings(), set())
+
+        # Newly added production legacy/dual-track module without <=14d bridge header fails.
+        self.write('crates/app/src/legacy_http.rs', 'pub fn old() {}\n')
+        self.assertEqual(self.findings(), {(R.UNBOUNDED_DUAL_TRACK, 'crates/app/src/legacy_http.rs')})
+
+        # Bridge exceeding 14 days (e.g. 30d) also fails.
+        self.write('crates/app/src/legacy_http.rs', '// dual-track-bridge: 2026-12-07..2027-01-06\npub fn old() {}\n')
+        self.assertEqual(self.findings(), {(R.UNBOUNDED_DUAL_TRACK, 'crates/app/src/legacy_http.rs')})
+
+        # Bounded <=14d bridge passes cleanly.
+        self.write('crates/app/src/legacy_http.rs', '// dual-track-bridge: 2026-12-07..2026-12-21\npub fn old() {}\n')
+        self.assertEqual(self.findings(), set())
+        self.base = self.commit()
+
+        # Later editing the committed bridge to extend past 14 days fails.
+        self.write('crates/app/src/legacy_http.rs', '// dual-track-bridge: 2026-12-07..2027-02-01\npub fn old() {}\n')
+        self.assertEqual(self.findings(), {(R.UNBOUNDED_DUAL_TRACK, 'crates/app/src/legacy_http.rs')})
