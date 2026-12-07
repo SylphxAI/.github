@@ -1,0 +1,39 @@
+name: Rust crate input hash cache
+description: Plan package test reuse from a trusted green-results index without caching build artifacts.
+inputs:
+  enabled:
+    description: Opt in only for audited, independently reproducible package test invocations.
+    default: 'false'
+  context:
+    description: Stable non-secret identity of the repository, exact test recipe, target, runner image and non-Git inputs.
+    required: true
+  verified-index:
+    description: Path to an optional previously verified green index restored by the trusted caller.
+    default: ''
+outputs:
+  run-all:
+    description: When true, run the existing unfiltered test plan regardless of test-crates.
+    value: ${{ steps.plan.outcome == 'success' && steps.plan.outputs.run-all || 'true' }}
+  reason:
+    description: Why the plan used or did not use cached proof.
+    value: ${{ steps.plan.outputs.reason }}
+  test-crates:
+    description: JSON array of workspace packages without matching proof (empty may mean unknown if run-all is true).
+    value: ${{ steps.plan.outputs.test-crates || '[]' }}
+  skip-crates:
+    description: JSON array of workspace packages with matching green proof.
+    value: ${{ steps.plan.outputs.skip-crates || '[]' }}
+  candidate-index:
+    description: JSON with current digests; not proof until the caller verifies the exact test recipe.
+    value: ${{ steps.plan.outputs.candidate-index || '{}' }}
+runs:
+  using: composite
+  steps:
+    - id: plan
+      shell: bash
+      continue-on-error: true
+      env:
+        CI_HASH_ENABLED: ${{ inputs.enabled }}
+        CI_HASH_CONTEXT: ${{ inputs.context }}
+        CI_HASH_INDEX: ${{ inputs.verified-index }}
+      run: python3 "$GITHUB_ACTION_PATH/plan.py"
