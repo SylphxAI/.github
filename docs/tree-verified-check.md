@@ -62,3 +62,44 @@ outputs are `short-circuit=true`, `matched-commit` (the PR head SHA), `tree-sha`
 and `reason=tree_verified`. On a miss the first output is `false`, both SHA
 outputs are empty, and `reason` explains why (for example `non_merge_group`,
 `base_changed`, `tree_mismatch`, or `api_unavailable`).
+
+## Opt in: disjoint affected subtrees
+
+Set `allow-disjoint-subtrees: 'true'` only if **the skipped verdict is the
+conjunction of independently validated workspace members**. Both the PR head
+and the current base must have a fresh, trusted success for that same suite on
+their respective trees. The suite must enforce that all member inputs are
+inside the member, in its declared workspace dependencies, or in shared inputs
+unchanged across both sides. A convention alone is insufficient: relative
+imports, build scripts, workspace-wide tests, package-manager hooks and shared
+fixtures can read across member boundaries without a manifest edge. If the suite
+cannot enforce isolation, leave this option off. Do not opt global checks or the
+required aggregate job into this optimization.
+
+For this mode, run the action after a read-only checkout with full history on
+`merge_group` (`fetch-depth: 0`, `persist-credentials: false`). The checkout must
+contain the queue, PR head and current base commits; for squash queues the PR
+head may need to be fetched separately from the same repository's native PR
+ref. Missing objects are a miss; the verifier never fetches or runs repository
+code. The exact-tree path still needs no checkout. Disjoint mode requires
+Python 3.11+ and Git.
+
+On an exact-tree miss, the opt-in proof requires an open same-repository PR,
+a single merge base, and disjoint path deltas. The queue's change from the
+current base must exactly reproduce the PR's blob and mode transitions, with
+no conflict resolution or extra changes. The verifier derives a conservative
+workspace graph from the common ancestor's Git objects. It compares each
+side's directly changed members, their downstream dependents, and the inputs
+of all those affected members. Any overlap runs normal CI.
+
+Supported layouts are a virtual Cargo workspace or a `package.json` workspace
+with a literal member list or single-level `dir/*` patterns. The proof only
+accepts regular source under `src/`, `test/`, or `tests/` of a recognized member.
+Manifest, lock, workflow, config, root and unknown changes fail closed, as do
+mixed or ambiguous layouts, symlinks, submodules, missing Git/API evidence,
+unsupported dependency forms, and timeouts. The exact-tree check remains the
+default and takes priority even when this option is enabled.
+
+A disjoint hit returns `reason=disjoint_subtrees_verified`, `matched-commit`
+for the checked PR head, and `tree-sha` for the **queue** tree. Skip only on
+`short-circuit == 'true'`; all misses keep the existing CI path.

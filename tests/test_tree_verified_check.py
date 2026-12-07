@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import subprocess
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -203,3 +204,134 @@ class TreeVerifiedCheckTests(unittest.TestCase):
                 assert output.read_text().splitlines() == [
                     "short-circuit=false", "matched-commit=", "tree-sha=", "reason=api_unavailable",
                 ]
+
+
+class DisjointSubtreeTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.repo = Path(temp.name)
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.name", "CI")
+        self.git("config", "user.email", "ci@example.com")
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.repo, stderr=subprocess.PIPE,
+                                       text=True).strip()
+
+    def write(self, name, content):
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+
+    def commit(self):
+        self.git("add", ".")
+        self.git("commit", "-qm", "fixture")
+        return self.git("rev-parse", "HEAD")
+
+    def setup_workspace(self, *, rust=False, dependencies=None):
+        manifests = dependencies or {}
+        if rust:
+            self.write("Cargo.toml", '[workspace]\nmembers = ["packages/*"]\n'
+                        '[workspace.dependencies.core_alias]\npackage = "core"\npath = "packages/core"\n')
+        else:
+            self.write("package.json", json.dumps({"private": True, "workspaces": ["packages/*"]}))
+        for name in ("one", "two", "core"):
+            root = f"packages/{name}"
+            if rust:
+                self.write(f"{root}/Cargo.toml", f'[package]\nname = "{name}"\nversion = "0.1.0"\n'
+                           + manifests.get(name, ""))
+            else:
+                self.write(f"{root}/package.json", json.dumps({"name": name, **manifests.get(name, {})}))
+            self.write(f"{root}/src/a.ts", "baseline\n")
+        return self.commit()
+
+    def diverge(self, main_path="packages/one/src/a.ts", pr_path="packages/two/src/a.ts", extra=None):
+        self.git("branch", "feature")
+        self.write(main_path, "base edit\n")
+        base = self.commit()
+        self.git("switch", "-q", "feature")
+        self.write(pr_path, "PR edit\n")
+        source = self.commit()
+        self.git("switch", "-q", "main")
+        self.git("merge", "-q", "--squash", source)
+        if extra:
+            self.write(*extra)
+        return base, source, self.commit()
+
+    def proof(self, base, source, queue):
+        VERIFY.subtree_proof(self.repo, base, source, queue,
+                             self.git("rev-parse", f"{source}^{{tree}}"),
+                             self.git("rev-parse", f"{queue}^{{tree}}"))
+
+    def test_independent_members(self):
+        self.setup_workspace()
+        self.proof(*self.diverge())
+
+    def test_cargo_inherited_target_dev_dependency_overlaps(self):
+        self.setup_workspace(rust=True, dependencies={
+            "two": "[target.'cfg(unix)'.dev-dependencies]\ncore_alias.workspace = true\n",
+        })
+        with self.assertRaisesRegex(VERIFY.Miss, "affected_subtrees_overlap"):
+            self.proof(*self.diverge(main_path="packages/core/src/a.ts"))
+
+    def test_shared_provider_overlaps_through_npm_alias_and_local_path(self):
+        self.setup_workspace(dependencies={"one": {"dependencies": {"alias": "npm:core@^1"}},
+                                           "two": {"optionalDependencies": {"other": "file:../core"}}})
+        with self.assertRaisesRegex(VERIFY.Miss, "affected_subtrees_overlap"):
+            self.proof(*self.diverge())
+
+    def test_manifest_change_invalidates(self):
+        self.setup_workspace()
+        with self.assertRaisesRegex(VERIFY.Miss, "shared_or_unowned_change"):
+            self.proof(*self.diverge(pr_path="packages/two/package.json"))
+
+    def test_same_member_overlaps_even_on_different_files(self):
+        self.setup_workspace()
+        with self.assertRaisesRegex(VERIFY.Miss, "affected_subtrees_overlap"):
+            self.proof(*self.diverge(pr_path="packages/one/src/b.ts"))
+
+    def test_queue_delta_must_match_blob_transition(self):
+        self.setup_workspace()
+        with self.assertRaisesRegex(VERIFY.Miss, "queue_delta_mismatch"):
+            self.proof(*self.diverge(extra=("packages/two/src/a.ts", "queue edit\n")))
+
+    def test_shallow_checkout_falls_back(self):
+        self.setup_workspace()
+        commits = self.diverge()
+        (self.repo / ".git/shallow").write_text(commits[2] + "\n")
+        with self.assertRaisesRegex(VERIFY.Miss, "git_proof_unavailable"):
+            self.proof(*commits)
+
+    def test_evaluate_requires_opt_in_and_both_fresh_checks(self):
+        self.setup_workspace()
+        base, source, queue = self.diverge()
+        source_tree = self.git("rev-parse", f"{source}^{{tree}}")
+        queue_tree = self.git("rev-parse", f"{queue}^{{tree}}")
+        env, responses, _, _ = make_scenario(self.repo)
+        env.update(GITHUB_WORKSPACE=str(self.repo), GITHUB_SHA=queue)
+        path = Path(env["GITHUB_EVENT_PATH"])
+        event = json.loads(path.read_text())
+        event["merge_group"].update(head_sha=queue, base_sha=base)
+        path.write_text(json.dumps(event))
+        responses[PULL_PATH]["head"] = {"sha": source, "repo": {"full_name": REPO}}
+        responses[PULL_PATH]["base"]["sha"] = base
+        responses[BRANCH_PATH]["object"]["sha"] = base
+        responses[f"{ROOT}/git/commits/{queue}"] = commit(queue, queue_tree, base)
+        responses[f"{ROOT}/git/commits/{source}"] = commit(source, source_tree)
+        responses[f"{ROOT}/commits/{source}/check-runs"] = {
+            "total_count": 1, "check_runs": [dict(check(), head_sha=source)],
+        }
+        base_path = f"{ROOT}/commits/{base}/check-runs"
+        responses[base_path] = {"total_count": 0, "check_runs": []}
+
+        def get(path):
+            return responses[urlsplit(path).path]
+
+        assert VERIFY.evaluate(env, get, NOW) == ("false", "", "", "tree_mismatch")
+        env["CHECK_ALLOW_DISJOINT"] = "true"
+        assert VERIFY.evaluate(env, get, NOW) == ("false", "", "", "no_green_check_for_base")
+        responses[base_path] = {"total_count": 1, "check_runs": [dict(check(), head_sha=base)]}
+        assert VERIFY.evaluate(env, get, NOW) == ("true", source, queue_tree, "disjoint_subtrees_verified")
+        responses[base_path]["check_runs"][0]["conclusion"] = "failure"
+        assert VERIFY.evaluate(env, get, NOW) == ("false", "", "", "no_green_check_for_tree")
