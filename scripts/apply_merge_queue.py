@@ -1,52 +1,8 @@
 #!/usr/bin/env python3
-"""Converge the merge queue and review rules of every repository ruleset on policy/merge-queue.json.
+"""Read-only legacy merge-queue diagnostics; Direct-Trunk retires apply and rollback.
 
-GitHub does not accept a `merge_queue` rule in an organization or enterprise
-ruleset (REST: only the repository rule schema carries it; docs: "Require merge
-queue ... is not available for rulesets created at the organization level"), so
-the queue is configured once per repository. This file's policy is the one
-source, and this tool is how it reaches every repository.
-
-Policy: docs/merge-queue-settings.md. Dry-run is the default; nothing is written
-without --apply.
-
-  scripts/apply_merge_queue.py                     # dry-run diff of every repository
-  scripts/apply_merge_queue.py --dry-run --json    # the same, machine-readable
-  scripts/apply_merge_queue.py --repo SylphxAI/.github
-  scripts/apply_merge_queue.py --repo SylphxAI/.github --only-check pr-metadata
-  scripts/apply_merge_queue.py --apply --backup-dir DIR [--repo ORG/NAME ...]
-  scripts/apply_merge_queue.py --rollback DIR      # put the saved merge_queue parameters back
-  scripts/apply_merge_queue.py --check             # exit 1 when any ruleset drifts
-  scripts/apply_merge_queue.py --audit-bypasses [--enterprise SLUG ...] [--org ORG ...]
-
-What it manages: merge_queue parameters, the pull_request approving review
-count and extra-approval flag, empty required_status_checks rule removal, and
-the App bindings of explicitly scoped policy required_checks.
-`require_extra_approval_for_unattributed_changes` adds one approving review when
-a pull request carries commits GitHub cannot attribute to a user (every desk
-App's), so it would hold every bot pull request for an approval `ci-ok` already
-made; the policy converges it to false. Empty `required_status_checks: []` rules
-inside a ruleset carrying another rule enforce nothing and are pruned. Non-empty
-required checks are additive: unrelated checks and every other ruleset field are
-preserved except for administrator break-glass convergence. `--audit-bypasses` reads REST ruleset details and fails closed when
-`bypass_actors` is missing/redacted or not the approved administrator list.
-Inherited organization or enterprise rulesets are reported and never written.
-The repository baseline can also update default-only approval parameters;
-serialize writes by these two tools (each PUT replaces the ruleset body).
-The strict flag is converged to false on rulesets carrying a merge queue;
-non-queue rulesets retain their strict flag. The fast gate is reported fleet-wide, but checks are changed
-only on the declared repository/ruleset ID/name targets. Before adding a gate,
-follow the first-check bootstrap in docs/merge-queue-settings.md. Rollback restores queue parameters only; required-check
-recovery uses the saved before object and a supported ruleset update.
-
-Reads are one GraphQL query per 100 repositories of an organization, then one
-custom-property read per selected, non-excluded repository, and one ruleset-
-detail read per selected, non-excluded repository ruleset (its bypass list and extra-approval flag are
-not in the GraphQL schema).
-Delivered repositories and unreadable delivery properties are excluded before
-planning, so they cost no detail read and no write. Writes are paced one second
-apart, are read back, and stop at the first HTTP 403.
---apply refuses an existing backup; --rollback restores only queue parameters.
+Historical queue parameters are retained for diagnostic comparison, not as the
+fleet's desired admission policy. Use --audit-bypasses for break-glass reports.
 """
 from __future__ import annotations
 
@@ -274,6 +230,8 @@ class Gh:
         return data["data"]
 
     def rest(self, path: str, method: str = "GET", body: dict | None = None) -> dict:
+        if method != "GET" or body is not None:
+            raise RuntimeError("Direct-Trunk: merge-queue transport is read-only")
         cmd = ["gh", "api", "-X", method, path] + (["--input", "-"] if body is not None else [])
         result = subprocess.run(cmd, input=json.dumps(body) if body is not None else None, capture_output=True, text=True, timeout=60)
         if result.returncode != 0:
@@ -761,6 +719,8 @@ def main(argv: list[str] | None = None, gh=None) -> int:
     ap.add_argument("--check", action="store_true", help="exit 1 when any ruleset drifts")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
+    if gh is None and (args.apply or args.rollback):
+        ap.error("Direct-Trunk: merge-queue apply and rollback are retired")
     if args.only_check is not None and (len(args.repo) != 1 or args.rollback or args.audit_bypasses):
         ap.error("--only-check requires exactly one --repo and cannot be used with --rollback or --audit-bypasses")
     gh = gh or Gh()

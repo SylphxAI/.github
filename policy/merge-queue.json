@@ -1,6 +1,13 @@
 {
-  "version": 2,
-  "doc": "docs/merge-queue-settings.md. The one source for merge queue settings, approving review count and explicitly scoped required checks. Applied by scripts/apply_merge_queue.py (dry-run by default). Required checks follow the scoped first-check bootstrap in that document for an existing queue with no required contexts.",
+  "version": 3,
+  "doc": "Direct-Trunk is the fleet default. The settings below are historical reference for read-only merge-queue audits, not desired branch admission settings.",
+  "trunk_policy": {
+    "mode": "direct-trunk",
+    "branch": "main",
+    "integrity_rules": ["deletion", "non_fast_forward"],
+    "admission_rules": [],
+    "hands_off": {"repos": ["SylphxAI/bgca"], "sylphx_delivery": "delivered"}
+  },
   "orgs": [
     "SylphxAI",
     "Cubeage",
