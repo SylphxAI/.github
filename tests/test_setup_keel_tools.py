@@ -24,13 +24,15 @@ FAKE_CARGO = r"""#!/usr/bin/env bash
 set -euo pipefail
 echo "$*" >> "$CARGO_LOG"
 if [ -n "${CARGO_ARGV_LOG:-}" ]; then printf '%s\0' "$@" >> "$CARGO_ARGV_LOG"; fi
-root=""; version=""; path=""; crate=""
+root=""; version=""; path=""; crate=""; registry=""; config=""
 shift  # install
 while [ $# -gt 0 ]; do
   case "$1" in
     --root) root="$2"; shift 2 ;;
     --version) version="$2"; shift 2 ;;
     --path) path="$2"; shift 2 ;;
+    --registry) registry="$2"; shift 2 ;;
+    --config) config="$2"; shift 2 ;;
     --locked) shift ;;
     *) crate="$1"; shift ;;
   esac
@@ -43,6 +45,12 @@ if [ "$crate" = wasm-bindgen-cli ]; then
   [ "${FAIL_BINDGEN:-}" != 1 ] || exit 1
 elif [ "$crate" = sylphx-keel-cli ]; then
   [ -z "$path" ]
+  if [ "$registry" = sylphx-private ] \
+    && [ -z "${CARGO_REGISTRIES_SYLPHX_PRIVATE_INDEX:-}" ] \
+    && ! grep -Fq '[registries.sylphx-private]' "${config:-/dev/null}"; then
+    echo 'error: registry index was not found in any configuration: sylphx-private' >&2
+    exit 101
+  fi
   have="${INSTALLED_KEEL_VERSION:-${version#=}}"
   printf '#!/bin/sh\necho "keel %s"\n' "$have" > "$root/bin/keel"
   chmod +x "$root/bin/keel"
@@ -104,7 +112,8 @@ class InstallerTest(unittest.TestCase):
                     "CARGO_LOG": str(self.cargo_log), "CARGO_ARGV_LOG": str(self.cargo_argv_log),
                     "KEEL_REPO": str(self.keel_repo),
                     "RUNNER_TEMP": str(base / "runner"), "GITHUB_PATH": str(self.github_path)}
-        for k in ("KEEL_PIN", "KEEL_PIN_FILE", "WASM_BINDGEN", "CARGO_LOCK", "KEEL_SRC", "KEEL_FEATURES"):
+        for k in ("KEEL_PIN", "KEEL_PIN_FILE", "WASM_BINDGEN", "CARGO_LOCK", "KEEL_SRC", "KEEL_FEATURES",
+                  "KEEL_REGISTRY", "CARGO_REGISTRIES_SYLPHX_PRIVATE_INDEX"):
             self.env.pop(k, None)
 
     def tearDown(self):
@@ -128,6 +137,61 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(self.builds()), 1)
         self.assertIn("from cache", r.stdout)
+
+    def test_auto_routes_registry_versions_numerically(self):
+        for pin, registry in (("0.1.7447", "crates-io"), ("0.1.7448", "crates-io"),
+                              ("0.1.7449", "sylphx-private"), ("0.1.7548", "sylphx-private"),
+                              ("0.0.10000", "crates-io"), ("0.2.0", "sylphx-private"),
+                              ("1.0.0", "sylphx-private"), ("0.01.07448", "crates-io"),
+                              ("0.1.18446744073709551616", "sylphx-private")):
+            with self.subTest(pin=pin):
+                result = self.run_installer("key", "distribution", KEEL_PIN=pin)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), registry)
+        public = self.run_installer("install", str(self.root), KEEL_PIN="0.1.7448", WASM_BINDGEN="none")
+        self.assertEqual(public.returncode, 0, public.stderr)
+        self.assertIn("--registry crates-io", self.builds()[0])
+
+    def test_private_cli_uses_project_cargo_config_and_never_uses_public_registry(self):
+        config = self.title / ".cargo/config.toml"
+        config.parent.mkdir()
+        config.write_text('[registries.sylphx-private]\nindex = "sparse+https://example.test/"\n')
+        result = self.run_installer("install", str(self.root), KEEL_PIN="0.1.7548", WASM_BINDGEN="none")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.builds()), 1)
+        self.assertIn("sylphx-keel-cli --version =0.1.7548 --locked", self.builds()[0])
+        self.assertIn(f"--registry sylphx-private --config {config}", self.builds()[0])
+        self.assertTrue((self.root / "bin/keel").is_file())
+
+    def test_explicit_private_cannot_reuse_same_version_public_install(self):
+        env = {"KEEL_PIN": "0.1.7448", "WASM_BINDGEN": "none"}
+        public_key = self.run_installer("key", "keel", **env).stdout
+        result = self.run_installer("install", str(self.root), **env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        env.update(KEEL_REGISTRY="sylphx-private", CARGO_REGISTRIES_SYLPHX_PRIVATE_INDEX="sparse+https://example.test/")
+        self.assertNotEqual(self.run_installer("key", "keel", **env).stdout, public_key)
+        result = self.run_installer("install", str(self.root), **env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.builds()), 2)
+        self.assertIn("--registry sylphx-private", self.builds()[-1])
+
+    def test_unconfigured_private_registry_fails_without_fallback_or_stamp(self):
+        result = self.run_installer("install", str(self.root), KEEL_PIN="0.1.7548", WASM_BINDGEN="none")
+        self.assertEqual(result.returncode, 101, result.stderr)
+        self.assertIn("registry index was not found", result.stderr)
+        self.assertIn("Configure the sylphx-private Cargo index and read credentials", result.stderr)
+        self.assertEqual(len(self.builds()), 1)
+        self.assertIn("--registry sylphx-private", self.builds()[0])
+        self.assertFalse((self.root / "keel/stamp").exists())
+        self.assertFalse((self.root / "stamp").exists())
+        self.assertFalse(self.github_path.exists())
+
+    def test_rejects_bad_registry_and_private_with_source_commit(self):
+        for registry, diagnostic in (("crates-io", "unsupported Keel registry"),
+                                     ("sylphx-private", "requires an exact x.y.z Keel pin")):
+            result = self.run_installer("key", KEEL_REGISTRY=registry)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(diagnostic, result.stderr)
 
     def test_registry_wrong_version_is_never_stamped_or_exposed(self):
         r = self.run_installer("install", str(self.root), KEEL_PIN="0.1.5938", WASM_BINDGEN="none",
@@ -251,6 +315,14 @@ class InstallerTest(unittest.TestCase):
             "${{ steps.key.outputs.root }}/" + directory)
             for operation in ("restore", "save")
             for tool, directory in (("keel", "keel"), ("bindgen", "wasm-bindgen"))])
+
+    def test_private_payloads_are_not_shared_via_actions_cache(self):
+        steps = yaml.safe_load((ACTION / "action.yml").read_text())["runs"]["steps"]
+        caches = [step for step in steps if step.get("uses", "").startswith("actions/cache/")]
+        for step in caches:
+            excludes_private = "steps.key.outputs.distribution != 'sylphx-private'" in step["if"]
+            self.assertEqual(excludes_private, "bindgen" not in step["with"]["key"]
+                             or "toolchain" in step["with"]["key"])
 
     def test_release_toolchain_cache_wraps_setup_and_saves_before_pack(self):
         action = yaml.safe_load((ACTION / "action.yml").read_text())
