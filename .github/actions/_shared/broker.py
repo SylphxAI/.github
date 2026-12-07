@@ -30,7 +30,7 @@ def mask(value):
 PROPAGATION_RETRY_SECONDS = 2
 
 
-def request(url, *, token=None, body=None, allow_propagation=False):
+def request(url, *, stage, token=None, body=None, allow_propagation=False):
     """Secrets travel only on stdin, never argv, URL, stderr or retry logs."""
     config = []
     if token:
@@ -44,34 +44,41 @@ def request(url, *, token=None, body=None, allow_propagation=False):
         if allow_propagation:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise ExchangeError('credential endpoint refused or returned invalid JSON; request was not retried')
+                raise ExchangeError(f'{stage}: readiness window elapsed')
             max_time = min(60, max(1, remaining))
-        args = ['curl', '-sS', '--max-time', str(max_time), '--url', url, '-K', '-', '--write-out', '\n%{http_code}']
+        # -q must be first: ignore runner curlrc, which could enable redirects or retries.
+        args = ['curl', '-q', '-sS', '--max-time', str(max_time), '--url', url,
+                '-K', '-', '--write-out', '\n%{http_code}']
         if body is not None:
             args += ['--request', 'POST']
-        result = subprocess.run(args, input=stdin_payload, text=True, capture_output=True, timeout=max_time + 5)
-        if result.returncode:
-            raise ExchangeError('credential exchange failed at the network; request was not retried')
         try:
-            raw, status = result.stdout.rsplit('\n', 1)
-            data = json.loads(raw)
-            status_code = int(status)
-            if not isinstance(data, dict):
-                raise ValueError()
-        except (ValueError, TypeError):
-            # Provider error bodies can reflect credentials; do not print them.
-            raise ExchangeError('credential endpoint refused or returned invalid JSON; request was not retried') from None
-        if status_code == 200:
-            return data
-        if (allow_propagation and status_code == 401
-                and data.get('code') in PROPAGATION_CODES
-                and time.monotonic() < deadline):
-            wait_seconds = min(PROPAGATION_RETRY_SECONDS, max(0, deadline - time.monotonic()))
-            if wait_seconds > 0:
-                time.sleep(wait_seconds)
-            if time.monotonic() < deadline:
-                continue
-        raise ExchangeError('credential endpoint refused or returned invalid JSON; request was not retried')
+            result = subprocess.run(args, input=stdin_payload, text=True, capture_output=True, timeout=max_time + 5)
+        except (OSError, subprocess.TimeoutExpired, UnicodeError):
+            raise ExchangeError(f'{stage}: transport failure') from None
+        if result.returncode:
+            raise ExchangeError(f'{stage}: transport failure')
+        raw, _, status = result.stdout.rpartition('\n')
+        if not re.fullmatch(r'[1-5][0-9]{2}', status):
+            raise ExchangeError(f'{stage}: invalid HTTP status')
+        status_code = int(status)
+        if status_code == 200 or (allow_propagation and status_code == 401):
+            try:
+                data = json.loads(raw)
+            except (ValueError, RecursionError):
+                data = None
+            if status_code == 200:
+                if not isinstance(data, dict):
+                    raise ExchangeError(f'{stage}: invalid JSON object (HTTP 200)')
+                return data
+            # Only the existing explicit pre-admission propagation rejection is retryable.
+            if (isinstance(data, dict) and data.get('code') in PROPAGATION_CODES
+                    and time.monotonic() < deadline):
+                wait_seconds = min(PROPAGATION_RETRY_SECONDS, max(0, deadline - time.monotonic()))
+                if wait_seconds > 0:
+                    time.sleep(wait_seconds)
+                if time.monotonic() < deadline:
+                    continue
+        raise ExchangeError(f'{stage}: HTTP {status_code}')
 
 
 def validate(api_url, policy, repository, permissions, read_only):
@@ -95,12 +102,12 @@ def access(api_url, ci_name, org=''):
     token = os.environ.get('ACTIONS_ID_TOKEN_REQUEST_TOKEN', '')
     if not url or not token:
         raise ExchangeError('no Actions OIDC request URL/token: caller must grant id-token: write')
-    oidc = request(url + ('&' if '?' in url else '?') + 'audience=sylphx-access', token=token).get('value')
+    oidc = request(url + ('&' if '?' in url else '?') + 'audience=sylphx-access', stage='GitHub OIDC request', token=token).get('value')
     if not isinstance(oidc, str) or not oidc:
         raise ExchangeError('GitHub OIDC request returned no token; id-token: write is required')
     mask(oidc)
     body = {'org': org, 'name': ci_name, 'token': oidc} if org else {'name': ci_name, 'token': oidc}
-    issued = request(api_url.rstrip('/') + '/v1/access/github/token', body=body)
+    issued = request(api_url.rstrip('/') + '/v1/access/github/token', stage='Access token issuance', body=body)
     key = issued.get('api_key')
     if not isinstance(key, str) or not key or any(ord(c) < 33 or ord(c) > 126 for c in key):
         raise ExchangeError('no Access key: check exact [[ci]] declaration and signed workflow authority')
@@ -122,7 +129,7 @@ def exchange(api_url, policy, repository, permissions, read_only=False, ci_name=
     body = {'repositories': [repository]}
     if permissions:
         body['permissions'] = permissions
-    result = request(api_url.rstrip('/') + '/v1/' + policy + ':' + method, token=key, body=body, allow_propagation=True)
+    result = request(api_url.rstrip('/') + '/v1/' + policy + ':' + method, stage='Broker exchange', token=key, body=body, allow_propagation=True)
     token = result.get('token')
     if not isinstance(token, str) or not token or any(ord(c) < 33 or ord(c) > 126 for c in token):
         raise ExchangeError('no installation token from Broker')
@@ -152,8 +159,8 @@ def exchange(api_url, policy, repository, permissions, read_only=False, ci_name=
     if app_slug:
         if not re.fullmatch(r'[a-z0-9][a-z0-9-]*', app_slug):
             raise ExchangeError('invalid app-slug')
-        app = request('https://api.github.com/apps/' + app_slug)
-        if app.get('slug') != app_slug or str(app.get('id')) != result['issuer'].split('/')[1]:
-            raise ExchangeError('App slug does not match the Broker issuer')
+        app = request('https://api.github.com/apps/' + app_slug, stage='GitHub App slug lookup', token=token)
+        if app.get('slug') != app_slug or type(app.get('id')) is not int or str(app['id']) != result['issuer'].split('/')[1]:
+            raise ExchangeError('GitHub App slug lookup: App slug or ID does not match the Broker issuer')
     result['app-slug'] = app_slug
     return result

@@ -36,7 +36,7 @@ inputs:
     required: false
     default: 'false'
   app-slug:
-    description: Optional bot slug, checked against the returned issuer via public GitHub App metadata.
+    description: Optional bot slug, checked against the returned issuer via GitHub App metadata using the exchanged installation token.
     required: false
     default: ''
   expected-issuer:

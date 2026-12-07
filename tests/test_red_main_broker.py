@@ -227,7 +227,7 @@ class ExchangeTests(unittest.TestCase):
                                 if name.startswith('other-401'):
                                     self.assertIn('UNAUTHENTICATED', output)
                             else:
-                                self.assertIn('request was not retried', output)
+                                self.assertIn('token=\nfailure=Broker exchange: HTTP 401\n', output)
                         for secret in ('private-propagation-detail',):
                             self.assertNotIn(secret, log + output)
 
@@ -249,7 +249,7 @@ class ExchangeTests(unittest.TestCase):
                     self.assertEqual(code, 0 if accepted or soft_fail == 'true' else 1, log)
                     self.assertEqual('token=ghs_install\n' in output, accepted, log)
                     if not accepted:
-                        self.assertIn('token=\nfailure=credential endpoint refused', output)
+                        self.assertIn('token=\nfailure=Broker exchange: HTTP 401\n', output)
                     self.assertEqual(sleeps[0], 60)
                     self.assertEqual(sleeps[1:90], [2] * 89)
                     if accepted:
@@ -392,8 +392,9 @@ class ExchangeTests(unittest.TestCase):
                     self.assertEqual(code, 0 if soft_fail == 'true' else 1)
                     self.assertEqual(len(wire), 4)
                     self.assertNotIn('private-provider-secret', log + output)
-                    self.assertIn('request was not retried', log)
-                    self.assertIn('token=\nfailure=', output)
+                    reason = f"Broker exchange: HTTP {refusal['_http']}"
+                    self.assertIn(f'::error::{reason}\n', log)
+                    self.assertIn(f'token=\nfailure={reason}\n', output)
 
     def test_broker_exchange_retries_only_key_not_yet_propagated_within_margin(self):
         for prop_code in ('key_not_yet_propagated', 'NOT_YET_PROPAGATED'):
@@ -434,7 +435,7 @@ class ExchangeTests(unittest.TestCase):
 
     def test_access_org_refusal_or_foreign_key_never_falls_back(self):
         refused = {'/v1/access/github/token': {'_http': 403, 'code': 'PERMISSION_DENIED'}}
-        for data, reason in ((replies(**refused), 'request was not retried'),
+        for data, reason in ((replies(**refused), 'Access token issuance: HTTP 403'),
                              (federated_replies('org_fs01other'), 'another org than access-org')):
             with self.subTest(reason=reason):
                 code, log, output, wire = run_script(data, env(BROKER_ACCESS_ORG=ACCESS_ORG))
