@@ -675,7 +675,7 @@ class GitTest(unittest.TestCase):
             "api.identity.sylphx.com": "api.sylphx.com", "api.commerce.sylphx.com": "api.sylphx.com",
             "api.compute.sylphx.com": "api.sylphx.com", "api.data.sylphx.com": "api.sylphx.com",
             "api.events.sylphx.com": "api.sylphx.com", "api.observability.sylphx.com": "api.sylphx.com",
-            "api.sandboxes.sylphx.com": "api.sylphx.com", "api.sandboxes.sylphx.net": "api.sylphx.com",
+            "api.sandboxes.sylphx.com": "api.sylphx.com",
             "sandboxes.sylphx.net": "api.sylphx.com", "models.sylphx.ai": "sylphx.ai",
             "api.models.sylphx.ai": "sylphx.ai", "registry-v2.sylphx.com": "registry.sylphx.com",
             "registry.sylphx.net": "registry.sylphx.com",
@@ -687,6 +687,7 @@ class GitTest(unittest.TestCase):
         for host, replacement in retired.items():
             self.assertIn(f"{host} (+1). Use {replacement} instead.", output)
         head = self.commit({"config/domains": "\n".join(("https://accounts.identity.sylphx.com",
+                           "https://api.sandboxes.sylphx.net:443/v1/tunnels/canary/3000",
                            "https://sub.api.data.sylphx.com", "https://api.data.sylphx.com.example",
                            "https://not-api.data.sylphx.com", "https://api.data.sylphx.com-next"))})
         rc, output = self.check(base, head)
