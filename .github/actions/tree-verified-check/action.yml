@@ -1,5 +1,5 @@
 name: tree-verified-check
-description: Reuse a fresh, trusted PR check only for an identical merge-queue Git tree.
+description: Reuse a fresh, trusted PR check for an identical merge-queue tree or explicitly enabled disjoint subtrees.
 inputs:
   check-name:
     description: Exact name of the trusted check that verifies the PR head tree.
@@ -10,18 +10,21 @@ inputs:
   max-age-minutes:
     description: Maximum age in whole minutes of the successful check.
     default: '120'
+  allow-disjoint-subtrees:
+    description: Opt into reuse across disjoint dependency closures of independently tested workspace members.
+    default: 'false'
   token:
     description: Token with contents, pull-requests and checks read access.
     default: ${{ github.token }}
 outputs:
   short-circuit:
-    description: Whether the fresh exact-tree proof allows reuse.
+    description: Whether the fresh tree or disjoint-subtree proof allows reuse.
     value: ${{ steps.verify.outputs.short-circuit }}
   matched-commit:
     description: Verified PR head SHA, or empty on a miss.
     value: ${{ steps.verify.outputs.matched-commit }}
   tree-sha:
-    description: Verified Git tree SHA, or empty on a miss.
+    description: Verified merge-queue Git tree SHA, or empty on a miss.
     value: ${{ steps.verify.outputs.tree-sha }}
   reason:
     description: Machine-readable result of verification.
@@ -36,6 +39,7 @@ runs:
         CHECK_NAME: ${{ inputs.check-name }}
         CHECK_APP_ID: ${{ inputs.app-id }}
         CHECK_MAX_AGE: ${{ inputs.max-age-minutes }}
+        CHECK_ALLOW_DISJOINT: ${{ inputs.allow-disjoint-subtrees }}
         CHECK_TOKEN: ${{ inputs.token }}
       run: |
         if ! python3 -I "$ACTION_PATH/verify.py"; then
