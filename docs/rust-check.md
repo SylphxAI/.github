@@ -58,3 +58,51 @@ token in `.git/config`.
 
 Git's [`http.extraHeader` contract](https://github.com/git/git/blob/0ffa3e35c7c82ab8d0de226149fb03b3f7674d05/Documentation/config/http.adoc)
 (read 2026-11-06) defines an empty value as resetting the extra-header list.
+
+## Private Keel / `sylphx-private` (sparse index)
+
+In the starter's `jobs.check`, opt in as follows. Keep the existing dispatch
+inputs and `run-name` so `sylphx build check` can follow the run.
+
+```yaml
+check:
+  permissions:
+    contents: read
+    id-token: write
+  uses: SylphxAI/.github/.github/workflows/rust-check.yml@main
+  with:
+    ref: ${{ inputs.ref }}
+    packages: ${{ inputs.packages }}
+    tests: ${{ inputs.tests }}
+    workspace: ${{ inputs.workspace }}
+    private-cargo: true
+    private-cargo-trust-policy: ${{ vars.PRIVATE_CARGO_TRUST_POLICY }}
+    private-cargo-ci-name: ${{ vars.PRIVATE_CARGO_CI_NAME }}
+    private-cargo-access-org: ${{ vars.PRIVATE_CARGO_ACCESS_ORG }}
+    private-cargo-setup-keel: true
+```
+
+Set `PRIVATE_CARGO_TRUST_POLICY` to the provisioned
+`orgs/{org}/trust_policies/{policy}`. When using a tenant-managed Access policy,
+set `PRIVATE_CARGO_ACCESS_ORG` to its canonical `org_…` ID and
+`PRIVATE_CARGO_CI_NAME` to the declaration name. For static `[[ci]]`, omit the
+Access org; the CI name defaults to the trust policy ID. The policy must
+explicitly authorize the calling repository/workflow (including cross-org
+callers) and grant contents-read on the index. `id-token: write` alone grants
+no index access. Only use this workflow with trusted refs: Cargo executes
+code from the checked-out tree, and the token is available to Cargo processes.
+
+`private-cargo-repository` defaults to `SylphxAI/cargo-index`; set it to another
+`OWNER/REPO` to serve the sparse index from that repository's `main` branch.
+The resulting index URL must match the registry source in `Cargo.lock`. The
+workflow supplies the index, `cargo:token` provider, and `Bearer` credential
+only to the Cargo/Keel steps. For dependency resolution alone, omit
+`private-cargo-setup-keel`. Enable it when the workspace needs tools: it reads
+`KEEL_PIN` (e.g. `0.1.7548`) and `Cargo.lock` relative to `workspace`.
+
+Without a Broker policy, omit the three Broker inputs and explicitly pass
+`secrets: { PRIVATE_CARGO_TOKEN: '${{ secrets.PRIVATE_CARGO_TOKEN }}' }` beside
+`with:`. This must be a raw read-only GitHub token scoped to the index. A failed
+Broker exchange never falls back to this secret. Do not combine this sparse
+mode with `registry` (the existing reader App mode); `git-deps` can still be
+used independently. Nothing changes for callers that leave `private-cargo` off.
