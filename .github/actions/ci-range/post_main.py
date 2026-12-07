@@ -28,7 +28,11 @@ ACTIONS_APP_ID = 15368
 # after required work. A plain cancellation, including a cancelled sibling, is
 # not evidence of failure. Keep the caller's YAML anchor name byte-identical.
 FAIL_FAST_STEP = "Cancel failed current run"
+PAGE_SIZE = 100
 PAGE_LIMIT = 5
+# Jobs include step details; large responses can time out upstream with a 502.
+JOB_PAGE_SIZE = 30
+JOB_PAGE_LIMIT = (PAGE_LIMIT * PAGE_SIZE + JOB_PAGE_SIZE - 1) // JOB_PAGE_SIZE
 RUN_PAGE_LIMIT = 50  # 5,000 retained runs of one workflow.
 WALK_LIMIT = 200
 
@@ -305,21 +309,24 @@ def full_push(run, repo, branch, workflow, sha=None):
     return producer_origin(run, repo, branch, workflow, sha) == "eligible"
 
 
-def paged(path, key, reader=None, limit=PAGE_LIMIT):
+def paged(path, key, reader=None, limit=None):
     """Require complete counted coverage; adapters may supply a counted reader."""
     reader = api if reader is None else reader
+    page_size = JOB_PAGE_SIZE if key == "jobs" else PAGE_SIZE
+    if limit is None:
+        limit = JOB_PAGE_LIMIT if key == "jobs" else PAGE_LIMIT
     rows = []
     total = None
     identities = set()
     for page in range(1, limit + 1):
-        body = reader(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")
+        body = reader(f"{path}{'&' if '?' in path else '?'}per_page={page_size}&page={page}")
         count = body.get("total_count") if isinstance(body, dict) else None
         batch = body.get(key) if isinstance(body, dict) else None
         if type(count) is not int or count < 0 or not isinstance(batch, list):
             raise ValueError(f"{key} history envelope unavailable")
         if total is None:
             total = count
-        if count != total or len(batch) != min(100, max(0, total - len(rows))):
+        if count != total or len(batch) != min(page_size, max(0, total - len(rows))):
             raise ValueError(f"{key} history count/page inconsistent")
         for row in batch:
             if not isinstance(row, dict) or not positive_id(row.get("id")) or row["id"] in identities:
