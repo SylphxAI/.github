@@ -123,9 +123,7 @@ jobs:
           CI_TEST_VITEST_BIN: ${{ runner.temp }}/ci-test-runners/node_modules/.bin/vitest
           CI_TEST_REQUIRE_RUNNERS: '1'
           CARGO_TARGET_DIR: ${{ runner.temp }}/consumer-target
-        run: python -m unittest discover -s tests
-      - name: Artifact, PR reuse, reconciliation and diff ratchet contracts
-        run: python -m pytest -q tests/test_artifact_image_publish.py tests/test_ci_range_pr_reuse.py tests/test_reconcile_repo_baseline.py tests/test_hq_ratchets.py
+        run: python -m pytest -q tests
       - name: Prepare Keel tools cache consumer
         run: |
           python3 - <<'PYTHON'
