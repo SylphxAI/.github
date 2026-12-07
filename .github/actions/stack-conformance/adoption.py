@@ -196,7 +196,8 @@ def source_profile(tree):
         declarations = {
             "PR_RUNNER", "TRUNK_CANCEL", "CRATE_GROWTH", "TEST_BINARY_BLOAT",
             "MIGRATION_NAME", "HARDCODED_MERGE_RUNNER", "PR_LABEL_RUNNER_ROUTING",
-            "PUBLIC_ONLY_JOB_GATE",
+            "PUBLIC_ONLY_JOB_GATE", "SYLPHX_MIGRATE_LINT_PARITY",
+            "DUAL_MIGRATION_DIRS", "UNBOUNDED_DUAL_TRACK",
         }
         rules |= {node.value.value for node in ast.parse(line_sources["delivery_ratchets"]).body
                   if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)

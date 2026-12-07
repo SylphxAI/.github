@@ -12,6 +12,9 @@ STD2 = "org:standards/architecture-isolation-security-and-custody-paper"
 CRONJOB_BOUNDS_RULE = "k8s-cronjob-bounds-required"
 OPT_OUT_TTL_RULE = "product-standard-opt-out-ttl"
 OPT_OUT_MAX_DAYS = 90
+COMMERCIAL_GATE = "autonomous_commercial_os"
+COMMERCIAL_OPT_OUT_MAX_DAYS = 30
+COMMERCIAL_MIN_HOLDOUT_PCT = 5
 POSITIVE_INT = re.compile(r"^[1-9]\d*$")
 NON_NEGATIVE_INT = re.compile(r"^\d+$")
 TOML_TOKENS = re.compile(r'"""(?:\\[\s\S]|[^"\\]|"(?!"")|""(?!"))*""""{0,2}'
@@ -365,6 +368,24 @@ def product_standard_findings(text, previous, added):
     if not isinstance(prev_data, dict):
         prev_data = {}
 
+    commercial = data.get("commercial")
+    prev_commercial = prev_data.get("commercial")
+    if commercial is not None and commercial != prev_commercial:
+        comm_line = next((n for n, raw in enumerate(text.splitlines(), 1) if re.match(r"^\s*\[\s*commercial\s*\]", raw)), 1)
+        if not isinstance(commercial, dict):
+            yield comm_line, OPT_OUT_TTL_RULE, "[commercial] must be a TOML table declaring growth_level (0|1|2) (R&D Std 1 G0.8, HQ #965)."
+        else:
+            lvl = commercial.get("growth_level")
+            if isinstance(lvl, bool) or not isinstance(lvl, int) or lvl not in (0, 1, 2):
+                yield comm_line, OPT_OUT_TTL_RULE, "[commercial].growth_level must be integer 0, 1, or 2 (R&D Std 1 G0.8, HQ #965)."
+            elif lvl >= 1:
+                holdout = commercial.get("holdout_pct_min")
+                if holdout is None or isinstance(holdout, bool) or not isinstance(holdout, int) or holdout < COMMERCIAL_MIN_HOLDOUT_PCT:
+                    yield comm_line, OPT_OUT_TTL_RULE, (
+                        f"[commercial].holdout_pct_min must be an integer >= {COMMERCIAL_MIN_HOLDOUT_PCT} when growth_level >= 1 "
+                        f"(R&D Std 1 G0.8, HQ #965)."
+                    )
+
     gates = _opt_out_gates(data)
     opt_outs = data.get("opt_outs") if isinstance(data.get("opt_outs"), dict) else {}
     candidates = sorted(set(gates) | set(opt_outs))
@@ -379,10 +400,11 @@ def product_standard_findings(text, previous, added):
         if not (changed or touched):
             continue
         line = section_lines.get(gate) or g_line or 1
+        max_days = COMMERCIAL_OPT_OUT_MAX_DAYS if gate == COMMERCIAL_GATE else OPT_OUT_MAX_DAYS
         entry = opt_outs.get(gate)
         if not isinstance(entry, dict):
             yield line, OPT_OUT_TTL_RULE, (
-                f"Gate opt_out '{gate}' must declare [opt_outs.\"{gate}\"] with reason and ISO expires_at <= {OPT_OUT_MAX_DAYS}d "
+                f"Gate opt_out '{gate}' must declare [opt_outs.\"{gate}\"] with reason and ISO expires_at <= {max_days}d "
                 f"(R&D Std 1 §3, HQ #713)."
             )
             continue
@@ -391,6 +413,8 @@ def product_standard_findings(text, previous, added):
             yield line, OPT_OUT_TTL_RULE, (
                 f"Gate opt_out '{gate}' requires a non-empty reason in [opt_outs.\"{gate}\"] (R&D Std 1 §3, HQ #713)."
             )
+            continue
+        if gate == COMMERCIAL_GATE and entry.get("not_applicable") is True:
             continue
         expires = _parse_iso_date(entry.get("expires_at"))
         if expires is None:
@@ -407,10 +431,10 @@ def product_standard_findings(text, previous, added):
                 )
                 continue
             span = (expires - reviewed).days
-            if span <= 0 or span > OPT_OUT_MAX_DAYS:
+            if span <= 0 or span > max_days:
                 yield line, OPT_OUT_TTL_RULE, (
-                    f"Gate opt_out '{gate}' expires_at ({expires.isoformat()}) must be 1..={OPT_OUT_MAX_DAYS} days after "
-                    f"reviewed_at ({reviewed.isoformat()}); got {span}d (R&D Std 1 §3, HQ #713)."
+                    f"Gate opt_out '{gate}' expires_at ({expires.isoformat()}) must be 1..={max_days} days after "
+                    f"reviewed_at ({reviewed.isoformat()}); got {span}d (R&D Std 1 §3, HQ #713/#965)."
                 )
 
 

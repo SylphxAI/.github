@@ -467,3 +467,43 @@ def test_hq713_product_standard_opt_out_ttl_unit_and_git(repo):
     # Unrelated edit to valid manifest passes cleanly.
     head_ok = repo.commit({'product-standard.toml': valid + '# refreshed\n'})
     assert repo.check(base, head_ok)[0] == 0
+
+    # HQ #965 G0.8 [commercial] validation (zero opt-outs required).
+    comm_ok = dedent("""\
+        schema_version = 1
+        [gates]
+        autonomous_commercial_os = "required"
+        [commercial]
+        growth_level = 1
+        holdout_pct_min = 5
+    """)
+    assert run(deploy.product_standard_findings, comm_ok) == []
+
+    # growth_level >= 1 with holdout_pct_min < 5 fails.
+    comm_low_holdout = comm_ok.replace('holdout_pct_min = 5', 'holdout_pct_min = 2')
+    assert run(deploy.product_standard_findings, comm_low_holdout) == [OPT_OUT_TTL]
+
+    # autonomous_commercial_os opt_out enforces <=30d bridge unless not_applicable = true.
+    comm_opt_60d = dedent("""\
+        schema_version = 1
+        [gates]
+        autonomous_commercial_os = "opt_out"
+        [opt_outs.autonomous_commercial_os]
+        reason = "Pre-launch staging bridge"
+        reviewed_at = "2026-12-07"
+        expires_at = "2027-02-05"
+    """)
+    assert run(deploy.product_standard_findings, comm_opt_60d) == [OPT_OUT_TTL]
+
+    comm_opt_30d = comm_opt_60d.replace('2027-02-05', '2027-01-06')
+    assert run(deploy.product_standard_findings, comm_opt_30d) == []
+
+    comm_opt_na = dedent("""\
+        schema_version = 1
+        [gates]
+        autonomous_commercial_os = "opt_out"
+        [opt_outs.autonomous_commercial_os]
+        reason = "Internal non-revenue infrastructure service"
+        not_applicable = true
+    """)
+    assert run(deploy.product_standard_findings, comm_opt_na) == []
