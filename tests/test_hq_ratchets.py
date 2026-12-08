@@ -228,14 +228,10 @@ def test_theme_ignores_untouched_lines_and_inherited_occurrences():
     assert ssr(old + 'const alt = localStorage.getItem("theme");\n', old, {2}) == [FLASH]
 
 
-class TestGitRatchets(stack_tests.GitTest):
-    # Use the shared real-Git harness without re-running all its legacy cases.
-    __test__ = False
-
-
 @pytest.fixture
 def repo():
-    harness = TestGitRatchets()
+    # Reuse the Git harness without exposing a TestCase to unittest discovery.
+    harness = stack_tests.GitTest()
     harness.setUp()
     try:
         yield harness
