@@ -325,6 +325,29 @@ class CurlRetryTest(unittest.TestCase):
             headers.write_text("HTTP/1.1 503 Service Unavailable\r\nRetry-After: Wed, 21 Oct 2026 07:28:00\r\n\r\n")
             self.assertIsNone(net.retry_after_seconds(headers))
 
+    def test_extended_attempt_budget_caps_exponential_backoff_and_rejects_above_20(self):
+        with self.assertRaises(ValueError):
+            net.Policy(attempts=21)
+        now = [0.0]
+        sleeps = []
+
+        def sleep(delay):
+            sleeps.append(delay)
+            now[0] += delay
+
+        failure = subprocess.CompletedProcess([], 0, b"0.0\t0.0\t0.0\t0.0\t0.0\t127.0.0.1\t503")
+        with patch.object(net.time, "monotonic", side_effect=lambda: now[0]), \
+                patch.object(net.time, "sleep", side_effect=sleep), \
+                patch.object(net.random, "uniform", return_value=1.0), \
+                patch.object(net.subprocess, "run", return_value=failure) as run, \
+                redirect_stderr(io.StringIO()) as log:
+            result = net.run(["-o", "/unused"], label="test-read", policy=net.Policy(attempts=7, budget=300))
+        self.assertEqual(result, net.Result("503", 0))
+        self.assertEqual(run.call_count, 7)
+        self.assertEqual(sleeps, [2.0, 4.0, 8.0, 16.0, 20.0, 20.0])
+        self.assertIn("attempt=7/7", log.getvalue())
+        self.assertIn("stop=attempts-exhausted", log.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

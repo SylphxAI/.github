@@ -54,7 +54,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP'], prefix='junit-consumer-') as tmp:
         reports = Path(tmp) / 'reports'
         subprocess.run([sys.executable, str(ROOT / '.github/actions/run-store/get-junit.py'),
-                        repo, run, str(reports)], check=True, timeout=480)
+                        repo, run, str(reports)], check=True, timeout=900)
         verify_reports(reports, Path(tmp) / 'units.tsv')
 
     evidence = (f'Consumer source `{os.environ["CONSUMER_SOURCE"]}`; producer '

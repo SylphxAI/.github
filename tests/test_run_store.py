@@ -778,7 +778,10 @@ class RunStoreTest(unittest.TestCase):
             with self.subTest(fault=fault, required=required):
                 self.fake.part_get_replies = [fault] * 5
                 dest = self.dir / f"unavailable-{fault}"
-                rc, log, out = self.run_store("get", "unavailable", dest, REQUIRED=required, RUN_STORE_STALL_TIME="1", **args)
+                rc, log, out = self.run_store(
+                    "get", "unavailable", dest, REQUIRED=required, RUN_STORE_STALL_TIME="1",
+                    RUN_STORE_REQUEST_ATTEMPTS="5", **args
+                )
                 self.assertEqual(rc, status, log)
                 self.assertEqual(out["found"], "false")
                 self.assertEqual(out["unavailable"], "true")
@@ -980,6 +983,16 @@ class RunStoreTest(unittest.TestCase):
         self.assertEqual(rc, 0, log)
         self.assertEqual(out["found"], "true")
         self.assertRegex(log, r"http_code=503 stop=retry retry_in=1\.[0-2][0-9]{2}s")
+
+    def test_public_get_survives_more_than_five_breaker_503s(self) -> None:
+        src = self.dir / "f.txt"
+        src.write_text("payload")
+        self.assertEqual(self.run_store("put", "many-503", src)[0], 0)
+        self.fake.get_replies = [503] * 7
+        rc, log, out = self.run_store("get", "many-503", self.dir / "d")
+        self.assertEqual(rc, 0, log)
+        self.assertEqual(out["found"], "true")
+        self.assertIn("attempt=7/15", log)
 
     def test_put_part_survives_silent_commit_after_continue(self) -> None:
         # A part over 1 MiB makes system curl send Expect: 100-continue.
