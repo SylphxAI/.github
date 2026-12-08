@@ -262,7 +262,7 @@ def scan_workflow(file, text, evaluations=None, *, artifact_ci_caller=False):
     findings = []
     if evaluations is None:
         evaluations = runner_evaluations({file: text})
-        for finding in merge_lane_findings({}, evaluations=evaluations, check_all_events=True):
+        for finding in merge_lane_findings({}, evaluations=evaluations, check_all_events=True, canonical=True):
             findings.append(Finding(file, finding.line,
                 f"job {finding.job}: {finding.problem}", True))
 
@@ -622,8 +622,8 @@ def scan_dir(root, rules="all"):
         parent = re.search(rb"^parent ([a-f0-9]{40})$", (commit or b"").split(b"\n\n", 1)[0], re.M)
         baseline = parent[1].decode("ascii") if parent else ""
     findings.extend(enterprise_pin_findings(root, workflows, actions, baseline))
-    notes = []
-    evaluations = runner_evaluations(workflows, private=private)
+    org = repository.split("/")[0] if repository else None
+    evaluations = runner_evaluations(workflows, private=private, org=org)
     for name, text in workflows.items():
         findings.extend(scan_workflow('.github/workflows/' + name, text, evaluations,
                                       artifact_ci_caller=name in artifact_ci))
@@ -633,13 +633,10 @@ def scan_dir(root, rules="all"):
     findings.extend(Finding(DECLARATION, 1, problem, True) for problem in check_declaration(root, workflows))
     if entry:
         return findings
-    for finding in merge_lane_findings(workflows, private=private,
-            org=repository.split("/")[0] if repository else None, notes=notes,
-            evaluations=evaluations, check_all_events=True):
+    for finding in merge_lane_findings(workflows, evaluations=evaluations,
+                                       check_all_events=True, canonical=True):
         findings.append(Finding(".github/workflows/" + finding.file, finding.line,
             f"job {finding.job}: {finding.problem}", True))
-    for note in notes:
-        print(f"::notice file=.github/workflows/{note.file},line={note.line}::job {note.job}: {note.problem}")
     return findings
 
 
