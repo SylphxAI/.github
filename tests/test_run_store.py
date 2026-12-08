@@ -161,10 +161,13 @@ class Fake:
                 if not replies:
                     return False
                 reply = replies.pop(0)
+                headers = None
+                if isinstance(reply, tuple):
+                    reply, headers = reply
                 if reply == "timeout":
                     time.sleep(1.2)
                 else:
-                    self._reply(reply, b"private response body: " + OIDC_REQUEST_TOKEN.encode())
+                    self._reply(reply, b"private response body: " + OIDC_REQUEST_TOKEN.encode(), headers)
                 return True
 
             def _key(self) -> str:
@@ -967,6 +970,16 @@ class RunStoreTest(unittest.TestCase):
         self.assertEqual(out["found"], "true")
         self.assertIn("http_code=503", log)
         self.assertIn("http_code=429", log)
+
+    def test_get_503_retry_after_extends_sleep_through_cli_headers(self) -> None:
+        src = self.dir / "f.txt"
+        src.write_text("payload")
+        self.assertEqual(self.run_store("put", "ra", src)[0], 0)
+        self.fake.get_replies = [(503, {"Retry-After": "1"})]
+        rc, log, out = self.run_store("get", "ra", self.dir / "d")
+        self.assertEqual(rc, 0, log)
+        self.assertEqual(out["found"], "true")
+        self.assertRegex(log, r"http_code=503 stop=retry retry_in=1\.[0-2][0-9]{2}s")
 
     def test_put_part_survives_silent_commit_after_continue(self) -> None:
         # A part over 1 MiB makes system curl send Expect: 100-continue.

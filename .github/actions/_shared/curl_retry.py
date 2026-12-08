@@ -8,9 +8,10 @@ callers remain responsible for the endpoint's idempotency contract.
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from email.parser import BytesParser
+from email.utils import parsedate_to_datetime
 import ipaddress
 import math
 from pathlib import Path
@@ -131,65 +132,117 @@ def stream_curl(args, config, destination, max_bytes, timeout):
             return subprocess.CompletedProcess(args, forced_exit or process.returncode, timing.read(16384))
 
 
-def github_rate_limited(headers):
+def final_headers(headers):
     # Curl includes preceding redirects and proxy CONNECT headers. Only the
-    # final response can classify a 403; never forward raw header values.
+    # final response can classify a 403 or Retry-After; never forward raw header values.
+    if not headers.is_file():
+        return BytesParser().parsebytes(b"")
     raw = headers.read_bytes().replace(b"\r\n", b"\n").rstrip(b"\n")
+    if not raw:
+        return BytesParser().parsebytes(b"")
     final = raw.rsplit(b"\n\n", 1)[-1].partition(b"\n")[2]
-    parsed = BytesParser().parsebytes(final)
+    return BytesParser().parsebytes(final)
+
+
+def github_rate_limited(headers):
+    parsed = final_headers(headers)
     return (parsed.get("X-RateLimit-Remaining", "").strip() == "0" or
             re.fullmatch(r"[0-9]+", parsed.get("Retry-After", "").strip()) is not None)
+
+
+def retry_after_seconds(headers):
+    value = final_headers(headers).get("Retry-After")
+    if value is None:
+        return None
+    text = value.strip()
+    if re.fullmatch(r"[0-9]{1,10}", text):
+        return float(int(text))
+    try:
+        date = parsedate_to_datetime(text)
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+    if date is None or date.tzinfo is None:
+        return None
+    return max(0.0, date.timestamp() - time.time())
+
+
+def dump_header_path(curl_args):
+    target = None
+    skip = False
+    for index, arg in enumerate(curl_args):
+        if skip:
+            skip = False
+            continue
+        if arg in ("-D", "--dump-header") and index + 1 < len(curl_args):
+            target = Path(curl_args[index + 1])
+            skip = True
+        elif arg.startswith("--dump-header="):
+            target = Path(arg.split("=", 1)[1])
+        elif arg.startswith("-D") and len(arg) > 2:
+            target = Path(arg[2:])
+    return target
 
 
 def run(curl_args, *, config=b"", label, policy=Policy(), destination=None, max_bytes=None,
         response_headers=None):
     if not re.fullmatch(r"[a-z][a-z0-9-]{0,47}", label):
         raise ValueError("invalid network diagnostic label")
-    if response_headers is not None:
-        curl_args = [*curl_args, "--dump-header", str(response_headers)]
-    deadline = time.monotonic() + policy.budget
-    result = Result("000", 28)
-    for attempt in range(1, policy.attempts + 1):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            break
-        limit = min(policy.attempt_time, remaining)
-        try:
-            # -q must be first: ~/.curlrc must not enable verbose output,
-            # extra retries or credential forwarding. Explicit bounds win over
-            # caller arguments, and the subprocess deadline covers curl too.
-            if max_bytes is not None:
-                process = stream_curl([*curl_args, "--max-time", str(limit)], config,
-                                      destination, max_bytes, remaining)
-            else:
-                process = subprocess.run(
-                    ["curl", "-q", "-sS", *curl_args, "--max-time", str(limit),
-                     "--write-out", WRITE_OUT], input=config, stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL, timeout=remaining)
-            diagnostic = metrics(process.stdout)
-            code = diagnostic["http_code"]
-            rate_limited = code == "403" and response_headers is not None and github_rate_limited(response_headers)
-            result = Result(code, process.returncode, rate_limited)
-        except subprocess.TimeoutExpired:
-            diagnostic = metrics(b"")
-            result = Result("000", 28)
-        if result.returncode == 0 and result.code != "000" and int(result.code) < 400:
-            return result
-        remaining = deadline - time.monotonic()
-        stop = ("permanent" if not result.retryable else "attempts-exhausted"
-                if attempt == policy.attempts else "budget-exhausted" if remaining <= 0 else "retry")
-        delay = min(policy.base_delay * 2 ** (attempt - 1) * random.uniform(1, 1.25),
-                    max(0, remaining)) if stop == "retry" else 0
-        if delay >= remaining and stop == "retry":
-            stop, delay = "budget-exhausted", 0
-        detail = " ".join(f"{field}={diagnostic[field]}" for field in FIELDS)
-        print(f"::warning::network {label}: attempt={attempt}/{policy.attempts} "
-              f"curl_exit={result.returncode} {detail} stop={stop} retry_in={delay:.3f}s",
-              file=sys.stderr, flush=True)
-        if stop != "retry":
-            return result
-        time.sleep(delay)
-    return result
+    with ExitStack() as stack:
+        if response_headers is not None:
+            header_path = Path(response_headers)
+            curl_args = [*curl_args, "--dump-header", str(header_path)]
+        else:
+            header_path = dump_header_path(curl_args)
+            if header_path is None:
+                header_dir = stack.enter_context(tempfile.TemporaryDirectory(prefix="network-headers-"))
+                header_path = Path(header_dir) / "headers"
+                curl_args = [*curl_args, "--dump-header", str(header_path)]
+        deadline = time.monotonic() + policy.budget
+        result = Result("000", 28)
+        for attempt in range(1, policy.attempts + 1):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            limit = min(policy.attempt_time, remaining)
+            try:
+                # -q must be first: ~/.curlrc must not enable verbose output,
+                # extra retries or credential forwarding. Explicit bounds win over
+                # caller arguments, and the subprocess deadline covers curl too.
+                if max_bytes is not None:
+                    process = stream_curl([*curl_args, "--max-time", str(limit)], config,
+                                          destination, max_bytes, remaining)
+                else:
+                    process = subprocess.run(
+                        ["curl", "-q", "-sS", *curl_args, "--max-time", str(limit),
+                         "--write-out", WRITE_OUT], input=config, stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL, timeout=remaining)
+                diagnostic = metrics(process.stdout)
+                code = diagnostic["http_code"]
+                rate_limited = code == "403" and response_headers is not None and github_rate_limited(header_path)
+                result = Result(code, process.returncode, rate_limited)
+            except subprocess.TimeoutExpired:
+                diagnostic = metrics(b"")
+                result = Result("000", 28)
+            if result.returncode == 0 and result.code != "000" and int(result.code) < 400:
+                return result
+            remaining = deadline - time.monotonic()
+            stop = ("permanent" if not result.retryable else "attempts-exhausted"
+                    if attempt == policy.attempts else "budget-exhausted" if remaining <= 0 else "retry")
+            retry_after = (retry_after_seconds(header_path)
+                           if stop == "retry" and result.returncode == 0 and result.code != "000" else None)
+            minimum = retry_after if retry_after is not None else 0.0
+            delay = min(max(policy.base_delay * 2 ** (attempt - 1), minimum) * random.uniform(1, 1.25),
+                        max(0, remaining)) if stop == "retry" else 0
+            if delay >= remaining and stop == "retry":
+                stop, delay = "budget-exhausted", 0
+            detail = " ".join(f"{field}={diagnostic[field]}" for field in FIELDS)
+            print(f"::warning::network {label}: attempt={attempt}/{policy.attempts} "
+                  f"curl_exit={result.returncode} {detail} stop={stop} retry_in={delay:.3f}s",
+                  file=sys.stderr, flush=True)
+            if stop != "retry":
+                return result
+            time.sleep(delay)
+        return result
 
 
 def quote(value):

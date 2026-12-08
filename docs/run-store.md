@@ -271,8 +271,9 @@ headers, URLs and credentials are never printed. These diagnostics do not
 attribute an earlier 413 whose response metadata was not retained.
 
 Network requests use the [shared bounded retry policy](../.github/actions/_shared/network.md):
-at most five attempts per request, with exponential backoff and jitter for
-transient transport errors, HTTP 429 and HTTP 5xx. HTTP 401, 403 and 404 are
+at most five attempts per request, with exponential backoff, `Retry-After`
+compliance and jitter for transient transport errors, HTTP 429 and HTTP 5xx.
+HTTP 401, 403 and 404 are
 never retried. GET and PUT use a 180-second attempt cap. Public GET has a 600-second
 per-request retry budget so a slow first attempt does not truncate the next
 full attempt; cluster GET and all PUT requests retain 300 seconds. Only GET aborts below 1 byte/second for
