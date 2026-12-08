@@ -90,7 +90,7 @@ class ReusableRunnerSpend(unittest.TestCase):
                         'inputs.' + key: {value}, 'github.event.repository.visibility': {None},
                     })
                     expected = value if value.startswith('sylphx-linux-') else fallback
-                    if name == 'image-lane.yml' and job_id == 'preflight' and expected.endswith('-merge'):
+                    if name == 'image-lane.yml' and job_id == 'preflight':
                         expected = 'sylphx-linux-control'
                     self.assertEqual(result, {expected})
 
