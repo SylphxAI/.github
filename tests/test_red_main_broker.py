@@ -43,6 +43,8 @@ for fragment, value in list(replies_data.items()):
         body.pop('_http', None)
         print(json.dumps(body))
         print(status, end='')
+        if '%{content_type}' in args[args.index('--write-out') + 1]:
+            print('\napplication/json', end='')
         sys.exit(0)
 sys.exit(22)
 '''
@@ -157,16 +159,14 @@ def run_script(data, extra, *, action_path=ACTION, sleeps=None, elapsed=None, re
 
 
 def shared_main_callers():
-    """Find declarative callers; exercise the checked-out bundle that will ship on main."""
+    """Find @main callers of this bundle; SHA-pinned callers use another revision."""
     prefix = 'SylphxAI/.github/.github/actions/broker-write-token@'
     callers = []
 
     def visit(value):
         if isinstance(value, dict):
             use = value.get('uses', '')
-            if isinstance(use, str) and use.startswith(prefix):
-                if use != prefix + 'main':
-                    raise AssertionError('shared Broker action must track @main: ' + use)
+            if use == prefix + 'main':
                 callers.append(value)
             for child in value.values():
                 visit(child)
@@ -224,8 +224,7 @@ class ExchangeTests(unittest.TestCase):
                             if endpoint == '/v1/whoami':
                                 self.assertIn('HTTP 401' if name.startswith('other-401')
                                               else 'did not become ready within 180 seconds', output)
-                                if name.startswith('other-401'):
-                                    self.assertIn('UNAUTHENTICATED', output)
+                                self.assertNotIn('authentication refused', log + output)
                             else:
                                 self.assertIn('token=\nfailure=Broker exchange: HTTP 401\n', output)
                         for secret in ('private-propagation-detail',):

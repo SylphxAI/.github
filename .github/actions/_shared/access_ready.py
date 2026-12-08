@@ -10,11 +10,12 @@ from urllib.parse import urlsplit
 
 
 class ReadinessError(Exception):
-    def __init__(self, message, *, status=None):
+    def __init__(self, message, *, status=None, code=""):
         super().__init__(message)
         # Structured HTTP metadata lets callers diagnose the step without
         # parsing or printing the provider's diagnostic text.
         self.status = status
+        self.code = code
 
 
 def issued_subject(issued):
@@ -73,7 +74,7 @@ def read_identity(endpoint, token, *, allow_propagation, timeout):
         budget = min(READ_TIMEOUT_SECONDS, deadline - time.monotonic())
         if budget <= 0:
             break
-        status, content_type = None, "unavailable"
+        status, content_type, code = None, "unavailable", ""
         try:
             result = subprocess.run(["curl", "-sS", "--max-time", str(budget), "-K", "-",
                                      "--user-agent", "Sylphx-access-readiness/1", "--url", endpoint,
@@ -100,6 +101,8 @@ def read_identity(endpoint, token, *, allow_propagation, timeout):
                 return value
             if status is not None and 400 <= status < 500:
                 reason, retryable = "refused", False
+                if isinstance(value, dict) and isinstance(value.get("code"), str):
+                    code = value["code"]  # Callers must allowlist before displaying.
             elif status is not None and 500 <= status < 600:
                 reason, retryable = "server error", True
             elif result.returncode:
@@ -113,7 +116,7 @@ def read_identity(endpoint, token, *, allow_propagation, timeout):
                 reason, retryable = "returned an unexpected status", False
         error = ReadinessError(
             f"Access readiness {reason} (HTTP {status or 'unavailable'}, "
-            f"content-type={content_type}, attempts={attempt})", status=status)
+            f"content-type={content_type}, attempts={attempt})", status=status, code=code)
         if not retryable or attempt > len(READ_BACKOFF_SECONDS):
             break
         delay = READ_BACKOFF_SECONDS[attempt - 1]

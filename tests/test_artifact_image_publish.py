@@ -387,9 +387,10 @@ def test_prepare_http_refusal_names_the_exact_step_status_and_only_safe_code(
         response.read.return_value = json.dumps(answer).encode()
         return response
 
-    identity = (subprocess.CompletedProcess([], 0, json.dumps(body) + "\n" + str(status), "")
-                if step == "access-readiness" else
-                subprocess.CompletedProcess([], 0, json.dumps(ready_key()) + "\n200", ""))
+    identity_body, identity_status = (body, status) if step == "access-readiness" else (ready_key(), 200)
+    identity = subprocess.CompletedProcess(
+        [], 0, f"{json.dumps(identity_body)}\n{identity_status}\napplication/json".encode(), b""
+    )
     with (
         mock.patch.object(lane.urllib.request, "build_opener") as opener,
         mock.patch.object(lane.subprocess, "run", return_value=identity),

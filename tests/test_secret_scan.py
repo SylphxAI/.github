@@ -555,7 +555,11 @@ class ManifestTest(unittest.TestCase):
                 manifest = yaml.safe_load((ROOT / f'.github/actions/{action}/action.yml').read_text())
                 self.assertEqual(manifest['inputs']['separate-pr-metadata']['default'], 'false')
                 steps = manifest['runs']['steps']
-                self.assertEqual(len(steps), 2)
+                self.assertEqual(len(steps), 3 if action == 'ci-ok' else 2)
+                if action == 'ci-ok':
+                    self.assertIn('advance_green_ref.py', steps[-1]['run'])
+                    self.assertEqual(steps[-1]['if'],
+                                     "${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}")
                 self.assertTrue(any(action.replace('-', '_') + '.py' in step.get('run', '')
                                     for step in steps))
                 self.assertFalse(any('inputs.separate-pr-metadata' in str(step) for step in steps))
