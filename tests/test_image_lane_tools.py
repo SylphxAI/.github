@@ -201,15 +201,17 @@ class PullProbeWorkflowTests(unittest.TestCase):
         self.assert_route(*defaults, {"preflight", "publish"})
         self.assertEqual(self.jobs["publish"]["needs"], "preflight")
 
-    def test_merge_pool_builds_use_control_for_credential_preflight(self):
-        for requested, control, build in (
-                ("sylphx-linux-standard-merge", "sylphx-linux-control", "sylphx-linux-standard-merge"),
-                ("sylphx-linux-xlarge-merge", "sylphx-linux-control", "sylphx-linux-xlarge-merge"),
-                ("sylphx-linux-xlarge", "sylphx-linux-xlarge", "sylphx-linux-xlarge"),
-                ("ubuntu-latest", "sylphx-linux-standard", "sylphx-linux-standard")):
+    def test_credential_preflight_always_uses_control_runners(self):
+        for requested, build in (
+                ("sylphx-linux-standard-merge", "sylphx-linux-standard-merge"),
+                ("sylphx-linux-xlarge-merge", "sylphx-linux-xlarge-merge"),
+                ("sylphx-linux-standard", "sylphx-linux-standard"),
+                ("sylphx-linux-xlarge", "sylphx-linux-xlarge"),
+                ("sylphx-linux-2xlarge", "sylphx-linux-2xlarge"),
+                ("ubuntu-latest", "sylphx-linux-standard")):
             with self.subTest(requested=requested):
                 values = {"inputs.runner-class": {requested}}
-                self.assertEqual(expression(self.jobs["preflight"]["runs-on"], values), {control})
+                self.assertEqual(expression(self.jobs["preflight"]["runs-on"], values), {"sylphx-linux-control"})
                 self.assertEqual(expression(self.jobs["publish"]["runs-on"], values), {build})
 
     def run_step(self, step, root, image=IMAGE, digest=DIGEST, tool_sha=SOURCE, **extra):
