@@ -533,31 +533,16 @@ leaves the alert open; no parallel writer should edit lifecycle markers.
 
 ## Runners
 
-Merge-group jobs select their **served, same-size** merge twin:
+Use canonical same-size labels on all events, including `merge_group`:
 
 ```yaml
-runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}
+runs-on: sylphx-linux-standard
 ```
 
-The per-organization serving contract is recorded in
-[`policy/merge-runner-labels.json`](../policy/merge-runner-labels.json), with the
-upstream `SylphxAI/sylphx` commit and read time. At that revision, SylphxAI serves
-small, standard, large, xlarge and 2xlarge; EpiowAI serves standard, large and
-xlarge; OzyrixLtd serves large; Cubeage serves standard. A label existing in
-another organization is not evidence that this organization serves it.
-
-Keep a plain pool when its same-size twin is not served. R8 passes it with a
-notice; an unserved `-merge` label fails because the job would have no serving
-pool. Never change runner size or add capacity merely to satisfy routing. For
-example, Cubeage's xlarge Android build and candidate bundles retain their
-serving plain lane. Capacity is a separate measured decision.
-
-[Workflow-lint and the fleet audit](merge-lane.md) check routing across
-workflows, including local reusable calls, matrix rows, inputs and job
-conditions. Comments, step conditions, a wrong-event selector or an unresolved
-expression with a plain-label fallback do not excuse a job.
-A public repository may select free standard hosted runners; public visibility
-does not excuse a self-hosted plain pool with a served twin.
+[Workflow-lint and the fleet audit](merge-lane.md) reject reachable retired
+build `-merge` aliases without changing size or capacity. Public repositories
+may still select free standard hosted runners. Passing these checks says
+nothing about capacity availability or safe scale-set retirement.
 
 Update repository-local static runner checks and their regression tests in the
 same change so they accept the canonical same-size selector. Only an explicit,
@@ -608,8 +593,7 @@ exemption and writes the whole report with `--json`.
 | R5 | Native-proof adopters: `ci.yml` has `main-state` on `main-red-gate`, pinned at or after the floor, and `ci-ok` needs it |
 | R6 | the default branch has a merge queue, `ci-ok` is required (where R2 applies) and `verified` is not |
 | R7 | Native-proof adopters: `on_red` is `revert` (or `revert_pr_unarmed`) where the builder App reaches the repository, `notify` elsewhere |
-| R8 | every merge-reachable shared Linux job selects its served, same-size `-merge` twin, following local reusable calls, job conditions, matrix rows and inputs. Control and hosted pools pass. A plain pool without a served same-size twin passes with a capacity notice; an unserved twin fails. Required verdict actions enforce the same rule against the tested commit. See [merge-lane.md](merge-lane.md) for source and coverage boundaries |
-| R9 | every workflow that runs on `pull_request` has a workflow-level `concurrency:` whose `cancel-in-progress` is `${{ github.event_name == 'pull_request' }}` ([ci-template.md](ci-template.md#concurrency)): a superseded pull-request run is cancelled, a merge-group or trunk run never is; a literal `true` holds only where neither `merge_group` nor a push to the default branch starts the workflow |
+| R8 | Merge-group runner labels resolve without retired build aliases. See [merge-lane.md](merge-lane.md) for coverage boundaries. |
 
 Unreadable is FAIL. A repository whose rows are waived by a policy
 exemption reports EXEMPT; an exemption carries a class, reason, owner and a
