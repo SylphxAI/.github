@@ -248,7 +248,14 @@ def main() -> int:
     run = select(lanes, changed, os.environ.get("ONLY", ""),
                  global_patterns=global_patterns)
     import queue_reuse
-    execute, reused, evidence = queue_reuse.select(event, payload, default_branch, git("rev-parse", "HEAD"), run)
+    import lane_reuse
+    head_sha = git("rev-parse", "HEAD")
+    execute, reused, evidence = queue_reuse.select(event, payload, default_branch, head_sha, run)
+    execute, reused, evidence = lane_reuse.select(
+        event, payload, default_branch, head_sha, workflow_file, base,
+        lanes, parse_global_patterns(global_patterns), matches_global, git,
+        execute, reused, evidence,
+    )
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:
         for name, value in (("execute", execute), ("reused", reused), ("reuse-proof", evidence)):
             out.write(f"{name}={json.dumps(value, separators=(',', ':'))}\n")

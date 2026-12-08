@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import datetime
+import fnmatch
 import json
 import os
 import pathlib
@@ -19,6 +20,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tomllib
 from collections import Counter
 from typing import NamedTuple
 
@@ -28,7 +30,7 @@ from perf_gate import delivered, excludes_pre_merge, _strip_comment
 from expected_checks import DECLARATION, check_declaration
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts"))
-from merge_lane import WorkflowLoader, merge_lane_findings, runner_evaluations
+from merge_lane import WorkflowLoader, expression as eval_expr, merge_lane_findings, runner_evaluations
 from audit_optimistic_merge import load_policy, exemption_for, waived_rows
 from workflow_ref_policy import ENTERPRISE_SOURCES, FULL_SHA, GITHUB_REF, valid_ref
 from artifact_retention import (
@@ -109,6 +111,10 @@ HEAVY_BUILD_RUNNER = re.compile(
 SYNC_VERIFY_CALL = re.compile(r"^\./\.github/workflows/verify\.ya?ml$", re.I)
 DOCKER_BUILD_CMD = re.compile(r"\bdocker(?:\s+buildx)?\s+build\b")
 DOCKER_BUILD_ACTION = re.compile(r"^docker/build-push-action@", re.I)
+DIRECT_TRUNK_PREEMPT_LANE = re.compile(r"(?<![a-z])(?:verif(?:y|ication)|ci)(?![a-z])", re.I)
+MUTATING_SHIP_LANE = re.compile(r"(?<![a-z])(?:release|deploy(?:ment)?|publish)(?![a-z])", re.I)
+CACHE_READBACK_PROBE = re.compile(r"actions-cache-door-readback", re.I)
+GHA_CACHE_MODE_MAX = re.compile(r"type=gha[^\s'\"]*mode=max|mode=max[^\s'\"]*type=gha", re.I)
 CONTROL_ONLY_ACTIONS = frozenset({
     "actions/checkout",
     "dorny/paths-filter",
@@ -255,6 +261,117 @@ def scan_ci_theater(document, name, node, add):
                     break
 
 
+def _push_starts_on_main(push_node):
+    if push_node is None:
+        return True
+    cfg = fields(push_node)
+    if not cfg:
+        return True
+    if "branches" in cfg:
+        enabled = False
+        for item in sequence(cfg.get("branches")):
+            pattern = scalar(item)
+            if fnmatch.fnmatchcase("main", pattern.removeprefix("!")):
+                enabled = not pattern.startswith("!")
+        return enabled
+    if "tags" in cfg or "tags-ignore" in cfg:
+        return "branches-ignore" in cfg and not any(
+            fnmatch.fnmatchcase("main", scalar(item)) for item in sequence(cfg.get("branches-ignore"))
+        )
+    return not any(
+        fnmatch.fnmatchcase("main", scalar(item)) for item in sequence(cfg.get("branches-ignore"))
+    )
+
+
+def scan_direct_trunk_concurrency(file, document, add):
+    stem = pathlib.PurePosixPath(file).stem
+    wf_name = scalar(fields(document).get("name"))
+    if MUTATING_SHIP_LANE.search(stem) or MUTATING_SHIP_LANE.search(wf_name):
+        return
+    if not (DIRECT_TRUNK_PREEMPT_LANE.search(stem) or DIRECT_TRUNK_PREEMPT_LANE.search(wf_name)):
+        return
+    event_map = _workflow_event_map(document)
+    if "push" not in event_map or not _push_starts_on_main(event_map["push"]):
+        return
+    conc_node = fields(document).get("concurrency")
+    conc = fields(conc_node)
+    if not conc or "cancel-in-progress" not in conc:
+        return
+    group = scalar(conc.get("group"))
+    # Per-run-id groups do not serialize trunk pushes against each other.
+    if "github.run_id" in group and "github.ref" not in group:
+        return
+    cancel_node = conc["cancel-in-progress"]
+    cancel_raw = scalar(cancel_node).strip()
+    if cancel_raw.lower() == "false":
+        cancels_push = False
+    elif cancel_raw.lower() == "true":
+        cancels_push = True
+    else:
+        ctx = {"github.event_name": {"push"}, "github.ref": {"refs/heads/main"}, "github.ref_name": {"main"}}
+        vals = eval_expr(cancel_raw, ctx)
+        cancels_push = vals != {False}
+    if not cancels_push:
+        add(
+            cancel_node,
+            "trunk push workflow sets cancel-in-progress: false; under Enterprise Direct-Trunk, "
+            "newer main pushes subsume in-flight Verify/CI runs — set cancel-in-progress: true "
+            "(or include github.event_name == 'push')",
+        )
+
+
+def scan_gha_cache_mode_max(file, name, node, add):
+    if CACHE_READBACK_PROBE.search(file):
+        return
+    job = fields(node)
+    for step in sequence(job.get("steps")):
+        props = fields(step)
+        step_with = fields(props.get("with"))
+        cache_to = step_with.get("cache-to")
+        if cache_to is not None and GHA_CACHE_MODE_MAX.search(scalar(cache_to)):
+            add(
+                cache_to,
+                f"job {name}: BuildKit cache export type=gha with mode=max stalls on multi-GB layers; "
+                "use internal registry cache (type=registry,ref=registry.sylphx.com/...) via image-lane.yml or mode=min + sccache",
+            )
+            continue
+        step_run = props.get("run")
+        if step_run is not None:
+            cmd = "\n".join(_strip_comment(line) for line in scalar(step_run).splitlines())
+            if GHA_CACHE_MODE_MAX.search(cmd):
+                add(
+                    step_run,
+                    f"job {name}: BuildKit cache export type=gha with mode=max stalls on multi-GB layers; "
+                    "use internal registry cache (type=registry,ref=registry.sylphx.com/...) via image-lane.yml or mode=min + sccache",
+                )
+
+
+def scan_sylphx_toml_direct_trunk(root):
+    manifest = root / "sylphx.toml"
+    if not manifest.is_file():
+        return []
+    try:
+        text = manifest.read_text(encoding="utf-8")
+        data = tomllib.loads(text)
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError):
+        return []
+    ci = data.get("ci")
+    if isinstance(ci, dict) and ci.get("merge") == "optimistic":
+        line = 1
+        for idx, raw in enumerate(text.splitlines(), 1):
+            if re.match(r'^\s*merge\s*=\s*["\']optimistic["\']', raw):
+                line = idx
+                break
+        return [Finding(
+            "sylphx.toml",
+            line,
+            'sylphx.toml: [ci] merge = "optimistic" is retired under Enterprise Direct-Trunk; '
+            'remove the legacy override (Enterprise defaults to direct + auto-revert) or set merge = "direct"',
+            False,
+        )]
+    return []
+
+
 def _is_blocking_runner_finding(problem):
     """Retired -merge build aliases warn under report-only and fail under enforce."""
     return "runs-on selects retired build runner aliases" not in problem
@@ -275,12 +392,15 @@ def scan_workflow(file, text, evaluations=None, *, artifact_ci_caller=False):
     def add(node, problem, *, blocking=False):
         findings.append(Finding(file, node.start_mark.line + 1, problem, blocking))
 
+    scan_direct_trunk_concurrency(file, document, add)
+
     for name, node in jobs.items():
         job = fields(node)
         routes = [e for e in evaluations if e.job == name and
                   e.file == file.removeprefix('.github/workflows/')]
         scan_io_job(document, name, node, add, routes)
         scan_ci_theater(document, name, node, add)
+        scan_gha_cache_mode_max(file, name, node, add)
         if "uses" not in job and "timeout-minutes" not in job:
             add(node, f"job {name}: missing timeout-minutes")
         # Manual gates are forbidden even outside the required needs graph.
@@ -637,6 +757,7 @@ def scan_dir(root, rules="all"):
         findings.extend(Finding(rel, line, problem, True)
                         for line, problem in artifact_retention_action_problems(text))
     findings.extend(Finding(DECLARATION, 1, problem, True) for problem in check_declaration(root, workflows))
+    findings.extend(scan_sylphx_toml_direct_trunk(root))
     if entry:
         return findings
     for finding in merge_lane_findings(workflows, evaluations=evaluations,

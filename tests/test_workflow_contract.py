@@ -462,6 +462,70 @@ class AntiCiTheaterTest(unittest.TestCase):
         self.assertEqual(len(self.scan(action_ungated)), 1)
 
 
+class EnterpriseDirectTrunkContractTest(unittest.TestCase):
+    def test_serial_trunk_verify_flagged_while_preempting_verify_and_serial_release_pass(self):
+        serial_verify = (
+            "name: Verify\n"
+            "on:\n  push:\n    branches: [main]\n"
+            "concurrency:\n  group: verify-${{ github.ref }}\n  cancel-in-progress: false\n"
+            "jobs:\n  test:\n    runs-on: sylphx-linux-standard\n    timeout-minutes: 10\n    steps:\n      - run: echo ok\n"
+        )
+        found = contract.scan_workflow(".github/workflows/verify.yml", serial_verify)
+        self.assertTrue(any("cancel-in-progress: false" in f.problem for f in found), found)
+
+        pr_only_cancel = serial_verify.replace(
+            "cancel-in-progress: false",
+            "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
+        )
+        found_pr = contract.scan_workflow(".github/workflows/verify.yml", pr_only_cancel)
+        self.assertTrue(any("cancel-in-progress: false" in f.problem for f in found_pr), found_pr)
+
+        preempt_verify = serial_verify.replace("cancel-in-progress: false", "cancel-in-progress: true")
+        self.assertEqual(contract.scan_workflow(".github/workflows/verify.yml", preempt_verify), [])
+
+        serial_release = serial_verify.replace("name: Verify", "name: Release")
+        self.assertEqual(contract.scan_workflow(".github/workflows/release.yml", serial_release), [])
+
+    def test_gha_cache_mode_max_flagged_while_registry_cache_and_probe_pass(self):
+        bad_run = (
+            "name: Verify\n"
+            "on:\n  push:\n    branches: [main]\n"
+            "jobs:\n  img:\n    runs-on: sylphx-linux-large\n    timeout-minutes: 20\n"
+            "    steps:\n      - run: docker buildx build --cache-to type=gha,scope=app,mode=max .\n"
+        )
+        found = contract.scan_workflow(".github/workflows/verify.yml", bad_run)
+        self.assertTrue(any("type=gha with mode=max" in f.problem for f in found), found)
+
+        bad_action = (
+            "name: CI\n"
+            "on: push\n"
+            "jobs:\n  img:\n    runs-on: sylphx-linux-large\n    timeout-minutes: 20\n"
+            "    steps:\n      - uses: docker/build-push-action@1111111111111111111111111111111111111111\n"
+            "        with:\n          cache-to: type=gha,scope=api,mode=max,ignore-error=true\n"
+        )
+        found_act = contract.scan_workflow(".github/workflows/ci.yml", bad_action)
+        self.assertTrue(any("type=gha with mode=max" in f.problem for f in found_act), found_act)
+
+        good_registry = bad_run.replace(
+            "type=gha,scope=app,mode=max",
+            "type=registry,ref=registry.sylphx.com/app/web:buildcache,mode=max,oci-mediatypes=true,image-manifest=true",
+        )
+        self.assertEqual(contract.scan_workflow(".github/workflows/verify.yml", good_registry), [])
+        self.assertEqual(contract.scan_workflow(".github/workflows/actions-cache-door-readback.yml", bad_run), [])
+
+    def test_legacy_optimistic_merge_in_sylphx_toml_flagged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / ".github/workflows").mkdir(parents=True)
+            (root / "sylphx.toml").write_text('version = "1"\n[ci]\nmerge = "optimistic"\non_red = "notify"\n')
+            with patch.dict(os.environ, {}, clear=True):
+                found = contract.scan_dir(root)
+            self.assertTrue(any('merge = "optimistic" is retired' in f.problem for f in found), found)
+            (root / "sylphx.toml").write_text('version = "1"\n[ci]\nmerge = "direct"\n')
+            with patch.dict(os.environ, {}, clear=True):
+                self.assertEqual(contract.scan_dir(root), [])
+
+
 class NativeWorkflowTest(unittest.TestCase):
     def test_standalone_checks_need_no_ci_ok_dependency_or_advisory_comment(self):
         with tempfile.TemporaryDirectory() as tmp:

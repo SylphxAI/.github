@@ -77,6 +77,9 @@ inputs:
   reuse-jobs:
     description: 'JSON object mapping declared lanes to nonempty arrays of exact queue job names; e.g. {"test":["tests"]}. No matrix or reusable-job name normalization.'
     default: ""
+  lane-proof-jobs:
+    description: 'Opt-in per-lane ancestor tree-equivalence proof reuse on native default-branch pushes: JSON object mapping declared lanes to exact push-workflow job names; e.g. {"rust":["rust / Rust (build, unit and DB-backed tests)"]}.'
+    default: ""
   pr-reuse-local-workflow:
     description: Same-repository reusable workflow filename called by the job in mode=merge-group.
     default: ""
@@ -132,6 +135,7 @@ runs:
         REUSE_WORKFLOW: ${{ inputs.reuse-workflow }}
         REUSE_AGGREGATE: ${{ inputs.reuse-aggregate }}
         REUSE_JOBS: ${{ inputs.reuse-jobs }}
+        LANE_PROOF_JOBS: ${{ inputs.lane-proof-jobs }}
         PR_REUSE_LOCAL_WORKFLOW: ${{ inputs.pr-reuse-local-workflow }}
         PR_REUSE_JOB: ${{ inputs.pr-reuse-job }}
         PR_REUSE_AGGREGATE: ${{ inputs.pr-reuse-aggregate }}
