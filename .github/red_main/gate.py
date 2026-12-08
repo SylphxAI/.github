@@ -24,7 +24,7 @@ if has_file != "yes":
         "off",
         "",
         'no sylphx.toml; a repository that wants verified commits adopts a minimal manifest '
-        '(version = "1" and [ci] merge = "optimistic", on_red = "notify" or "revert")',
+        '(version = "1" and [ci] merge = "direct" or "optimistic", on_red = "notify" or "revert")',
     )
     raise SystemExit(0)
 
@@ -62,14 +62,33 @@ except Exception:
 
 if not isinstance(ci, dict):
     out("off", "", "sylphx.toml could not be read")
-elif ci.get("merge") != "optimistic":
+elif ci.get("merge") not in ("optimistic", "direct"):
     # Absent or anything else: the repository has not opted in.
-    out("off", "", f"sylphx.toml [ci] merge is {ci.get('merge')!r}, not optimistic")
+    out("off", "", f"sylphx.toml [ci] merge is {ci.get('merge')!r}, not direct or optimistic")
 else:
+    merge_mode = ci.get("merge")
     on_red = ci.get("on_red") or "revert"
-    if not isinstance(on_red, str) or on_red not in ("notify", "revert", "revert_pr_unarmed"):
-        out("error", "", f"sylphx.toml [ci] on_red must be notify, revert or revert_pr_unarmed, not {on_red!r}")
+    if not isinstance(on_red, str) or on_red not in (
+        "notify",
+        "revert",
+        "direct_revert",
+        "revert_pr_unarmed",
+    ):
+        out(
+            "error",
+            "",
+            "sylphx.toml [ci] on_red must be notify, revert, direct_revert or "
+            f"revert_pr_unarmed, not {on_red!r}",
+        )
     else:
+        # Direct-Trunk (`merge = "direct"`) with `on_red = "revert"` (or explicit
+        # `on_red = "direct_revert"`) heals trunk directly within 120s instead of
+        # leaving an unmerged Revert PR rotting without a merge queue.
+        effective_mode = (
+            "direct_revert"
+            if (merge_mode == "direct" and on_red == "revert") or on_red == "direct_revert"
+            else on_red
+        )
         # The label the handler's alerts carry; a repository names its
         # own owner label, anything malformed falls back to owner:ops.
         # A value that is not a string (a TOML array or number) falls
@@ -89,4 +108,11 @@ else:
             r"([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]", hold, re.ASCII
         ):
             hold = ""
-        out("act", on_red, f"sylphx.toml [ci] merge=optimistic on_red={on_red}", owner, paths, hold)
+        out(
+            "act",
+            effective_mode,
+            f"sylphx.toml [ci] merge={merge_mode} on_red={on_red}",
+            owner,
+            paths,
+            hold,
+        )
