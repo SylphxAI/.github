@@ -4,7 +4,7 @@ import json
 import os
 import re
 import sys
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 REF = "refs/sylphx/green"
@@ -31,36 +31,62 @@ def github_request(method, url, token, body=None):
             return response.status, json.load(response)
     except HTTPError as error:
         with error:
-            return error.code, {}
+            try:
+                payload = json.loads(error.read(8192))
+            except (ValueError, OSError):
+                payload = {}
+            # Keep only useful GitHub fields. Redact before truncating, and
+            # escape controls so the server cannot inject workflow commands.
+            fields = {}
+            if isinstance(payload, dict):
+                for key in ("message", "documentation_url"):
+                    value = payload.get(key)
+                    if isinstance(value, str):
+                        value = value.replace(token, "[redacted]") if token else value
+                        fields[key] = value[:512] + ("…" if len(value) > 512 else "")
+            return error.code, fields
+
+
+def require_status(method, path, status, payload, expected):
+    if status != expected:
+        details = f": {json.dumps(payload)}" if status >= 300 and payload else ""
+        raise RuntimeError(f"GitHub HTTP {status} from {method} {path}{details}")
 
 
 def advance(sha, request):
     for _ in range(3):
-        status, current = request("GET", REF)
-        if status == 200 and current["object"]["sha"] == sha:
-            print(f"{REF} already points to {sha}.")
-            return
+        status, current = request("GET", f"git/{REF}")
         if status == 404:
             # POST only creates; a concurrent winner cannot be overwritten.
-            status, _ = request("POST", "refs", {"ref": REF, "sha": sha})
-        elif status == 200:
-            # Unlike a plain Git push to a custom namespace, force:false asks
-            # GitHub to enforce ancestry against the server's current ref.
-            status, _ = request("PATCH", REF, {"sha": sha, "force": False})
-        if status in (200, 201):
+            method, path, body, expected = "POST", "git/refs", {"ref": REF, "sha": sha}, 201
+        else:
+            require_status("GET", f"git/{REF}", status, current, 200)
+            if current["object"]["sha"] == sha:
+                print(f"{REF} already points to {sha}.")
+                return
+            # Ask GitHub to enforce ancestry against the server's current ref.
+            method, path, body, expected = "PATCH", f"git/{REF}", {"sha": sha, "force": False}, 200
+        status, payload = request(method, path, body)
+        if status == expected:
             print(f"Published {REF} at {sha}.")
             return
-        if status in (401, 403, 404):
-            print(f"::notice::{REF} was not published (GitHub HTTP {status}); "
-                  "ensure the ci-ok job grants its GITHUB_TOKEN contents: write "
-                  "and repository rules permit this ref. The CI verdict is unchanged.")
-            return
         if status not in (409, 422):
-            raise RuntimeError(f"GitHub HTTP {status} publishing {REF}")
+            require_status(method, path, status, payload, expected)
         # Creation/update races and non-fast-forwards can both return 409/422.
         # Re-read so we can recover from races without ever forcing an update.
-    print(f"::notice::{REF} was not published: GitHub rejected the fast-forward "
-          f"or creation (HTTP {status}); a newer or divergent commit may already be published.")
+
+    # A conflict is harmless only if the published commit already covers this SHA.
+    read_status, current = request("GET", f"git/{REF}")
+    if read_status == 200:
+        published = current["object"]["sha"]
+        if published == sha:
+            print(f"{REF} already points to {sha}.")
+            return
+        compare_status, comparison = request("GET", f"compare/{sha}...{published}?per_page=1")
+        if compare_status == 200 and comparison.get("status") == "ahead":
+            print(f"{REF} already points to a newer commit ({published}).")
+            return
+    require_status(method, path, status, payload, expected)
 
 
 def main():
@@ -69,7 +95,7 @@ def main():
     sha = os.environ["GITHUB_SHA"]
     if not re.fullmatch(r"[0-9a-f]{40}", sha) or sha == "0" * 40:
         sys.exit("Expected a main push commit SHA")
-    api = f'{os.environ["GITHUB_API_URL"]}/repos/{os.environ["GITHUB_REPOSITORY"]}/git'
+    api = f'{os.environ["GITHUB_API_URL"]}/repos/{os.environ["GITHUB_REPOSITORY"]}'
     token = os.environ["GREEN_REF_TOKEN"]
 
     def request(method, path, body=None):
@@ -77,10 +103,10 @@ def main():
 
     try:
         advance(sha, request)
-    except (RuntimeError, URLError, TimeoutError, ValueError, KeyError) as error:
-        # Publishing is optional; the verdict still represents CI results.
-        print(f"::warning::Could not publish {REF} ({type(error).__name__}); "
-              "the CI verdict is unchanged.")
+    except RuntimeError as error:
+        sys.exit(f"Could not publish {REF}: {error}")
+    except (OSError, ValueError, KeyError) as error:
+        sys.exit(f"Could not publish {REF} ({type(error).__name__})")
 
 
 if __name__ == "__main__":

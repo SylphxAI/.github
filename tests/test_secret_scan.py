@@ -559,7 +559,7 @@ class ManifestTest(unittest.TestCase):
                 if action == 'ci-ok':
                     self.assertIn('advance_green_ref.py', steps[-1]['run'])
                     self.assertEqual(steps[-1]['if'],
-                                     "${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}")
+                                     "${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && !github.event.repository.fork }}")
                 self.assertTrue(any(action.replace('-', '_') + '.py' in step.get('run', '')
                                     for step in steps))
                 self.assertFalse(any('inputs.separate-pr-metadata' in str(step) for step in steps))

@@ -47,14 +47,16 @@ success. The required check must be this verdict job.
 
 ## Green main ref
 
-After the gate passes on `push` to `main`, the action publishes the exact tested
-commit at `refs/sylphx/green`. Updates are fast-forward only: a late or divergent
-run cannot roll the ref back. To enable publishing, grant `contents: write` on
-the **ci-ok job only** (retain `pull-requests: read`). Publication uses the caller's
-`GITHUB_TOKEN`, not the secret scan's optional `token` input. Read-only callers
-keep their normal CI verdict and get a notice instead of publishing. For jobs
-calling reusable workflows, the caller must grant write access first; a callee
-cannot elevate a read-only token. Immutable pins must adopt this version.
+After the gate passes on `push` to a non-fork repository's default `main`, the
+action publishes the exact tested commit at `refs/sylphx/green`. Updates are
+fast-forward only. A late run is a successful no-op only if the ref already
+points to its commit or a descendant. Other rejections fail the publishing step
+with the HTTP status and bounded GitHub error details.
+
+Grant `contents: write` on the **ci-ok job only** (retain `pull-requests: read`).
+Publication uses the job's `GITHUB_TOKEN`, not the secret scan's optional `token`
+input. When calling a reusable workflow, the caller must grant write access; a
+callee cannot elevate a read-only token. Immutable pins must adopt this version.
 
 ## Several workflows
 
