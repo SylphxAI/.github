@@ -4,8 +4,11 @@ By default `curl_retry.py` bounds each logical HTTP request to 120 seconds,
 including transfers, retries and backoff, with a 30-second attempt limit. It
 makes at most five attempts. Callers can set their own deadlines. The
 backoff starts at 2 seconds and doubles (2, 4, 8, 16), with 0–25% added jitter.
-Each attempt and wait is capped by the remaining budget. A slow operation can
-therefore exhaust the budget before its fifth attempt.
+Retryable responses carrying a numeric or HTTP-date `Retry-After` header wait
+at least that server-requested delay (plus the same 0–25% jitter), still
+bounded by the remaining request budget. Each attempt and wait is capped by the
+remaining budget. A slow operation can therefore exhaust the budget before its
+fifth attempt.
 
 Curl exits 6, 7, 16, 28, 35, 52, 56 and 92 are retryable transport errors.
 Exits 16 and 92 are HTTP/2 framing and stream errors. With a zero curl exit,

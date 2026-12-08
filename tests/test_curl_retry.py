@@ -1,5 +1,6 @@
 """The shared transport's real curl boundary and deterministic retry decisions."""
 from contextlib import redirect_stderr
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 from pathlib import Path
@@ -34,12 +35,17 @@ class Endpoint:
             def do_GET(self):
                 owner.requests.append((self.path, self.headers.get("Authorization")))
                 reply = owner.replies.pop(0) if len(owner.replies) > 1 else owner.replies[0]
+                headers = {}
+                if isinstance(reply, tuple):
+                    reply, headers = reply
                 if reply == "timeout":
                     time.sleep(0.3)
                     reply = 200
                 self.send_response(200 if reply == "unknown-length" else 403 if reply == "403-timeout" else reply)
                 if reply == 302:
                     self.send_header("Location", owner.redirect_to)
+                for key, value in headers.items():
+                    self.send_header(key, value)
                 if reply != "unknown-length":
                     self.send_header("Content-Length", str(len(BODY)))
                 self.end_headers()
@@ -263,6 +269,61 @@ class CurlRetryTest(unittest.TestCase):
         self.assert_safe_diagnostic(log.getvalue())
         zoned = b"0.0\t0.0\t0.0\t0.0\t0.0\t::1%" + SECRET.encode() + b"\t403"
         self.assertEqual(net.metrics(zoned)["remote_ip"], "unavailable")
+
+    def test_retry_after_header_extends_backoff_for_503_via_dump_header_and_internal_capture(self):
+        future = (datetime.now(timezone.utc) + timedelta(seconds=12)).strftime("%a, %d %b %Y %H:%M:%S GMT")
+        for header_mode in ("internal", "caller-D"):
+            with self.subTest(header_mode=header_mode), tempfile.TemporaryDirectory() as work:
+                endpoint = Endpoint([(503, {"Retry-After": "15"}), (503, {"Retry-After": future}), 200])
+                self.addCleanup(endpoint.close)
+                sleeps = []
+                header_file = Path(work) / "caller-headers"
+                curl_args = ["-o", str(Path(work) / "body")]
+                if header_mode == "caller-D":
+                    curl_args = ["-D", str(header_file), *curl_args]
+                with patch.object(net.time, "sleep", side_effect=sleeps.append), \
+                        patch.object(net.random, "uniform", return_value=1.1), \
+                        redirect_stderr(io.StringIO()) as log:
+                    result = net.request(endpoint.url, Path(work) / "body", label="test-read",
+                                         curl_args=curl_args[:2] if header_mode == "caller-D" else (),
+                                         policy=net.Policy(budget=120, base_delay=2))
+                self.assertEqual(result, net.Result("200", 0))
+                self.assertEqual(len(endpoint.requests), 3)
+                self.assertAlmostEqual(sleeps[0], 16.5, places=3)
+                self.assertGreaterEqual(sleeps[1], 10.0)
+                self.assertLessEqual(sleeps[1], 15.0)
+                if header_mode == "caller-D":
+                    self.assertIn(b"200 OK", header_file.read_bytes())
+                self.assert_safe_diagnostic(log.getvalue())
+
+    def test_retry_after_beyond_budget_stops_and_stale_headers_are_ignored_on_transport_error(self):
+        with tempfile.TemporaryDirectory() as work:
+            headers = Path(work) / "headers"
+            headers.write_text("HTTP/1.1 503 Service Unavailable\r\nRetry-After: 90\r\n\r\n")
+            endpoint = Endpoint([(503, {"Retry-After": "60"})])
+            self.addCleanup(endpoint.close)
+            with patch.object(net.time, "sleep") as sleep, redirect_stderr(io.StringIO()) as log:
+                result = net.request(endpoint.url, Path(work) / "body", label="test-read",
+                                     policy=net.Policy(budget=10, base_delay=2))
+            self.assertEqual(result, net.Result("503", 0))
+            self.assertEqual(len(endpoint.requests), 1)
+            sleep.assert_not_called()
+            self.assertIn("stop=budget-exhausted", log.getvalue())
+            # A transport error must not inherit Retry-After from an earlier attempt.
+            failure = subprocess.CompletedProcess([], 28, b"0.0\t0.0\t0.0\t0.0\t0.0\t127.0.0.1\t000")
+            sleeps = []
+            with patch.object(net.subprocess, "run", return_value=failure), \
+                    patch.object(net.time, "sleep", side_effect=sleeps.append), \
+                    patch.object(net.random, "uniform", return_value=1.0), \
+                    redirect_stderr(io.StringIO()):
+                net.run(["-D", str(headers), "-o", str(Path(work) / "out")], label="test-read",
+                        policy=net.Policy(attempts=2, budget=60, base_delay=2))
+            self.assertEqual(sleeps, [2.0])
+            # Malformed or naive dates fall back cleanly without leaking header content.
+            headers.write_text(f"HTTP/1.1 503 Service Unavailable\r\nRetry-After: {SECRET}\r\n\r\n")
+            self.assertIsNone(net.retry_after_seconds(headers))
+            headers.write_text("HTTP/1.1 503 Service Unavailable\r\nRetry-After: Wed, 21 Oct 2026 07:28:00\r\n\r\n")
+            self.assertIsNone(net.retry_after_seconds(headers))
 
 
 if __name__ == "__main__":
