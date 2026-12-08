@@ -27,7 +27,6 @@ RUNNER_SELECT_USE = re.compile(r'^(?:SylphxAI/\.github/|\./)\.github/actions/run
 RUNNER_SELECT_OUTPUT = re.compile(
     r'^\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.outputs\.(control|small|standard|large|xlarge|runner-2xlarge)\s*\}\}$'
 )
-PRIORITY_EVENTS = frozenset({'merge_group', 'push', 'release', 'workflow_dispatch'})
 TOKEN = re.compile(r"\s*(?:('(?:''|[^'])*')|(\&\&|\|\||==|!=|[!(),])|([A-Za-z_][\w-]*(?:\.(?:[\w-]+|\*))*)|(-?\d+(?:\.\d+)?(?:[eE][+-]?[0-9]+)?))")
 UNKNOWN = object()
 
@@ -330,13 +329,11 @@ def _served_merge_for_org(org):
     return set()
 
 
-def _runner_select_outputs(document, current, org):
+def _runner_select_outputs(document, current):
     """Statically resolve `needs.<job>.outputs.<key>` wired to `.github/actions/runner-select`."""
     resolved = {}
     jobs = document.get('jobs') or {}
-    events_in_ctx = current.get('github.event_name', set())
     visibilities = current.get('github.repository_visibility', {'private', 'public'})
-    supported = _served_merge_for_org(org)
     for job_id, job in jobs.items():
         if not isinstance(job, dict):
             continue
@@ -345,6 +342,7 @@ def _runner_select_outputs(document, current, org):
             for step in (job.get('steps') or [])
             if isinstance(step, dict) and isinstance(step.get('id'), str)
             and isinstance(step.get('uses'), str) and RUNNER_SELECT_USE.fullmatch(step['uses'].strip())
+            and ('@' not in step['uses'] or step['uses'].strip().endswith('@main'))
         }
         if not select_step_ids:
             continue
@@ -362,18 +360,7 @@ def _runner_select_outputs(document, current, org):
                 elif size == 'control':
                     labels.add('sylphx-linux-control')
                 else:
-                    plain = f'sylphx-linux-{size}'
-                    merge = f'{plain}-merge'
-                    has_merge = merge in supported
-                    for ev in events_in_ctx:
-                        if ev in PRIORITY_EVENTS:
-                            labels.add(merge if has_merge else plain)
-                        elif ev in {'pull_request', 'pull_request_target'}:
-                            labels.add(plain)
-                            if has_merge:
-                                labels.add(merge)
-                        else:
-                            labels.add(plain)
+                    labels.add(f'sylphx-linux-{size}')
             if labels:
                 resolved[f'needs.{job_id}.outputs.{out_key}'] = labels
     return resolved
@@ -413,7 +400,7 @@ def runner_evaluations(workflows, *, private=None, repository_present=True, only
             if isinstance(properties, dict):
                 value = properties.get('default', {'boolean': False, 'number': 0}.get(properties.get('type'), ''))
                 current.setdefault('inputs.' + key, expression(value, current))
-        current.update(_runner_select_outputs(document, current, org))
+        current.update(_runner_select_outputs(document, current))
         signature = (name, tuple(sorted((key, tuple(sorted((type(v).__name__, repr(v)) for v in values))) for key, values in current.items())))
         if signature in seen:
             return

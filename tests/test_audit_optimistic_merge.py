@@ -37,7 +37,8 @@ STARTERS = ROOT / "workflow-templates"
 
 
 def starter(name: str, pin: str = FLOOR) -> str:
-    return (STARTERS / name).read_text().replace("@main", f"@{pin}")
+    return (STARTERS / name).read_text().replace("@main", f"@{pin}").replace(
+        f"/actions/runner-select@{pin}", "/actions/runner-select@main")
 
 
 def red_main(pin: str = FLOOR) -> str:
@@ -66,7 +67,7 @@ def conformant(org: str = "SylphxAI", name: str = "tool", branch: str = "main", 
     gate = starter("optimistic-gate.yml").replace("jobs:\n", f"""jobs:
   main-state:
     if: github.event_name == 'merge_group'
-    runs-on: sylphx-linux-standard-merge
+    runs-on: sylphx-linux-standard
     steps:
       - uses: SylphxAI/.github/.github/actions/main-red-gate@{FLOOR}
 
@@ -301,32 +302,17 @@ class RowFailureTest(unittest.TestCase):
             "    runs-on: x\n")
         self.assertNotIn("R3b", failing(run_rows(facts)))
 
-    def test_r8_merge_group_job_on_the_pull_request_pool_fails(self) -> None:
+    def test_r8_merge_group_job_on_retired_alias_fails(self) -> None:
         facts = conformant()
         target = "runs-on: ${{ needs.plan.outputs.runner-standard }}\n"
         self.assertIn(target, facts["files"]["ci.yml"])
         facts["files"]["ci.yml"] = facts["files"]["ci.yml"].replace(
-            target, "runs-on: sylphx-linux-standard\n", 1)
+            target, "runs-on: ${{ github.event_name == 'merge_group' && "
+            "'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}\n", 1)
         rows = run_rows(facts)
         self.assertEqual(failing(rows), {"R8"}, rows)
         self.assertIn("ci.yml", rows["R8"]["detail"])
-        facts["files"]["ci.yml"] = facts["files"]["ci.yml"].replace(
-            "runs-on: sylphx-linux-standard\n", target, 1)
-        self.assertEqual(failing(run_rows(facts)), set())
-        facts["files"]["ci.yml"] = facts["files"]["ci.yml"].replace(
-            target, "runs-on: ${{ github.event_name == 'merge_group' && "
-            "'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}\n", 1)
-        self.assertEqual(failing(run_rows(facts)), set())
-
-    def test_r8_xlarge_and_other_workflows_with_a_merge_group_trigger(self) -> None:
-        facts = conformant()
-        wf = "on:\n  merge_group:\njobs:\n  build:\n    runs-on: sylphx-linux-xlarge\n    steps: []\n"
-        facts["all_workflows"]["heavy.yml"] = wf
-        rows = run_rows(facts)
-        self.assertEqual(failing(rows), {"R3b", "R8"}, rows)  # R3b: called from neither ci.yml nor verify.yml
-        self.assertIn("heavy.yml (build)", rows["R8"]["detail"])
-        facts["all_workflows"]["heavy.yml"] = wf.replace("xlarge", "xlarge-merge")
-        self.assertEqual(failing(run_rows(facts)), {"R3b"})
+        self.assertIn("retired build runner aliases", rows["R8"]["detail"])
 
     def test_r8_leaves_verdicts_pr_only_jobs_and_workflows_without_merge_group(self) -> None:
         facts = conformant()
@@ -348,23 +334,14 @@ class RowFailureTest(unittest.TestCase):
         self.assertNotIn("R8", failing(rows))
 
     def test_r8_block_list_runs_on(self) -> None:
-        facts = conformant()
-        facts["all_workflows"]["lst.yml"] = ("on:\n  merge_group:\njobs:\n  a:\n    runs-on:\n"
-                                              "      - self-hosted\n      - sylphx-linux-standard\n")
-        rows = run_rows(facts)
-        self.assertEqual(failing(rows), {"R3b", "R8"}, rows)
-        self.assertIn("lst.yml (a)", rows["R8"]["detail"])
-
-    def test_r8_org_contract_plain_unserved_capacity_is_notice_not_failure(self) -> None:
         facts = conformant('Cubeage', 'test')
-        facts['all_workflows']['heavy.yml'] = 'on: merge_group\njobs:\n  build:\n    runs-on: sylphx-linux-xlarge\n'
-        row = run_rows(facts)['R8']
-        self.assertEqual(row['status'], 'PASS')
-        self.assertIn('NOTICE heavy.yml (build)', row['detail'])
-        facts['all_workflows']['heavy.yml'] += '  wrong:\n    runs-on: sylphx-linux-xlarge-merge\n'
-        row = run_rows(facts)['R8']
-        self.assertEqual(row['status'], 'FAIL')
-        self.assertIn('unserved twin', row['detail'])
+        wf = "on: merge_group\njobs:\n  a:\n    runs-on:\n      - self-hosted\n      - sylphx-linux-xlarge\n"
+        facts["all_workflows"]["lst.yml"] = wf
+        self.assertEqual(run_rows(facts)["R8"]["status"], "PASS")
+        facts["all_workflows"]["lst.yml"] = wf.replace("xlarge", "xlarge-merge")
+        row = run_rows(facts)["R8"]
+        self.assertEqual(row["status"], "FAIL")
+        self.assertIn("lst.yml (a)", row["detail"])
 
     def test_r9_pull_request_workflows_cancel_only_pull_request_runs(self) -> None:
         head = "# optimistic-merge: gate-external\non:\n  pull_request:\n  merge_group:\n"
