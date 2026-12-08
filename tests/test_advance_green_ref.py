@@ -1,6 +1,9 @@
 import importlib.util
+from io import BytesIO
+import json
 from pathlib import Path
 import subprocess
+from urllib.error import HTTPError
 
 import pytest
 
@@ -32,15 +35,19 @@ def repository(tmp_path):
 
     def request(method, path, body=None):
         old = sha()
+        if path.startswith("compare/"):
+            base, head = path.split("/", 1)[1].split("?", 1)[0].split("...")
+            ancestor = git("merge-base", "--is-ancestor", base, head, check=False).returncode == 0
+            return 200, {"status": "ahead" if ancestor else "diverged"}
         if method == "GET":
-            assert path == emitter.REF
+            assert path == f"git/{emitter.REF}"
             return (200, {"object": {"sha": old}}) if old else (404, {})
         new = body["sha"]
         if method == "POST":
-            assert path == "refs" and body["ref"] == emitter.REF
+            assert path == "git/refs" and body["ref"] == emitter.REF
             result = git("update-ref", emitter.REF, new, "0" * 40, check=False)
             return (201 if result.returncode == 0 else 422), {}
-        assert method == "PATCH" and path == emitter.REF and body["force"] is False
+        assert method == "PATCH" and path == f"git/{emitter.REF}" and body["force"] is False
         if not old or git("merge-base", "--is-ancestor", old, new, check=False).returncode:
             return 422, {}
         result = git("update-ref", emitter.REF, new, old, check=False)
@@ -64,16 +71,54 @@ def test_older_run_cannot_move_ref_backward(repository):
     assert sha() == second
 
 
-def test_read_only_token_is_a_notice(repository, capsys):
-    (first, _, _), sha, request = repository
+def test_forbidden_create_exits_nonzero_with_safe_github_details(monkeypatch, capsys):
+    token = "fixture-token-never-log"
+    doc = "https://docs.github.com/rest/git/refs#create-a-reference"
+    responses = iter([
+        ("GET", 404, {"message": "Not Found"}),
+        ("POST", 403, {"message": f"Resource not accessible by integration {token}\n"
+                                    "::warning::not a command " + "x" * 600,
+                       "documentation_url": doc, "ignored": "not for logs"}),
+    ])
 
-    def read_only(method, path, body=None):
-        return request(method, path) if method == "GET" else (403, {})
+    class Opener:
+        def open(self, request, timeout):
+            method, status, payload = next(responses)
+            assert request.method == method
+            raise HTTPError(request.full_url, status, "fixture", {},
+                            BytesIO(json.dumps(payload).encode()))
 
-    emitter.advance(first, read_only)
-    assert sha() is None
-    assert "::notice::" in (log := capsys.readouterr().out)
-    assert "contents: write" in log
+    for key, value in {
+        "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": "a" * 40,
+        "GITHUB_API_URL": "https://api.github.com", "GITHUB_REPOSITORY": "example/repo",
+        "GREEN_REF_TOKEN": token,
+    }.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(emitter, "build_opener", lambda handler: Opener())
+    with pytest.raises(SystemExit) as exc:
+        emitter.main()
+    error = str(exc.value.code)  # sys.exit(string) prints this to stderr and exits 1.
+    assert "GitHub HTTP 403 from POST git/refs" in error
+    assert "Resource not accessible by integration [redacted]" in error
+    assert doc in error
+    assert token not in error and "not for logs" not in error
+    assert "\n" not in error and r"\n::warning::" in error
+    assert "x" * 513 not in error
+    assert not capsys.readouterr().out
+
+
+def test_persistent_rejection_without_a_newer_ref_fails(repository):
+    (first, second, _), sha, request = repository
+    emitter.advance(first, request)
+
+    def rejected(method, path, body=None):
+        if method == "PATCH":
+            return 422, {"message": "Validation Failed"}
+        return request(method, path, body)
+
+    with pytest.raises(RuntimeError, match="HTTP 422.*Validation Failed"):
+        emitter.advance(second, rejected)
+    assert sha() == first
 
 
 def test_retries_after_concurrent_creation(repository):
@@ -81,7 +126,7 @@ def test_retries_after_concurrent_creation(repository):
 
     def race(method, path, body=None):
         if method == "POST":
-            assert request("POST", "refs", {"ref": emitter.REF, "sha": first})[0] == 201
+            assert request("POST", "git/refs", {"ref": emitter.REF, "sha": first})[0] == 201
         return request(method, path, body)
 
     emitter.advance(second, race)
