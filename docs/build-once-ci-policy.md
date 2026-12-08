@@ -58,7 +58,7 @@ concurrency:
 
 `github.ref` on `push` is `refs/heads/main`, so tip supersession is native—no custom free-runners controller.
 
-Merge queue: optimistic merge - the queue runs a fast gate and the full suite runs after merge ([optimistic-merge.md](optimistic-merge.md)).
+Trunk self-heal: Enterprise True Direct-Trunk (`SylphxAI/.github` `red-main.yml`) is enabled by default (`merge = "direct"`, `on_red = "revert"` -> 120s direct auto-revert onto `main` on confirmed deterministic failures; zero merge queue, zero per-repo `[ci]` override required).
 
 ## Platform
 

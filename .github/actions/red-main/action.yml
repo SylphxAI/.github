@@ -450,7 +450,7 @@ runs:
       REVERT_WINDOW: ${{ inputs.revert-window }}
       MAX_REVERT_COMMITS: '250'
     if: ${{ inputs.mode == 'repair' }}
-  - name: Gate on the repository's optimistic-merge declaration
+  - name: Gate on the repository's Direct-Trunk declaration
     id: gate
     env:
       TRUNK: ${{ inputs.trunk || github.event.repository.default_branch || 'main' }}

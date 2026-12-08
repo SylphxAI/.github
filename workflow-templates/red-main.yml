@@ -7,10 +7,11 @@ name: Red main
 # its own source - or real, in which case it traces the culprit and opens one
 # revert pull request.
 #
-# This file decides nothing. Everything the handler does is gated on this
-# repository's own committed `sylphx.toml`: `[ci] merge = "optimistic"` lets
-# it act, and `[ci] on_red` picks `revert` or `notify`. A missing manifest is
-# a no-op, never consent.
+# This file decides nothing. Calling SylphxAI/.github's red-main.yml inherits
+# the Enterprise True Direct-Trunk default (`merge = "direct"`, `on_red = "revert"`
+# -> 120s direct auto-revert onto trunk) with zero per-repo `sylphx.toml`
+# boilerplate. Optional overrides (`on_red = "notify"`, `red_main_owner`,
+# `migration_paths`, `revert_hold_utc`, or `merge = "off"`) live in `sylphx.toml`.
 #
 # `workflow_dispatch` is how a classification is rehearsed without waiting for
 # a red main: with no event run, the handler takes the newest failed run of

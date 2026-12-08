@@ -60,6 +60,15 @@ inputs:
     description: Bound for the publisher credential mint during pre-flight.
     required: false
     default: '20'
+  buildkit-cache:
+    description: 'Optional BuildKit layer cache backend for the default build: `none` (default) or `registry` (reads `<image>:<buildkit-cache-tag>`
+      with a pull-only OIDC credential during build and publishes OCI cache layers after git credentials are erased).'
+    required: false
+    default: none
+  buildkit-cache-tag:
+    description: Tag on `<image>` used for OCI BuildKit registry cache when buildkit-cache=registry.
+    required: false
+    default: buildcache
   phase:
     description: all runs preflight before publish; split jobs use preflight then publish with needs. Each signed top-level
       job needs its own exact publisher grant.
@@ -173,13 +182,15 @@ runs:
       LANE_RUN_ID: ${{ github.run_id }}
       LANE_RUN_ATTEMPT: ${{ github.run_attempt }}
       LANE_EVIDENCE_TAG_PREFIX: ${{ inputs.evidence-tag-prefix }}
+      LANE_BUILDKIT_CACHE: ${{ inputs['buildkit-cache'] }}
+      LANE_BUILDKIT_CACHE_TAG: ${{ inputs['buildkit-cache-tag'] }}
     run: |
       set -euo pipefail
       LANE_ROOT="${RUNNER_TEMP}/image-lane"
       BUILD_HOME="${LANE_ROOT}/home"
       mkdir -p "$BUILD_HOME/.docker" "$BUILD_HOME/.cargo-home" "$BUILD_HOME/.rustup-home" \
         "$BUILD_HOME/.cache" "${LANE_ROOT}/image-oci" "${LANE_ROOT}/evidence" "${LANE_ROOT}/evidence-oci" \
-        "${LANE_ROOT}/readback"
+        "${LANE_ROOT}/readback" "${LANE_ROOT}/buildkit-cache"
       case "${LANE_TAG_INPUT}" in
         *[!0-9a-f]*|'') echo "FATAL: tag must be the lowercase hex source SHA (8-64 hex characters), not a mutable name" >&2; exit 1 ;;
       esac
@@ -191,6 +202,13 @@ runs:
       test -n "${LANE_TAG}"
       case "${LANE_EVIDENCE_TAG_PREFIX}" in
         ''|*[!a-z0-9.-]*) echo "FATAL: evidence-tag-prefix must be [a-z0-9.-]" >&2; exit 1 ;;
+      esac
+      case "${LANE_BUILDKIT_CACHE}" in
+        none|registry) ;;
+        *) echo "FATAL: buildkit-cache must be none or registry" >&2; exit 1 ;;
+      esac
+      case "${LANE_BUILDKIT_CACHE_TAG}" in
+        ''|*[!A-Za-z0-9_.-]*) echo "FATAL: buildkit-cache-tag must be [A-Za-z0-9_.-]" >&2; exit 1 ;;
       esac
       {
         printf 'HOME=%s\n' "${BUILD_HOME}"
@@ -211,6 +229,9 @@ runs:
         printf 'BUILD_EVIDENCE_DIR=%s\n' "${LANE_ROOT}/evidence"
         printf 'BUILD_EVIDENCE_OCI_DIR=%s\n' "${LANE_ROOT}/evidence-oci"
         printf 'READBACK_DIR=%s\n' "${LANE_ROOT}/readback"
+        printf 'BUILDKIT_CACHE_MODE=%s\n' "${LANE_BUILDKIT_CACHE}"
+        printf 'BUILDKIT_CACHE_TAG=%s\n' "${LANE_BUILDKIT_CACHE_TAG}"
+        printf 'BUILDKIT_CACHE_DIR=%s\n' "${LANE_ROOT}/buildkit-cache"
         printf 'BUILD_EVIDENCE_TAG=%s-%s-%s-%s\n' "${LANE_EVIDENCE_TAG_PREFIX}" "${LANE_SOURCE_SHA}" "${LANE_RUN_ID}" "${LANE_RUN_ATTEMPT}"
       } >> "$GITHUB_ENV"
       echo "lane_context image=${LANE_IMAGE} tag=${LANE_TAG} platforms=${LANE_PLATFORMS}"
@@ -292,11 +313,33 @@ runs:
         exit 0
       fi
       test -n "${DOCKERFILE:?dockerfile input required for the default build}"
-      echo "lane_build=default dockerfile=${DOCKERFILE} context=${CONTEXT}"
-      BUILDX_GIT_INFO=true BUILDX_GIT_CHECK_DIRTY=true docker buildx build \
+      echo "lane_build=default dockerfile=${DOCKERFILE} context=${CONTEXT} buildkit_cache=${BUILDKIT_CACHE_MODE:-none}"
+      cache_args=()
+      cache_auth_dir=""
+      cleanup_cache_auth() {
+        if [[ -n "${cache_auth_dir}" ]]; then
+          rm -rf -- "${cache_auth_dir}"
+        fi
+      }
+      trap cleanup_cache_auth EXIT
+      build_docker_config="${DOCKER_CONFIG}"
+      if [[ "${BUILDKIT_CACHE_MODE:-none}" == "registry" ]]; then
+        cache_auth_dir="$(mktemp -d "${LANE_ROOT}/cache-pull-docker.XXXXXX")"
+        if python3 .image-lane/scripts/mint-registry-auth.py \
+          --identity github-oidc --actions pull --image "${IMAGE}" \
+          --run-id "${GITHUB_RUN_ID}" --output-dir "${cache_auth_dir}" >/dev/null 2>&1; then
+          build_docker_config="${cache_auth_dir}"
+          cache_args+=(--cache-from "type=registry,ref=${IMAGE}:${BUILDKIT_CACHE_TAG}")
+        else
+          echo "::warning::pull-only registry auth unavailable for BuildKit cache read; building cold"
+        fi
+        cache_args+=(--cache-to "type=local,dest=${BUILDKIT_CACHE_DIR},mode=max,oci-mediatypes=true,image-manifest=true,ignore-error=true")
+      fi
+      DOCKER_CONFIG="${build_docker_config}" BUILDX_GIT_INFO=true BUILDX_GIT_CHECK_DIRTY=true docker buildx build \
         --platform "${PLATFORMS}" \
         --file "${DOCKERFILE}" \
         --tag "${IMAGE}:${IMAGE_TAG}" \
+        "${cache_args[@]}" \
         --output "type=oci,tar=false,dest=${OCI_DIR}" \
         --metadata-file "${LANE_ROOT}/buildx-metadata.json" \
         --provenance=false --sbom=false \
@@ -395,6 +438,11 @@ runs:
       if [ -f "${BUILD_EVIDENCE_OCI_DIR}/index.json" ]; then
         skopeo copy --authfile "${SKOPEO_AUTH_FILE}" --preserve-digests \
           "oci:${BUILD_EVIDENCE_OCI_DIR}" "docker://${LANE_IMAGE}:${BUILD_EVIDENCE_TAG}"
+      fi
+      if [[ "${BUILDKIT_CACHE_MODE:-none}" == "registry" && -f "${BUILDKIT_CACHE_DIR}/index.json" ]]; then
+        skopeo copy --authfile "${SKOPEO_AUTH_FILE}" --all --preserve-digests \
+          "oci:${BUILDKIT_CACHE_DIR}" "docker://${LANE_IMAGE}:${BUILDKIT_CACHE_TAG}" \
+          || echo "::warning::buildkit registry cache push skipped"
       fi
       echo "push_ok image=${LANE_IMAGE}:${IMAGE_TAG} evidence_tag=${BUILD_EVIDENCE_TAG}"
     if: ${{ inputs.phase != 'preflight' }}

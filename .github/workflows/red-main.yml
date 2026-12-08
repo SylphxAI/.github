@@ -88,31 +88,22 @@ name: Red main
 # through the repository's normal merge queue.
 #
 # ---------------------------------------------------------------------------
-# When the handler may act at all (the opt-in contract)
+# Enterprise True Direct-Trunk default & optional sylphx.toml overrides
 # ---------------------------------------------------------------------------
 #
-# A repository that declares nothing is never acted on; a missing declaration
-# is never consent.
+# Calling red-main.yml enrolls the repository in Enterprise True Direct-Trunk
+# auto-heal by default (`merge = "direct"`, `on_red = "revert"` -> `direct_revert`
+# within 120s) with ZERO per-repository `[ci]` boilerplate required.
 #
-# The declaration is the repository's own committed `sylphx.toml`, read from
-# the repository's default branch through the API. Every workflow in this
-# family reads it the same way, from the same file, so there is exactly one
-# answer per repository:
+# Optional overrides in the repository's committed `sylphx.toml` (read from the
+# default branch through the API) still apply:
 #
-#   * `[ci] merge = "direct"` means Direct-Trunk auto-heal: `[ci] on_red = "revert"`
-#     (or absent) resolves to `direct_revert` (direct fast-forward revert onto
-#     trunk within 120s + fix-forward issue), while `revert_pr_unarmed` and
-#     `notify` stay explicit.
-#   * `[ci] merge = "optimistic"` means act, and `[ci] on_red` picks
-#     `revert`, `direct_revert`, `revert_pr_unarmed` or `notify`. `on_red` absent means
-#     `revert`; `notify` is an explicit opt-out. `revert_pr_unarmed` opens the revert pull request and an alert
-#     issue but never arms auto-merge, never enqueues and never jumps: a
-#     person decides whether and when it merges (for a repository whose
-#     deploys have their own gates).
-#   * `merge` absent, or anything else, means do nothing, silently.
-#   * No `sylphx.toml` at all means do nothing, and say so: a repository that
-#     wants verified commits adopts a minimal manifest (version = "1" and
-#     `[ci] merge = "optimistic"`, `on_red = "notify"` or `"revert"`).
+#   * omitted `sylphx.toml`, omitted `[ci]`, or `[ci] merge = "direct"` ->
+#     Direct-Trunk auto-heal (`direct_revert` by default; `notify` and
+#     `revert_pr_unarmed` stay explicit).
+#   * `[ci] merge = "off"` / `"disabled"` / `"manual"` -> explicit opt-out.
+#   * `[ci] merge = "optimistic"` (legacy) -> still parsed for backward compat,
+#     flagged by workflow-lint as retired.
 #
 # The gate step prints one line naming which source decided.
 #
@@ -717,23 +708,17 @@ jobs:
           sparse-checkout: .github/red_main
 
       # ---------------------------------------------------------------------
-      # Gate: the repository's own committed declaration decides whether the
-      # handler exists at all, and in which mode.
+      # Gate: Enterprise True Direct-Trunk is ON by default for every caller
+      # of red-main.yml (merge=direct, on_red=revert -> direct_revert).
+      # Optional overrides live in the repository's committed `sylphx.toml`:
       #
-      #   sylphx.toml is the ONLY declaration. Read it from the repository's
-      #   committed tree through the API, because this reusable workflow runs
-      #   in the .github repository and the caller's tree is not checked out.
-      #
-      #     [ci] merge = "optimistic"  -> act; [ci] on_red picks revert or
-      #                                   notify (absent: revert)
-      #     merge absent or other     -> silent no-op
-      #     no sylphx.toml            -> silent no-op, and say what to adopt
-      #     on_red outside the two    -> error, and no action
-      #
-      # A missing declaration is never consent: the default answer is a
-      # no-op, and the step prints one line naming which source decided.
+      #     no sylphx.toml / no [ci]  -> act (direct_revert, Enterprise default)
+      #     [ci] merge = "direct"     -> act; on_red=revert -> direct_revert
+      #     [ci] merge = "off"        -> explicit opt-out (no-op)
+      #     unreadable sylphx.toml    -> fail closed (no-op)
+      #     unknown on_red            -> error, and no action
       # ---------------------------------------------------------------------
-      - name: Gate on the repository's optimistic-merge declaration
+      - name: Gate on the repository's Direct-Trunk declaration
         id: gate
         timeout-minutes: 5
         env:

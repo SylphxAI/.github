@@ -58,7 +58,10 @@ MAX_INTEGRATION_TEST_BINARIES = 10
 WORKFLOW_PATH = re.compile(r"^\.github/workflows/[^/]+\.ya?ml$")
 BIG_RUNNERS = frozenset(f"sylphx-linux-{size}{suffix}" for size in ("xlarge", "2xlarge") for suffix in ("", "-merge"))
 PRE_MERGE = {"pull_request", "pull_request_target", "merge_group"}
-TRUNK_LANE = re.compile(r"(?<![a-z])(?:verif(?:y|ication)|release|deploy(?:ment)?|publish)(?![a-z])", re.I)
+# Only mutating release/deploy/publish lanes must refuse in-flight trunk
+# cancellation. Read-only cumulative Verify/CI lanes on Direct-Trunk SHOULD
+# preempt superseded runs with `cancel-in-progress: true` (ADR-01KYTNE0B96325DDAD28FD1341).
+TRUNK_LANE = re.compile(r"(?<![a-z])(?:release|deploy(?:ment)?|publish)(?![a-z])", re.I)
 MIGRATION_DIRS = {"migrations", "migrations_pg", "drizzle"}
 ULID = re.compile(r"[0-7][0-9A-HJKMNP-TV-Z]{25}", re.I | re.ASCII)
 
@@ -232,7 +235,7 @@ def workflow_debt(workflows, *, repository="", visibility=""):
             cancel = concurrency["cancel-in-progress"]
             if any(gh.runnable(config, ctx) and gh.expression(cancel, ctx) == {True} for ctx in contexts):
                 debt[(path, TRUNK_CANCEL, location)] = row(path, TRUNK_CANCEL,
-                    f"{location} cancels in-flight trunk runs. Set cancel-in-progress: false or restrict it to pull_request.")
+                    f"{location} cancels in-flight trunk release/deploy/publish runs. Set cancel-in-progress: false or restrict it to pull_request.")
     return debt
 
 

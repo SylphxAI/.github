@@ -73,17 +73,19 @@ jobs:
         self.assertEqual(self.findings(), set())
 
     def test_inherited_runner_and_concurrency_untouched_or_downgraded(self):
+        release_wf = '.github/workflows/release.yaml'
         workflow = 'on: [push, pull_request]\nconcurrency: {group: trunk, cancel-in-progress: true}\njobs:\n  gate:\n    runs-on: sylphx-linux-2xlarge\n'
-        self.write(WORKFLOW, workflow)
+        self.write(release_wf, workflow)
         self.base = self.commit()
-        self.write(WORKFLOW, workflow + '    steps: []\n')
+        self.write(release_wf, workflow + '    steps: []\n')
         self.assertEqual(self.findings(), set())
-        self.write(WORKFLOW, workflow.replace('2xlarge', 'large').replace('true', 'false'))
+        self.write(release_wf, workflow.replace('2xlarge', 'large').replace('true', 'false'))
         self.assertEqual(self.findings(), set())
-        (self.repo / WORKFLOW).unlink()
+        (self.repo / release_wf).unlink()
         self.assertEqual(self.findings(), set())
 
     def test_new_concurrency_on_main_and_event_scoped_exemptions(self):
+        release_wf = '.github/workflows/release.yaml'
         for trigger, value, blocked in [
             ('push', 'true', True),
             ('{push: {branches: [main]}}', '${{ true }}', True),
@@ -96,9 +98,17 @@ jobs:
             ('pull_request', 'true', False),
         ]:
             with self.subTest(trigger=trigger, value=value):
-                self.write(WORKFLOW, f'on: {trigger}\njobs:\n  test:\n    runs-on: ubuntu-latest\n'
+                self.write(release_wf, f'on: {trigger}\njobs:\n  test:\n    runs-on: ubuntu-latest\n'
                            f'    concurrency:\n      group: trunk\n      cancel-in-progress: {value}\n')
-                self.assertEqual(self.findings(), {(R.TRUNK_CANCEL, WORKFLOW)} if blocked else set())
+                self.assertEqual(self.findings(), {(R.TRUNK_CANCEL, release_wf)} if blocked else set())
+        (self.repo / release_wf).unlink()
+        # Cumulative Direct-Trunk Verify workflows MUST be allowed to preempt superseded main pushes.
+        self.write(WORKFLOW, (
+            'on:\n  push:\n    branches: [main]\n'
+            'concurrency:\n  group: verify-${{ github.ref }}\n  cancel-in-progress: true\n'
+            'jobs:\n  test:\n    runs-on: ubuntu-latest\n'
+        ))
+        self.assertEqual(self.findings(), set())
 
     def test_mega_package_growth_respects_nested_packages_and_net_shrink(self):
         self.write('Cargo.toml', '[workspace]\nmembers = ["engine", "small"]\n')

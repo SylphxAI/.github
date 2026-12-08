@@ -123,8 +123,23 @@ class DirectTrunkGateTest(unittest.TestCase):
             ["act", "direct_revert"],
         )
 
-    def test_unknown_merge_mode_is_off_and_unknown_on_red_is_error(self):
-        self.assertEqual(run_gate('version = "1"\n[ci]\nmerge = "manual"\n')[0], "off")
+    def test_enterprise_default_direct_trunk_without_manifest_or_ci_override(self):
+        no_file = run_gate("", has_file="no")
+        self.assertEqual(no_file[:2], ["act", "direct_revert"])
+        self.assertIn("enterprise Direct-Trunk default", no_file[5])
+
+        no_ci = run_gate('version = "1"\nname = "demo"\n')
+        self.assertEqual(no_ci[:2], ["act", "direct_revert"])
+        self.assertIn("enterprise Direct-Trunk default", no_ci[5])
+
+        owner_only = run_gate('version = "1"\n[ci]\nred_main_owner = "owner:cubeage-live"\n')
+        self.assertEqual(owner_only[:3], ["act", "direct_revert", "owner:cubeage-live"])
+
+    def test_explicit_opt_out_and_corrupt_toml_fail_closed(self):
+        for mode in ("off", "disabled", "manual"):
+            with self.subTest(mode=mode):
+                self.assertEqual(run_gate(f'version = "1"\n[ci]\nmerge = "{mode}"\n')[0], "off")
+        self.assertEqual(run_gate('not = [valid toml\n')[0], "off")
         self.assertEqual(
             run_gate('version = "1"\n[ci]\nmerge = "direct"\non_red = "yolo"\n')[0], "error"
         )
