@@ -1,17 +1,21 @@
 # Merge-lane routing (R8)
 
-When an organization serves a same-size merge pool, route merge-group jobs to
-it so they do not wait behind pull-request builds. Workflow-lint checks the
-checkout; the fleet audit checks repository adoption. The shared verdict
-actions do not perform their own network-based routing check.
+Workflow-lint accepts canonical build labels (`sylphx-linux-small`,
+`-standard`, `-large`, `-xlarge`, `-2xlarge`) regardless of trigger. It rejects
+reachable legacy build aliases with a `-merge` suffix. Keep the same size
+when migrating. Hosted, control and internal poller routes are unchanged.
 
-## What the check proves
+The fleet audit still uses the previous separate-lane policy described below
+until its migration. Workflows using `runner-select` must migrate its emitted
+labels (or use canonical labels directly) before retiring the legacy routes.
+
+## Shared evaluation and legacy fleet audit
 
 The shared parser follows local reusable workflows with caller conditions,
 inputs/defaults, and matrix dimensions/include/exclude. It evaluates known
 merge-event and visibility branches; unknown conditions remain runnable.
 Both block and flow YAML work. Job conditions can exclude merge groups; step
-conditions cannot exclude the job's runner allocation. A fallback to a plain
+conditions cannot exclude the job's runner allocation. In the legacy audit, a fallback to a plain
 pool still fails even when another branch names a merge pool. The selected
 merge twin must keep the original size class.
 
