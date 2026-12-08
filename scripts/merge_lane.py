@@ -21,6 +21,7 @@ import yaml
 RUNNER_CONTRACT = json.loads((Path(__file__).resolve().parents[1] / 'policy/merge-runner-labels.json').read_text())
 MERGE_LABELS = {label for labels in RUNNER_CONTRACT['orgs'].values() for label in labels}
 SIZES = '|'.join(re.escape(label.removeprefix('sylphx-linux-').removesuffix('-merge')) for label in sorted(MERGE_LABELS))
+RETIRED_BUILD_ALIAS = re.compile(r'sylphx-linux-(?:small|standard|large|xlarge|2xlarge)-merge$', re.I)
 POOL = re.compile(r'sylphx-linux-(' + SIZES + r')(-merge)?$')
 RUNNER_SELECT_USE = re.compile(r'^(?:SylphxAI/\.github/|\./)\.github/actions/runner-select(?:@.+)?$')
 RUNNER_SELECT_OUTPUT = re.compile(
@@ -444,8 +445,8 @@ def runner_evaluations(workflows, *, private=None, repository_present=True, only
 
 
 def merge_lane_findings(workflows, *, private=None, org=None, notes=None, evaluations=None,
-                        check_all_events=False):
-    """Apply R8 to merge groups; workflow-lint also refuses unknown other events."""
+                        check_all_events=False, canonical=False):
+    """Check resolved labels. Workflow-lint enforces the canonical cut before fleet audit."""
     findings = {}
     supported = _served_merge_for_org(org)
     for evaluated in runner_evaluations(workflows, private=private, org=org) if evaluations is None else evaluations:
@@ -456,6 +457,13 @@ def merge_lane_findings(workflows, *, private=None, org=None, notes=None, evalua
             detail = '; '.join(errors) or 'selector does not resolve to nonempty runner labels'
             findings[(name, job_id, event)] = Finding(name, line, job_id,
                 f'{event} runs-on cannot be evaluated: {detail}; selector: {selector}')
+            continue
+        if canonical:
+            retired = sorted(value for value in values if RETIRED_BUILD_ALIAS.fullmatch(value))
+            if retired:
+                replacements = ', '.join(f'{label} → {label[:-6]}' for label in retired)
+                findings[(name, job_id, event)] = Finding(name, line, job_id,
+                    f'{event} runs-on selects retired build runner aliases; use {replacements}')
             continue
         if event != 'merge_group':
             continue

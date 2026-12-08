@@ -120,20 +120,39 @@ class ContractTest(unittest.TestCase):
     def scan(self, text):
         return contract.scan_workflow("ci.yml", text)
 
-    def test_r8_blocks_even_report_only_but_unserved_plain_is_a_notice(self):
+    def test_canonical_sizes_pass_and_retired_aliases_block_in_all_priority_events(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             folder = root / '.github/workflows'
             folder.mkdir(parents=True)
-            path = folder / 'merge.yml'
-            path.write_text('# optimistic-merge: advisory — Runner-policy fixture.\non: merge_group\njobs:\n  build:\n    timeout-minutes: 5\n    runs-on: sylphx-linux-standard\n')
-            with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'Cubeage/example'}, clear=True):
-                found = contract.scan_dir(root)
-                self.assertEqual(len(found), 1)
-                self.assertTrue(found[0].blocking)
-                self.assertEqual(contract.exit_code(found, 'report-only'), 1)
-                path.write_text(path.read_text().replace('standard', 'xlarge'))
-                self.assertEqual(contract.scan_dir(root), [])
+            path = folder / 'ci.yml'
+            fixture = ('# optimistic-merge: advisory — Runner-policy fixture.\n'
+                       'on: {event}\njobs:\n  build:\n    timeout-minutes: 5\n'
+                       '    runs-on: {label}\n')
+            with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'OzyrixLtd/website'}, clear=True):
+                for event in ('merge_group', 'push', 'release', 'workflow_dispatch', 'pull_request'):
+                    for size in ('small', 'standard', 'large', 'xlarge', '2xlarge'):
+                        with self.subTest(event=event, size=size):
+                            label = f'sylphx-linux-{size}'
+                            path.write_text(fixture.format(event=event, label=label))
+                            self.assertEqual(contract.scan_dir(root), [])
+                            path.write_text(fixture.format(event=event, label=label + '-merge'))
+                            found = contract.scan_dir(root)
+                            self.assertEqual(len(found), 1)
+                            self.assertIn(f'{event} runs-on selects retired build runner aliases', found[0].problem)
+                            self.assertIn(f'{label}-merge → {label}', found[0].problem)
+                            self.assertEqual(contract.exit_code(found, 'report-only'), 1)
+
+    def test_retired_alias_is_checked_on_reachable_paths_only(self):
+        def fixture(selector):
+            return f'on: merge_group\njobs:\n  build:\n    timeout-minutes: 5\n    runs-on: {selector}\n'
+
+        self.assertEqual(self.scan(fixture("${{ github.event_name == 'push' && 'sylphx-linux-large-merge' || 'sylphx-linux-large' }}")), [])
+        found = self.scan(fixture("${{ format('sylphx-linux-{0}-merge', 'large') }}"))
+        self.assertTrue(any('retired build runner aliases' in item.problem for item in found))
+        for route in ('ubuntu-latest', 'sylphx-linux-control', 'sylphx-linux-poller-merge'):
+            with self.subTest(route=route):
+                self.assertEqual(self.scan(fixture(route)), [])
 
     def test_hands_off_skips_before_reading_workflows(self):
         with tempfile.TemporaryDirectory() as tmp:
