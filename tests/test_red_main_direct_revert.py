@@ -290,12 +290,25 @@ class DirectRevertEngineTest(unittest.TestCase):
                 before = git(remote, "rev-parse", "refs/heads/main")
                 probe = root / "probe.py"
                 probe.write_text(f"import sys; sys.stdout.write({stdout!r}); sys.exit({rc})\n")
-                res = DR.direct_revert(
-                    repo_dir=checkout,
-                    trunk="main",
-                    culprits=[info["culprit"]],
-                    freshness_cmd=[sys.executable, str(probe)],
-                )
+                old_env = os.environ.copy()
+                try:
+                    os.environ.update(
+                        GIT_AUTHOR_NAME="sylphx-builder[bot]",
+                        GIT_AUTHOR_EMAIL="123+sylphx-builder[bot]@users.noreply.github.com",
+                        GIT_COMMITTER_NAME="sylphx-builder[bot]",
+                        GIT_COMMITTER_EMAIL="123+sylphx-builder[bot]@users.noreply.github.com",
+                        GIT_CONFIG_NOSYSTEM="1",
+                        GIT_CONFIG_GLOBAL=os.devnull,
+                    )
+                    res = DR.direct_revert(
+                        repo_dir=checkout,
+                        trunk="main",
+                        culprits=[info["culprit"]],
+                        freshness_cmd=[sys.executable, str(probe)],
+                    )
+                finally:
+                    os.environ.clear()
+                    os.environ.update(old_env)
                 self.assertEqual(res["status"], expected, res)
                 self.assertEqual(git(remote, "rev-parse", "refs/heads/main"), before)
 
