@@ -32,11 +32,7 @@ Rows, per non-archived repository of the policy's organizations:
        be minted (policy writer_app_orgs, which today means the builder App
        reaches the repository; the red-main handler's Broker path mints the
        same token per repository through the platform), `notify` elsewhere
-  R8   merge lane: in a workflow that runs on merge_group, every job on the
-       shared Linux pool selects its served, same-size
-       `-merge` twin on merge_group, so a merge group never queues behind the
-       pull-request backlog (verdict jobs on `sylphx-linux-control` and jobs
-       that skip merge_group are out of scope)
+  R8   merge-group runner labels resolve and do not select retired build aliases
   R9   superseded runs (docs/ci-template.md, Concurrency): every workflow that
        runs on pull_request has a workflow-level `concurrency:` that cancels a
        superseded pull-request run and never a merge-group or trunk run, i.e.
@@ -758,13 +754,11 @@ def evaluate_rows(facts: dict, policy: dict, compare: Comparer) -> dict[str, dic
     if not candidates:
         rows["R8"] = _row("FAIL", "workflow files unreadable") if unreadable else _row("SKIP", "no workflows read")
     else:
-        missed, notes, reasons = {}, [], []
-        for finding in merge_lane_findings(candidates, private=facts.get("private"), org=org, notes=notes):
+        missed, reasons = {}, []
+        for finding in merge_lane_findings(candidates, private=facts.get("private"), canonical=True):
             missed.setdefault(finding.file, []).append(finding.job)
             reasons.append(finding.problem)
-        capacity = "; ".join(f"NOTICE {n.file} ({n.job}): {n.problem}" for n in notes)
-        rows["R8"] = need(not missed, "merge-group jobs select served same-size merge lanes" +
-                          ("; " + capacity if capacity else ""),
+        rows["R8"] = need(not missed, "merge-group labels resolve without retired build aliases",
                           "; ".join(f"{name} ({', '.join(ids)})" for name, ids in missed.items()) +
                           ": " + "; ".join(sorted(set(reasons))))
 

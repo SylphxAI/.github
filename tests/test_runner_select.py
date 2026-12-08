@@ -16,30 +16,33 @@ SPEC.loader.exec_module(RS)
 class RunnerSelectTest(unittest.TestCase):
     def test_ordinary_pr_uses_plain_runners(self):
         priority, runners = RS.select_runners(
-            event_name="pull_request", owner="SylphxAI"
+            event_name="pull_request"
         )
         self.assertFalse(priority)
         self.assertEqual(runners["control"], "sylphx-linux-control")
         self.assertEqual(runners["standard"], "sylphx-linux-standard")
         self.assertEqual(runners["large"], "sylphx-linux-large")
 
-    def test_merge_group_and_trunk_events_select_served_merge_twins(self):
-        for event in ("merge_group", "push", "release", "workflow_dispatch"):
-            with self.subTest(event=event):
-                priority, runners = RS.select_runners(event_name=event, owner="OzyrixLtd")
-                self.assertTrue(priority)
-                # OzyrixLtd provisions large-merge only
-                self.assertEqual(runners["large"], "sylphx-linux-large-merge")
-                self.assertEqual(runners["standard"], "sylphx-linux-standard")
+    def test_events_change_priority_not_canonical_size_or_visibility(self):
+        events = {"merge_group": True, "push": True, "release": True, "workflow_dispatch": True,
+                  "pull_request": False, "pull_request_target": False, "schedule": False}
+        tiers = ("small", "standard", "large", "xlarge", "2xlarge")
+        for event, expected in events.items():
+            for visibility in ("private", "public", "internal"):
+                with self.subTest(event=event, visibility=visibility):
+                    priority, runners = RS.select_runners(event_name=event, visibility=visibility)
+                    self.assertIs(priority, expected)
+                    self.assertEqual(runners, {tier: "ubuntu-latest" if visibility == "public"
+                                              else f"sylphx-linux-{tier}" for tier in ("control", *tiers)})
 
     def test_schedule_stays_non_priority(self):
-        priority, runners = RS.select_runners(event_name="schedule", owner="SylphxAI")
+        priority, runners = RS.select_runners(event_name="schedule")
         self.assertFalse(priority)
         self.assertEqual(runners["standard"], "sylphx-linux-standard")
 
     def test_public_repositories_always_resolve_ubuntu_latest(self):
         priority, runners = RS.select_runners(
-            event_name="merge_group", owner="SylphxAI", visibility="public"
+            event_name="merge_group", visibility="public"
         )
         self.assertTrue(priority)
         self.assertEqual(set(runners.values()), {"ubuntu-latest"})
@@ -49,7 +52,6 @@ class RunnerSelectTest(unittest.TestCase):
             out_file = Path(tmp) / "github_output"
             env = {
                 "RUNNER_SELECT_EVENT": "merge_group",
-                "RUNNER_SELECT_OWNER": "EpiowAI",
                 "RUNNER_SELECT_VISIBILITY": "private",
                 "GITHUB_OUTPUT": str(out_file),
             }
@@ -66,9 +68,9 @@ class RunnerSelectTest(unittest.TestCase):
             lines = dict(line.split("=", 1) for line in out_file.read_text().splitlines())
             self.assertEqual(lines["priority"], "true")
             self.assertEqual(lines["control"], "sylphx-linux-control")
-            self.assertEqual(lines["standard"], "sylphx-linux-standard-merge")
-            self.assertEqual(lines["large"], "sylphx-linux-large-merge")
-            self.assertEqual(json.loads(lines["runners"])["standard"], "sylphx-linux-standard-merge")
+            self.assertEqual(lines["standard"], "sylphx-linux-standard")
+            self.assertEqual(lines["large"], "sylphx-linux-large")
+            self.assertEqual(json.loads(lines["runners"])["standard"], "sylphx-linux-standard")
             self.assertEqual(lines["runner-2xlarge"], "sylphx-linux-2xlarge")
             self.assertNotIn("2xlarge", lines)
             self.assertEqual(json.loads(lines["runners"])["2xlarge"], lines["runner-2xlarge"])

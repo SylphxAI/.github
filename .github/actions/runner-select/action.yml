@@ -1,10 +1,7 @@
 name: runner-select
 description: >
-  Centralized transitional GitHub Actions priority-runner selector (DM #712 / DM #1153).
-  Computes per-size runner labels once inside a lightweight sylphx-linux-control
-  plan job strictly from authoritative GitHub event context (merge_group, push,
-  release, workflow_dispatch) and policy/merge-runner-labels.json — zero PR-label
-  self-promotion or hardcoded -merge literals in product repositories.
+  Resolve canonical per-size runner labels in a lightweight plan job.
+  Priority remains a separate event-derived output and does not change the labels.
 
 inputs:
   event-name:
@@ -12,7 +9,7 @@ inputs:
     required: false
     default: ${{ github.event_name }}
   repository-owner:
-    description: GitHub organization owning the calling repository.
+    description: Deprecated compatibility input; canonical labels are owner-independent.
     required: false
     default: ${{ github.repository_owner }}
   repository-visibility:
@@ -53,6 +50,5 @@ runs:
       shell: bash
       env:
         RUNNER_SELECT_EVENT: ${{ inputs.event-name }}
-        RUNNER_SELECT_OWNER: ${{ inputs.repository-owner }}
         RUNNER_SELECT_VISIBILITY: ${{ inputs.repository-visibility }}
       run: python3 "$GITHUB_ACTION_PATH/runner_select.py"
