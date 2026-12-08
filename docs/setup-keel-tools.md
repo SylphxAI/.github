@@ -66,24 +66,15 @@ and verify `keel --version` before stamping or exposing the binary. The shared
 pin check separately verifies the manifest/lock registry, published packages
 and source lineage.
 
-For private versions, configure Cargo **before** calling this action:
-
-```toml
-# .cargo/config.toml under working-directory, or $CARGO_HOME/config.toml
-[registries.sylphx-private]
-index = "sparse+https://raw.githubusercontent.com/SylphxAI/cargo-index/main/"
-credential-provider = "cargo:token"
-```
-
-Supply the job-scoped, contents-read credential for the index via
-`CARGO_REGISTRIES_SYLPHX_PRIVATE_TOKEN` (use a `Bearer ` prefix with the
-GitHub sparse index). Mint and mask it in the caller's authorized credential
-step, not in this action. `working-directory`'s `.cargo/config` takes precedence
-if both local filenames exist. Cargo also supports setting the index through
-`CARGO_REGISTRIES_SYLPHX_PRIVATE_INDEX` and using a configured credential
-provider. A missing or unreadable private registry fails the install; it never
-tries crates.io for that version. Set `registry: sylphx-private` only if you
-also want an older version resolved from private; it must exist there.
+For the private index, run [`prime-private-cargo`](rust-check.md#custom-workflows-prime-private-cargo)
+before this action. It configures the index and credential provider and primes
+`config.json` so a cold runner can authenticate. A missing or unreadable
+private registry fails the install; it never falls back to crates.io.
+Set `registry: sylphx-private` to install an older version from private, or
+when building a source SHA with private dependencies to avoid sharing the
+resulting Keel binary and toolchain in the Actions cache. A source SHA still
+uses the source checkout, not a Cargo registry package. If that checkout is
+private, grant Git read access separately or supply it via `keel-src`.
 
 ## Consumer proof and cache misses
 
@@ -110,7 +101,7 @@ belongs in the tool-reuse regression.
 ## Managed release toolchain
 
 After exposing the CLI and wasm-bindgen, the action runs `keel setup`. For
-public versions and source pins it restores `~/.keel/tools` before setup,
+public versions and public source builds it restores `~/.keel/tools` before setup,
 then saves the tools immediately (before a title pack can
 fail). This includes Binaryen's versioned `wasm-opt` and `wasm-split` install
 and any Keel-managed wasm-bindgen prebuilt. It excludes home credentials,

@@ -45,7 +45,7 @@ class RustCheckWorkflow(unittest.TestCase):
     def test_optional_cache_uses_the_callee_revision_and_no_secrets(self) -> None:
         spec = yaml.safe_load(self.text)
         secrets = spec[True]["workflow_call"]["secrets"]
-        self.assertEqual(set(secrets), {"GIT_DEPS_APP_ID", "GIT_DEPS_APP_KEY", "PRIVATE_CARGO_TOKEN"})
+        self.assertEqual(set(secrets), {"GIT_DEPS_APP_ID", "GIT_DEPS_APP_KEY", "PRIVATE_CARGO_TOKEN", "PRIVATE_CARGO_TOKENS"})
         self.assertIs(secrets["PRIVATE_CARGO_TOKEN"]["required"], False)
         steps = {s.get("name"): s for s in spec["jobs"]["check"]["steps"]}
         source = steps["Checkout Rust cache action"]

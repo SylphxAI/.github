@@ -19,7 +19,9 @@ inputs:
     description: >
       "auto" uses crates.io through 0.1.7448 and sylphx-private for newer versions.
       "sylphx-private" also selects the private registry for older version pins.
-      Private installs require a Cargo index and read credentials before this action.
+      A full SHA always builds from source. With sylphx-private, source builds
+      also skip the shared Keel cache. Private dependencies require the index
+      and read credentials before this action.
     default: auto
   wasm-bindgen:
     description: >
@@ -69,7 +71,7 @@ runs:
         keel="$(bash "$INSTALLER" key keel)"
         bindgen="$(bash "$INSTALLER" key wasm-bindgen)"
         script="$(sha256sum "$INSTALLER" | cut -c1-12)"
-        echo "distribution=$(bash "$INSTALLER" key distribution)" >> "$GITHUB_OUTPUT"
+        echo "cacheable=$(bash "$INSTALLER" key cacheable)" >> "$GITHUB_OUTPUT"
         echo "keel-key=keel-tools-${RUNNER_OS}-${RUNNER_ARCH}-${keel}-${script}" >> "$GITHUB_OUTPUT"
         echo "bindgen-key=keel-tools-${RUNNER_OS}-${RUNNER_ARCH}-${bindgen}-${script}" >> "$GITHUB_OUTPUT"
         echo "wasm-bindgen=${bindgen#wasm-bindgen-}" >> "$GITHUB_OUTPUT"
@@ -78,7 +80,7 @@ runs:
     # Base-branch Actions caches are readable by pull requests, including forks.
     # Do not publish private registry binaries (or their toolchain) to that cache.
     - id: restore-keel
-      if: steps.key.outputs.distribution != 'sylphx-private'
+      if: steps.key.outputs.cacheable == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.key.outputs.root }}/keel
@@ -106,7 +108,7 @@ runs:
         ROOT: ${{ steps.key.outputs.root }}
       run: bash "$INSTALLER" install "$ROOT"
     # Saved right after a build, so a later failing step still leaves it for the next run.
-    - if: steps.key.outputs.distribution != 'sylphx-private' && steps.restore-keel.outputs.cache-hit != 'true'
+    - if: steps.key.outputs.cacheable == 'true' && steps.restore-keel.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.key.outputs.root }}/keel
@@ -120,7 +122,7 @@ runs:
     # pins: keel setup resolves its own versioned tool directories and verifies
     # checksums on a miss. Never cache credentials, locks or project state.
     - id: restore-toolchain
-      if: steps.key.outputs.distribution != 'sylphx-private'
+      if: steps.key.outputs.cacheable == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.key.outputs.toolchain-root }}
@@ -141,7 +143,7 @@ runs:
         "$ROOT/bin/keel" setup
     # Persist before packing: even a later title failure must leave these tools
     # available to the next run, not depend on the cache action's success-only post.
-    - if: steps.key.outputs.distribution != 'sylphx-private' && steps.restore-toolchain.outputs.cache-hit != 'true'
+    - if: steps.key.outputs.cacheable == 'true' && steps.restore-toolchain.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.key.outputs.toolchain-root }}
