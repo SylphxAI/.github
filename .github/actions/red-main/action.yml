@@ -47,6 +47,13 @@ inputs:
     description: Shared deadline, in minutes (1-60), for the candidate verify runs of one trace. A candidate still running
       at the deadline is inconclusive. Set it above the slowest lane the trace re-runs.
     default: '20'
+  candidate-poll-seconds:
+    description: Polling cadence in seconds (5-60) while awaiting parallel candidate bisect runs. Lower values isolate culprits
+      faster once runs finish.
+    default: '15'
+  direct-revert-timeout-seconds:
+    description: Wall-clock budget in seconds (15-120) for direct fast-forward auto-revert onto trunk in direct-trunk mode.
+    default: '120'
   lane-input:
     description: Input on the verify workflow that selects lanes, e.g. `lanes`. Set empty when the workflow takes no inputs.
     default: lanes
@@ -438,6 +445,8 @@ runs:
       MAX_CANDIDATES: ${{ inputs.max-candidates }}
       LANE_INPUT: ${{ inputs.lane-input }}
       CANDIDATE_TIMEOUT_MINUTES: ${{ inputs.candidate-timeout-minutes }}
+      CANDIDATE_POLL_SECONDS: ${{ inputs.candidate-poll-seconds }}
+      DIRECT_REVERT_TIMEOUT_SECONDS: ${{ inputs.direct-revert-timeout-seconds }}
       REVERT_WINDOW: ${{ inputs.revert-window }}
       MAX_REVERT_COMMITS: '250'
     if: ${{ inputs.mode == 'repair' }}
@@ -452,6 +461,8 @@ runs:
       MAX_CANDIDATES: ${{ inputs.max-candidates }}
       LANE_INPUT: ${{ inputs.lane-input }}
       CANDIDATE_TIMEOUT_MINUTES: ${{ inputs.candidate-timeout-minutes }}
+      CANDIDATE_POLL_SECONDS: ${{ inputs.candidate-poll-seconds }}
+      DIRECT_REVERT_TIMEOUT_SECONDS: ${{ inputs.direct-revert-timeout-seconds }}
       REVERT_WINDOW: ${{ inputs.revert-window }}
       MAX_REVERT_COMMITS: '250'
       GH_TOKEN: ${{ github.token }}
@@ -506,13 +517,15 @@ runs:
       MAX_CANDIDATES: ${{ inputs.max-candidates }}
       LANE_INPUT: ${{ inputs.lane-input }}
       CANDIDATE_TIMEOUT_MINUTES: ${{ inputs.candidate-timeout-minutes }}
+      CANDIDATE_POLL_SECONDS: ${{ inputs.candidate-poll-seconds }}
+      DIRECT_REVERT_TIMEOUT_SECONDS: ${{ inputs.direct-revert-timeout-seconds }}
       REVERT_WINDOW: ${{ inputs.revert-window }}
       MAX_REVERT_COMMITS: '250'
       PROGRAMS: ${{ github.workspace }}/red-main-programs/.github/red_main
     run: |
       set -euo pipefail
       mkdir -p "$RUNNER_TEMP/red-main"
-      for program in infra confirm migration hold prev window proof gate junit culprit freshness auto_revert; do
+      for program in infra confirm migration hold prev window proof gate junit culprit freshness auto_revert direct_revert; do
         install -m 600 "$PROGRAMS/$program.py" "$RUNNER_TEMP/red-main/$program.py"
       done
       install -m 600 "$PROGRAMS/revert_guard.py" "$RUNNER_TEMP/red-main/revert-guard.py"
@@ -531,6 +544,8 @@ runs:
       MAX_CANDIDATES: ${{ inputs.max-candidates }}
       LANE_INPUT: ${{ inputs.lane-input }}
       CANDIDATE_TIMEOUT_MINUTES: ${{ inputs.candidate-timeout-minutes }}
+      CANDIDATE_POLL_SECONDS: ${{ inputs.candidate-poll-seconds }}
+      DIRECT_REVERT_TIMEOUT_SECONDS: ${{ inputs.direct-revert-timeout-seconds }}
       REVERT_WINDOW: ${{ inputs.revert-window }}
       MAX_REVERT_COMMITS: '250'
       DECLARED_MODE: ${{ steps.gate.outputs.mode }}
@@ -556,6 +571,8 @@ runs:
       MAX_CANDIDATES: ${{ inputs.max-candidates }}
       LANE_INPUT: ${{ inputs.lane-input }}
       CANDIDATE_TIMEOUT_MINUTES: ${{ inputs.candidate-timeout-minutes }}
+      CANDIDATE_POLL_SECONDS: ${{ inputs.candidate-poll-seconds }}
+      DIRECT_REVERT_TIMEOUT_SECONDS: ${{ inputs.direct-revert-timeout-seconds }}
       REVERT_WINDOW: ${{ inputs.revert-window }}
       MAX_REVERT_COMMITS: '250'
       BROKER_POLICY: ${{ inputs.broker-trust-policy }}
@@ -581,6 +598,8 @@ runs:
       MAX_CANDIDATES: ${{ inputs.max-candidates }}
       LANE_INPUT: ${{ inputs.lane-input }}
       CANDIDATE_TIMEOUT_MINUTES: ${{ inputs.candidate-timeout-minutes }}
+      CANDIDATE_POLL_SECONDS: ${{ inputs.candidate-poll-seconds }}
+      DIRECT_REVERT_TIMEOUT_SECONDS: ${{ inputs.direct-revert-timeout-seconds }}
       REVERT_WINDOW: ${{ inputs.revert-window }}
       MAX_REVERT_COMMITS: '250'
       REASON: ${{ steps.broker-token.outputs.failure }}
@@ -601,6 +620,8 @@ runs:
       MAX_CANDIDATES: ${{ inputs.max-candidates }}
       LANE_INPUT: ${{ inputs.lane-input }}
       CANDIDATE_TIMEOUT_MINUTES: ${{ inputs.candidate-timeout-minutes }}
+      CANDIDATE_POLL_SECONDS: ${{ inputs.candidate-poll-seconds }}
+      DIRECT_REVERT_TIMEOUT_SECONDS: ${{ inputs.direct-revert-timeout-seconds }}
       REVERT_WINDOW: ${{ inputs.revert-window }}
       MAX_REVERT_COMMITS: '250'
       GH_TOKEN: ${{ steps.broker-token.outputs.token }}
@@ -673,6 +694,8 @@ runs:
       MAX_CANDIDATES: ${{ inputs.max-candidates }}
       LANE_INPUT: ${{ inputs.lane-input }}
       CANDIDATE_TIMEOUT_MINUTES: ${{ inputs.candidate-timeout-minutes }}
+      CANDIDATE_POLL_SECONDS: ${{ inputs.candidate-poll-seconds }}
+      DIRECT_REVERT_TIMEOUT_SECONDS: ${{ inputs.direct-revert-timeout-seconds }}
       REVERT_WINDOW: ${{ inputs.revert-window }}
       MAX_REVERT_COMMITS: '250'
       GH_TOKEN: ${{ github.token }}
@@ -702,7 +725,7 @@ runs:
     shell: bash
   - name: Retire stale owned revert pull requests
     if: ${{ inputs.mode == 'repair' && (steps.gate.outputs.proceed == 'true' && (steps.key.outputs.mode == 'revert' || steps.key.outputs.mode
-      == 'revert_pr_unarmed') && steps.broker-token.outputs.token != '') }}
+      == 'direct_revert' || steps.key.outputs.mode == 'revert_pr_unarmed') && steps.broker-token.outputs.token != '') }}
     env:
       TRUNK: ${{ inputs.trunk || github.event.repository.default_branch || 'main' }}
       REPO: ${{ github.repository }}
@@ -712,6 +735,8 @@ runs:
       MAX_CANDIDATES: ${{ inputs.max-candidates }}
       LANE_INPUT: ${{ inputs.lane-input }}
       CANDIDATE_TIMEOUT_MINUTES: ${{ inputs.candidate-timeout-minutes }}
+      CANDIDATE_POLL_SECONDS: ${{ inputs.candidate-poll-seconds }}
+      DIRECT_REVERT_TIMEOUT_SECONDS: ${{ inputs.direct-revert-timeout-seconds }}
       REVERT_WINDOW: ${{ inputs.revert-window }}
       MAX_REVERT_COMMITS: '250'
       GH_TOKEN: ${{ steps.broker-token.outputs.token }}
@@ -736,6 +761,8 @@ runs:
       MAX_CANDIDATES: ${{ inputs.max-candidates }}
       LANE_INPUT: ${{ inputs.lane-input }}
       CANDIDATE_TIMEOUT_MINUTES: ${{ inputs.candidate-timeout-minutes }}
+      CANDIDATE_POLL_SECONDS: ${{ inputs.candidate-poll-seconds }}
+      DIRECT_REVERT_TIMEOUT_SECONDS: ${{ inputs.direct-revert-timeout-seconds }}
       REVERT_WINDOW: ${{ inputs.revert-window }}
       MAX_REVERT_COMMITS: '250'
       GH_TOKEN: ${{ steps.broker-token.outputs.token }}
@@ -823,6 +850,8 @@ runs:
       MAX_CANDIDATES: ${{ inputs.max-candidates }}
       LANE_INPUT: ${{ inputs.lane-input }}
       CANDIDATE_TIMEOUT_MINUTES: ${{ inputs.candidate-timeout-minutes }}
+      CANDIDATE_POLL_SECONDS: ${{ inputs.candidate-poll-seconds }}
+      DIRECT_REVERT_TIMEOUT_SECONDS: ${{ inputs.direct-revert-timeout-seconds }}
       REVERT_WINDOW: ${{ inputs.revert-window }}
       MAX_REVERT_COMMITS: '250'
       GH_TOKEN: ${{ steps.broker-token.outputs.token }}
@@ -867,6 +896,8 @@ runs:
       MAX_CANDIDATES: ${{ inputs.max-candidates }}
       LANE_INPUT: ${{ inputs.lane-input }}
       CANDIDATE_TIMEOUT_MINUTES: ${{ inputs.candidate-timeout-minutes }}
+      CANDIDATE_POLL_SECONDS: ${{ inputs.candidate-poll-seconds }}
+      DIRECT_REVERT_TIMEOUT_SECONDS: ${{ inputs.direct-revert-timeout-seconds }}
       REVERT_WINDOW: ${{ inputs.revert-window }}
       MAX_REVERT_COMMITS: '250'
       GH_TOKEN: ${{ steps.broker-token.outputs.token }}
@@ -907,6 +938,8 @@ runs:
       MAX_CANDIDATES: ${{ inputs.max-candidates }}
       LANE_INPUT: ${{ inputs.lane-input }}
       CANDIDATE_TIMEOUT_MINUTES: ${{ inputs.candidate-timeout-minutes }}
+      CANDIDATE_POLL_SECONDS: ${{ inputs.candidate-poll-seconds }}
+      DIRECT_REVERT_TIMEOUT_SECONDS: ${{ inputs.direct-revert-timeout-seconds }}
       REVERT_WINDOW: ${{ inputs.revert-window }}
       MAX_REVERT_COMMITS: '250'
       GH_TOKEN: ${{ steps.broker-token.outputs.token }}
@@ -941,6 +974,8 @@ runs:
       MAX_CANDIDATES: ${{ inputs.max-candidates }}
       LANE_INPUT: ${{ inputs.lane-input }}
       CANDIDATE_TIMEOUT_MINUTES: ${{ inputs.candidate-timeout-minutes }}
+      CANDIDATE_POLL_SECONDS: ${{ inputs.candidate-poll-seconds }}
+      DIRECT_REVERT_TIMEOUT_SECONDS: ${{ inputs.direct-revert-timeout-seconds }}
       REVERT_WINDOW: ${{ inputs.revert-window }}
       MAX_REVERT_COMMITS: '250'
       GH_TOKEN: ${{ steps.broker-token.outputs.token }}
@@ -1012,6 +1047,8 @@ runs:
       MAX_CANDIDATES: ${{ inputs.max-candidates }}
       LANE_INPUT: ${{ inputs.lane-input }}
       CANDIDATE_TIMEOUT_MINUTES: ${{ inputs.candidate-timeout-minutes }}
+      CANDIDATE_POLL_SECONDS: ${{ inputs.candidate-poll-seconds }}
+      DIRECT_REVERT_TIMEOUT_SECONDS: ${{ inputs.direct-revert-timeout-seconds }}
       REVERT_WINDOW: ${{ inputs.revert-window }}
       MAX_REVERT_COMMITS: '250'
       GH_TOKEN: ${{ steps.broker-token.outputs.token }}
@@ -1087,6 +1124,8 @@ runs:
       MAX_CANDIDATES: ${{ inputs.max-candidates }}
       LANE_INPUT: ${{ inputs.lane-input }}
       CANDIDATE_TIMEOUT_MINUTES: ${{ inputs.candidate-timeout-minutes }}
+      CANDIDATE_POLL_SECONDS: ${{ inputs.candidate-poll-seconds }}
+      DIRECT_REVERT_TIMEOUT_SECONDS: ${{ inputs.direct-revert-timeout-seconds }}
       REVERT_WINDOW: ${{ inputs.revert-window }}
       MAX_REVERT_COMMITS: '250'
       GH_TOKEN: ${{ steps.broker-token.outputs.token }}
@@ -1320,7 +1359,11 @@ runs:
           for sha in "${pending[@]}"; do conclusion_of[$sha]="timeout"; done
           break
         fi
-        sleep 30
+        poll_sleep="${CANDIDATE_POLL_SECONDS:-15}"
+        case "$poll_sleep" in ''|*[!0-9]*) poll_sleep=15 ;; esac
+        if [ "$poll_sleep" -lt 5 ]; then poll_sleep=5; fi
+        if [ "$poll_sleep" -gt 60 ]; then poll_sleep=60; fi
+        sleep "$poll_sleep"
       done
       for sha in "${order[@]}"; do
         printf '%s\t%s\n' "$sha" "${conclusion_of[$sha]}" >>"$WORK_DIR/candidates.tsv"
@@ -1420,6 +1463,8 @@ runs:
       MAX_CANDIDATES: ${{ inputs.max-candidates }}
       LANE_INPUT: ${{ inputs.lane-input }}
       CANDIDATE_TIMEOUT_MINUTES: ${{ inputs.candidate-timeout-minutes }}
+      CANDIDATE_POLL_SECONDS: ${{ inputs.candidate-poll-seconds }}
+      DIRECT_REVERT_TIMEOUT_SECONDS: ${{ inputs.direct-revert-timeout-seconds }}
       REVERT_WINDOW: ${{ inputs.revert-window }}
       MAX_REVERT_COMMITS: '250'
       BROKER_POLICY: ${{ inputs.broker-trust-policy }}
@@ -1447,6 +1492,8 @@ runs:
       MAX_CANDIDATES: ${{ inputs.max-candidates }}
       LANE_INPUT: ${{ inputs.lane-input }}
       CANDIDATE_TIMEOUT_MINUTES: ${{ inputs.candidate-timeout-minutes }}
+      CANDIDATE_POLL_SECONDS: ${{ inputs.candidate-poll-seconds }}
+      DIRECT_REVERT_TIMEOUT_SECONDS: ${{ inputs.direct-revert-timeout-seconds }}
       REVERT_WINDOW: ${{ inputs.revert-window }}
       MAX_REVERT_COMMITS: '250'
       GH_TOKEN: ${{ steps.broker-token-act.outputs.token }}
@@ -1525,7 +1572,7 @@ runs:
         say "No single culprit was named: the $count unverified commit(s) are reported, nothing is reverted (revert-window is false)."
         MODE=notify
       fi
-      if [ "$MODE" != "revert" ] && [ "$MODE" != "revert_pr_unarmed" ]; then
+      if [ "$MODE" != "revert" ] && [ "$MODE" != "direct_revert" ] && [ "$MODE" != "revert_pr_unarmed" ]; then
         say "Mode is notify: no revert pull request was opened. \`revert\` would revert $count commit(s):"
         for sha in "${shas[@]}"; do say "- \`$sha\`"; done
         if [ -z "$culprit" ]; then
@@ -1574,7 +1621,7 @@ runs:
       fi
       # A deploy freeze: inside the configured window a revert is opened
       # but not armed, whatever on_red says.
-      if [ "$MODE" = revert ] && [ "$(python3 "$RUNNER_TEMP/red-main/hold.py" "${HOLD_UTC:-}" "$(date -u +%H:%M)")" = in ]; then
+      if { [ "$MODE" = revert ] || [ "$MODE" = direct_revert ]; } && [ "$(python3 "$RUNNER_TEMP/red-main/hold.py" "${HOLD_UTC:-}" "$(date -u +%H:%M)")" = in ]; then
         say "Inside the deploy freeze (\`$HOLD_UTC\` UTC): the revert is opened but not armed."
         MODE=revert_pr_unarmed
       fi
@@ -1698,6 +1745,104 @@ runs:
           exit 0
         fi
       done
+      # Direct-Trunk auto-heal: push the clean, attributed revert commit
+      # directly onto `$TRUNK` within the strict 120s budget (standard
+      # fast-forward, never force) and file a fix-forward issue, instead of
+      # leaving an unmerged Revert PR rotting without a merge queue.
+      if [ "$MODE" = direct_revert ]; then
+        direct_budget="${DIRECT_REVERT_TIMEOUT_SECONDS:-120}"
+        case "$direct_budget" in ''|*[!0-9]*) direct_budget=120 ;; esac
+        if [ "$direct_budget" -lt 15 ]; then direct_budget=15; fi
+        if [ "$direct_budget" -gt 120 ]; then direct_budget=120; fi
+        run_id_now=$(state_get run-id)
+        fresh_cmd=$(jq -cn \
+          --arg py "python3" \
+          --arg script "$WORK_DIR/freshness.py" \
+          --arg repo "$REPO" \
+          --arg trunk "$TRUNK" \
+          --arg wf "$VERIFY_WORKFLOW" \
+          --arg chk "$VERIFY_CHECK_NAME" \
+          --arg slug "${APP_SLUG:-}" \
+          --arg red "$HEAD_SHA" \
+          --arg rid "$run_id_now" \
+          --arg targets "$( [ -s "$WORK_DIR/target-units.tsv" ] && printf '%s' "$WORK_DIR/target-units.tsv" || true )" \
+          '[$py, $script, "check", $repo, $trunk, $wf, $chk, $slug, "--red", $red, "--run", $rid]
+           + (if $targets != "" then ["--targets", $targets] else [] end)')
+        direct_json=$(python3 "$RUNNER_TEMP/red-main/direct_revert.py" \
+          --repo-dir "$repo_dir" \
+          --trunk "$TRUNK" \
+          --attribution-dir "$WORK_DIR" \
+          --run-url "$RUN_URL" \
+          --deadline-seconds "$direct_budget" \
+          --depth "$depth" \
+          --freshness-cmd-json "$fresh_cmd" \
+          --culprits "${shas[@]}")
+        direct_status=$(jq -r '.status // "push_error"' <<<"$direct_json")
+        direct_sha=$(jq -r '.revert_sha // ""' <<<"$direct_json")
+        direct_elapsed=$(jq -r '.elapsed_seconds // 0' <<<"$direct_json")
+        direct_detail=$(jq -r '.detail // ""' <<<"$direct_json")
+        case "$direct_status" in
+          pushed)
+            state_set revert-commit "$direct_sha"
+            attribution=$(tail -n +2 "$WORK_DIR/attribution-$first" | sed 's/^/    /')
+            if [ -n "$culprit" ] && [ -n "$attribution" ]; then
+              printf '\nCulprit attribution:\n\n%s\n\n' "$attribution" >>"$WORK_DIR/summary.md"
+            fi
+            say "Direct auto-revert \`$direct_sha\` pushed onto \`$TRUNK\` in ${direct_elapsed}s."
+            original_number=""
+            revert_lanes="${FAILED_LANES:-unknown}"
+            if [ -z "$culprit" ]; then
+              revert_lanes=$(window_lanes)
+              report_window "Direct auto-revert \`$direct_sha\` landed on \`$TRUNK\` in ${direct_elapsed}s. Fix forward and re-land once resolved." "${shas[@]}"
+              exit 0
+            fi
+            original_number=$(commit_prs "$first" '.[0].number // empty')
+            if [ -n "$original_number" ]; then
+              gh api --method POST "repos/$REPO/issues/$original_number/comments" \
+                --field body="\`$TRUNK\` went red after this landed: $VERIFY_WORKFLOW failed in lane(s) \`$revert_lanes\` ([run]($RUN_URL)). Directly auto-reverted on \`$TRUNK\` in \`$direct_sha\` (${direct_elapsed}s); fix forward and re-land once resolved." \
+                >/dev/null 2>&1 || say "The comment on the original pull request could not be posted."
+            fi
+            notice="Direct auto-revert \`${direct_sha:0:9}\` of \`$first\`${original_number:+ (original pull request #$original_number)} landed on \`$TRUNK\` in ${direct_elapsed}s: $VERIFY_WORKFLOW failed in lane(s) \`$revert_lanes\` at \`$HEAD_SHA\` ([run]($RUN_URL)). Owner: $OWNER_LABEL."
+            gh api --method POST "repos/$REPO/labels" -f name="$OWNER_LABEL" -f color=b60205 \
+              -f description="red-main handler alert" >/dev/null 2>&1 || true
+            gh api --method POST "repos/$REPO/issues" -f title="re-land after direct auto-revert ${direct_sha:0:9} (${first:0:9})" \
+              -f body="$notice Fix forward and re-land the change once the deterministic failure is resolved." -f "labels[]=$OWNER_LABEL" >/dev/null 2>&1 \
+              && state_set report-written yes \
+              || { state_set incomplete "re-land issue not opened"; say "The follow-up issue was not opened."; }
+            if [ -n "$OPS_ISSUE" ]; then
+              gh api --method POST "repos/$REPO/issues/${OPS_ISSUE#\#}/comments" --field body="$notice" >/dev/null 2>&1 \
+                && state_set report-written yes || true
+            fi
+            exit 0 ;;
+          already_reverted)
+            say "**No action:** culprit commit(s) are already reverted on \`$TRUNK\`."
+            exit 0 ;;
+          stale)
+            say "**No revert:** authenticated Verify evidence at \`$direct_detail\` supersedes this failure."
+            exit 0 ;;
+          conflict)
+            state_set incomplete "direct revert failed"
+            say "**No action:** direct revert conflicts with $TRUNK ($direct_detail); a person must fix forward."
+            if [ -n "$OPS_ISSUE" ]; then
+              gh api --method POST "repos/$REPO/issues/${OPS_ISSUE#\#}/comments" \
+                --field body="Direct auto-revert of \`$first\` on \`$TRUNK\` conflicted ($direct_detail) for [run]($RUN_URL); fix forward required. Owner: $OWNER_LABEL." \
+                >/dev/null 2>&1 && state_set report-written yes || true
+            fi
+            exit 0 ;;
+          push_refused)
+            say "Direct push to \`$TRUNK\` was refused by repository ruleset or permissions ($direct_detail); falling back to a revert pull request."
+            # Reset local checkout cleanly onto origin/$TRUNK before the PR path.
+            git_c fetch --quiet --depth="$depth" origin "$TRUNK"
+            git_c checkout --quiet -B "$TRUNK" FETCH_HEAD ;;
+          auth_error)
+            write_refused "$direct_detail" "contents: write" "direct auto-revert onto $TRUNK" || true
+            exit 1 ;;
+          *)
+            state_set incomplete "direct revert failed ($direct_status)"
+            say "**Blocked:** direct auto-revert onto \`$TRUNK\` stopped ($direct_status: $direct_detail)."
+            exit 1 ;;
+        esac
+      fi
       # Keep each candidate's attribution on its own revert commit, in the
       # same newest-first order as the traced window.
       for sha in "${shas[@]}"; do
@@ -1935,6 +2080,8 @@ runs:
       MAX_CANDIDATES: ${{ inputs.max-candidates }}
       LANE_INPUT: ${{ inputs.lane-input }}
       CANDIDATE_TIMEOUT_MINUTES: ${{ inputs.candidate-timeout-minutes }}
+      CANDIDATE_POLL_SECONDS: ${{ inputs.candidate-poll-seconds }}
+      DIRECT_REVERT_TIMEOUT_SECONDS: ${{ inputs.direct-revert-timeout-seconds }}
       REVERT_WINDOW: ${{ inputs.revert-window }}
       MAX_REVERT_COMMITS: '250'
       GH_TOKEN: ${{ steps.broker-token-act.outputs.token }}
@@ -1974,6 +2121,10 @@ runs:
           echo
           echo "Culprit commit: \`$(state_get culprit)\`"
         fi
+        if [ -n "$(state_get revert-commit)" ]; then
+          echo
+          echo "Direct revert commit: \`$(state_get revert-commit)\`"
+        fi
         if [ -n "$(state_get revert-pr)" ]; then
           echo
           echo "Revert pull request: #$(state_get revert-pr)"
@@ -2008,6 +2159,8 @@ runs:
       MAX_CANDIDATES: ${{ inputs.max-candidates }}
       LANE_INPUT: ${{ inputs.lane-input }}
       CANDIDATE_TIMEOUT_MINUTES: ${{ inputs.candidate-timeout-minutes }}
+      CANDIDATE_POLL_SECONDS: ${{ inputs.candidate-poll-seconds }}
+      DIRECT_REVERT_TIMEOUT_SECONDS: ${{ inputs.direct-revert-timeout-seconds }}
       REVERT_WINDOW: ${{ inputs.revert-window }}
       MAX_REVERT_COMMITS: '250'
       GH_TOKEN: ${{ github.token }}
@@ -2045,6 +2198,8 @@ runs:
       MAX_CANDIDATES: ${{ inputs.max-candidates }}
       LANE_INPUT: ${{ inputs.lane-input }}
       CANDIDATE_TIMEOUT_MINUTES: ${{ inputs.candidate-timeout-minutes }}
+      CANDIDATE_POLL_SECONDS: ${{ inputs.candidate-poll-seconds }}
+      DIRECT_REVERT_TIMEOUT_SECONDS: ${{ inputs.direct-revert-timeout-seconds }}
       REVERT_WINDOW: ${{ inputs.revert-window }}
       MAX_REVERT_COMMITS: '250'
       GH_TOKEN: ${{ github.token }}
