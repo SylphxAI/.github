@@ -38,9 +38,24 @@ for fragment, value in list(replies_data.items()):
             current = value.pop(0) if len(value) > 1 else value[0]
             json.dump(replies_data, open(os.environ['REPLIES'], 'w'))
             value = current
+        exit_code = value.get('_exit', 0)
+        if '_stderr' in value:
+            print(value['_stderr'], file=sys.stderr, end='')
+        if exit_code:
+            if '_http' in value:
+                body = dict(value)
+                for meta in ('_http', '_exit', '_stderr'):
+                    body.pop(meta, None)
+                print(json.dumps(body))
+                print(value['_http'], end='')
+            else:
+                print('\n000', end='')
+            sys.exit(exit_code)
         status = value.get('_http', 200)
         body = dict(value)
         body.pop('_http', None)
+        body.pop('_exit', None)
+        body.pop('_stderr', None)
         print(json.dumps(body))
         print(status, end='')
         if '%{content_type}' in args[args.index('--write-out') + 1]:
@@ -234,32 +249,33 @@ class ExchangeTests(unittest.TestCase):
         lagging = {'_http': 401, 'code': 'NOT_YET_PROPAGATED'}
         callers = shared_main_callers()
         for soft_fail in {caller.get('with', {}).get('soft-fail', 'false') for caller in callers}:
-            for name, accepted, seconds in (('both-stages-recover', True, 537.8),
-                                            ('second-stage-exhausts', False, 538.9)):
+            for name, accepted, seconds in (('both-stages-recover', True, 540.8),
+                                            ('second-stage-exhausts', False, 541.9)):
                 with self.subTest(case=name, soft_fail=soft_fail):
                     data = replies()
                     data['/v1/access/github/token']['active_after_ms'] = 60000
+                    data['/v1/access/github/token'] = [{'_exit': 28}, {'_exit': 28}, data['/v1/access/github/token']]
                     data['/v1/whoami'] = [lagging] * 89 + [data['/v1/whoami']]
                     data[':exchangeToken'] = [lagging] * 89 + [data[':exchangeToken']] if accepted else lagging
                     sleeps, elapsed = [], []
                     code, log, output, wire = run_script(data, env(SOFT_FAIL=soft_fail),
                         sleeps=sleeps, elapsed=elapsed,
-                        request_costs={'actions.example': 60, '/v1/access/github/token': 60, '*': 0.01})
+                        request_costs={'actions.example': 60, '/v1/access/github/token': 20, '*': 0.01})
                     self.assertEqual(code, 0 if accepted or soft_fail == 'true' else 1, log)
                     self.assertEqual('token=ghs_install\n' in output, accepted, log)
                     if not accepted:
                         self.assertIn('token=\nfailure=Broker exchange: HTTP 401\n', output)
-                    self.assertEqual(sleeps[0], 60)
-                    self.assertEqual(sleeps[1:90], [2] * 89)
+                    self.assertEqual(sleeps[:3], [1, 2, 60])
+                    self.assertEqual(sleeps[3:92], [2] * 89)
                     if accepted:
-                        self.assertEqual(sleeps[90:], [2] * 89)
+                        self.assertEqual(sleeps[92:], [2] * 89)
                     self.assertAlmostEqual(elapsed[0], seconds, places=5)
                     urls = [item['args'][item['args'].index('--url') + 1] for item in wire]
-                    self.assertEqual(len(wire), 182)
-                    for endpoint, count in (('actions.example', 1), ('/v1/access/github/token', 1),
+                    self.assertEqual(len(wire), 184)
+                    for endpoint, count in (('actions.example', 1), ('/v1/access/github/token', 3),
                                             ('/v1/whoami', 90), (':exchangeToken', 90)):
                         self.assertEqual(sum(endpoint in url for url in urls), count)
-                    for item in wire[2:]:
+                    for item in wire[4:]:
                         self.assertIn('Bearer syl_ci_key', item['config'])
                     for caller in callers:
                         budget = caller['timeout-minutes'] * 60
@@ -458,6 +474,60 @@ class ExchangeTests(unittest.TestCase):
                                                          action_path=path, run=step['run'])
                     self.assertEqual(code, 0, log)
                     self.assertEqual(issuance_bodies(wire), [{'org': ACCESS_ORG, 'name': 'source', 'token': 'oidc-jwt'}])
+
+
+    def test_access_issuance_transient_transport_retry_and_sanitized_failure(self):
+        # Transient TLS RST + timeout recover on attempt 3 without leaking stderr.
+        sleeps = []
+        data = replies()
+        issuance = data['/v1/access/github/token']
+        data['/v1/access/github/token'] = [
+            {'_exit': 35, '_stderr': 'curl: (35) TLS RST oidc-jwt'},
+            {'_exit': 28, '_stderr': 'curl: (28) timeout oidc-jwt'},
+            issuance,
+        ]
+        code, log, output, wire = run_script(data, env(), sleeps=sleeps)
+        self.assertEqual(code, 0, log)
+        self.assertIn('token=ghs_install\n', output)
+        self.assertEqual(sleeps, [1, 2, 0])
+        self.assertEqual(len(wire), 6)
+        self.assertNotIn('TLS RST', log + output)
+        for item in wire[1:4]:
+            self.assertEqual(item['args'][item['args'].index('--max-time') + 1], '20')
+
+        # Exhausted transient exit fails closed with sanitized curl_exit and never calls whoami/broker.
+        sleeps = []
+        code, log, output, wire = run_script(
+            replies(**{'/v1/access/github/token': {'_exit': 35, '_stderr': 'curl: (35) private-stderr oidc-jwt'}}),
+            env(), sleeps=sleeps)
+        self.assertEqual(code, 1, log)
+        self.assertEqual(sleeps, [1, 2])
+        self.assertEqual(len(wire), 4)
+        self.assertIn('::error::Access token issuance: transport failure (curl_exit=35)\n', log)
+        self.assertIn('token=\nfailure=Access token issuance: transport failure (curl_exit=35)\n', output)
+        self.assertNotIn('private-stderr', log + output)
+        self.assertNotIn('token=ghs_install', output)
+
+        # Non-transient curl exit on issuance and transient exit on Broker exchange never retry.
+        sleeps = []
+        code, log, output, wire = run_script(
+            replies(**{'/v1/access/github/token': {'_exit': 60, '_stderr': 'curl: (60) cert-error'}}),
+            env(), sleeps=sleeps)
+        self.assertEqual(code, 1, log)
+        self.assertEqual(sleeps, [])
+        self.assertEqual(len(wire), 2)
+        self.assertIn('token=\nfailure=Access token issuance: transport failure (curl_exit=60)\n', output)
+        self.assertNotIn('cert-error', log + output)
+
+        sleeps = []
+        code, log, output, wire = run_script(
+            replies(**{':exchangeToken': {'_exit': 35, '_stderr': 'curl: (35) broker-rst'}}),
+            env(), sleeps=sleeps)
+        self.assertEqual(code, 1, log)
+        self.assertEqual(sleeps, [0])
+        self.assertEqual(len(wire), 4)
+        self.assertIn('token=\nfailure=Broker exchange: transport failure (curl_exit=35)\n', output)
+        self.assertNotIn('broker-rst', log + output)
 
 
 if __name__ == '__main__':

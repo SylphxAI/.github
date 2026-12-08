@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-shot OIDC -> Access -> Broker exchange. No provider-write retries."""
+"""OIDC -> Access -> Broker exchange. Bounded Access transport retries; no provider-write retries."""
 import datetime
 import json
 import os
@@ -28,6 +28,10 @@ def mask(value):
 
 
 PROPAGATION_RETRY_SECONDS = 2
+ACCESS_ISSUANCE_STAGE = 'Access token issuance'
+ACCESS_ISSUANCE_MAX_TIME_SECONDS = 20
+ACCESS_ISSUANCE_BACKOFF_SECONDS = (1, 2)
+TRANSIENT_CURL_EXITS = frozenset({6, 7, 28, 35, 52, 56, 92})
 
 
 def request(url, *, stage, token=None, body=None, allow_propagation=False):
@@ -39,8 +43,13 @@ def request(url, *, stage, token=None, body=None, allow_propagation=False):
         config += ['header = "content-type: application/json"', 'data = ' + json.dumps(json.dumps(body))]
     stdin_payload = '\n'.join(config) + '\n'
     deadline = time.monotonic() + (READINESS_MARGIN_SECONDS if allow_propagation else 0)
+    # Only idempotent Access token issuance retries transient transport errors;
+    # never retry provider write mutations or non-transient refusals.
+    retry_transport = stage == ACCESS_ISSUANCE_STAGE and not allow_propagation
+    max_attempts = 1 + len(ACCESS_ISSUANCE_BACKOFF_SECONDS) if retry_transport else 1
+    attempt = 1
     while True:
-        max_time = 60
+        max_time = ACCESS_ISSUANCE_MAX_TIME_SECONDS if retry_transport else 60
         if allow_propagation:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -53,10 +62,23 @@ def request(url, *, stage, token=None, body=None, allow_propagation=False):
             args += ['--request', 'POST']
         try:
             result = subprocess.run(args, input=stdin_payload, text=True, capture_output=True, timeout=max_time + 5)
-        except (OSError, subprocess.TimeoutExpired, UnicodeError):
+        except subprocess.TimeoutExpired:
+            if retry_transport and attempt < max_attempts:
+                time.sleep(ACCESS_ISSUANCE_BACKOFF_SECONDS[attempt - 1])
+                attempt += 1
+                continue
+            raise ExchangeError(f'{stage}: transport failure (timeout)') from None
+        except (OSError, UnicodeError):
             raise ExchangeError(f'{stage}: transport failure') from None
         if result.returncode:
-            raise ExchangeError(f'{stage}: transport failure')
+            _, _, status = (result.stdout or '').rpartition('\n')
+            if re.fullmatch(r'4[0-9]{2}', status):
+                raise ExchangeError(f'{stage}: HTTP {status}')
+            if retry_transport and result.returncode in TRANSIENT_CURL_EXITS and attempt < max_attempts:
+                time.sleep(ACCESS_ISSUANCE_BACKOFF_SECONDS[attempt - 1])
+                attempt += 1
+                continue
+            raise ExchangeError(f'{stage}: transport failure (curl_exit={int(result.returncode)})')
         raw, _, status = result.stdout.rpartition('\n')
         if not re.fullmatch(r'[1-5][0-9]{2}', status):
             raise ExchangeError(f'{stage}: invalid HTTP status')
@@ -107,7 +129,7 @@ def access(api_url, ci_name, org=''):
         raise ExchangeError('GitHub OIDC request returned no token; id-token: write is required')
     mask(oidc)
     body = {'org': org, 'name': ci_name, 'token': oidc} if org else {'name': ci_name, 'token': oidc}
-    issued = request(api_url.rstrip('/') + '/v1/access/github/token', stage='Access token issuance', body=body)
+    issued = request(api_url.rstrip('/') + '/v1/access/github/token', stage=ACCESS_ISSUANCE_STAGE, body=body)
     key = issued.get('api_key')
     if not isinstance(key, str) or not key or any(ord(c) < 33 or ord(c) > 126 for c in key):
         raise ExchangeError('no Access key: check exact [[ci]] declaration and signed workflow authority')
