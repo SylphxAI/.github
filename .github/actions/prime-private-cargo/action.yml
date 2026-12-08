@@ -1,0 +1,17 @@
+name: prime-private-cargo
+description: Configure named private sparse registries and seed Cargo's cold index cache before the first Cargo request.
+inputs:
+  registries:
+    description: 'JSON array of {name, index, trust-policy?, repository?, ci-name?, access-org?} objects. Without trust-policy, supply the matching raw token in tokens.'
+    required: true
+  tokens:
+    description: JSON object mapping registry names to raw read-only tokens. Pass it as a secret, not a workflow input or variable.
+    default: '{}'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PRIVATE_CARGO_REGISTRIES: ${{ inputs.registries }}
+        PRIVATE_CARGO_TOKENS: ${{ inputs.tokens }}
+      run: python3 "$GITHUB_ACTION_PATH/prime.py"

@@ -53,9 +53,6 @@ if [[ "$pin" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 elif [[ ! "$pin" =~ ^[0-9a-f]{40}$ ]]; then
   echo "the Keel pin must be a full commit sha or exact x.y.z: '$pin'" >&2
   exit 1
-elif [ "$registry" != auto ]; then
-  echo "the sylphx-private registry requires an exact x.y.z Keel pin, not a source commit" >&2
-  exit 1
 fi
 
 bindgen="${WASM_BINDGEN:-auto}"
@@ -73,7 +70,11 @@ features="${features//,/ }"
 features="$(printf '%s' "$features" | tr -s '[:space:]' ' ' | sed -e 's/^ //' -e 's/ $//')"
 
 registry_suffix=""
-[ "$distribution" != sylphx-private ] || registry_suffix="-$distribution"
+cacheable=true
+if [[ "$distribution" = sylphx-private || "$registry" = sylphx-private ]]; then
+  registry_suffix=-sylphx-private
+  cacheable=false
+fi
 stamp="keel=$pin$registry_suffix wasm-bindgen=$bindgen"
 [ -z "$features" ] || stamp="$stamp features=$features"
 keel_stamp="keel=$pin$registry_suffix${features:+ features=$features}"
@@ -82,6 +83,7 @@ if [ "$mode" = key ]; then
     all) echo "keel-$pin$registry_suffix-wasm-bindgen-$bindgen${features:+ features=$features}" ;;
     keel) echo "keel-$pin$registry_suffix${features:+ features=$features}" ;;
     distribution) echo "$distribution" ;;
+    cacheable) echo "$cacheable" ;;
     wasm-bindgen) echo "wasm-bindgen-$bindgen" ;;
     *) echo "unknown tool: $2" >&2; exit 2 ;;
   esac

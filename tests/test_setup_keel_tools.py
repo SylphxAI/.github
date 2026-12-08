@@ -186,12 +186,20 @@ class InstallerTest(unittest.TestCase):
         self.assertFalse((self.root / "stamp").exists())
         self.assertFalse(self.github_path.exists())
 
-    def test_rejects_bad_registry_and_private_with_source_commit(self):
-        for registry, diagnostic in (("crates-io", "unsupported Keel registry"),
-                                     ("sylphx-private", "requires an exact x.y.z Keel pin")):
-            result = self.run_installer("key", KEEL_REGISTRY=registry)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn(diagnostic, result.stderr)
+    def test_rejects_bad_registry(self):
+        result = self.run_installer("key", KEEL_REGISTRY="crates-io")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unsupported Keel registry", result.stderr)
+
+    def test_private_source_pin_builds_from_source_without_shared_cache(self):
+        env = dict(KEEL_REGISTRY="sylphx-private", WASM_BINDGEN="none")
+        self.assertEqual(self.run_installer("key", "distribution", **env).stdout.strip(), "source")
+        self.assertEqual(self.run_installer("key", "cacheable", **env).stdout.strip(), "false")
+        self.assertEqual(self.run_installer("key", "cacheable", WASM_BINDGEN="none").stdout.strip(), "true")
+        result = self.run_installer("install", str(self.root), **env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--path", self.cargo_log.read_text())
+        self.assertNotIn("--registry", self.cargo_log.read_text())
 
     def test_registry_wrong_version_is_never_stamped_or_exposed(self):
         r = self.run_installer("install", str(self.root), KEEL_PIN="0.1.5938", WASM_BINDGEN="none",
@@ -320,7 +328,7 @@ class InstallerTest(unittest.TestCase):
         steps = yaml.safe_load((ACTION / "action.yml").read_text())["runs"]["steps"]
         caches = [step for step in steps if step.get("uses", "").startswith("actions/cache/")]
         for step in caches:
-            excludes_private = "steps.key.outputs.distribution != 'sylphx-private'" in step["if"]
+            excludes_private = "steps.key.outputs.cacheable == 'true'" in step["if"]
             self.assertEqual(excludes_private, "bindgen" not in step["with"]["key"]
                              or "toolchain" in step["with"]["key"])
 

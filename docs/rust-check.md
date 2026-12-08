@@ -95,14 +95,74 @@ code from the checked-out tree, and the token is available to Cargo processes.
 `private-cargo-repository` defaults to `SylphxAI/cargo-index`; set it to another
 `OWNER/REPO` to serve the sparse index from that repository's `main` branch.
 The resulting index URL must match the registry source in `Cargo.lock`. The
-workflow supplies the index, `cargo:token` provider, and `Bearer` credential
-only to the Cargo/Keel steps. For dependency resolution alone, omit
+workflow authenticates the initial `config.json` probe and uses `cargo:token`
+with a `Bearer` credential. For dependency resolution alone, omit
 `private-cargo-setup-keel`. Enable it when the workspace needs tools: it reads
-`KEEL_PIN` (e.g. `0.1.7548`) and `Cargo.lock` relative to `workspace`.
+`KEEL_PIN` and `Cargo.lock` relative to `workspace`. Exact `x.y.z` pins install
+from `sylphx-private`; a full 40-character commit builds that exact source
+checkout. If the Keel source repo itself requires Git access, grant it separately
+(e.g. `git-deps: SylphxAI/keel` with the reader App credentials). A sparse index
+grant does not grant Git access to the Keel source repo.
 
 Without a Broker policy, omit the three Broker inputs and explicitly pass
 `secrets: { PRIVATE_CARGO_TOKEN: '${{ secrets.PRIVATE_CARGO_TOKEN }}' }` beside
 `with:`. This must be a raw read-only GitHub token scoped to the index. A failed
-Broker exchange never falls back to this secret. Do not combine this sparse
-mode with `registry` (the existing reader App mode); `git-deps` can still be
-used independently. Nothing changes for callers that leave `private-cargo` off.
+Broker exchange never falls back to this secret. `registry` (the Git index
+reader App mode) and `git-deps` can be used alongside sparse mode; give every
+registry a distinct Cargo name.
+
+### Multiple sparse registries in `rust-check.yml`
+
+Pass `private-cargo-registries` as a JSON array, with names matching your Cargo
+configuration and URLs matching the lockfile. Set `PRIVATE_CARGO_TOKENS` to a
+JSON **secret**, such as `{"cubeage-private":"<raw contents-read token>"}`. Omit
+the secret if all entries use Broker; omit `trust-policy` and the other Broker
+fields for each entry with an explicit token. For Keel setup name the Keel
+registry `sylphx-private`. You can instead keep the legacy `private-cargo: true`
+inputs and list only the additional registries.
+
+```yaml
+jobs:
+  check:
+    permissions:
+      contents: read
+      id-token: write
+    uses: SylphxAI/.github/.github/workflows/rust-check.yml@main
+    with:
+      private-cargo-setup-keel: true
+      private-cargo-registries: >-
+        [{"name":"sylphx-private","index":"sparse+https://raw.githubusercontent.com/SylphxAI/cargo-index/main/",
+          "repository":"SylphxAI/cargo-index","trust-policy":${{ toJSON(vars.PRIVATE_CARGO_TRUST_POLICY) }},
+          "ci-name":${{ toJSON(vars.PRIVATE_CARGO_CI_NAME) }},"access-org":${{ toJSON(vars.PRIVATE_CARGO_ACCESS_ORG) }}},
+         {"name":"cubeage-private","index":"sparse+https://raw.githubusercontent.com/Cubeage/cargo-index/main/"}]
+    secrets:
+      PRIVATE_CARGO_TOKENS: ${{ secrets.PRIVATE_CARGO_TOKENS }}
+```
+
+### Custom workflows: `prime-private-cargo`
+
+Use the action after checkout and before any Cargo command that accesses the
+registry (including `setup-keel-tools`). Set `id-token: write` at job or
+workflow scope if any entry uses Broker. This explicit-token example uses only
+the one token scoped to the index:
+
+```yaml
+- uses: SylphxAI/.github/.github/actions/prime-private-cargo@main
+  with:
+    registries: >-
+      [{"name":"sylphx-private","index":"sparse+https://raw.githubusercontent.com/SylphxAI/cargo-index/main/"}]
+    tokens: ${{ format('{{"sylphx-private":{0}}}', toJSON(secrets.PRIVATE_CARGO_TOKEN)) }}
+- uses: SylphxAI/.github/.github/actions/setup-keel-tools@main
+  with:
+    registry: sylphx-private
+```
+
+For Broker, use the same registry-definition JSON as in the multi-registry
+example and omit `tokens` for Broker entries. The index must serve an HTTPS
+`config.json` declaring `"auth-required": true` and an HTTPS `dl` endpoint.
+Use trusted index and download endpoints: Cargo sends the registered read
+credential when fetching both. The action masks credentials and exports the
+index, token and per-registry credential provider to **subsequent steps in the
+same job**. It seeds just `config.json`, not credentials, under
+`${CARGO_HOME:-$HOME/.cargo}` using Cargo's current sparse-cache layout. Do not
+share a Cargo cache that contains private packages with untrusted jobs.
