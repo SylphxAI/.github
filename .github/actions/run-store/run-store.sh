@@ -9,6 +9,7 @@
 #      each token attempt, default 10), RUN_STORE_MAX_BYTES (default 1 GiB, the
 #      gateway's largest entry), RUN_STORE_RETRY_DELAY (backoff base seconds, default 2),
 #      RUN_STORE_REQUEST_BUDGET (total seconds: 600 for public GET, 300 for other transfers, 120 otherwise),
+#      RUN_STORE_REQUEST_ATTEMPTS (max attempts: 15 for public GET, 12 for cluster GET, 5 otherwise),
 #      RUN_STORE_REQUEST_MAX_TIME (attempt seconds: 180 for GET/PUT, 30 for HEAD),
 #      RUN_STORE_STALL_TIME (GET low-speed window seconds, default 30),
 #      RUN_STORE_OIDC_MAX_TIME (OIDC attempt seconds, default 30),
@@ -108,9 +109,13 @@ chmod 700 "$work"
 # Every transport replay shares one enclosing deadline. Keep signed URLs on
 # stdin along with credentials; neither curl errors nor response bodies are logs.
 http_request() {
-  local label="$1" max="$2" budget="$3"
+  local label="$1" max="$2" budget="$3" attempts=5
   shift 3
-  python3 "$retry_helper" --label "$label" --max-time "$max" \
+  if [ "${1:-}" = --attempts ]; then
+    attempts="$2"
+    shift 2
+  fi
+  python3 "$retry_helper" --label "$label" --attempts "$attempts" --max-time "$max" \
     --budget "$budget" --base-delay "$delay" -- "$@"
 }
 curl_url() {
@@ -213,19 +218,27 @@ if [ "$MODE" = get ] || [ -n "$retention_days" ]; then entry="$api/v1/retained/$
 # request_entry <method> <out-file> <context> [curl args...]: sets code to
 # an HTTP status. A transport failure must not enter the HTTP miss path.
 request_entry() {
-  local method="$1" dest="$2" context="$3" c rc=0 max budget stall
+  local method="$1" dest="$2" context="$3" c rc=0 max budget attempts stall
   shift 3
   if [ "$method" = HEAD ]; then
     max="${RUN_STORE_REQUEST_MAX_TIME:-30}"
     budget="${RUN_STORE_REQUEST_BUDGET:-120}"
+    attempts="${RUN_STORE_REQUEST_ATTEMPTS:-5}"
   else
     max="${RUN_STORE_REQUEST_MAX_TIME:-180}"
-    # Allow multiple full attempts on the public data path. With a 300s
-    # budget, one slow 180s attempt leaves under 120s for the next.
-    if [ "$method" = GET ] && [ "$transfer_network" = public ]; then
-      budget="${RUN_STORE_REQUEST_BUDGET:-600}"
+    # Allow multiple full attempts on GET transfers so Retry-After waits across
+    # transient object-store breaker cycles can still use the request budget.
+    if [ "$method" = GET ]; then
+      if [ "$transfer_network" = public ]; then
+        budget="${RUN_STORE_REQUEST_BUDGET:-600}"
+        attempts="${RUN_STORE_REQUEST_ATTEMPTS:-15}"
+      else
+        budget="${RUN_STORE_REQUEST_BUDGET:-300}"
+        attempts="${RUN_STORE_REQUEST_ATTEMPTS:-12}"
+      fi
     else
       budget="${RUN_STORE_REQUEST_BUDGET:-300}"
+      attempts="${RUN_STORE_REQUEST_ATTEMPTS:-5}"
     fi
   fi
   if [ "$method" = GET ]; then
@@ -246,7 +259,7 @@ request_entry() {
     fi
   fi
   c="$(printf 'header = "Authorization: Bearer %s"\n' "$token" \
-    | http_request "run-store-$(printf '%s' "$method" | tr '[:upper:]' '[:lower:]')" "$max" "$budget" \
+    | http_request "run-store-$(printf '%s' "$method" | tr '[:upper:]' '[:lower:]')" "$max" "$budget" --attempts "$attempts" \
       -K - -X "$method" --connect-timeout 20 \
       -D "$work/headers" -o "$dest" "$@" "$entry")" || rc=$?
   [[ "$c" =~ ^[0-9]{3}$ ]] || c=000

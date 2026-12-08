@@ -41,7 +41,7 @@ class Policy:
     base_delay: float = 2
 
     def __post_init__(self):
-        if (not 1 <= self.attempts <= 5 or
+        if (not 1 <= self.attempts <= 20 or
                 any(not math.isfinite(n) or n <= 0 for n in (self.budget, self.attempt_time)) or
                 not math.isfinite(self.base_delay) or self.base_delay < 0):
             raise ValueError("invalid network retry policy")
@@ -231,7 +231,8 @@ def run(curl_args, *, config=b"", label, policy=Policy(), destination=None, max_
             retry_after = (retry_after_seconds(header_path)
                            if stop == "retry" and result.returncode == 0 and result.code != "000" else None)
             minimum = retry_after if retry_after is not None else 0.0
-            delay = min(max(policy.base_delay * 2 ** (attempt - 1), minimum) * random.uniform(1, 1.25),
+            exp_delay = min(policy.base_delay * 2 ** (attempt - 1), max(policy.base_delay * 8, 20.0))
+            delay = min(max(exp_delay, minimum) * random.uniform(1, 1.25),
                         max(0, remaining)) if stop == "retry" else 0
             if delay >= remaining and stop == "retry":
                 stop, delay = "budget-exhausted", 0
@@ -308,6 +309,7 @@ def download(url, *, label, max_bytes, redirect, policy=Policy()):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--label", required=True)
+    parser.add_argument("--attempts", type=int, default=5)
     parser.add_argument("--budget", type=float, default=120)
     parser.add_argument("--max-time", type=float, default=30)
     parser.add_argument("--base-delay", type=float, default=2)
@@ -318,7 +320,8 @@ def main():
     # All CLI consumers use -K - so a replay can reread the same private input.
     config = sys.stdin.buffer.read() if "-K" in curl_args else b""
     result = run(curl_args, config=config, label=args.label,
-                 policy=Policy(budget=args.budget, attempt_time=args.max_time, base_delay=args.base_delay))
+                 policy=Policy(attempts=args.attempts, budget=args.budget,
+                               attempt_time=args.max_time, base_delay=args.base_delay))
     print(result.code)
     return result.returncode or (22 if args.fail_http and int(result.code) >= 400 else 0)
 

@@ -2,8 +2,10 @@
 
 By default `curl_retry.py` bounds each logical HTTP request to 120 seconds,
 including transfers, retries and backoff, with a 30-second attempt limit. It
-makes at most five attempts. Callers can set their own deadlines. The
-backoff starts at 2 seconds and doubles (2, 4, 8, 16), with 0–25% added jitter.
+makes at most five attempts (callers can set their own deadline and an explicit
+bounded attempt cap up to 20). The backoff starts at 2 seconds and doubles
+(2, 4, 8, 16) up to a 20-second exponential cap (`max(base_delay * 8, 20)`),
+with 0–25% added jitter.
 Retryable responses carrying a numeric or HTTP-date `Retry-After` header wait
 at least that server-requested delay (plus the same 0–25% jitter), still
 bounded by the remaining request budget. Each attempt and wait is capped by the
@@ -55,12 +57,13 @@ within the original deadline and must pass the same pinned checksum.
 API-only clients and object-store bucket/lifecycle mutations are outside this policy.
 
 Run-store GET/PUT use a 180-second attempt cap. The request budget, including
-retries and backoff, is 600 seconds for public GET and 300 seconds for cluster
-GET and PUT. Only GET aborts below 1 byte/second for 30 seconds
-(`RUN_STORE_STALL_TIME`). HEAD uses the shared
-defaults; OIDC and token mint use the same 120-second budget and separate
-attempt limits of 30 seconds (`RUN_STORE_OIDC_MAX_TIME`) and 10 seconds
+retries and backoff, is 600 seconds for public GET (up to 15 attempts) and 300
+seconds for cluster GET (up to 12 attempts) and PUT (5 attempts). Only GET
+aborts below 1 byte/second for 30 seconds (`RUN_STORE_STALL_TIME`). HEAD uses
+the shared defaults; OIDC and token mint use the same 120-second budget and
+separate attempt limits of 30 seconds (`RUN_STORE_OIDC_MAX_TIME`) and 10 seconds
 (`BUILD_CACHE_MAX_TIME`). Explicit `RUN_STORE_REQUEST_BUDGET`,
+`RUN_STORE_REQUEST_ATTEMPTS` (GET/PUT/HEAD only),
 `RUN_STORE_REQUEST_MAX_TIME` (GET/PUT/HEAD only) and `RUN_STORE_RETRY_DELAY`
 overrides still apply. The sccache token helper also accepts
 `BUILD_CACHE_REQUEST_BUDGET` and `BUILD_CACHE_RETRY_DELAY`. Python 3 and curl
