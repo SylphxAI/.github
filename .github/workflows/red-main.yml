@@ -775,7 +775,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/red-main"
-          for program in infra confirm migration hold prev window proof gate junit culprit freshness; do
+          for program in infra confirm migration hold prev window proof gate junit culprit freshness auto_revert; do
             install -m 600 "$PROGRAMS/$program.py" "$RUNNER_TEMP/red-main/$program.py"
           done
           install -m 600 "$PROGRAMS/revert_guard.py" "$RUNNER_TEMP/red-main/revert-guard.py"
@@ -1957,11 +1957,38 @@ jobs:
             say "**No revert (migration hold):** $why. An issue labelled \`red-main-migration-hold\` and \`$OWNER_LABEL\` names the culprit; a person forward-fixes."
             exit 0
           fi
-          if ! git_c revert --no-edit "${shas[@]}" 2>"$WORK_DIR/revert.err"; then
-            git_c revert --abort >/dev/null 2>&1 || true
-            state_set incomplete "revert failed"
-            say "**No action:** the revert conflicts with $TRUNK ($(head -c 200 "$WORK_DIR/revert.err" | tr '\n' ' ')); a person must decide."
-            exit 0
+          # Check every candidate before touching HEAD: do not partially revert
+          # a window that contains a revert, or guess at unreadable metadata.
+          for sha in "${shas[@]}"; do
+            if ! git_c show -s --format=%B "$sha" | python3 "$RUNNER_TEMP/red-main/auto_revert.py" >"$WORK_DIR/attribution-$sha"; then
+              state_set incomplete "candidate message unavailable"
+              say "**No revert:** could not inspect candidate \`$sha\`; a person decides."
+              exit 0
+            fi
+            if [ "$(head -n 1 "$WORK_DIR/attribution-$sha")" = revert ]; then
+              state_set incomplete "revert candidate requires forward fix"
+              say "**No revert:** candidate \`$sha\` is itself a revert; fix forward. The entire window was held."
+              exit 0
+            fi
+          done
+          # Keep each candidate's attribution on its own revert commit, in the
+          # same newest-first order as the traced window.
+          for sha in "${shas[@]}"; do
+            if ! git_c revert --no-edit "$sha" 2>"$WORK_DIR/revert.err"; then
+              git_c revert --abort >/dev/null 2>&1 || true
+              state_set incomplete "revert failed"
+              say "**No action:** the revert conflicts with $TRUNK ($(head -c 200 "$WORK_DIR/revert.err" | tr '\n' ' ')); a person must decide."
+              exit 0
+            fi
+            trailer_args=()
+            while IFS= read -r trailer; do trailer_args+=(--trailer "$trailer"); done < <(tail -n +2 "$WORK_DIR/attribution-$sha")
+            if [ "${#trailer_args[@]}" -gt 0 ]; then
+              git_c commit --amend --no-edit "${trailer_args[@]}"
+            fi
+          done
+          attribution=$(tail -n +2 "$WORK_DIR/attribution-$first" | sed 's/^/    /')
+          if [ -n "$culprit" ] && [ -n "$attribution" ]; then
+            printf '\nCulprit attribution:\n\n%s\n\n' "$attribution" >>"$WORK_DIR/summary.md"
           fi
           require_current_revert
           # A new run attempt opens a new branch and pull request. A rejected
@@ -1992,6 +2019,9 @@ jobs:
             for sha in "${shas[@]}"; do printf "| \`%s\` |\n" "$sha"; done
             printf '%s\n' ""
             printf '%s\n' "This revert was opened automatically; the change can be re-landed once fixed."
+            if [ -n "$culprit" ] && [ -n "$attribution" ]; then
+              printf '\nCulprit attribution:\n\n%s\n\n' "$attribution"
+            fi
             if [ -s "$WORK_DIR/target-units.tsv" ]; then
               python3 "$WORK_DIR/freshness.py" marker "$REPO" "$TRUNK" "$VERIFY_WORKFLOW" \
                 "$VERIFY_CHECK_NAME" "$APP_SLUG" --targets "$WORK_DIR/target-units.tsv"
