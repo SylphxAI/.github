@@ -255,6 +255,11 @@ def scan_ci_theater(document, name, node, add):
                     break
 
 
+def _is_blocking_runner_finding(problem):
+    """Retired -merge build aliases warn under report-only and fail under enforce."""
+    return "runs-on selects retired build runner aliases" not in problem
+
+
 def scan_workflow(file, text, evaluations=None, *, artifact_ci_caller=False):
     document = yaml.compose(text, Loader=WorkflowLoader)
     jobs = fields(fields(document).get("jobs"))
@@ -264,7 +269,8 @@ def scan_workflow(file, text, evaluations=None, *, artifact_ci_caller=False):
         evaluations = runner_evaluations({file: text})
         for finding in merge_lane_findings({}, evaluations=evaluations, check_all_events=True, canonical=True):
             findings.append(Finding(file, finding.line,
-                f"job {finding.job}: {finding.problem}", True))
+                f"job {finding.job}: {finding.problem}",
+                _is_blocking_runner_finding(finding.problem)))
 
     def add(node, problem, *, blocking=False):
         findings.append(Finding(file, node.start_mark.line + 1, problem, blocking))
@@ -636,7 +642,8 @@ def scan_dir(root, rules="all"):
     for finding in merge_lane_findings(workflows, evaluations=evaluations,
                                        check_all_events=True, canonical=True):
         findings.append(Finding(".github/workflows/" + finding.file, finding.line,
-            f"job {finding.job}: {finding.problem}", True))
+            f"job {finding.job}: {finding.problem}",
+            _is_blocking_runner_finding(finding.problem)))
     return findings
 
 

@@ -120,7 +120,7 @@ class ContractTest(unittest.TestCase):
     def scan(self, text):
         return contract.scan_workflow("ci.yml", text)
 
-    def test_canonical_sizes_pass_and_retired_aliases_block_in_all_priority_events(self):
+    def test_canonical_sizes_pass_and_retired_aliases_warn_in_report_only_and_block_in_enforce(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             folder = root / '.github/workflows'
@@ -139,9 +139,25 @@ class ContractTest(unittest.TestCase):
                             path.write_text(fixture.format(event=event, label=label + '-merge'))
                             found = contract.scan_dir(root)
                             self.assertEqual(len(found), 1)
+                            self.assertFalse(found[0].blocking)
                             self.assertIn(f'{event} runs-on selects retired build runner aliases', found[0].problem)
                             self.assertIn(f'{label}-merge → {label}', found[0].problem)
-                            self.assertEqual(contract.exit_code(found, 'report-only'), 1)
+                            self.assertEqual(contract.exit_code(found, 'report-only'), 0)
+                            self.assertEqual(contract.exit_code(found, 'enforce'), 1)
+
+    def test_retired_alias_main_emits_warning_in_report_only_and_error_in_enforce(self):
+        findings = self.scan(workflow().replace('runs-on: ubuntu-latest', 'runs-on: sylphx-linux-standard-merge', 1))
+        self.assertEqual(len(findings), 1)
+        self.assertFalse(findings[0].blocking)
+        for mode, expected_code, prefix in (('report-only', 0, '::warning '), ('enforce', 1, '::error ')):
+            with self.subTest(mode=mode), \
+                    patch.dict(contract.os.environ, {'CONTRACT_MODE': mode}, clear=True), \
+                    patch.object(contract, 'delivered', return_value=False), \
+                    patch.object(contract, 'scan_dir', return_value=findings), \
+                    patch('builtins.print') as output:
+                self.assertEqual(contract.main(), expected_code)
+                self.assertTrue(output.call_args_list[0].args[0].startswith(prefix))
+                self.assertIn('retired build runner aliases', output.call_args_list[0].args[0])
 
     def test_retired_alias_is_checked_on_reachable_paths_only(self):
         def fixture(selector):

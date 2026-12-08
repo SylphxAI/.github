@@ -15,8 +15,9 @@ removing a runner scale set.
 workflows, caller conditions, inputs/defaults, and matrix dimensions. It
 resolves selector branches for each event and treats unknown job conditions as
 runnable. Job conditions can exclude an event; step conditions cannot. An
-unresolved runner selector remains a finding. R8 is blocking in workflow-lint
-`report-only` mode.
+unresolved runner selector remains blocking even in workflow-lint `report-only`
+mode; retired build `-merge` aliases warn (exit 0) under `report-only` and fail
+(exit 1) under `enforce`.
 
 ## Exclusions and boundaries
 
