@@ -45,6 +45,17 @@ it report failure after a dependency failed or skipped. A cancelled required
 dependency never passes. If the verdict itself is cancelled, it does not publish
 success. The required check must be this verdict job.
 
+## Green main ref
+
+After the gate passes on `push` to `main`, the action publishes the exact tested
+commit at `refs/sylphx/green`. Updates are fast-forward only: a late or divergent
+run cannot roll the ref back. To enable publishing, grant `contents: write` on
+the **ci-ok job only** (retain `pull-requests: read`). Publication uses the caller's
+`GITHUB_TOKEN`, not the secret scan's optional `token` input. Read-only callers
+keep their normal CI verdict and get a notice instead of publishing. For jobs
+calling reusable workflows, the caller must grant write access first; a callee
+cannot elevate a read-only token. Immutable pins must adopt this version.
+
 ## Several workflows
 
 Expose each required workflow through `workflow_call` and call it as a job in

@@ -37,3 +37,9 @@ runs:
         REQUIRED: ${{ inputs.required }}
         EVENT_NAME: ${{ github.event_name }}
       run: python3 "$GITHUB_ACTION_PATH/ci_ok.py"
+    - name: Publish green main ref
+      if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      shell: bash
+      env:
+        GREEN_REF_TOKEN: ${{ github.token }}
+      run: python3 "$GITHUB_ACTION_PATH/advance_green_ref.py"
