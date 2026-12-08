@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -84,7 +85,7 @@ class WindowNotificationTest(unittest.TestCase):
         work = self.root / 'red-main'
         self.state = work / 'state'
         self.state.mkdir(parents=True)
-        for name in ('lib.sh', 'hold.py', 'migration.py', 'revert_guard.py'):
+        for name in ('lib.sh', 'hold.py', 'migration.py', 'revert_guard.py', 'auto_revert.py'):
             dest = 'revert-guard.py' if name == 'revert_guard.py' else name
             (work / dest).write_bytes((PROGRAMS / name).read_bytes())
         (work / 'proof.py').write_text(f'import sys\nprint("success" if sys.argv[5] == "{BASE}" else "failure")\n')
@@ -99,6 +100,10 @@ class WindowNotificationTest(unittest.TestCase):
         self.executable('gh', f'#!{sys.executable}\n' + FORGE)
         self.executable('git', r'''#!/bin/bash
 printf '%s\n' "$*" >> "$RUNNER_TEMP/git.calls"
+if [[ "$1" == interpret-trailers ]]; then exec "$REAL_GIT" "$@"; fi
+if [[ " $* " == *" show "* ]]; then
+    if [[ "$REVERT_SHA" == "${!#}" ]]; then printf 'revert: prior change (#345)\n'; else printf '%s\n' "$COMMIT_MESSAGE"; fi
+fi
 if [[ " $* " == *" diff "* ]]; then printf '%s\0' "$CHANGED_PATH"; fi
 ''')
 
@@ -108,7 +113,8 @@ if [[ " $* " == *" diff "* ]]; then printf '%s\0' "$CHANGED_PATH"; fi
         path.chmod(0o700)
 
     def exercise(self, *, ops='#900', mode='revert', revert_window='false', count=25,
-                 proven=False, protected=False, migration=False, existing_hold=False, ops_is_pr=False):
+                 proven=False, protected=False, migration=False, existing_hold=False, ops_is_pr=False,
+                 message="Change", revert_sha=""):
         for file in ('calls', 'git.calls', 'summary'):
             (self.root / file).unlink(missing_ok=True)
         (self.root / 'red-main' / 'summary.md').unlink(missing_ok=True)
@@ -122,6 +128,7 @@ if [[ " $* " == *" diff "* ]]; then printf '%s\0' "$CHANGED_PATH"; fi
             candidates=candidates, culprit=culprit, protected=protected,
             existing_hold=existing_hold, ops_is_pr=ops_is_pr)))
         env = dict(PATH=f'{self.root}:{os.environ["PATH"]}', RUNNER_TEMP=str(self.root), REPO=REPO,
+                   REAL_GIT=shutil.which('git'), COMMIT_MESSAGE=message, REVERT_SHA=revert_sha,
                    TRUNK='main', VERIFY_WORKFLOW='verify.yml', VERIFY_CHECK_NAME='verified',
                    HEAD_SHA=HEAD, SHORT_SHA=HEAD[:9], GITHUB_RUN_ID='52', GITHUB_RUN_ATTEMPT='1',
                    MODE=mode, REVERT_WINDOW=revert_window, OPS_ISSUE=ops, RUN_URL='https://github.com/fixture/project/actions/runs/42',
@@ -218,6 +225,18 @@ if [[ " $* " == *" diff "* ]]; then printf '%s\0' "$CHANGED_PATH"; fi
         self.exercise(proven=True, migration=True, existing_hold=True)
         self.assertNotIn(f'repos/{REPO}/issues/101/comments', self.comments)
         self.assertFalse(self.issue_writes)
+
+    def test_revert_candidate_holds_entire_window(self):
+        self.exercise(revert_window='true', count=2, revert_sha=list(CANDIDATES)[1])
+        self.assertIn('is itself a revert', self.report)
+        self.assertNotIn(' revert --no-edit ', self.git)
+        self.assertNotIn(' push origin ', self.git)
+
+    def test_attribution_is_written_to_revert_commit_and_notice(self):
+        self.exercise(proven=True, message='Change\n\nSpiron-Agent: Alex（架構與標準）\nSpiron-Task: tsk_123')
+        self.assertIn(' commit --amend --no-edit --trailer Spiron-Agent: Alex（架構與標準） --trailer Spiron-Task: tsk_123', self.git)
+        self.assertIn('Spiron-Agent: Alex（架構與標準）', self.report)
+        self.assertIn('Spiron-Task: tsk_123', self.report)
 
     def test_proven_auto_revert_still_pushes_arms_and_comments_on_culprit(self):
         self.exercise(proven=True)

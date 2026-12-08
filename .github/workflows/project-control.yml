@@ -453,7 +453,7 @@ jobs:
   ci-ok:
     permissions:
       actions: read
-      contents: read
+      contents: write
       pull-requests: read
       checks: read
     needs: [stack, project-control, tests, template-plan, template-verdict, junit-producer, junit-consumer, rust-node-consumer, ci-range-consumer]
