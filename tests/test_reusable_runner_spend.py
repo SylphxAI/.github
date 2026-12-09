@@ -145,7 +145,7 @@ jobs:
 
     def test_all_reusable_visibility_routes_fail_closed_when_payload_is_absent(self):
         import yaml
-        for name in ('rust-ci.yml', 'junit-consumer.yml', 'publish-npm.yml'):
+        for name in ('rust-ci.yml', 'publish-npm.yml'):
             document = yaml.load(WORKFLOWS[name], Loader=yaml.BaseLoader)
             for job in document['jobs'].values():
                 if 'runs-on' not in job:
@@ -153,8 +153,7 @@ jobs:
                 result = expression(job['runs-on'], {'github.event.repository.visibility': {None},
                                     'inputs.runs-on': {'ubuntu-latest'}, 'inputs.runner-class': {'standard'},
                                     'github.event_name': {'schedule'}})
-                expected = 'sylphx-linux-control' if name == 'junit-consumer.yml' else 'sylphx-linux-standard'
-                self.assertEqual(result, {expected})
+                self.assertEqual(result, {'sylphx-linux-standard'})
 
     def test_guard_rejects_hosted_unknown_and_null_truthiness_selectors(self):
         bad = [

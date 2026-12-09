@@ -11,16 +11,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def embedded():
-    lines = (ROOT / '.github/workflows/red-main.yml').read_text().splitlines()
-    start = lines.index('      LIFECYCLE_PY: |') + 1
-    body = []
-    for line in lines[start:]:
-        if line.strip() and not line.startswith('        '):
-            break
-        body.append(line[8:])
     namespace = {'__name__': 'test'}
     with patch.object(sys, 'path', [str(ROOT / '.github/actions/ci-range'), *sys.path]):
-        exec('\n'.join(body), namespace)
+        exec((ROOT / '.github/red_main/lifecycle.py').read_text(), namespace)
     return namespace
 
 
@@ -441,8 +434,9 @@ class LifecycleTest(unittest.TestCase):
     def test_lifecycle_actions_reads_use_read_only_caller_token(self):
         text = (ROOT / '.github/workflows/red-main.yml').read_text()
         lifecycle = text[text.index('  lifecycle:'):text.index('  red-main:')]
+        program = (ROOT / '.github/red_main/lifecycle.py').read_text()
         self.assertIn('ACTIONS_TOKEN: ${{ github.token }}', lifecycle)
-        self.assertIn("env['GH_TOKEN'] = os.environ['ACTIONS_TOKEN']", lifecycle)
+        self.assertIn("env['GH_TOKEN'] = os.environ['ACTIONS_TOKEN']", program)
         self.assertNotIn('permission-actions:', lifecycle)
         self.assertIn('permission-issues: write', lifecycle)
 
@@ -453,8 +447,9 @@ class LifecycleTest(unittest.TestCase):
         text = (ROOT / '.github/workflows/red-main.yml').read_text()
         self.assertIn("if: inputs.mode == 'repair'", text)
         lifecycle = text[text.index('  lifecycle:'):text.index('  red-main:')]
-        self.assertNotIn('workflow_dispatch', lifecycle)
-        self.assertNotIn('rerun', lifecycle)
+        program = (ROOT / '.github/red_main/lifecycle.py').read_text()
+        self.assertNotIn('workflow_dispatch', lifecycle + program)
+        self.assertNotIn('rerun', lifecycle + program)
 
 
 if __name__ == '__main__':

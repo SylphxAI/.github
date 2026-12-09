@@ -34,8 +34,6 @@ Consumers:
 
 - run-store: OIDC request, workflow/manual token mint, GET/HEAD/PUT;
 - rust-sccache: OIDC request and token mint;
-- unity-packages-cache: archive reads, retaining the existing per-hop redirect
-  restrictions, exclusive destination creation, size and integrity checks;
 - keel-pin-check: public crate metadata and source archives, retaining checksum
   and source-identity verification;
 - web-smoke: Chrome for Testing archives, retaining extraction and executable checks;
@@ -43,12 +41,8 @@ Consumers:
 - native-bridge-check: binary release assets, retaining the existing API headers
   and removing authorization before a redirect changes origin.
 
-The Unity transport bounds disk writes even for unknown-length bodies on curl
-versions whose `--max-filesize` checks only Content-Length. The download is
-buffered in a private temporary directory before the existing archive consumer
-reads it. Redirect hops share the enclosing deadline. Other installers follow
-at most five HTTP(S) redirects through curl's ordinary `--location` policy,
-never `--location-trusted`; credentials are not forwarded across origins.
+Installers follow at most five HTTP(S) redirects through curl's ordinary `--location`
+policy, never `--location-trusted`; credentials are not forwarded across origins.
 
 The release-archive downloader used by the sccache and actionlint installers
 uses the same retry decision to select the authenticated GitHub API asset

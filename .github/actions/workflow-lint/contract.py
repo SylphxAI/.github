@@ -140,7 +140,6 @@ CONTROL_ONLY_ACTIONS = frozenset({
     "stack-conformance",
     "tree-verified-check",
     "workflow-lint",
-    "workflow-pin-check",
     "zh-hant",
 })
 

@@ -69,49 +69,6 @@ def broker_env(lifecycle=False):
                 EXPECTED_CONNECTION='${{ inputs.expected-connection }}')
 
 
-def image():
-    source = load('image-lane')
-    ins = inputs(source, ('lane-ref', 'builder-app-id', 'builder-repositories', 'runner-class', 'publisher-label',
-                          'artifact-retention-days', 'pull-probe-image', 'pull-probe-digest'))
-    ins.update({
-        'phase': inp('all runs preflight before publish; split jobs use preflight then publish with needs. Each signed top-level job needs its own exact publisher grant.', 'all'),
-        'broker-ci-name': inp('Exact Access CI declaration for this top-level source-read job.', ''),
-        'broker-trust-policies': inp('Exact JSON owner/name -> TrustPolicy map for source-repositories.', '{}'),
-        'source-repositories': inp('Optional comma/newline separated full owner/name private source repositories.', ''),
-        'api-url': inp('Ordinary platform API endpoint.', 'https://api.sylphx.com'),
-        'expected-issuer': inp('Optional exact Broker issuer pin.', ''),
-        'expected-connection': inp('Optional exact Broker Connection pin.', ''),
-    })
-    steps = [run_step('Validate execution phase', '''set -euo pipefail
-case "$PHASE" in all|preflight|publish) ;; *) echo '::error::phase must be all, preflight or publish'; exit 1;; esac
-''', env={'PHASE': '${{ inputs.phase }}'})]
-    probe = copy.deepcopy(source['jobs']['preflight']['steps'][1])
-    # Preflight is independent of a caller checkout and reads immutable bundled tools.
-    probe['run'] = probe['run'].replace('.image-lane/scripts/', '"$GITHUB_ACTION_PATH/../../../scripts/').replace('mint-registry-auth.py', 'mint-registry-auth.py"')
-    steps.append(condition(probe, "inputs.phase != 'publish'"))
-    for step in copy.deepcopy(source['jobs']['publish']['steps']):
-        if step.get('name') == 'Check out this lane':
-            step = run_step('Snapshot the pinned lane tools', '''set -euo pipefail
-# No network checkout or moving ref. These bytes belong to the pinned action.
-mkdir -p .image-lane/scripts
-for tool in mint-registry-auth pack-image-evidence read-registry-manifest; do
-  cp "$GITHUB_ACTION_PATH/../../../scripts/$tool.py" ".image-lane/scripts/$tool.py"
-done
-''')
-        elif step.get('name') == 'Authorize private cargo git deps':
-            step = run_step('Authorize independent source repositories', 'python3 "$GITHUB_ACTION_PATH/../broker-git-credentials/configure.py"\n',
-                            env={'BROKER_CI_NAME': '${{ inputs.broker-ci-name }}', 'REPOSITORIES': '${{ inputs.source-repositories }}',
-                                 'TRUST_POLICIES': '${{ inputs.broker-trust-policies }}', 'API_URL': '${{ inputs.api-url }}',
-                                 'EXPECTED_ISSUER': '${{ inputs.expected-issuer }}', 'EXPECTED_CONNECTION': '${{ inputs.expected-connection }}'},
-                            **{'if': "inputs.source-repositories != ''"})
-        steps.append(condition(step, "inputs.phase != 'preflight'"))
-    outs = copy.deepcopy(source['jobs']['publish']['outputs'])
-    outs = {key: {'description': source.get('on', source.get(True))['workflow_call']['outputs'][key]['description'], 'value': value} for key, value in outs.items()}
-    return dict(name='Image lane (top-level identity)',
-                description='Native build, evidence, publish and readback with Broker-only source reads. Top-level caller owns jobs, permissions, environment and concurrency; composite preserves its signed workflow identity.',
-                inputs=ins, outputs=outs, runs={'using': 'composite', 'steps': steps})
-
-
 def red_main():
     source = load('red-main')
     ins = inputs(source, ('app-id', 'environment'))
@@ -139,7 +96,8 @@ test "$TARGET_REPOSITORY" = "$GITHUB_REPOSITORY" || { echo '::error::red-main ac
     reconcile['env']['REPO'] = '${{ inputs.repository || github.repository }}'
     reconcile['env'].update(GH_TOKEN='${{ steps.lifecycle-broker.outputs.token }}', APP_SLUG='${{ steps.lifecycle-broker.outputs.app-slug }}')
     reconcile['env'].pop('PYTHONPATH')
-    reconcile['run'] = 'export PYTHONPATH="$GITHUB_ACTION_PATH/../ci-range"\n' + reconcile['run']
+    reconcile['run'] = ('export PYTHONPATH="$GITHUB_ACTION_PATH/../ci-range"\n'
+                        'python3 "$GITHUB_ACTION_PATH/../../red_main/lifecycle.py"\n')
     steps.append(condition(reconcile, "inputs.mode == 'lifecycle'"))
     job = source['jobs']['red-main']
     for step in copy.deepcopy(job['steps']):
