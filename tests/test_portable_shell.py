@@ -43,8 +43,6 @@ class OptionalArgumentsTest(unittest.TestCase):
              "path with spaces", [":(exclude)path with spaces"]),
             ("identifiers", "Check added lines for non-v7 identifiers", "EXCLUDE",
              "path with spaces", [":(exclude)path with spaces"]),
-            ("workflow-pin-check", "Check the workflow pins", "OWNERS",
-             "first second", ["--owner", "first", "--owner", "second"]),
         )
         for action, step_name, variable, value, expected in cases:
             steps = yaml.safe_load((ACTIONS / action / "action.yml").read_text())["runs"]["steps"]
@@ -78,10 +76,7 @@ class OptionalArgumentsTest(unittest.TestCase):
                     argv = json.loads((root / "argv.json").read_text())
                     self.assertNotIn("", argv)
                     if configured:
-                        if action == "workflow-pin-check":
-                            self.assertEqual(argv[1:1 + len(expected)], expected)
-                        else:
-                            self.assertEqual(argv[-len(expected):], expected)
+                        self.assertEqual(argv[-len(expected):], expected)
                     else:
                         for argument in expected:
                             self.assertNotIn(argument, argv)

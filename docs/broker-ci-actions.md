@@ -65,42 +65,6 @@ resources. There is no company-global issuer, Connection or bot-slug default.
 When a bot identity is needed, pass `app-slug`; its public App id must equal the
 Broker issuer. The action persists no provider token file or credential URL.
 
-## Independent source credentials
-
-`broker-git-credentials` inputs:
-
-- `ci-name`: exact Access CI declaration.
-- `repositories`: comma/newline-separated full `owner/name` values.
-- `trust-policies`: JSON map from each requested repository to its TrustPolicy;
-  missing, extra and duplicate targets fail before issuance.
-- `api-url`, `expected-issuer`, `expected-connection`: ordinary endpoint and
-  optional exact pins.
-
-The helper requests a separate `contents: read`, `metadata: read` token for
-each repository. It exports `CARGO_NET_GIT_FETCH_WITH_CLI=true`,
-`CARGO_GIT_CREDENTIALS_FILE` and `CARGO_GIT_CREDENTIAL_HELPER`, plus job-scoped
-Git configuration. The file is a 0600 TSV (`lowercase owner/name`, tab, opaque
-token) inside a random 0700 runner-temp directory, not Git credential-store
-format and not a token-bearing URL. The output is `credentials-file`.
-
-The POSIX `credential.sh` answers only HTTPS `github.com` requests naming an
-exact approved repository path (optional `.git` suffix). It never answers a
-host-only request, another host, unknown repository or store/erase operation.
-It works unchanged on the host and inside a container without Python.
-
-Preserve existing `GIT_CONFIG_COUNT` entries. The helper appends resets for
-stale credential helpers and generic/GitHub checkout extraheaders, then adds
-the path-aware helper. A fresh global config preserves only `safe.directory`;
-non-GitHub command-scoped source-cache routing and session headers survive.
-Consumers must not put secrets in remote URLs, argv or logs.
-
-For BuildKit, mount both exported paths as secrets and configure the build's
-Git process with `credential.useHttpPath=true` and a helper such as
-`!sh /run/secrets/cargo_git_helper /run/secrets/cargo_git_auth`. Never feed the
-TSV to `credential.helper=store`. Remove the credentials file with an
-`if: always()` step immediately after source reads, before minting registry
-credentials. No token may enter an image layer or build artifact.
-
 ## Red main
 
 `red-main` supports `mode: repair` and `mode: lifecycle`, retaining the
@@ -129,6 +93,4 @@ workflow programs; `--check` detects drift. Change the shared workflow behavior
 once, then regenerate the adapter. Composite tests compare unaffected run
 bodies, parse every shell program, compile lifecycle Python and run a flattened
 top-level projection through actionlint. Fake-wire tests exercise the real
-Broker adapter and real Git tests exercise the portable credential helper,
-including independent grants, refused scopes, stale credentials and preserved
-source-cache sessions. These are source tests, not deployed acceptance.
+Broker adapter. These are source tests, not deployed acceptance.

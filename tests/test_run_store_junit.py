@@ -170,22 +170,28 @@ class JunitDiscoveryTest(unittest.TestCase):
     def test_sharded_nested_reports_keep_exact_test_and_job_identity(self):
         junit_py = (ROOT / '.github/red_main/junit.py').read_text()
         window_py = (ROOT / '.github/red_main/window.py').read_text()
+        lanes = {f'junit-rust-test-{shard}': f'rust-test ({shard})' for shard in (1, 701)}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            report = root / 'junit-rust-test-701/nested'
-            report.mkdir(parents=True)
-            (report / 'junit.xml').write_text('<testsuite><testcase classname="suite" name="broken"><failure/></testcase><testcase classname="suite" name="passing"/></testsuite>')
-            (root / '.run-store-lanes.json').write_text(json.dumps({'junit-rust-test-701': 'rust-test (701)'}))
+            for shard in (1, 701):
+                report = root / f'junit-rust-test-{shard}/nested'
+                report.mkdir(parents=True)
+                (report / 'junit.xml').write_text(
+                    f'<testsuite><testcase classname="suite" name="broken-{shard}"><failure/></testcase>'
+                    f'<testcase classname="suite" name="passing-{shard}"/></testsuite>')
+            (root / '.run-store-lanes.json').write_text(json.dumps(lanes))
             output = root / 'units.tsv'
-            with patch.object(sys, 'argv', ['junit.py', str(root), str(output), 'rust-test (701)']):
+            with patch.object(sys, 'argv', ['junit.py', str(root), str(output), ','.join(lanes.values())]):
                 exec(compile(junit_py, 'junit.py', 'exec'), {})
-            self.assertEqual(output.read_text(), 'test\tsuite::broken\trust-test (701)\n')
+            expected_failed = {(f'suite::broken-{shard}', f'rust-test ({shard})') for shard in (1, 701)}
+            self.assertEqual(set(output.read_text().splitlines()),
+                             {f'test\t{name}\t{lane}' for name, lane in expected_failed})
             namespace = {'__name__': 'fixture'}
             exec(compile(window_py, 'window.py', 'exec'), namespace)
             failed, passed, covered = namespace['read_junit'](str(root))
-            self.assertEqual(failed, {('suite::broken', 'rust-test (701)')})
-            self.assertEqual(passed, {('suite::passing', 'rust-test (701)')})
-            self.assertEqual(covered, {'rust-test (701)'})
+            self.assertEqual(failed, expected_failed)
+            self.assertEqual(passed, {(f'suite::passing-{shard}', f'rust-test ({shard})') for shard in (1, 701)})
+            self.assertEqual(covered, set(lanes.values()))
 
     def test_all_red_main_reads_use_trusted_run_store_helper(self):
         text = (ROOT / '.github/workflows/red-main.yml').read_text()
@@ -194,10 +200,6 @@ class JunitDiscoveryTest(unittest.TestCase):
         self.assertIn('ref: ${{ job.workflow_sha }}', text)
         self.assertEqual(text.count('python3 "$RUN_STORE_JUNIT"'), 3)
         self.assertIn('env["RUN_STORE_JUNIT"]', (ROOT / '.github/red_main/window.py').read_text())
-        producer = (ROOT / '.github/workflows/project-control.yml').read_text()
-        self.assertNotIn('actions/upload-artifact', producer)
-        self.assertIn('name: run-store put junit-consumer-${{ matrix.shard }}', producer)
-        self.assertIn('id-token: write', producer)
 
 
 if __name__ == '__main__':

@@ -57,8 +57,9 @@ class CompositeTests(unittest.TestCase):
         self.assertEqual(record['env']['GH_TOKEN'], '${{ steps.broker-token-act.outputs.token }}')
         self.assertIn('no fresh Broker token; API writes refused', record['run'])
         lifecycle = next(step for step in steps if step.get('name') == 'Reconcile owned identity alert')
-        compile(lifecycle['env']['LIFECYCLE_PY'], '<lifecycle>', 'exec')
-        self.assertEqual(lifecycle['env']['LIFECYCLE_PY'], generator.load('red-main')['jobs']['lifecycle']['env']['LIFECYCLE_PY'])
+        compile((ROOT / '.github/red_main/lifecycle.py').read_text(), '<lifecycle>', 'exec')
+        self.assertIn('red_main/lifecycle.py', lifecycle['run'])
+        self.assertIn('red_main/lifecycle.py', generator.load('red-main')['jobs']['lifecycle']['steps'][-1]['run'])
         self.assertIn("inputs.simulate-mint-failure == 'true'", by_id['probe']['env']['SIMULATE'])
 
     def test_red_main_recovery_projection_keeps_caller_token_and_fresh_broker_guard(self):

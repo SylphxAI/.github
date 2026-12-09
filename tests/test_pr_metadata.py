@@ -118,13 +118,14 @@ class MetadataEvents(unittest.TestCase):
         settle = bot['jobs']['settle']['steps'][-1]['with']
         self.assertIn('pr-metadata', settle['required-checks'].split())
 
-    def test_source_retarget_preserves_stack_and_strict_junit_requirements(self):
+    def test_source_retarget_preserves_stack_and_ci_ok_gate(self):
         jobs = document(CODE[0])['jobs']
         self.assertIn('github.event.inputs.code-base', jobs['stack']['steps'][1]['with']['base'])
         gate = jobs['ci-ok']['steps'][-1]
         self.assertEqual(gate['uses'], './.github/actions/ci-ok')
-        self.assertIn("!inputs.junit-producer-run", gate['with']['required'])
-        self.assertIn("&& 'junit-producer' || 'junit-consumer'", gate['with']['required'])
+        self.assertIn('stack', gate['with']['required'].split(','))
+        self.assertNotIn('junit-producer', gate['with']['required'])
+        self.assertNotIn('junit-consumer', gate['with']['required'])
 
 
 class BaseRetargeting(unittest.TestCase):
