@@ -53,8 +53,8 @@ identifies GitHub Actions, not an individual workflow or the code it checked
 out. Use the default app only where repository rules ensure untrusted changes
 cannot manufacture the configured successful verdict, or configure a separate
 trusted check-producing App. If you cannot make that guarantee, leave full CI
-on. For native PR merge-checkout or workflow-provenance verification, see
-[ci-range merge-group mode](optimistic-merge.md) instead.
+on. For native PR merge-checkout or workflow-provenance verification, use
+`ci-range` merge-group mode instead.
 
 The four inputs are `check-name` (`ci-ok`), `app-id` (`15368`), `max-age-minutes`
 (`120`), and `token` (the workflow's GitHub token by default). On success the

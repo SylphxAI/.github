@@ -430,9 +430,10 @@ runs:
     shell: bash
     run: |
       set -euo pipefail
-      mkdir -p red-main-programs/.github .red-main-store/.github/actions
-      rm -rf red-main-programs/.github/red_main .red-main-store/.github/actions/run-store .red-main-store/.github/actions/_shared
+      mkdir -p red-main-programs/.github/actions .red-main-store/.github/actions
+      rm -rf red-main-programs/.github/red_main red-main-programs/.github/actions/ci-range .red-main-store/.github/actions/run-store .red-main-store/.github/actions/_shared
       cp -R "$GITHUB_ACTION_PATH/../../red_main" red-main-programs/.github/
+      cp -R "$GITHUB_ACTION_PATH/../ci-range" red-main-programs/.github/actions/
       cp -R "$GITHUB_ACTION_PATH/../run-store" .red-main-store/.github/actions/
       cp -R "$GITHUB_ACTION_PATH/../_shared" .red-main-store/.github/actions/
     id: programs
@@ -522,12 +523,14 @@ runs:
       REVERT_WINDOW: ${{ inputs.revert-window }}
       MAX_REVERT_COMMITS: '250'
       PROGRAMS: ${{ github.workspace }}/red-main-programs/.github/red_main
+      PROOF_SRC: ${{ github.workspace }}/red-main-programs/.github/actions/ci-range/post_main.py
     run: |
       set -euo pipefail
       mkdir -p "$RUNNER_TEMP/red-main"
-      for program in infra confirm migration hold prev window proof gate junit culprit freshness auto_revert direct_revert; do
+      for program in infra confirm migration hold prev window gate junit culprit freshness auto_revert direct_revert; do
         install -m 600 "$PROGRAMS/$program.py" "$RUNNER_TEMP/red-main/$program.py"
       done
+      install -m 600 "$PROOF_SRC" "$RUNNER_TEMP/red-main/proof.py"
       install -m 600 "$PROGRAMS/revert_guard.py" "$RUNNER_TEMP/red-main/revert-guard.py"
       install -m 600 "$PROGRAMS/lib.sh" "$RUNNER_TEMP/red-main/lib.sh"
       chmod 700 "$RUNNER_TEMP/red-main"

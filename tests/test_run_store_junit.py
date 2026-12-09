@@ -194,9 +194,9 @@ class JunitDiscoveryTest(unittest.TestCase):
         self.assertIn('ref: ${{ job.workflow_sha }}', text)
         self.assertEqual(text.count('python3 "$RUN_STORE_JUNIT"'), 3)
         self.assertIn('env["RUN_STORE_JUNIT"]', (ROOT / '.github/red_main/window.py').read_text())
-        producer = (ROOT / 'workflow-templates/optimistic-verify.yml').read_text()
+        producer = (ROOT / '.github/workflows/project-control.yml').read_text()
         self.assertNotIn('actions/upload-artifact', producer)
-        self.assertIn('name: run-store put junit-integration', producer)
+        self.assertIn('name: run-store put junit-consumer-${{ matrix.shard }}', producer)
         self.assertIn('id-token: write', producer)
 
 

@@ -1,6 +1,0 @@
-{
-  "name": "Optimistic merge",
-  "description": " verify: Run affected suite lanes from CI or dispatch them for diagnosis; no duplicate trunk suite.",
-  "iconName": "octicon git-merge-queue",
-  "categories": ["Continuous integration"]
-}

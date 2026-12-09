@@ -20,7 +20,7 @@ Public surfaces:
 - `.github/workflows/public-repo-consumers.yml` ([docs/public-repo-consumers.md](docs/public-repo-consumers.md))
 - `.github/actions/*`
   ([docs/stack-conformance.md](docs/stack-conformance.md) for `stack-conformance`)
-- `workflow-templates/` (starter workflows; [docs/optimistic-merge.md](docs/optimistic-merge.md))
+- `workflow-templates/` (starter workflows)
 - `templates/`, `brand/`, and `COMPANY.md`
 
 Live standards and instructions are in AnyAgents Org OS (`org:standards/*` and workspace skills).

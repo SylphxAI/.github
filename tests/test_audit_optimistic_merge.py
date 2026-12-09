@@ -34,10 +34,268 @@ TODAY = datetime.date(2026, 10, 5)
 NEWER = "a" * 40
 OLDER = "b" * 40
 STARTERS = ROOT / "workflow-templates"
+_REMOVED_STARTERS = {
+    "optimistic-gate.yml": """\
+# Path-filtered CI for optimistic merge. Reuse authenticated PR suite evidence
+# for the exact merge-group tree; missing or different evidence runs the suite.
+# No push trigger; only post-merge work that cannot be done in CI belongs there.
+# Enterprise .github dependencies track @main; pin third-party actions by SHA.
+# Install pr-metadata.yml alongside this workflow for metadata-only events.
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  merge_group:
+  workflow_dispatch:
+    inputs:
+      code-merge:
+        type: string
+      code-head:
+        type: string
+      code-base:
+        type: string
+      code-pr:
+        type: string
+      code-base-ref:
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ (github.event.pull_request.number || github.event.inputs.code-pr) && format('pr-{0}', github.event.pull_request.number || github.event.inputs.code-pr) || format('{0}-{1}', github.event_name, github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  pull-requests: read
+
+jobs:
+  plan:
+    runs-on: sylphx-linux-control
+    timeout-minutes: 10
+    outputs:
+      base: ${{ steps.range.outputs.base }}
+      run: ${{ steps.range.outputs.run }}
+      pr-reused: ${{ steps.pr-reuse.outputs.pr-reused }}
+      runner-standard: ${{ steps.runners.outputs.standard }}
+    steps:
+      - id: runners
+        uses: SylphxAI/.github/.github/actions/runner-select@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.code-merge || github.sha }}
+          filter: blob:none
+      - id: range
+        uses: SylphxAI/.github/.github/actions/ci-range@main
+        with:
+          global-patterns: ''
+          lanes: |
+            lint: src/* tests/* Cargo.toml Cargo.lock .github/*
+            test: src/* tests/* Cargo.toml Cargo.lock .github/workflows/ci.yml
+            migration-guard: *.[sS][qQ][lL] atlas.sum */atlas.sum
+      - id: pr-reuse
+        if: github.event_name == 'merge_group'
+        continue-on-error: true
+        uses: SylphxAI/.github/.github/actions/ci-range@main
+        with:
+          mode: merge-group
+          pr-reuse-local-workflow: verify.yml
+          pr-reuse-job: suite / verified
+          pr-reuse-aggregate: ci-ok
+
+  lint:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run).lint
+    runs-on: ${{ needs.plan.outputs.runner-standard }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.code-merge || github.sha }}
+      - uses: SylphxAI/.github/.github/actions/workflow-lint@main
+        with:
+          contract-mode: enforce
+      - run: echo "format check, lint, typecheck"
+
+  test:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run).test
+    runs-on: ${{ needs.plan.outputs.runner-standard }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.code-merge || github.sha }}
+      - run: echo "unit tests the change affects"
+
+  migration-guard:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['migration-guard']
+    runs-on: ${{ needs.plan.outputs.runner-standard }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.code-merge || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: SylphxAI/.github/.github/actions/migration-guard@main
+        with:
+          dialect: postgres
+          migration-directories: |
+            migrations
+            atlas/migrations
+          base-ref: ${{ github.event.inputs.code-base }}
+          head-ref: ${{ github.event.inputs.code-merge || github.sha }}
+
+  stack:
+    needs: plan
+    runs-on: ${{ needs.plan.outputs.runner-standard }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.code-merge || github.sha }}
+          filter: blob:none
+      - uses: SylphxAI/.github/.github/actions/stack-conformance@main
+        with:
+          base: ${{ needs.plan.outputs.base || github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.inputs.code-base }}
+          auth-surface: diff
+
+  suite:
+    name: suite
+    needs: plan
+    if: needs.plan.outputs.pr-reused != 'true'
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+      id-token: write
+    uses: ./.github/workflows/verify.yml
+
+  ci-ok:
+    if: always() && !cancelled()
+    needs: [plan, lint, test, migration-guard, stack, suite]
+    runs-on: sylphx-linux-control
+    timeout-minutes: 5
+    steps:
+      - uses: SylphxAI/.github/.github/actions/needs-pass@main
+        with:
+          needs: ${{ toJSON(needs) }}
+          required: ${{ needs.plan.outputs.pr-reused == 'true' && 'plan,stack' || 'plan,stack,suite' }}
+""",
+    "optimistic-verify.yml": """\
+name: Verify
+
+on:
+  workflow_call:
+    inputs:
+      lanes:
+        type: string
+        default: ""
+  workflow_dispatch:
+    inputs:
+      code-merge:
+        type: string
+      code-head:
+        type: string
+      code-base:
+        type: string
+      code-pr:
+        type: string
+      code-base-ref:
+        type: string
+      lanes:
+        description: Comma-separated lanes to run. Empty runs every lane the range selects.
+        type: string
+        default: ""
+
+concurrency:
+  group: ${{ github.workflow }}-verify-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  pull-requests: read
+  id-token: write
+
+jobs:
+  plan:
+    runs-on: sylphx-linux-control
+    timeout-minutes: 10
+    outputs:
+      base: ${{ steps.range.outputs.base }}
+      run: ${{ steps.range.outputs.run }}
+      runner-standard: ${{ steps.runners.outputs.standard }}
+    steps:
+      - id: runners
+        uses: SylphxAI/.github/.github/actions/runner-select@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.code-merge || github.sha }}
+          filter: blob:none
+      - id: range
+        uses: SylphxAI/.github/.github/actions/ci-range@main
+        with:
+          only: ${{ inputs.lanes }}
+          global-patterns: ''
+          lanes: |
+            integration: src/* tests/* Cargo.toml Cargo.lock .github/workflows/verify.yml
+            e2e: console/* apps/console/* web/* apps/web/* frontend/* e2e/* playwright.config.* package.json pnpm-lock.yaml bun.lock package-lock.json .github/workflows/verify.yml
+
+  integration:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run).integration
+    runs-on: ${{ needs.plan.outputs.runner-standard }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.code-merge || github.sha }}
+      - run: echo "the full test suite; write a JUnit report"
+      - name: run-store put junit-integration
+        uses: SylphxAI/.github/.github/actions/run-store@main
+        if: always()
+        continue-on-error: true
+        with:
+          mode: put
+          name: junit-integration
+          path: junit.xml
+          required: "false"
+
+  e2e:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run).e2e
+    runs-on: ${{ needs.plan.outputs.runner-standard }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.code-merge || github.sha }}
+      - run: echo "browser, device or release-build lanes"
+
+  verified:
+    name: verified
+    if: always() && !cancelled()
+    needs: [plan, integration, e2e]
+    runs-on: sylphx-linux-control
+    timeout-minutes: 5
+    steps:
+      - uses: SylphxAI/.github/.github/actions/needs-pass@main
+        with:
+          needs: ${{ toJSON(needs) }}
+          required: plan
+""",
+}
 
 
 def starter(name: str, pin: str = FLOOR) -> str:
-    return (STARTERS / name).read_text().replace("@main", f"@{pin}").replace(
+    text = _REMOVED_STARTERS[name] if name in _REMOVED_STARTERS else (STARTERS / name).read_text()
+    return text.replace("@main", f"@{pin}").replace(
         f"/actions/runner-select@{pin}", "/actions/runner-select@main")
 
 

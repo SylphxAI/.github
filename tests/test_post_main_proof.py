@@ -97,11 +97,15 @@ class Forge:
 
 
 class ProofTest(unittest.TestCase):
-    def test_reusable_payload_is_the_same_canonical_helper(self):
-        # The handler's copy of the helper is checked in under .github/red_main/
-        # and must stay byte-identical to the canonical source it wraps.
-        self.assertEqual((ROOT / ".github/red_main/proof.py").read_text().rstrip(),
-                         SOURCE.read_text().rstrip())
+    def test_handler_stages_the_single_canonical_post_main_source(self):
+        self.assertFalse((ROOT / ".github/red_main/proof.py").exists())
+        workflow = yaml.safe_load((ROOT / ".github/workflows/red-main.yml").read_text())
+        jobs = workflow["jobs"]
+        programs = next(s for s in jobs["red-main"]["steps"] if s.get("id") == "programs")
+        self.assertIn(".github/actions/ci-range", programs["with"]["sparse-checkout"].splitlines())
+        helpers = next(s for s in jobs["red-main"]["steps"] if s.get("id") == "helpers")
+        self.assertIn("post_main.py", helpers["env"]["PROOF_SRC"])
+        self.assertIn('install -m 600 "$PROOF_SRC" "$RUNNER_TEMP/red-main/proof.py"', helpers["run"])
 
     def test_only_full_post_main_origin_is_proof(self):
         self.assertTrue(proof.full_push(run(), REPO, "main", "verify.yml", SHA))

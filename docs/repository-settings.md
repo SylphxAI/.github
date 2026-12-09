@@ -15,8 +15,7 @@ python3 scripts/reconcile_repo_baseline.py --org OWNER --repo OWNER/NAME --apply
 ```
 
 Use repeatable `--org` or a space-separated `REPO_BASELINE_ORGS` environment value.
-The default is a dry-run against the approved owners in the merge-queue
-policy. Apply always requires explicit owner scope. JSON reports each organization and repository, its
+The default is a dry-run against the approved owners in `policy/optimistic-merge.json`. Apply always requires explicit owner scope. JSON reports each organization and repository, its
 status, findings, and changed fields. Exit 1 indicates blocked drift or an
 unreadable state; actionable dry-run drift is not an error. Keep detailed JSON
 private. The credential must be authorized for the full approved repository
@@ -42,7 +41,7 @@ An explicit `apply=true` dispatch from the default branch can write. Configure
 its protected `repository-baseline` Actions environment to admit only the
 default branch. Set these three environment secrets:
 
-- `REPO_BASELINE_ORGS`: the space-separated owner list from the merge-queue policy.
+- `REPO_BASELINE_ORGS`: the space-separated owner list from `policy/optimistic-merge.json`.
 - `REPO_BASELINE_APP_ID`: the dedicated GitHub App's numeric ID.
 - `REPO_BASELINE_APP_PRIVATE_KEY`: the App's PEM private key.
 
@@ -61,6 +60,4 @@ The reconciler refuses writes if the installation cannot read the current
 merge settings or default-branch state. Verify a dry-run before dispatching
 with `apply=true`.
 
-The [merge-queue tool](merge-queue-settings.md) still owns queue settings,
-explicit check scope, and its existing off-default review policy. Serialize
-its apply and rollback runs with repository baseline apply.
+Repository rulesets outside baseline scope are managed separately.

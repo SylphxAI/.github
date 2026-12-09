@@ -24,9 +24,11 @@ WORKFLOW = ROOT / ".github/workflows/red-main.yml"
 
 def embedded(name: str) -> str:
     """The checked-in program for a former `<NAME>_PY`/`LIB` heredoc key."""
+    if name == "PROOF_PY":
+        return (ROOT / ".github/actions/ci-range/post_main.py").read_text()
     return program({
         "INFRA_PY": "infra.py", "CONFIRM_PY": "confirm.py", "MIGRATION_PY": "migration.py",
-        "HOLD_PY": "hold.py", "PREV_PY": "prev.py", "PROOF_PY": "proof.py", "GATE_PY": "gate.py",
+        "HOLD_PY": "hold.py", "PREV_PY": "prev.py", "GATE_PY": "gate.py",
         "LIB": "lib.sh",
     }[name])
 

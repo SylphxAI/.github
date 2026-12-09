@@ -23,7 +23,7 @@ def hostname(pattern):
 
 
 def hygiene_rules():
-    orgs = json.loads((ROOT / "policy/merge-queue.json").read_text())["orgs"]
+    orgs = json.loads((ROOT / "policy/optimistic-merge.json").read_text())["orgs"]
     sibling_names = rb"|".join(re.escape(org.encode("ascii")) for org in orgs if org != "SylphxAI")
     return {
         "internal host or service name": hostname(

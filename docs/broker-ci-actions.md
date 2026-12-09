@@ -7,8 +7,8 @@ was executed to validate this change.
 
 ## Signed caller identity
 
-The `image-lane` and `red-main` **actions** run inside the caller's top-level
-job. They do not introduce a reusable workflow identity. Declare the actual
+The `red-main` **action** runs inside the caller's top-level
+job. It does not introduce a reusable workflow identity. Declare the actual
 signed workflow and job demand; do not copy a previous reusable workflow grant
 or replace `job_workflow_ref` with `workflow_ref` as though they meant the same
 thing. The existing reusable workflows and `git-app-credentials` remain
@@ -101,30 +101,6 @@ TSV to `credential.helper=store`. Remove the credentials file with an
 `if: always()` step immediately after source reads, before minting registry
 credentials. No token may enter an image layer or build artifact.
 
-## Image lane
-
-`image-lane` preserves image, tag, source-sha/depth, context, Dockerfile,
-platforms, build/evidence/verify commands and evidence-prefix inputs, and all
-five outputs: `image_tag`, `digest`, `evidence_tag`, `evidence_digest`,
-`verify_receipt`.
-
-Use `phase: all` for one top-level job, or two jobs named `preflight` and
-`publish` with `publish.needs: preflight`, calling `phase: preflight` and
-`phase: publish` respectively. Each job needs its own exact signed publisher
-admission. The preflight must succeed before compilation starts. The publish
-job needs a self-hosted runner, a 180-minute bound, `contents: read`,
-`actions: read`, `packages: read`, and `id-token: write`.
-
-Private source inputs are `broker-ci-name`, `broker-trust-policies`, and
-`source-repositories`, with the same optional endpoint/resource pins as the
-source helper. Empty source-repositories does not mint a source token.
-
-The tools are copied from the immutable pinned action bundle, never checked
-out from `main` or inferred from `job.workflow_sha`. The existing native-build,
-OCI/evidence/readback checks and registry credential cleanup run unchanged.
-Source credentials are removed before registry mint; registry credentials are
-removed before a caller verifier and again on every terminal path.
-
 ## Red main
 
 `red-main` supports `mode: repair` and `mode: lifecycle`, retaining the
@@ -148,9 +124,9 @@ derived from that freshly verified issuer/slug, not global App variables.
 
 ## Maintaining and testing the adapters
 
-`scripts/generate-ci-composites.py` renders both composites from the existing
+`scripts/generate-ci-composites.py` renders `.github/actions/red-main/action.yml` from the existing
 workflow programs; `--check` detects drift. Change the shared workflow behavior
-once, then regenerate the adapters. Composite tests compare unaffected run
+once, then regenerate the adapter. Composite tests compare unaffected run
 bodies, parse every shell program, compile lifecycle Python and run a flattened
 top-level projection through actionlint. Fake-wire tests exercise the real
 Broker adapter and real Git tests exercise the portable credential helper,

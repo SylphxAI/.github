@@ -2,9 +2,8 @@
 
 Shared branch integrity belongs to the `sylphxai` Enterprise account. The shared
 CI gate currently remains at organization scope: the Enterprise API refused its
-replacement. Repository merge queues remain separate because GitHub's Enterprise
-ruleset API does not accept a `merge_queue` rule. See
-[merge queue settings](merge-queue-settings.md).
+replacement. rulesets and repository queues remain separate because GitHub's Enterprise
+ruleset API does not accept a `merge_queue` rule.
 
 ## Current CI gate and migration result
 

@@ -581,8 +581,8 @@ still audits the entire head and uses the base to validate inherited departures.
 
 ## Adopting
 
-1. Add the `stack` lane and job from
-   [`workflow-templates/optimistic-gate.yml`](../workflow-templates/optimistic-gate.yml)
+1. Add the `stack` job with
+   [`stack-conformance`](../.github/actions/stack-conformance/action.yml)
    to the repository's gate, pinned by commit, and add `stack` to `ci-ok`'s
    `needs`. Require `stack` to succeed through `needs-pass`; the lane runs
    for every change, including documentation-only changes.
