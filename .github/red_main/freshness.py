@@ -6,7 +6,17 @@ import subprocess
 import sys
 from urllib.parse import quote, urlencode
 
-import proof
+try:
+    import proof
+except ModuleNotFoundError:
+    import importlib.util
+    from pathlib import Path
+
+    _proof_spec = importlib.util.spec_from_file_location(
+        "proof", Path(__file__).resolve().parents[1] / "actions/ci-range/post_main.py"
+    )
+    proof = importlib.util.module_from_spec(_proof_spec)
+    _proof_spec.loader.exec_module(proof)
 
 UNAVAILABLE = (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError)
 RED = {"failure", "timed_out", "action_required", "startup_failure"}

@@ -10,7 +10,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 STARTERS = ROOT / 'workflow-templates'
 CODE = [ROOT / '.github/workflows/project-control.yml'] + [
-    STARTERS / (name + '.yml') for name in ('ci-fast-path', 'optimistic-gate', 'rust-ci')]
+    STARTERS / (name + '.yml') for name in ('ci-fast-path', 'rust-ci')]
 METADATA = [ROOT / '.github/workflows/pr-metadata.yml', STARTERS / 'pr-metadata.yml']
 
 
@@ -102,20 +102,14 @@ class MetadataEvents(unittest.TestCase):
                 self.assertEqual(workflow['permissions'], {'contents': 'read', 'pull-requests': 'read'})
 
     def test_draft_and_ready_heads_have_the_same_required_code_evidence(self):
-        gate = document(STARTERS / 'optimistic-gate.yml')
-        self.assertEqual(gate['jobs']['suite']['if'], "needs.plan.outputs.pr-reused != 'true'")
-        verdict = gate['jobs']['ci-ok']['steps'][0]['with']
-        self.assertIn("|| 'plan,stack,suite'", verdict['required'])
-        self.assertIn('suite', gate['jobs']['ci-ok']['needs'])
         fast = document(STARTERS / 'ci-fast-path.yml')
         self.assertIn('console', fast['jobs']['ci-ok']['needs'])
         for path in CODE:
             self.assertNotIn('github.event.action', document(path)['jobs']['ci-ok'].get('if', ''))
-        for name in ('ci-fast-path', 'optimistic-gate', 'optimistic-verify'):
-            for job in document(STARTERS / (name + '.yml'))['jobs'].values():
-                for step in job.get('steps', []):
-                    if 'actions/checkout@' in step.get('uses', ''):
-                        self.assertEqual(step['with']['ref'], '${{ github.event.inputs.code-merge || github.sha }}')
+        for job in fast['jobs'].values():
+            for step in job.get('steps', []):
+                if 'actions/checkout@' in step.get('uses', ''):
+                    self.assertEqual(step['with']['ref'], '${{ github.event.inputs.code-merge || github.sha }}')
 
     def test_bot_dispatch_starts_both_required_producers(self):
         bot = document(STARTERS / 'keel-repin.yml')

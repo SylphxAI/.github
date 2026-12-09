@@ -5,9 +5,6 @@ that keep running, docs-only pull requests that run the whole suite, no
 dependency cache, heavy jobs that start before the cheap checks pass, and large
 runners on light jobs. This page is the recipe; the starter is
 [`workflow-templates/ci-fast-path.yml`](../workflow-templates/ci-fast-path.yml).
-The merge-queue policy itself is [optimistic-merge.md](optimistic-merge.md); a
-repository on optimistic merge already has the shape below, so it adopts only
-the pieces it lacks.
 
 ## Pieces
 
@@ -35,7 +32,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 ```
 
-Row R9 of the [conformance check](optimistic-merge.md#conformance-check)
+Rule R9 of the conformance check
 reports every pull-request workflow without it. Use `cancel-in-progress: false`
 for deploy and release workflows so bursts cannot starve production.
 
@@ -110,7 +107,7 @@ verdict runtimes read only that immutable data.
 3. Remove duplicate verification on `push: main`; keep deploy/release and
    behavior that genuinely requires trunk. Never treat a PR, queue, nightly
    or manual check as authorization for a deployment that requires native
-   trunk proof. See [native trunk proof](optimistic-merge.md#native-trunk-proof-and-repair).
+   trunk proof.
 4. Where `module_size_scan.py` exists, freeze it at **≥1,500 lines**,
    production code only. Exclude all tests, fixtures and test-only modules;
    do not ratchet the threshold downward.

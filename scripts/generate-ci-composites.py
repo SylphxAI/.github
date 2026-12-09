@@ -148,9 +148,10 @@ test "$TARGET_REPOSITORY" = "$GITHUB_REPOSITORY" || { echo '::error::red-main ac
             continue
         if sid == 'programs':
             step = run_step('Snapshot the pinned handler programs', '''set -euo pipefail
-mkdir -p red-main-programs/.github .red-main-store/.github/actions
-rm -rf red-main-programs/.github/red_main .red-main-store/.github/actions/run-store .red-main-store/.github/actions/_shared
+mkdir -p red-main-programs/.github/actions .red-main-store/.github/actions
+rm -rf red-main-programs/.github/red_main red-main-programs/.github/actions/ci-range .red-main-store/.github/actions/run-store .red-main-store/.github/actions/_shared
 cp -R "$GITHUB_ACTION_PATH/../../red_main" red-main-programs/.github/
+cp -R "$GITHUB_ACTION_PATH/../ci-range" red-main-programs/.github/actions/
 cp -R "$GITHUB_ACTION_PATH/../run-store" .red-main-store/.github/actions/
 cp -R "$GITHUB_ACTION_PATH/../_shared" .red-main-store/.github/actions/
 ''', id='programs')
@@ -209,7 +210,7 @@ printf 'path=broker\npresent=no\nwrite=yes\nmode=%s\n' "$DECLARED_MODE" >>"$GITH
 
 
 def render():
-    return {'.github/actions/image-lane/action.yml': image(), '.github/actions/red-main/action.yml': red_main()}
+    return {'.github/actions/red-main/action.yml': red_main()}
 
 
 def main():

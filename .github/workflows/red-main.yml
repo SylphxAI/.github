@@ -686,8 +686,8 @@ jobs:
       # .github/red_main/ and run from there, so the verdict engines are
       # unit-tested code rather than a heredoc written at runtime. The
       # helpers step copies them into $WORK_DIR; nothing here holds text.
-      # proof.py's canonical source is .github/actions/ci-range/post_main.py
-      # and must stay byte-identical to it (tests/test_post_main_proof.py).
+      # proof.py is installed from its single canonical source:
+      # .github/actions/ci-range/post_main.py.
     steps:
       # ---------------------------------------------------------------------
       # The handler's programs are checked in beside this workflow and run
@@ -705,7 +705,9 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: red-main-programs
           persist-credentials: false
-          sparse-checkout: .github/red_main
+          sparse-checkout: |
+            .github/red_main
+            .github/actions/ci-range
 
       # ---------------------------------------------------------------------
       # Gate: Enterprise True Direct-Trunk is ON by default for every caller
@@ -783,12 +785,14 @@ jobs:
         timeout-minutes: 5
         env:
           PROGRAMS: ${{ github.workspace }}/red-main-programs/.github/red_main
+          PROOF_SRC: ${{ github.workspace }}/red-main-programs/.github/actions/ci-range/post_main.py
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/red-main"
-          for program in infra confirm migration hold prev window proof gate junit culprit freshness auto_revert direct_revert; do
+          for program in infra confirm migration hold prev window gate junit culprit freshness auto_revert direct_revert; do
             install -m 600 "$PROGRAMS/$program.py" "$RUNNER_TEMP/red-main/$program.py"
           done
+          install -m 600 "$PROOF_SRC" "$RUNNER_TEMP/red-main/proof.py"
           install -m 600 "$PROGRAMS/revert_guard.py" "$RUNNER_TEMP/red-main/revert-guard.py"
           install -m 600 "$PROGRAMS/lib.sh" "$RUNNER_TEMP/red-main/lib.sh"
           chmod 700 "$RUNNER_TEMP/red-main"

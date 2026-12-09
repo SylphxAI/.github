@@ -73,7 +73,7 @@ After source lands: checkpoint exact SHA â†’ `work.defer` for CI/build/deploy â†
 
 ## Template
 
-See [optimistic-merge.md](optimistic-merge.md) and the starters in [workflow-templates/](../workflow-templates/).
+See [ci-template.md](ci-template.md) and the starters in [workflow-templates/](../workflow-templates/).
 
 ## Allowed exceptions
 

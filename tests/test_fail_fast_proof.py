@@ -22,7 +22,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "tests/fixtures/red-main/fail-fast"
 REPO = "SylphxAI/cloud"
-spec = importlib.util.spec_from_file_location("proof", ROOT / ".github/red_main/proof.py")
+spec = importlib.util.spec_from_file_location("proof", ROOT / ".github/actions/ci-range/post_main.py")
 proof = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(proof)
 
@@ -299,8 +299,8 @@ class FailFastTest(unittest.TestCase):
     def test_prev_selects_authenticated_cancelled_failure_and_skips_plain_cancel(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for name in ("prev.py", "proof.py"):
-                (root / name).write_text((ROOT / ".github/red_main" / name).read_text())
+            (root / "prev.py").write_text((ROOT / ".github/red_main/prev.py").read_text())
+            (root / "proof.py").write_text((ROOT / ".github/actions/ci-range/post_main.py").read_text())
             # The shipped predecessor program imports proof; fake only its API.
             with (root / "proof.py").open("a") as out:
                 out.write("\nfrom pathlib import Path\n"
@@ -355,8 +355,9 @@ class FailFastTest(unittest.TestCase):
             root = Path(tmp)
             work = root / "red-main"
             work.mkdir()
-            for name in ("lib.sh", "infra.py", "proof.py"):
+            for name in ("lib.sh", "infra.py"):
                 (work / name).write_text((ROOT / ".github/red_main" / name).read_text())
+            (work / "proof.py").write_text((ROOT / ".github/actions/ci-range/post_main.py").read_text())
             forge = root / "gh"
             forge.write_text("#!/usr/bin/env python3\nimport json,os,sys\n"
                              "p=next(x for x in sys.argv if x.startswith('repos/'))\n"

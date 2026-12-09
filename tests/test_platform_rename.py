@@ -1,11 +1,9 @@
 """The platform rename preserves exact policy scope, not just happy-path names."""
-import copy
 import json
 import pathlib
 import tempfile
 import unittest
 
-from test_apply_merge_queue import FakeGh, SHIPPED_POLICY, amq, ruleset
 from test_chat_senders import run_check
 from test_game_cache import BAD, GitFixture, a, sc
 
@@ -56,43 +54,6 @@ class PlatformRenameTests(unittest.TestCase):
                 self.assertEqual(any(row["rule"] == "cache-economy" for row in report["findings"]), bool(expected))
         for repo in OTHERS:
             self.assertTrue(a.cache_economy_applicability(repo, "src/credentials.rs"))
-
-    def test_wider_queue_is_scoped_to_the_current_platform_name(self):
-        defaults = SHIPPED_POLICY['settings']
-        wider = dict(defaults, max_entries_to_build=6, max_entries_to_merge=6)
-        for repo in NAMES + OTHERS:
-            with self.subTest(repo=repo):
-                self.assertEqual(amq.desired_settings(SHIPPED_POLICY, repo, 'sylphx-merge-queue'),
-                                 wider if repo == 'SylphxAI/sylphx' else defaults)
-
-    def test_queue_bindings_survive_rename_without_a_phantom_missing_target(self):
-        policy = copy.deepcopy(SHIPPED_POLICY)
-        # Mechanism fixture: one aliased, scoped target.
-        target = {"repo": NAMES[0], "repo_aliases": [NAMES[1]], "ruleset": "sylphx-merge-queue",
-                  "ruleset_id": 20321070, "reason": "fixture",
-                  "checks": [{"context": "ci-ok", "integration_id": 15368},
-                             {"context": "external-ok", "integration_id": 5155317}]}
-        policy["required_checks"] = [target]
-        for repo in NAMES:
-            with self.subTest(repo=repo):
-                gh = FakeGh({repo: ruleset(target["ruleset_id"], target["ruleset"], policy["settings"], reviews=0)})
-                fleet = amq.read_org(gh, "SylphxAI")
-                rows = amq.plan(fleet, policy, {}, {repo})
-                self.assertFalse(any(row["status"] == "MISSING" for row in rows), rows)
-                row = next(row for row in rows if row["id"] == target["ruleset_id"])
-                self.assertEqual(row["changes"]["required_status_checks"][1], target["checks"])
-                with tempfile.TemporaryDirectory() as directory:
-                    results = amq.apply(gh, rows, policy, pathlib.Path(directory), pause=0)
-                self.assertEqual(results[0]["result"], "APPLIED")
-                self.assertEqual(amq.desired_checks(policy, repo, target["ruleset_id"], target["ruleset"]), target["checks"])
-                self.assertEqual(amq.expected_gate(policy, repo, "sylphx-deploy-pins"),
-                                 "pin-ok" if repo == NAMES[1] else "ci-ok")
-        for repo in OTHERS:
-            self.assertEqual(amq.desired_checks(policy, repo, target["ruleset_id"], target["ruleset"]), [])
-            self.assertEqual(amq.expected_gate(policy, repo, "sylphx-deploy-pins"), "ci-ok")
-        self.assertEqual(amq.desired_checks(policy, NAMES[1], -1, target["ruleset"]), [])
-        with self.assertRaises(ValueError):
-            amq.desired_checks(policy, NAMES[1], target["ruleset_id"], "unrelated-ruleset")
 
 
 if __name__ == "__main__":

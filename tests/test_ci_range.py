@@ -555,8 +555,6 @@ class NeedsPassTest(unittest.TestCase):
     def test_verdict_templates_skip_cancelled_workflows_not_failed_dependencies(self) -> None:
         import yaml
         for name, job in (("ci-fast-path.yml", "ci-ok"),
-                          ("optimistic-gate.yml", "ci-ok"),
-                          ("optimistic-verify.yml", "verified"),
                           ("rust-ci.yml", "ci-ok")):
             with self.subTest(template=name):
                 workflow = yaml.safe_load((ROOT / "workflow-templates" / name).read_text())
@@ -645,31 +643,16 @@ class StarterWorkflowTest(unittest.TestCase):
                     name = line.split("/actions/", 1)[1].split("@", 1)[0]
                     self.assertTrue((ROOT / ".github" / "actions" / name / "action.yml").exists(), line)
 
-    def test_verify_starter_aggregate_is_named_verified(self) -> None:
+    def test_gate_starter_has_no_automatic_trunk_run(self) -> None:
         import yaml
-        verify = yaml.safe_load((ROOT / "workflow-templates" / "optimistic-verify.yml").read_text())
-        self.assertEqual(verify["jobs"]["verified"]["name"], "verified")
-        gate = yaml.safe_load((ROOT / "workflow-templates" / "optimistic-gate.yml").read_text())
-        self.assertIn("ci-ok", gate["jobs"])
-        # A bot-opened pull request gets its ci-ok from a dispatched run.
-        self.assertIn("workflow_dispatch", gate[True])
-        self.assertEqual(gate["jobs"]["suite"]["if"], "needs.plan.outputs.pr-reused != 'true'")
-        verdict = gate["jobs"]["ci-ok"]["steps"][0]["with"]["required"]
-        self.assertIn("pr-reused == 'true' && 'plan,stack' || 'plan,stack,suite'", verdict)
-
-    def test_verify_starter_has_no_automatic_trunk_run_and_never_cancels(self) -> None:
-        import yaml
-        for name in ("optimistic-verify.yml", "optimistic-gate.yml", "ci-fast-path.yml"):
+        for name in ("ci-fast-path.yml",):
             with self.subTest(name=name):
                 workflow = yaml.safe_load((ROOT / "workflow-templates" / name).read_text())
                 self.assertNotIn("push", workflow[True])
-        verify = yaml.safe_load((ROOT / "workflow-templates" / "optimistic-verify.yml").read_text())
-        self.assertFalse(verify["concurrency"]["cancel-in-progress"])
-        self.assertEqual(set(verify[True]), {"workflow_call", "workflow_dispatch"})
 
     def test_starter_lanes_follow_sql_and_console_diffs(self) -> None:
         import yaml
-        for name in ("optimistic-verify.yml", "optimistic-gate.yml", "ci-fast-path.yml"):
+        for name in ("ci-fast-path.yml",):
             with self.subTest(name=name):
                 workflow = yaml.safe_load((ROOT / "workflow-templates" / name).read_text())
                 step = next(step for step in workflow["jobs"]["plan"]["steps"] if step.get("id") == "range")
@@ -690,31 +673,15 @@ class StarterWorkflowTest(unittest.TestCase):
                     self.assertTrue(selected(["apps/console/src/page.tsx"])[browser])
                     self.assertTrue(selected(["playwright.config.ts"])[browser])
 
-    def test_verify_starter_hand_over_keeps_a_bounded_size(self) -> None:
-        # docs/optimistic-merge.md: a heavy hand-over between jobs of a run
-        # uses `run-store` (the org's BuildCache), never GitHub artifact
-        # storage, which is a metered organization quota ("Artifact storage
-        # quota has been hit", fb#4348). A raw platform bundle left in the
-        # starter is copied into a caller and uploaded there.
-        import yaml
-        text = (ROOT / "workflow-templates" / "optimistic-verify.yml").read_text()
+    def test_starter_hand_over_keeps_a_bounded_size(self) -> None:
         raw = sum(path.stat().st_size for path in (ROOT / "workflow-templates").glob("*.bundle"))
         self.assertLess(raw, 4 * 1024, "a raw bundle in workflow-templates")
-        verify = yaml.safe_load(text)
-        for job_name, job in (verify.get("jobs") or {}).items():
-            for step in job.get("steps") or []:
-                if "path" in (step.get("with") or {}):
-                    self.assertNotIn("*", str(step["with"]["path"]), f"{job_name} {step.get('name')}")
-        guide = (ROOT / "docs" / "optimistic-merge.md").read_text()
-        self.assertIn("never `upload-artifact`", guide)
-        self.assertIn("complete set of steps", " ".join(guide.split()))
 
     def test_starter_diagnostics_use_optional_run_store_not_github_artifacts(self) -> None:
         # Starters must not copy GitHub's metered artifact dependency into a
-        # caller. Optional JUnit diagnostics use the run-store discovery
+        # caller. Any optional JUnit diagnostics use the run-store discovery
         # contract and must never turn a passing test job red.
         import yaml
-        seen = 0
         for path in (ROOT / "workflow-templates").glob("*.yml"):
             workflow = yaml.safe_load(path.read_text())
             for job_name, job in (workflow.get("jobs") or {}).items():
@@ -723,9 +690,8 @@ class StarterWorkflowTest(unittest.TestCase):
                     where = f"{path.name} {job_name} {step.get('with', {}).get('name')}"
                     self.assertFalse(uses.startswith(("actions/upload-artifact@", "actions/download-artifact@")), where)
                     inputs = step.get("with") or {}
-                    if "/actions/run-store@" not in uses or not str(inputs.get("name", "")).startswith("junit-"):
+                    if ("/actions/run-store@" not in uses and not uses.endswith("/actions/run-store")) or not str(inputs.get("name", "")).startswith("junit-"):
                         continue
-                    seen += 1
                     self.assertEqual(inputs.get("mode"), "put", where)
                     self.assertEqual(step.get("name"), f"run-store put {inputs['name']}", where)
                     self.assertEqual(step.get("if"), "always()", where)
@@ -733,7 +699,6 @@ class StarterWorkflowTest(unittest.TestCase):
                     self.assertEqual(inputs.get("required"), "false", where)
                     permissions = job.get("permissions", workflow.get("permissions", {}))
                     self.assertEqual(permissions.get("id-token"), "write", where)
-        self.assertGreater(seen, 0)
 
 
 class RedMainOnlyOnFailureTest(unittest.TestCase):

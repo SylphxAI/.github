@@ -352,7 +352,7 @@ class AdversarialContextTests(unittest.TestCase):
     def test_real_required_chain_rejects_skipped_failed_and_cancelled_stack(self):
         import os
         import yaml
-        for workflow in (ROOT / '.github/workflows/project-control.yml', ROOT / 'workflow-templates/optimistic-gate.yml'):
+        for workflow in (ROOT / '.github/workflows/project-control.yml',):
             jobs = yaml.safe_load(workflow.read_text())['jobs']
             self.assertIn('stack', jobs['ci-ok']['needs'])
             step = next(s for s in jobs['ci-ok']['steps']

@@ -480,7 +480,7 @@ def main(argv=None):
     configured = args.org or os.environ.get("REPO_BASELINE_ORGS", "").split()
     if (args.apply or args.require_fleet) and not configured:
         parser.error("this mode requires explicit owner scope")
-    fleet = json.loads((ROOT / "policy/merge-queue.json").read_text())["orgs"]
+    fleet = json.loads((ROOT / "policy/optimistic-merge.json").read_text())["orgs"]
     orgs = configured or fleet
     if (not orgs or not all(OWNER.fullmatch(org) for org in orgs)
             or len({org.lower() for org in orgs}) != len(orgs)):

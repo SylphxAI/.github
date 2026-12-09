@@ -125,7 +125,7 @@ jobs:
           CARGO_TARGET_DIR: ${{ runner.temp }}/consumer-target
         run: python -m unittest discover -s tests
       - name: Publisher, artifact, PR reuse, reconciliation and diff ratchet contracts
-        run: python -m pytest -q tests/test_advance_green_ref.py tests/test_artifact_image_publish.py tests/test_ci_range_pr_reuse.py tests/test_reconcile_repo_baseline.py tests/test_hq_ratchets.py
+        run: python -m pytest -q tests/test_artifact_image_publish.py tests/test_ci_range_pr_reuse.py tests/test_reconcile_repo_baseline.py tests/test_hq_ratchets.py
       - name: Prepare Keel tools cache consumer
         run: |
           python3 - <<'PYTHON'
@@ -270,10 +270,9 @@ jobs:
     with:
       producer-run: ${{ inputs.junit-producer-run }}
 
-  # The optimistic-merge actions, run as a consumer runs them: a manifest the
-  # runner cannot load (an expression in a description, a bad input) fails
-  # here, before any repository pins it (#111). The starters are linted as
-  # workflows, placed where a repository keeps them.
+  # Shared actions and starter workflows, exercised as a consumer runs them:
+  # a manifest the runner cannot load fails here before any repository pins it (#111).
+  # The starters are linted as workflows, placed where a repository keeps them.
   template-plan:
     permissions:
       actions: read
@@ -310,8 +309,7 @@ jobs:
           set -euo pipefail
           work="$RUNNER_TEMP/starter"
           mkdir -p "$work/.github/workflows"
-          cp workflow-templates/optimistic-gate.yml "$work/.github/workflows/ci.yml"
-          cp workflow-templates/optimistic-verify.yml "$work/.github/workflows/verify.yml"
+          cp workflow-templates/ci-fast-path.yml "$work/.github/workflows/ci.yml"
           cp workflow-templates/red-main.yml "$work/.github/workflows/red-main.yml"
           cp workflow-templates/rust-check.yml "$work/.github/workflows/sylphx-check.yml"
           cp workflow-templates/rust-ci.yml "$work/.github/workflows/rust-ci.yml"
@@ -332,7 +330,6 @@ jobs:
             -config-file
             .github/actionlint.yaml
             ${{ runner.temp }}/starter/.github/workflows/ci.yml
-            ${{ runner.temp }}/starter/.github/workflows/verify.yml
             ${{ runner.temp }}/starter/.github/workflows/red-main.yml
             ${{ runner.temp }}/starter/.github/workflows/sylphx-check.yml
             ${{ runner.temp }}/starter/.github/workflows/rust-ci.yml
@@ -453,7 +450,7 @@ jobs:
   ci-ok:
     permissions:
       actions: read
-      contents: write
+      contents: read
       pull-requests: read
       checks: read
     needs: [stack, project-control, tests, template-plan, template-verdict, junit-producer, junit-consumer, rust-node-consumer, ci-range-consumer]

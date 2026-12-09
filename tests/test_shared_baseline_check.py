@@ -47,7 +47,7 @@ class SharedBaselineTests(unittest.TestCase):
         examples = ["ssh desk-next", "https://gra-c18:8443", "https://fsn1-c7.example.net",
                     "http://cache.test.svc.cluster.local", "operator@kylet.se", "@shtse8",
                     "host-claims", "/host-claims/current", "DESK_OPERATOR_TOKEN", "Kyle Tse"]
-        examples.extend(json.loads((ROOT / "policy/merge-queue.json").read_text())["orgs"][1:])
+        examples.extend(json.loads((ROOT / "policy/optimistic-merge.json").read_text())["orgs"][1:])
         for value in examples:
             with self.subTest(value=value):
                 self.assertTrue(list(baseline.hygiene_findings(b"", value.encode(), baseline.hygiene_rules())))
