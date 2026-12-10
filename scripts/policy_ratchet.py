@@ -103,7 +103,7 @@ def evaluate(
 
     try:
         data = json.loads(ratchet_file.read_text(encoding="utf-8"))
-    except Exception as exc:  # noqa: BLE001
+    except (OSError, json.JSONDecodeError) as exc:
         return 1, [f"policy-ratchet: invalid JSON in {ratchet_rel}: {exc}"]
 
     if not isinstance(data, dict) or not isinstance(data.get("files"), dict):
