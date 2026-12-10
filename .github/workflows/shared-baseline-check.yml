@@ -59,3 +59,5 @@ jobs:
           python3 -I baseline-checker/scripts/shared_baseline_check.py \
             --root source --base "$BASE_SHA" --head "$HEAD_SHA" --dialect "$MIGRATION_DIALECT" \
             --sqlite-migration-dirs="$SQLITE_MIGRATION_DIRS" "${flags[@]}"
+          python3 -I baseline-checker/scripts/policy_ratchet.py \
+            --root source --base "$BASE_SHA" --head "$HEAD_SHA"
