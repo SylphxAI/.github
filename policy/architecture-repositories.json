@@ -12,6 +12,11 @@
       "repository_id": 1424221229
     },
     {
+      "product": "Spiron",
+      "repository": "SylphxAI/spiron",
+      "repository_id": 1424221229
+    },
+    {
       "product": "Epiow",
       "repository": "EpiowAI/epiow",
       "repository_id": 1126983394
@@ -403,6 +408,12 @@
       "Cubeage"
     ],
     "SylphxAI/anyagents": [
+      "Cubeage",
+      "EpiowAI",
+      "OzyrixLtd",
+      "SylphxAI"
+    ],
+    "SylphxAI/spiron": [
       "Cubeage",
       "EpiowAI",
       "OzyrixLtd",
