@@ -1122,7 +1122,7 @@ MIGRATION_STATE_EXEMPT_DIRS = frozenset({
 MIGRATION_LEDGER_TABLES = frozenset({
     "schema_migrations", "schema_version", "atlas_schema_revisions",
     "_sqlx_migrations", "__drizzle_migrations", "flyway_schema_history",
-    "goose_db_version", "prisma_migrations",
+    "goose_db_version", "prisma_migrations", "_data_schema_migrations",
 })
 MIGRATION_DOLLAR_TAG = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
 MIGRATION_CREATE_ROUTINE = re.compile(r"\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:FUNCTION|PROCEDURE)\b", re.I)
@@ -2435,3 +2435,87 @@ def public_saas_plumbing_findings(path, text, added, architecture, *, repository
             or PUBLIC_PLUMBING_FIELD_RE.search(code)
         ):
             yield line_no, PUBLIC_SAAS_PLUMBING_RULE, PUBLIC_SAAS_PLUMBING_REASON
+
+
+LEGACY_MIGRATION_RUNNER_RULE = "legacy-migration-runner"
+LEGACY_SQLX_MIGRATE_RE = re.compile(r"\bsqlx::migrate!\s*\(")
+LEGACY_ATLAS_DOCKER_RE = re.compile(
+    r"(?:arigaio/atlas|release\.ariga\.io/atlas|\batlas\s+migrate\b)",
+    re.I,
+)
+LEGACY_TOML_ENGINE_RE = re.compile(
+    r"""^\s*engine\s*=\s*["'](atlas|drizzle|sqlx)["']""",
+    re.I,
+)
+
+
+def legacy_migration_runner_path(path, repository=""):
+    repo = repository.strip().lower()
+    if repo == "sylphxai/.github":
+        return False
+    low = path.lower()
+    p = PurePosixPath(low)
+    parts = p.parts
+    if not parts:
+        return False
+    if any(seg in CONTAMINATION_EXEMPT_DIRS for seg in parts[:-1]):
+        return False
+    if repo == "sylphxai/sylphx-data" and low.startswith("crates/data-migrate/"):
+        return False
+    name = parts[-1]
+    if name == "sylphx.toml":
+        return True
+    if name == "dockerfile" or name.startswith("dockerfile.") or name.endswith(".dockerfile"):
+        return True
+    if p.suffix == ".rs" and not CONTAMINATION_TEST_OR_HISTORICAL_NAME.search(name):
+        return True
+    return False
+
+
+def legacy_migration_runner_findings(path, text, added, architecture, *, repository=""):
+    """Forbid new Atlas or sqlx::migrate! creep; unify org-wide migrations on Sylphx data-migrate."""
+    if not added or not legacy_migration_runner_path(path, repository=repository):
+        return
+    low = path.lower()
+    p = PurePosixPath(low)
+    name = p.name
+    suffix = p.suffix
+    lines = text.splitlines()
+    cfg_test_line = _rust_cfg_test_start(lines) if suffix == ".rs" else None
+    is_dockerfile = name == "dockerfile" or name.startswith("dockerfile.") or name.endswith(".dockerfile")
+    is_sylphx_toml = name == "sylphx.toml"
+    for line_no in sorted(added):
+        if not (1 <= line_no <= len(lines)):
+            continue
+        if cfg_test_line is not None and line_no >= cfg_test_line:
+            continue
+        raw = lines[line_no - 1]
+        if is_dockerfile:
+            stripped = raw.lstrip()
+            if stripped.startswith("#"):
+                continue
+            if LEGACY_ATLAS_DOCKER_RE.search(stripped):
+                yield (
+                    line_no,
+                    LEGACY_MIGRATION_RUNNER_RULE,
+                    "New Atlas CLI/image reference in Dockerfile; use Sylphx data-migrate (/usr/local/bin/data-migrate) instead.",
+                )
+        elif is_sylphx_toml:
+            stripped = raw.split("#", 1)[0]
+            m = LEGACY_TOML_ENGINE_RE.search(stripped)
+            if m:
+                yield (
+                    line_no,
+                    LEGACY_MIGRATION_RUNNER_RULE,
+                    f"New legacy migration engine {m.group(1)!r} in sylphx.toml; use engine = \"sylphx\" (data-migrate) instead.",
+                )
+        elif suffix == ".rs":
+            code = _strip_inline_comment(raw, suffix)
+            if not code.strip() or NEGATIVE_CODE_LINE.search(code):
+                continue
+            if LEGACY_SQLX_MIGRATE_RE.search(code):
+                yield (
+                    line_no,
+                    LEGACY_MIGRATION_RUNNER_RULE,
+                    "New sqlx::migrate! macro detected; use Sylphx data-migrate (import-sqlx -> apply) instead.",
+                )

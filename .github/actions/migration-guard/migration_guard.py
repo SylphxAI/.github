@@ -1813,6 +1813,11 @@ def token_violations(tokens: list[Token], dialect: str, nesting: int = 0,
 
 CONCURRENT_INDEX_MARKER = "-- migration:concurrent-index-v1 "
 CONCURRENT_INDEX_RUNTIME = "atlas-qualified-v1"
+DATA_MIGRATE_CONCURRENT_INDEX_RUNTIME = "data-migrate-v1"
+SUPPORTED_CONCURRENT_INDEX_RUNTIMES = frozenset({
+    CONCURRENT_INDEX_RUNTIME,
+    DATA_MIGRATE_CONCURRENT_INDEX_RUNTIME,
+})
 INDEX_FORBIDDEN_WORDS = {
     "SELECT", "FROM", "WHERE", "INSERT", "UPDATE", "DELETE", "MERGE", "INTO", "RETURNING",
     "CALL", "EXECUTE", "COPY", "CREATE", "ALTER", "DROP", "TRUNCATE", "GRANT", "REVOKE",
@@ -1955,13 +1960,17 @@ def concurrent_index_violations(sql: str, tokens: list[Token], dialect: str,
     def fail(reason):
         return [(line, "concurrent index: " + reason)]
 
-    if runtime != CONCURRENT_INDEX_RUNTIME:
-        return fail("requires explicit adoption of the atlas-qualified-v1 runtime contract")
-    if not sql.startswith("-- atlas:txmode none\n\n"):
-        return fail("atlas:txmode none must be the first line, separated from content by a blank line")
-    if (len(declarations) != 1 or header.count("-- atlas:txmode none") != 1
-            or any(line.startswith("-- atlas:") and line != "-- atlas:txmode none" for line in header)):
-        return fail("requires one versioned declaration and -- atlas:txmode none")
+    if runtime not in SUPPORTED_CONCURRENT_INDEX_RUNTIMES:
+        return fail("requires explicit adoption of the data-migrate-v1 or atlas-qualified-v1 runtime contract")
+    if runtime == CONCURRENT_INDEX_RUNTIME:
+        if not sql.startswith("-- atlas:txmode none\n\n"):
+            return fail("atlas:txmode none must be the first line, separated from content by a blank line")
+        if (len(declarations) != 1 or header.count("-- atlas:txmode none") != 1
+                or any(line.startswith("-- atlas:") and line != "-- atlas:txmode none" for line in header)):
+            return fail("requires one versioned declaration and -- atlas:txmode none")
+    else:
+        if len(declarations) != 1:
+            return fail("requires one versioned declaration")
     try:
         def unique_fields(pairs):
             result = {}
@@ -2132,7 +2141,7 @@ def paired_concurrent_index_valid(sql: str, tokens: list[Token], dialect: str,
     """Return True if sql is a resume-safe concurrent index file paired with a later validity check."""
     if dialect != "postgres" or not later_bodies:
         return False
-    if not re.search(r"^\s*--\s*atlas:txmode\s+none\b", sql, re.I | re.M):
+    if not re.search(r"^\s*--\s*(?:atlas|data-migrate):txmode\s+none\b", sql, re.I | re.M):
         return False
     lock_zero = False
     stmt_positive = False

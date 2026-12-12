@@ -21,7 +21,7 @@ inputs:
     description: Head Git commit; defaults to the event head.
     default: ''
   concurrent-index-runtime:
-    description: Explicit supported runtime contract for PostgreSQL concurrent indexes (atlas-qualified-v1). Empty refuses new concurrent CREATE intent.
+    description: Explicit supported runtime contract for PostgreSQL concurrent indexes (data-migrate-v1 or atlas-qualified-v1). Empty refuses new concurrent CREATE intent.
     default: ''
 
 runs:

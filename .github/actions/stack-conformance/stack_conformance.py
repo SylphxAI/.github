@@ -904,7 +904,7 @@ def departures(tree) -> list[str]:
         database = data.get("database", {})
         engine = database.get("migrations", {}) if isinstance(database, dict) else {}
         engine = engine.get("engine") if isinstance(engine, dict) else None
-        if isinstance(engine, str) and engine and engine.lower() != "sylphx":
+        if isinstance(engine, str) and engine and engine.lower() not in {"sylphx", "data-migrate"}:
             found.add(f"migrations {toml} {engine}")
         base = posixpath.dirname(toml)
         manifest_package = posixpath.join(base, "package.json")
@@ -1003,7 +1003,7 @@ def partner_routes(path, text):
 
 
 def rls_migration(path):
-    return path.lower().endswith(".sql") and bool({"migrations", "drizzle"} & set(path.split("/")[:-1]))
+    return path.lower().endswith(".sql") and bool({"migrations", "drizzle", "sql"} & set(path.split("/")[:-1]))
 
 
 def rls_actions(text, sql):
@@ -1348,6 +1348,9 @@ def ratchets_for(repository):
                  path, text, lines, architecture, repository=repository)),
             (lambda path: platform_ratchets.public_saas_plumbing_path(path, repository=repository), "own",
              lambda path, text, _old, lines: platform_ratchets.public_saas_plumbing_findings(
+                 path, text, lines, architecture, repository=repository)),
+            (lambda path: platform_ratchets.legacy_migration_runner_path(path, repository=repository), "own",
+             lambda path, text, _old, lines: platform_ratchets.legacy_migration_runner_findings(
                  path, text, lines, architecture, repository=repository)),
         )
         if platform_ratchets.observability_app_repository(repository):
