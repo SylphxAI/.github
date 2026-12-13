@@ -1131,7 +1131,7 @@ jobs:
             exit 1
           fi
           if [[ ! "$base" =~ ^[a-f0-9]{40}$ ]]; then
-            say "**Unverified:** no trusted baseline was found within 200 ancestors; escalating with no revert authorization."
+            say "**Unverified:** no trusted baseline was found within 350 ancestors; escalating with no revert authorization."
             echo "::error::no trusted revert baseline"
             exit 1
           fi

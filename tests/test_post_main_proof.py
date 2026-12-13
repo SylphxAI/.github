@@ -577,6 +577,13 @@ class BaseWalkTest(unittest.TestCase):
             self.assertEqual(proof.last_verified(REPO, "main", "verify.yml", forge.commits[0], remote=True), forge.commits[3])
         self.assertEqual(len([path for path in forge.reads if "/commits/" in path and "/check-runs?" not in path]), 3)
 
+    def test_remote_red_main_can_reach_a_distant_proof_but_stays_bounded(self):
+        for depth in (222, proof.REMOTE_WALK_LIMIT, proof.REMOTE_WALK_LIMIT + 1):
+            forge = Forge(verdicts={depth: "success"})
+            with self.subTest(depth=depth), patch.object(proof, "api", side_effect=forge):
+                base = proof.last_verified(REPO, "main", "verify.yml", forge.commits[0], remote=True)
+                self.assertEqual(base, forge.commits[depth] if depth <= proof.REMOTE_WALK_LIMIT else "")
+
     def test_a_root_commit_has_no_base(self):
         forge = Forge(count=1)
         with patch.object(proof, "api", side_effect=forge):

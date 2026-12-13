@@ -35,6 +35,9 @@ JOB_PAGE_SIZE = 30
 JOB_PAGE_LIMIT = (PAGE_LIMIT * PAGE_SIZE + JOB_PAGE_SIZE - 1) // JOB_PAGE_SIZE
 RUN_PAGE_LIMIT = 50  # 5,000 retained runs of one workflow.
 WALK_LIMIT = 200
+# Red-main can lag hundreds of direct pushes. Bound remote reads separately
+# (one parent and one check-list request per ancestor before proof reads).
+REMOTE_WALK_LIMIT = 350
 
 
 API_BACKOFF = (1, 2, 4)  # Four attempts, including the initial request.
@@ -491,7 +494,7 @@ def local_ancestors(head):
 
 
 def remote_ancestors(repo, sha):
-    for _ in range(WALK_LIMIT):
+    for _ in range(REMOTE_WALK_LIMIT):
         parents = api(f"repos/{repo}/commits/{sha}").get("parents", [])
         if not parents:
             return
