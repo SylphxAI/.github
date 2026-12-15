@@ -1,29 +1,38 @@
 #!/usr/bin/env python3
-"""Shared org-wide Standard-as-Code policy ratchet (Law 1: <= 800 LOC ceiling).
+"""Shared org-wide Standard-as-Code CI Fitness Ratchet.
+
+Enforces three mechanical fitness gates cleanly across SylphxAI repositories:
+  1. Law 1 File-Size Ratchet (<= 800 LOC ceiling, `.github/file-size-ratchet.json`).
+  2. Optional Dual-Path Banlist (`.github/dual-path-banlist.json`): zero new
+     additions matching retiring module/import/route regex patterns in git diff.
+  3. Optional Net-Negative Clean-Cut Gate: commits whose subject starts with
+     `clean-cut:` or `refactor(clean-cut):` must have `deletions > additions`.
 
 Designed to run identically in:
   1. SylphxAI/.github/.github/workflows/shared-baseline-check.yml
-  2. sylphx-vcs native org pre-receive policy hooks
+  2. SylphxAI/.github/.github/actions/policy-ratchet
+  3. sylphx-vcs native org pre-receive policy hooks
 
-CLI:
-  policy_ratchet.py --root <dir> --base <sha> --head <sha>
-                    [--ratchet .github/file-size-ratchet.json]
-                    [--max-loc 800] [--full]
-
-Zero breaking changes: if the target repository does not yet declare
-`.github/file-size-ratchet.json`, exits 0 cleanly.
+Zero breaking changes: optional config files and commit prefixes skip cleanly
+when absent.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 DEFAULT_MAX_LOC = 800
 DEFAULT_RATCHET_PATH = ".github/file-size-ratchet.json"
+DEFAULT_BANLIST_PATH = ".github/dual-path-banlist.json"
+EMPTY_TREE_SHA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+CLEAN_CUT_RE = re.compile(r"^(?:clean-cut|refactor\(clean-cut\)):", re.IGNORECASE)
+HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 EXTENSIONS = (".rs", ".ts", ".tsx", ".py", ".go")
 SKIP_SEGMENTS = (
     "/generated/",
@@ -43,12 +52,16 @@ GENERATED_MARKERS = (
 )
 
 
+def is_skipped_path(rel_path: str) -> bool:
+    if rel_path.startswith("generated/"):
+        return True
+    return any(seg in rel_path for seg in SKIP_SEGMENTS)
+
+
 def is_candidate_path(rel_path: str, extensions: tuple[str, ...] = EXTENSIONS) -> bool:
     if not rel_path.endswith(extensions) or rel_path.endswith(".d.ts"):
         return False
-    if rel_path.startswith("generated/"):
-        return False
-    return not any(seg in rel_path for seg in SKIP_SEGMENTS)
+    return not is_skipped_path(rel_path)
 
 
 def is_generated_content(content: str) -> bool:
@@ -78,6 +91,17 @@ def has_commit(root: Path, rev: str) -> bool:
     return res.returncode == 0
 
 
+def resolve_diff_base(root: Path, base: str, head: str) -> str | None:
+    if not has_commit(root, head):
+        return None
+    if has_commit(root, base):
+        return base
+    parent = f"{head}~1"
+    if has_commit(root, parent):
+        return parent
+    return EMPTY_TREE_SHA
+
+
 def changed_or_tracked_files(root: Path, base: str, head: str, full: bool) -> list[str]:
     if not full and has_commit(root, base) and has_commit(root, head):
         res = git_run(root, "diff", "--name-only", "--diff-filter=ACMR", "-z", base, head)
@@ -89,7 +113,7 @@ def changed_or_tracked_files(root: Path, base: str, head: str, full: bool) -> li
     return [p for p in res.stdout.split("\0") if p]
 
 
-def evaluate(
+def evaluate_file_size(
     root: Path,
     base: str,
     head: str,
@@ -109,7 +133,8 @@ def evaluate(
     if not isinstance(data, dict) or not isinstance(data.get("files"), dict):
         return 1, [f"policy-ratchet: {ratchet_rel} must contain an object 'files' map."]
 
-    max_loc = int(data.get("max_new_file_loc", default_max_loc))
+    raw_max = data.get("max_new_file_loc", data.get("ceiling_loc", default_max_loc))
+    max_loc = int(raw_max)
     raw_exts = data.get("extensions")
     extensions = (
         tuple(str(e) for e in raw_exts)
@@ -159,14 +184,291 @@ def evaluate(
     ]
 
 
+def _parse_banlist_rules(data: Any, banlist_rel: str) -> tuple[list[dict[str, Any]], str | None]:
+    if not isinstance(data, dict):
+        return [], f"dual-path-banlist: {banlist_rel} must be a JSON object."
+
+    raw_rules = data.get("rules")
+    raw_patterns = data.get("patterns")
+    if raw_rules is None and raw_patterns is None:
+        return [], f"dual-path-banlist: {banlist_rel} must contain 'rules' or 'patterns' list."
+
+    entries: list[Any] = []
+    if raw_rules is not None:
+        if not isinstance(raw_rules, list):
+            return [], f"dual-path-banlist: 'rules' in {banlist_rel} must be a list."
+        entries.extend(raw_rules)
+    if raw_patterns is not None:
+        if not isinstance(raw_patterns, list):
+            return [], f"dual-path-banlist: 'patterns' in {banlist_rel} must be a list."
+        entries.extend(raw_patterns)
+
+    top_excludes = tuple(str(p) for p in data.get("exclude_paths", []) if isinstance(p, str) and p)
+    raw_top_exts = data.get("extensions")
+    top_exts = (
+        tuple(str(e) for e in raw_top_exts if isinstance(e, str) and e)
+        if isinstance(raw_top_exts, list) and raw_top_exts
+        else ()
+    )
+
+    compiled: list[dict[str, Any]] = []
+    for idx, entry in enumerate(entries):
+        if isinstance(entry, str):
+            pattern_str = entry
+            rule_id = f"rule-{idx + 1}"
+            reason = ""
+            excludes = top_excludes
+            exts = top_exts
+        elif isinstance(entry, dict):
+            pattern_str = entry.get("pattern", "")
+            if not isinstance(pattern_str, str) or not pattern_str:
+                return [], f"dual-path-banlist: rule #{idx + 1} in {banlist_rel} needs non-empty string 'pattern'."
+            rule_id = str(entry.get("id") or f"rule-{idx + 1}")
+            reason = str(entry.get("reason") or "")
+            rule_excludes = tuple(
+                str(p) for p in entry.get("exclude_paths", []) if isinstance(p, str) and p
+            )
+            excludes = top_excludes + rule_excludes
+            raw_rule_exts = entry.get("extensions")
+            exts = (
+                tuple(str(e) for e in raw_rule_exts if isinstance(e, str) and e)
+                if isinstance(raw_rule_exts, list) and raw_rule_exts
+                else top_exts
+            )
+        else:
+            return [], f"dual-path-banlist: rule #{idx + 1} in {banlist_rel} must be a string or object."
+
+        if not pattern_str:
+            return [], f"dual-path-banlist: rule #{idx + 1} in {banlist_rel} has empty pattern."
+        try:
+            regex = re.compile(pattern_str)
+        except re.error as exc:
+            return [], f"dual-path-banlist: invalid regex {pattern_str!r} in {banlist_rel}: {exc}"
+
+        compiled.append(
+            {
+                "id": rule_id,
+                "pattern": pattern_str,
+                "regex": regex,
+                "reason": reason,
+                "exclude_paths": excludes,
+                "extensions": exts,
+            }
+        )
+    return compiled, None
+
+
+def _iter_diff_added_lines(diff_text: str) -> list[tuple[str, int, str]]:
+    added: list[tuple[str, int, str]] = []
+    current_path = ""
+    current_line = 0
+    for raw in diff_text.splitlines():
+        if raw.startswith("+++ b/"):
+            current_path = raw[6:]
+            continue
+        if raw.startswith("+++ "):
+            current_path = ""
+            continue
+        if raw.startswith("@@ "):
+            match = HUNK_HEADER_RE.match(raw)
+            if match:
+                current_line = int(match.group(1))
+            continue
+        if not current_path:
+            continue
+        if raw.startswith("+") and not raw.startswith("+++"):
+            added.append((current_path, current_line, raw[1:]))
+            current_line += 1
+        elif not raw.startswith("-") and not raw.startswith("\\"):
+            current_line += 1
+    return added
+
+
+def evaluate_dual_path_banlist(
+    root: Path,
+    base: str,
+    head: str,
+    banlist_rel: str = DEFAULT_BANLIST_PATH,
+) -> tuple[int, list[str]]:
+    banlist_file = root / banlist_rel
+    if not banlist_file.is_file():
+        return 0, []
+
+    try:
+        data = json.loads(banlist_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return 1, [f"dual-path-banlist: invalid JSON in {banlist_rel}: {exc}"]
+
+    rules, err = _parse_banlist_rules(data, banlist_rel)
+    if err:
+        return 1, [err]
+    if not rules:
+        return 0, [f"dual-path-banlist PASS (rules=0, added_lines=0)"]
+
+    diff_base = resolve_diff_base(root, base, head)
+    if diff_base is None:
+        return 0, []
+
+    res = git_run(root, "diff", "-U0", "--diff-filter=ACMR", "--no-color", diff_base, head)
+    if res.returncode != 0:
+        return 1, [f"dual-path-banlist: git diff failed: {res.stderr.strip()}"]
+
+    added_lines = _iter_diff_added_lines(res.stdout)
+    generated_cache: dict[str, bool] = {}
+    violations: list[str] = []
+    checked_lines = 0
+
+    for rel, lineno, line_text in added_lines:
+        if rel == banlist_rel or is_skipped_path(rel):
+            continue
+        if rel not in generated_cache:
+            file_path = root / rel
+            if file_path.is_file():
+                try:
+                    generated_cache[rel] = is_generated_content(
+                        file_path.read_text(encoding="utf-8", errors="replace")
+                    )
+                except OSError:
+                    generated_cache[rel] = False
+            else:
+                generated_cache[rel] = False
+        if generated_cache[rel]:
+            continue
+
+        checked_lines += 1
+        for rule in rules:
+            exts = rule["extensions"]
+            if exts and "*" not in exts and not rel.endswith(exts):
+                continue
+            if any(rel.startswith(ex) or ex in rel for ex in rule["exclude_paths"]):
+                continue
+            if rule["regex"].search(line_text):
+                suffix = f" ({rule['reason']})" if rule["reason"] else ""
+                violations.append(
+                    f"  - {rel}:{lineno} [{rule['id']}]: added line matches banned pattern {rule['pattern']!r}{suffix}"
+                )
+
+    if violations:
+        return 1, [
+            f"dual-path-banlist FAILED ({len(violations)} violation(s); rules={len(rules)}):",
+            *violations,
+        ]
+    return 0, [f"dual-path-banlist PASS (rules={len(rules)}, added_lines={checked_lines})"]
+
+
+def _sum_numstat(numstat_output: str) -> tuple[int, int]:
+    additions = 0
+    deletions = 0
+    for line in numstat_output.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 3:
+            continue
+        if parts[0].isdigit() and parts[1].isdigit():
+            additions += int(parts[0])
+            deletions += int(parts[1])
+    return additions, deletions
+
+
+def evaluate_clean_cut(
+    root: Path,
+    base: str,
+    head: str,
+    enabled: bool = True,
+) -> tuple[int, list[str]]:
+    if not enabled or not has_commit(root, head):
+        return 0, []
+
+    if has_commit(root, base):
+        log_res = git_run(root, "log", "--format=%H%x09%s", f"{base}..{head}")
+        diff_base = base
+    else:
+        log_res = git_run(root, "log", "-1", "--format=%H%x09%s", head)
+        diff_base = resolve_diff_base(root, "", head)
+
+    if log_res.returncode != 0 or diff_base is None:
+        return 0, []
+
+    matched_subjects: list[str] = []
+    for line in log_res.stdout.splitlines():
+        if "\t" not in line:
+            continue
+        _, subject = line.split("\t", 1)
+        if CLEAN_CUT_RE.match(subject.strip()):
+            matched_subjects.append(subject.strip())
+
+    if not matched_subjects:
+        return 0, []
+
+    stat_res = git_run(root, "diff", "--numstat", diff_base, head)
+    if stat_res.returncode != 0:
+        return 1, [f"clean-cut: git diff --numstat failed: {stat_res.stderr.strip()}"]
+
+    additions, deletions = _sum_numstat(stat_res.stdout)
+    net = additions - deletions
+    if deletions > additions:
+        return 0, [
+            f"clean-cut PASS (deletions={deletions} > additions={additions}, net={net:+d})"
+        ]
+    joined_subjects = ", ".join(repr(s) for s in matched_subjects)
+    return 1, [
+        f"clean-cut FAILED: commit(s) {joined_subjects} require deletions > additions, "
+        f"got +{additions}/-{deletions} (net={net:+d})"
+    ]
+
+
+def evaluate(
+    root: Path,
+    base: str,
+    head: str,
+    ratchet_rel: str = DEFAULT_RATCHET_PATH,
+    default_max_loc: int = DEFAULT_MAX_LOC,
+    full: bool = False,
+    banlist_rel: str = DEFAULT_BANLIST_PATH,
+    clean_cut: bool = True,
+) -> tuple[int, list[str]]:
+    results = [
+        evaluate_file_size(
+            root=root,
+            base=base,
+            head=head,
+            ratchet_rel=ratchet_rel,
+            default_max_loc=default_max_loc,
+            full=full,
+        ),
+        evaluate_dual_path_banlist(
+            root=root,
+            base=base,
+            head=head,
+            banlist_rel=banlist_rel,
+        ),
+        evaluate_clean_cut(
+            root=root,
+            base=base,
+            head=head,
+            enabled=clean_cut,
+        ),
+    ]
+    messages: list[str] = []
+    failed = False
+    for code, msgs in results:
+        if code != 0:
+            failed = True
+        messages.extend(msgs)
+    return (1 if failed else 0), messages
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Shared SylphxAI org Law 1 policy ratchet")
+    parser = argparse.ArgumentParser(
+        description="Shared SylphxAI org CI Fitness Ratchet (Law 1 <=800 LOC, dual-path banlist, clean-cut)"
+    )
     parser.add_argument("--root", required=True, help="Repository root directory")
     parser.add_argument("--base", default="", help="Base commit SHA")
     parser.add_argument("--head", default="HEAD", help="Head commit SHA")
     parser.add_argument("--ratchet", default=DEFAULT_RATCHET_PATH, help="Ratchet JSON path")
+    parser.add_argument("--banlist", default=DEFAULT_BANLIST_PATH, help="Dual-path banlist JSON path")
     parser.add_argument("--max-loc", type=int, default=DEFAULT_MAX_LOC, help="Default max LOC")
-    parser.add_argument("--full", action="store_true", help="Scan all tracked files")
+    parser.add_argument("--full", action="store_true", help="Scan all tracked files for file-size ratchet")
+    parser.add_argument("--no-clean-cut", action="store_true", help="Disable net-negative clean-cut gate")
     args = parser.parse_args(argv)
 
     code, messages = evaluate(
@@ -176,6 +478,8 @@ def main(argv: list[str] | None = None) -> int:
         ratchet_rel=args.ratchet,
         default_max_loc=args.max_loc,
         full=args.full,
+        banlist_rel=args.banlist,
+        clean_cut=not args.no_clean_cut,
     )
     stream = sys.stderr if code != 0 else sys.stdout
     for line in messages:

@@ -1,5 +1,5 @@
-name: Policy ratchet (Law 1 <= 800 LOC)
-description: Enforce the shared SylphxAI org <= 800 LOC file-size ratchet against .github/file-size-ratchet.json.
+name: Policy ratchet (CI Fitness Gates)
+description: Enforce shared SylphxAI org mechanical fitness gates (<= 800 LOC ratchet, dual-path banlist, net-negative clean-cut).
 
 inputs:
   root:
@@ -7,7 +7,19 @@ inputs:
     required: false
     default: '.'
   full:
-    description: Scan all tracked files instead of only base..head diff
+    description: Scan all tracked files instead of only base..head diff for file-size ratchet
+    required: false
+    default: 'true'
+  ratchet:
+    description: Repository-relative path to file-size-ratchet.json
+    required: false
+    default: '.github/file-size-ratchet.json'
+  banlist:
+    description: Repository-relative path to dual-path-banlist.json
+    required: false
+    default: '.github/dual-path-banlist.json'
+  clean-cut:
+    description: Enforce net-negative diff (deletions > additions) on clean-cut:/refactor(clean-cut): commits
     required: false
     default: 'true'
 
@@ -19,11 +31,17 @@ runs:
       env:
         RATCHET_ROOT: ${{ inputs.root }}
         RATCHET_FULL: ${{ inputs.full }}
-        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        RATCHET_PATH: ${{ inputs.ratchet }}
+        BANLIST_PATH: ${{ inputs.banlist }}
+        CLEAN_CUT: ${{ inputs.clean-cut }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         HEAD_SHA: ${{ github.sha }}
       run: |
-        args=(--root "$RATCHET_ROOT" --base "$BASE_SHA" --head "$HEAD_SHA")
+        args=(--root "$RATCHET_ROOT" --base "$BASE_SHA" --head "$HEAD_SHA" --ratchet "$RATCHET_PATH" --banlist "$BANLIST_PATH")
         if [ "$RATCHET_FULL" = "true" ]; then
           args+=(--full)
+        fi
+        if [ "$CLEAN_CUT" = "false" ]; then
+          args+=(--no-clean-cut)
         fi
         python3 -I "${{ github.action_path }}/../../../scripts/policy_ratchet.py" "${args[@]}"

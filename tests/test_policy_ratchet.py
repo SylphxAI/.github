@@ -1,7 +1,9 @@
+import io
 import json
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from scripts import policy_ratchet
@@ -18,7 +20,8 @@ def _git(root: Path, *args: str) -> str:
 
 
 def _init_repo(root: Path) -> None:
-    _git(root, "init", "-q")
+    _git(root, "init", "-q", "--template=")
+    _git(root, "config", "core.hooksPath", str(root / ".git" / "no-hooks"))
     _git(root, "config", "user.email", "test@sylphx.com")
     _git(root, "config", "user.name", "Test")
 
@@ -81,6 +84,162 @@ class PolicyRatchetTests(unittest.TestCase):
             joined = "\n".join(msgs)
             self.assertIn("src/legacy.rs", joined)
             self.assertIn("src/too_big.rs", joined)
+
+    def test_supports_ceiling_loc_alias_in_ratchet_config(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_repo(root)
+            (root / ".github").mkdir()
+            (root / ".github" / "file-size-ratchet.json").write_text(
+                json.dumps({"ceiling_loc": 5, "files": {}}),
+                encoding="utf-8",
+            )
+            (root / "mod.py").write_text("x = 1\n" * 6, encoding="utf-8")
+            _git(root, "add", ".")
+            _git(root, "commit", "-q", "-m", "over ceiling")
+            head = _git(root, "rev-parse", "HEAD")
+            code, msgs = policy_ratchet.evaluate(root, "", head, full=True)
+            self.assertEqual(code, 1)
+            self.assertIn("ceiling=5 LOC", "\n".join(msgs))
+
+    def test_dual_path_banlist_blocks_new_additions_but_allows_legacy_and_deletions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_repo(root)
+            (root / ".github").mkdir()
+            (root / ".github" / "dual-path-banlist.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "exclude_paths": ["docs/"],
+                        "rules": [
+                            {
+                                "id": "retire-secrets-store",
+                                "pattern": r"secrets_store|server/secrets|/v1/internal/",
+                                "reason": "Use vault client instead",
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (root / "src").mkdir()
+            (root / "docs").mkdir()
+            # Pre-existing legacy usage before base commit
+            (root / "src" / "legacy.rs").write_text(
+                "use crate::secrets_store;\nfn keep() {}\nfn old() { call(\"/v1/internal/x\"); }\n",
+                encoding="utf-8",
+            )
+            _git(root, "add", ".")
+            _git(root, "commit", "-q", "-m", "base")
+            base = _git(root, "rev-parse", "HEAD")
+
+            # Removing a banned line + adding safe lines + docs mention -> PASS
+            (root / "src" / "legacy.rs").write_text(
+                "use crate::secrets_store;\nfn keep() {}\nfn clean() {}\n",
+                encoding="utf-8",
+            )
+            (root / "docs" / "migration.md").write_text(
+                "Migrating off server/secrets and /v1/internal/.\n",
+                encoding="utf-8",
+            )
+            _git(root, "add", ".")
+            _git(root, "commit", "-q", "-m", "remove legacy caller")
+            head_ok = _git(root, "rev-parse", "HEAD")
+            code, msgs = policy_ratchet.evaluate(root, base, head_ok)
+            self.assertEqual(code, 0, msgs)
+            self.assertIn("dual-path-banlist PASS", "\n".join(msgs))
+
+            # Adding new caller to banned path -> FAIL with line number and rule id
+            (root / "src" / "new_caller.ts").write_text(
+                "export const url = '/v1/internal/tokens';\nimport { x } from 'server/secrets';\n",
+                encoding="utf-8",
+            )
+            _git(root, "add", ".")
+            _git(root, "commit", "-q", "-m", "accrue banned callers")
+            head_bad = _git(root, "rev-parse", "HEAD")
+            code, msgs = policy_ratchet.evaluate(root, head_ok, head_bad)
+            self.assertEqual(code, 1)
+            joined = "\n".join(msgs)
+            self.assertIn("dual-path-banlist FAILED", joined)
+            self.assertIn("src/new_caller.ts:1 [retire-secrets-store]", joined)
+            self.assertIn("src/new_caller.ts:2 [retire-secrets-store]", joined)
+            self.assertIn("Use vault client instead", joined)
+
+    def test_dual_path_banlist_rejects_invalid_regex(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_repo(root)
+            (root / ".github").mkdir()
+            (root / ".github" / "dual-path-banlist.json").write_text(
+                json.dumps({"patterns": ["[unclosed"]}),
+                encoding="utf-8",
+            )
+            _git(root, "add", ".")
+            _git(root, "commit", "-q", "-m", "bad regex")
+            head = _git(root, "rev-parse", "HEAD")
+            code, msgs = policy_ratchet.evaluate(root, "", head)
+            self.assertEqual(code, 1)
+            self.assertIn("invalid regex", "\n".join(msgs))
+
+    def test_clean_cut_gate_enforces_net_negative_diff(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_repo(root)
+            (root / "app.py").write_text("line1\nline2\nline3\nline4\nline5\n", encoding="utf-8")
+            _git(root, "add", ".")
+            _git(root, "commit", "-q", "-m", "feat: initial")
+            base = _git(root, "rev-parse", "HEAD")
+
+            # 1. clean-cut: with deletions > additions -> PASS
+            (root / "app.py").write_text("line1\nnew_line\n", encoding="utf-8")
+            _git(root, "add", ".")
+            _git(root, "commit", "-q", "-m", "clean-cut: drop dead branches")
+            head_pass = _git(root, "rev-parse", "HEAD")
+            code, msgs = policy_ratchet.evaluate(root, base, head_pass)
+            self.assertEqual(code, 0, msgs)
+            self.assertIn("clean-cut PASS", "\n".join(msgs))
+
+            # 2. refactor(clean-cut): with additions >= deletions -> FAIL
+            (root / "app.py").write_text("line1\na\nb\nc\n", encoding="utf-8")
+            _git(root, "add", ".")
+            _git(root, "commit", "-q", "-m", "refactor(clean-cut): pretend cleanup")
+            head_fail = _git(root, "rev-parse", "HEAD")
+            code, msgs = policy_ratchet.evaluate(root, head_pass, head_fail)
+            self.assertEqual(code, 1)
+            self.assertIn("clean-cut FAILED", "\n".join(msgs))
+
+            # 3. Disabling clean-cut gate via clean_cut=False -> PASS
+            code, msgs = policy_ratchet.evaluate(root, head_pass, head_fail, clean_cut=False)
+            self.assertEqual(code, 0)
+            self.assertEqual(msgs, [])
+
+    def test_cli_main_exits_and_streams_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_repo(root)
+            (root / "a.py").write_text("a\nb\nc\n", encoding="utf-8")
+            _git(root, "add", ".")
+            _git(root, "commit", "-q", "-m", "init")
+            base = _git(root, "rev-parse", "HEAD")
+
+            (root / "a.py").write_text("a\nb\nc\nd\n", encoding="utf-8")
+            _git(root, "add", ".")
+            _git(root, "commit", "-q", "-m", "clean-cut: grew instead of shrank")
+            head = _git(root, "rev-parse", "HEAD")
+
+            err = io.StringIO()
+            with redirect_stderr(err):
+                rc = policy_ratchet.main(["--root", str(root), "--base", base, "--head", head])
+            self.assertEqual(rc, 1)
+            self.assertIn("clean-cut FAILED", err.getvalue())
+
+            out = io.StringIO()
+            with redirect_stdout(out):
+                rc_skip = policy_ratchet.main(
+                    ["--root", str(root), "--base", base, "--head", head, "--no-clean-cut"]
+                )
+            self.assertEqual(rc_skip, 0)
 
 
 if __name__ == "__main__":
