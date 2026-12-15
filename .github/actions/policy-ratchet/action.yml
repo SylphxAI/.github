@@ -19,7 +19,7 @@ inputs:
     required: false
     default: '.github/dual-path-banlist.json'
   clean-cut:
-    description: Enforce net-negative diff (deletions > additions) on clean-cut:/refactor(clean-cut): commits
+    description: 'Enforce net-negative diff (deletions > additions) on clean-cut:/refactor(clean-cut): commits'
     required: false
     default: 'true'
 
