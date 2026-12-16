@@ -3883,7 +3883,7 @@ def recorded_unapplied_withdrawal(root: Path, new_tree: dict[str, tuple[str, str
     if old_blob[0] not in {"100644", "100755"}:
         return False
     version_prefix = PurePosixPath(path).name.split("_", 1)[0]
-    if not re.fullmatch(r"\d{14}", version_prefix):
+    if not re.fullmatch(r"\d{4,14}", version_prefix):
         return False
     applied = {v for v in re.split(r"[\s,]+", (os.environ if env is None else env).get("ATLAS_APPLIED_VERSIONS", "")) if v}
     if version_prefix in applied:

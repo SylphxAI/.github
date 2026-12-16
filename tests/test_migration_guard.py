@@ -884,6 +884,62 @@ jobs:
                 self.assertEqual(guard.main([], env), 1)
         self.assertIn("cannot read the merge group head's parent", output.getvalue())
 
+    def test_short_numeric_withdrawal_on_followup_push(self):
+        import hashlib
+        directory = "server/.drizzle"
+        old = f"{directory}/0066_growth_liveops.sql"
+        replacement = f"{directory}/20261216041500_growth_liveops.sql"
+        registry = "scripts/migrations/unapplied-withdrawals.json"
+        sql = "ALTER TABLE players ALTER COLUMN score TYPE bigint;\n"
+        self.write(f"{directory}/20261205185000_players.sql", "CREATE TABLE players (score int);\n")
+        previous = self.commit()
+        self.write(old, sql)
+        blocked = self.commit()
+        errors, _ = guard.check_range(self.root, previous, blocked, [directory], "postgres")
+        self.assertIn("above 20261205185000", "\n".join(errors))
+        entry = {
+            "path": old,
+            "sha256": hashlib.sha256(sql.encode()).hexdigest(),
+            "evidence": {
+                "observed_at": "2026-12-16T04:14:00Z",
+                "database": "test/production",
+                "atlas_revision_rows": 0,
+                "file_digest_rows": 0,
+                "positive_control_version": "20261205185000",
+                "reason": "Blocked before deployment; correcting the version.",
+            },
+        }
+        self.git("mv", old, replacement)
+        self.write(registry, json.dumps([entry]))
+        head = self.commit()
+        self.write("event.json", json.dumps({"before": blocked}))
+        base, tip = guard.event_range({"GITHUB_EVENT_PATH": str(self.root / "event.json"), "GITHUB_SHA": head})
+        self.assertEqual((base, tip), (blocked, head))
+        self.assertEqual(guard.check_range(self.root, base, tip, [directory], "postgres"), ([], 1))
+
+        def assert_refused():
+            errors, _ = guard.check_range(self.root, blocked, "HEAD", [directory], "postgres")
+            self.assertIn(f"{old}: merged migration", "\n".join(errors))
+
+        with unittest.mock.patch.dict(os.environ, {"ATLAS_APPLIED_VERSIONS": "20261205185000,0066"}):
+            assert_refused()
+        self.write(registry, json.dumps([{**entry, "sha256": "0" * 64}]))
+        self.commit()
+        assert_refused()
+        self.git("rm", registry)
+        self.commit()
+        assert_refused()
+
+        for prefix in ("006x", "066", "123456789012345"):
+            with self.subTest(prefix=prefix):
+                old = f"{directory}/{prefix}_growth_liveops.sql"
+                self.write(old, sql)
+                blocked = self.commit()
+                self.git("rm", old)
+                self.write(registry, json.dumps([{**entry, "path": old}]))
+                self.commit()
+                assert_refused()
+
     def test_recorded_unapplied_withdrawal_and_refusals(self):
         import hashlib
         unapplied = "db/20261217091104_unapplied_kind.sql"

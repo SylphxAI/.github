@@ -66,6 +66,18 @@ even with a contract marker. To change SQL, append a new migration. Numeric
 `NNNN_name.sql` versions must be unique within their directory; new versions
 must be above the highest historical version, including relocated files.
 
+A deleted, **unapplied** migration with a 4–14 digit prefix followed by `_`
+can be withdrawn with exactly one matching entry in the JSON array at
+`scripts/migrations/unapplied-withdrawals.json`. Preserve leading zeros when
+checking `ATLAS_APPLIED_VERSIONS`. Record the original `path`, raw Git blob
+`sha256` (lowercase hex), and an `evidence` object with ISO `observed_at`,
+`database`, `reason`, a different 14-digit `positive_control_version` string,
+`file_digest_rows: 0` and `atlas_revision_rows: 0`. Verify these facts against
+the target database; the guard does not query it. A failed zero-step revision
+(`atlas_revision_rows: 1`) additionally requires an identical archive, a
+hash-verified receipt and zero-step evidence. Replacement SQL is checked as
+new, including the historical version floor. Regenerate `atlas.sum` for Atlas.
+
 For a directory cutover, move the existing files without changing their names
 or bytes and update `migration-directories` in the same workflow/job. The guard
 reads the invoking job's literal input from the base workflow in Git, so the
