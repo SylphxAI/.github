@@ -155,8 +155,6 @@ on:
         type: number
         default: 45
     secrets:
-      SYLPHX_BUILDER_PRIVATE_KEY:
-        required: false
       GIT_DEPS_APP_ID:
         description: Id of the caller's own reader App, installed on the owners in git-deps.
         required: false
@@ -446,7 +444,8 @@ jobs:
         with:
           toolchain: ${{ inputs.toolchain || 'stable' }}
           components: clippy, rustfmt
-      - uses: SylphxAI/.github/.github/actions/rust-sccache@682c660d89f4c08ed7d47cea5bbe2d336954bc70
+      - continue-on-error: true
+        uses: SylphxAI/.github/.github/actions/rust-sccache@682c660d89f4c08ed7d47cea5bbe2d336954bc70
       - &nextest
         name: Install verified nextest
         run: |
@@ -462,7 +461,7 @@ jobs:
         uses: ./.github/actions/rust-build
         with:
           phase: prepare
-          builder-key: ${{ secrets.SYLPHX_BUILDER_PRIVATE_KEY }}
+          builder-key: ${{ secrets.GIT_DEPS_APP_KEY }}
       - if: inputs.fmt
         run: cargo fmt --all -- --check
       - name: Compile once

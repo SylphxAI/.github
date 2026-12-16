@@ -319,11 +319,9 @@ class ArchiveGate(unittest.TestCase):
             store, = [s for s in job['steps'] if '/run-store@' in s.get('uses', '')]
             self.assertEqual(store['with']['mode'], mode)
             self.assertEqual(job['permissions']['id-token'], 'write')
-        build = '
-'.join(s.get('run', '') for s in archive['steps'])
+        build = chr(10).join(s.get('run', '') for s in archive['steps'])
         self.assertEqual(build.count('cargo nextest archive --locked'), 1)
-        execute = '
-'.join(s.get('run', '') for s in parts['steps'])
+        execute = chr(10).join(s.get('run', '') for s in parts['steps'])
         self.assertIn('cargo nextest run --archive-file', execute)
         self.assertIn('--partition "hash:$PART"', execute)
         self.assertNotRegex(execute, r'cargo (build|test|clippy|check|nextest archive)')
