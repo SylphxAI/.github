@@ -30,3 +30,13 @@ Use a single non-cancelling concurrency group per consumer. Configure a job
 timeout that covers queue delay and the full suite. This only handles exact
 private Cargo edges; a missing migration, new registry permission or changed
 API must be resolved at its source, never by ignoring a failed check.
+
+## Main-only in-job verification
+
+Consumers that test a local commit in the same main job instead of dispatching
+another workflow should use the pinned `registry-repin` composite action, **not**
+`land.py`. It uses the existing read-only Cargo grant and GitHub CLI to take a
+private index snapshot outside the source tree. No Git credential is persisted.
+The caller owns unconditional grant cleanup, validation of the changed paths,
+consumer tests, checking the main SHA again, and any subsequent fast-forward.
+The resolver has no repository write step. A no-op reports `changed=false`.

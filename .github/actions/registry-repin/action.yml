@@ -1,0 +1,38 @@
+name: Resolve a verified registry train
+description: Update private pins and lockfiles locally, without pushing or running consumer tests.
+inputs:
+  project:
+    description: Private producer (craton or keel)
+    required: true
+outputs:
+  changed:
+    description: Whether there is a candidate to test
+    value: ${{ steps.resolve.outputs.changed }}
+runs:
+  using: composite
+  steps:
+    - id: resolve
+      shell: bash
+      env:
+        PROJECT: ${{ inputs.project }}
+      run: |
+        set -euo pipefail
+        index=$(mktemp -d "$RUNNER_TEMP/registry.XXXXXXXX")
+        trap 'rm -rf -- "$index"' EXIT
+        test -z "$(git status --porcelain)"
+        case "$CARGO_REGISTRIES_SYLPHX_PRIVATE_TOKEN" in
+          'Bearer '?*) ;;
+          *) echo 'Private Cargo read grant required' >&2; exit 1 ;;
+        esac
+        GH_TOKEN=${CARGO_REGISTRIES_SYLPHX_PRIVATE_TOKEN#Bearer } GIT_TERMINAL_PROMPT=0 \
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+          clone --quiet --single-branch --no-tags --branch main --depth=1 \
+          https://github.com/SylphxAI/cargo-index.git "$index"
+        git -C "$index" rev-parse HEAD
+        python3 "$GITHUB_ACTION_PATH/../keel-repin/registry.py" "$index" "$PROJECT"
+        git diff --check
+        if git diff --quiet HEAD --; then
+          echo changed=false >> "$GITHUB_OUTPUT"
+        else
+          echo changed=true >> "$GITHUB_OUTPUT"
+        fi
