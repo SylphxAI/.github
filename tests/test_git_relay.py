@@ -79,3 +79,41 @@ class RelayTest(unittest.TestCase):
                 self.assertEqual(conn.getresponse().status, 403)
                 conn.close()
             server.shutdown()
+
+    def test_transient_upload_retry_v2_and_no_write_replay(self):
+        calls = []
+
+        class Backend(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_POST(self):
+                calls.append((self.headers.get('Git-Protocol'), self.rfile.read(int(self.headers['Content-Length']))))
+                if len(calls) != 2:
+                    return self.send_error(502)
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/x-git-upload-pack-result')
+                self.send_header('Transfer-Encoding', 'chunked')
+                self.end_headers()
+                for _ in range(256):
+                    self.wfile.write(b'10000' + bytes([13, 10]) + b'x' * 65536 + bytes([13, 10]))
+                self.wfile.write(b'0' + bytes([13, 10]) * 2)
+
+        with ThreadingHTTPServer(('127.0.0.1', 0), Backend) as backend:
+            threading.Thread(target=backend.serve_forever, daemon=True).start()
+            prefix = f'http://127.0.0.1:{backend.server_port}/'
+            server, url = git_relay.serve(prefix, 'Test/repo', write=True)
+            with server:
+                threading.Thread(target=server.serve_forever, daemon=True).start()
+                for service, status in [('git-upload-pack', 200), ('git-receive-pack', 502)]:
+                    conn = http.client.HTTPConnection(url.split('/')[2], timeout=5)
+                    conn.request('POST', '/github.com/Test/repo.git/' + service, b'0000', {
+                        'Content-Type': 'application/x-' + service + '-request', 'Git-Protocol': 'version=2'})
+                    response = conn.getresponse()
+                    self.assertEqual(response.status, status)
+                    if status == 200:
+                        self.assertEqual(len(response.read()), 16 * 1024 * 1024)
+                    conn.close()
+                server.shutdown()
+            backend.shutdown()
+        self.assertEqual(calls, [('version=2', b'0000')] * 3)
