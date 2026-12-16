@@ -406,7 +406,7 @@ jobs:
 
   archive:
     if: inputs.packages != ''
-    runs-on: &builder ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || (inputs.runner-class == 'xlarge' && 'sylphx-linux-xlarge' || 'sylphx-linux-large') }}
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-large' }}
     permissions: &cache
       contents: read
       id-token: write
