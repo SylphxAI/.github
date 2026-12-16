@@ -461,6 +461,9 @@ jobs:
         uses: ./.github/actions/rust-build
         with:
           phase: prepare
+          builder-app-id: ${{ vars.SYLPHX_BUILDER_APP_ID }}
+          cargo-index-trust-policy: ${{ vars.SYLPHX_CARGO_INDEX_TRUST_POLICY }}
+          review-trust-policy: ${{ vars.SYLPHX_REVIEW_TRUST_POLICY }}
           builder-key: ${{ secrets.GIT_DEPS_APP_KEY }}
       - if: inputs.fmt
         run: cargo fmt --all -- --check
