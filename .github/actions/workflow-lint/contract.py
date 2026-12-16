@@ -111,7 +111,7 @@ HEAVY_BUILD_RUNNER = re.compile(
 SYNC_VERIFY_CALL = re.compile(r"^\./\.github/workflows/verify\.ya?ml$", re.I)
 DOCKER_BUILD_CMD = re.compile(r"\bdocker(?:\s+buildx)?\s+build\b")
 DOCKER_BUILD_ACTION = re.compile(r"^docker/build-push-action@", re.I)
-DIRECT_TRUNK_PREEMPT_LANE = re.compile(r"(?<![a-z])(?:verif(?:y|ication)|ci)(?![a-z])", re.I)
+DIRECT_TRUNK_VERIFY_LANE = re.compile(r"(?<![a-z])(?:verif(?:y|ication)|ci)(?![a-z])", re.I)
 MUTATING_SHIP_LANE = re.compile(r"(?<![a-z])(?:release|deploy(?:ment)?|publish)(?![a-z])", re.I)
 CACHE_READBACK_PROBE = re.compile(r"actions-cache-door-readback", re.I)
 GHA_CACHE_MODE_MAX = re.compile(r"type=gha[^\s'\"]*mode=max|mode=max[^\s'\"]*type=gha", re.I)
@@ -287,7 +287,7 @@ def scan_direct_trunk_concurrency(file, document, add):
     wf_name = scalar(fields(document).get("name"))
     if MUTATING_SHIP_LANE.search(stem) or MUTATING_SHIP_LANE.search(wf_name):
         return
-    if not (DIRECT_TRUNK_PREEMPT_LANE.search(stem) or DIRECT_TRUNK_PREEMPT_LANE.search(wf_name)):
+    if not (DIRECT_TRUNK_VERIFY_LANE.search(stem) or DIRECT_TRUNK_VERIFY_LANE.search(wf_name)):
         return
     event_map = _workflow_event_map(document)
     if "push" not in event_map or not _push_starts_on_main(event_map["push"]):
@@ -302,20 +302,13 @@ def scan_direct_trunk_concurrency(file, document, add):
         return
     cancel_node = conc["cancel-in-progress"]
     cancel_raw = scalar(cancel_node).strip()
-    if cancel_raw.lower() == "false":
-        cancels_push = False
-    elif cancel_raw.lower() == "true":
-        cancels_push = True
-    else:
-        ctx = {"github.event_name": {"push"}, "github.ref": {"refs/heads/main"}, "github.ref_name": {"main"}}
-        vals = eval_expr(cancel_raw, ctx)
-        cancels_push = vals != {False}
-    if not cancels_push:
+    # R3: pending pushes can coalesce, but active main verification must finish.
+    ctx = {"github.event_name": {"push"}, "github.ref": {"refs/heads/main"}, "github.ref_name": {"main"}}
+    if cancel_raw.lower() == "true" or eval_expr(cancel_raw, ctx) == {True}:
         add(
             cancel_node,
-            "trunk push workflow sets cancel-in-progress: false; under Enterprise Direct-Trunk, "
-            "newer main pushes subsume in-flight Verify/CI runs — set cancel-in-progress: true "
-            "(or include github.event_name == 'push')",
+            "trunk push workflow cancels active main verification; set cancel-in-progress: false "
+            "or use cancel-in-progress: ${{ github.event_name == 'pull_request' }} for PRs",
         )
 
 

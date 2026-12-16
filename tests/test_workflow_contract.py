@@ -463,25 +463,27 @@ class AntiCiTheaterTest(unittest.TestCase):
 
 
 class EnterpriseDirectTrunkContractTest(unittest.TestCase):
-    def test_serial_trunk_verify_flagged_while_preempting_verify_and_serial_release_pass(self):
+    def test_trunk_verify_finishes_active_main_runs_and_allows_pr_cancellation(self):
         serial_verify = (
             "name: Verify\n"
             "on:\n  push:\n    branches: [main]\n"
             "concurrency:\n  group: verify-${{ github.ref }}\n  cancel-in-progress: false\n"
             "jobs:\n  test:\n    runs-on: sylphx-linux-standard\n    timeout-minutes: 10\n    steps:\n      - run: echo ok\n"
         )
-        found = contract.scan_workflow(".github/workflows/verify.yml", serial_verify)
-        self.assertTrue(any("cancel-in-progress: false" in f.problem for f in found), found)
+        path = ".github/workflows/verify.yml"
+        self.assertEqual(contract.scan_workflow(path, serial_verify), [])
 
-        pr_only_cancel = serial_verify.replace(
-            "cancel-in-progress: false",
-            "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
-        )
-        found_pr = contract.scan_workflow(".github/workflows/verify.yml", pr_only_cancel)
-        self.assertTrue(any("cancel-in-progress: false" in f.problem for f in found_pr), found_pr)
+        mixed = serial_verify.replace("on:\n", "on:\n  pull_request:\n")
+        pr_only_cancel = "${{ github.event_name == 'pull_request' }}"
+        for workflow in (serial_verify, mixed):
+            self.assertEqual(contract.scan_workflow(path, workflow.replace("false", pr_only_cancel)), [])
+        pr_only = serial_verify.replace("  push:\n    branches: [main]", "  pull_request:")
+        self.assertEqual(contract.scan_workflow(path, pr_only.replace("false", "true")), [])
 
-        preempt_verify = serial_verify.replace("cancel-in-progress: false", "cancel-in-progress: true")
-        self.assertEqual(contract.scan_workflow(".github/workflows/verify.yml", preempt_verify), [])
+        for value in ("true", "${{ github.event_name == 'push' }}"):
+            with self.subTest(value=value):
+                found = contract.scan_workflow(path, serial_verify.replace("false", value))
+                self.assertTrue(any("cancels active main verification" in f.problem for f in found), found)
 
         serial_release = serial_verify.replace("name: Verify", "name: Release")
         self.assertEqual(contract.scan_workflow(".github/workflows/release.yml", serial_release), [])
