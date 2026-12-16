@@ -5,7 +5,7 @@ import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 import re
-import shutil
+import time
 import subprocess
 import sys
 import threading
@@ -45,6 +45,8 @@ def serve(prefix, repo, write=False):
             if not 0 <= length <= 128 * 1024 * 1024:
                 return self.send_error(413)
             headers = {'User-Agent': 'git/relay'}
+            if self.headers.get('Git-Protocol') == 'version=2':
+                headers['Git-Protocol'] = 'version=2'
             body = None
             kind = 'advertisement'
             if self.command == 'POST':
@@ -58,20 +60,39 @@ def serve(prefix, repo, write=False):
                 body = self.rfile.read(length)
                 if len(body) != length:
                     return self.send_error(400)
-            conn = connection(upstream.hostname, upstream.port, timeout=240)
-            try:
-                conn.request(self.command, upstream.path + 'https:/' + self.path, body, headers)
-                response = conn.getresponse()
-                expected = 'application/x-' + service + '-' + kind
-                if response.status != 200 or response.getheader('Content-Type') != expected:
-                    # No redirects, reflected error bodies, cookies or authentication challenges.
-                    return self.send_error(502)
-                self.send_response(200)
-                self.send_header('Content-Type', expected)
-                self.end_headers()
-                shutil.copyfileobj(response, self.wfile)
-            finally:
-                conn.close()
+            # Retry read requests only before downstream headers. Never replay a push.
+            attempts = 3 if service == 'git-upload-pack' else 1
+            for attempt in range(attempts):
+                conn = connection(upstream.hostname, upstream.port, timeout=240)
+                started = False
+                try:
+                    conn.request(self.command, upstream.path + 'https:/' + self.path, body, headers)
+                    response = conn.getresponse()
+                    expected = 'application/x-' + service + '-' + kind
+                    if response.status in (502, 503, 504):
+                        raise OSError('transient upstream status')
+                    if response.status != 200 or response.getheader('Content-Type') != expected:
+                        return self.send_error(502)
+                    started = True
+                    self.send_response(200)
+                    self.send_header('Content-Type', expected)
+                    if response.length is not None:
+                        self.send_header('Content-Length', str(response.length))
+                    self.end_headers()
+                    while chunk := response.read1(65536):
+                        self.wfile.write(chunk)
+                    if response.length:
+                        raise http.client.IncompleteRead(b'')
+                    return
+                except (OSError, http.client.HTTPException):
+                    if started:
+                        print('git relay: interrupted response', file=sys.stderr)
+                        return
+                    if attempt + 1 == attempts:
+                        return self.send_error(502)
+                finally:
+                    conn.close()
+                time.sleep(2 ** attempt)
 
         do_GET = do_POST = forward
 
@@ -83,20 +104,49 @@ def serve(prefix, repo, write=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('repository')
-    parser.add_argument('operation', choices=['clone', 'fetch', 'push', 'ls-remote'])
+    parser.add_argument('operation', choices=['clone', 'fetch', 'push', 'ls-remote', 'snapshot', 'snapshot-push'])
     parser.add_argument('args', nargs=argparse.REMAINDER)
     args = parser.parse_args()
-    if args.args.count('URL') != 1:
+    if args.operation not in ('snapshot', 'snapshot-push') and args.args.count('URL') != 1:
         parser.error('use URL once in place of the repository URL')
     try:
-        server, local = serve(sys.stdin.readline().strip(), args.repository, args.operation == 'push')
+        prefix = sys.stdin.readline().strip()
+        server, local = serve(prefix, args.repository, args.operation == 'push')
     except ValueError:
         parser.error('invalid proxy or repository')
     public = 'https://github.com/' + args.repository + '.git'
-    command = ['git', '-c', 'protocol.version=0', '-c', 'http.postBuffer=134217728',
+    command = ['git', '-c', 'protocol.version=2', '-c', 'http.postBuffer=134217728',
                '-c', 'http.proxy=', '-c', 'url.' + local + '.insteadOf=' + public,
                args.operation, *(public if arg == 'URL' else arg for arg in args.args)]
     with server:
+        from git_snapshot import Github, snapshot, publish, Path
+        api = Github(prefix, args.repository)
+        if args.operation == 'snapshot-push' and args.args:
+            parser.error('snapshot-push takes no arguments')
+        if args.operation == 'snapshot' and len(args.args) != 1:
+            parser.error('snapshot requires a fresh destination')
+        if any(a.startswith('--filter') for a in args.args):
+            parser.error('partial clones are not supported')
+        try:
+            if args.operation == 'snapshot-push':
+                publish(api, Path.cwd())
+                return 0
+            if args.operation == 'snapshot':
+                snapshot(api, args.args[0])
+                return 0
+            # Explicit opt-in because a snapshot has different history and push semantics.
+            if args.operation == 'clone' and args.args[:2] == ['--auto-snapshot', 'URL'] and len(args.args) == 3:
+                info = api.request('')
+                if info['size'] >= 256 * 1024:
+                    if info['default_branch'] != 'main':
+                        parser.error('snapshot requires main')
+                    snapshot(api, args.args[2])
+                    return 0
+                command[command.index('--auto-snapshot')] = '--depth=1'
+        except Exception as exc:
+            message = str(exc) if type(exc) is ValueError and str(exc).startswith('GitHub API status ') else 'verification or transport failed'
+            print('git snapshot:', message, file=sys.stderr)
+            return 1
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             return subprocess.run(command, stdin=subprocess.DEVNULL,
