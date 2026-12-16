@@ -35,7 +35,7 @@ Inputs, all optional:
 | --- | --- | --- |
 | `pin` | empty | Full source commit or exact `x.y.z`; empty reads `pin-file`. |
 | `pin-file` | `KEEL_PIN` | File holding the full source commit or exact version. |
-| `registry` | `auto` | `auto` selects crates.io through `0.1.7448` and `sylphx-private` above it. `sylphx-private` explicitly selects private for any version pin. |
+| `registry` | `auto` | `auto` uses the private index for all versions. Explicit private mode disables shared caching for source pins too. |
 | `wasm-bindgen` | `auto` | `auto` reads `cargo-lock`; `none` skips it; or an exact `x.y.z`. |
 | `cargo-lock` | `Cargo.lock` | Lockfile read when `wasm-bindgen` is `auto`. |
 | `keel-src` | empty | An existing Keel checkout at the pin to build from; empty clones SylphxAI/keel. |
@@ -58,9 +58,7 @@ by deleting its copy and calling this action at a pinned SHA.
 
 ## Registry versions
 
-Write the exact engine version to `KEEL_PIN`. Versions through `0.1.7448`
-install from crates.io; newer versions (including `0.1.7548`) install from
-`sylphx-private`. A source SHA still builds from source. Registry installs run
+Write the exact engine version to `KEEL_PIN`. All versions install from sylphx-private. A source SHA still builds from source. Registry installs run
 `cargo install sylphx-keel-cli --version =<pin> --locked --registry <registry> --root ...`
 and verify `keel --version` before stamping or exposing the binary. The shared
 pin check separately verifies the manifest/lock registry, published packages
@@ -70,8 +68,7 @@ For the private index, run [`prime-private-cargo`](rust-check.md#custom-workflow
 before this action. It configures the index and credential provider and primes
 `config.json` so a cold runner can authenticate. A missing or unreadable
 private registry fails the install; it never falls back to crates.io.
-Set `registry: sylphx-private` to install an older version from private, or
-when building a source SHA with private dependencies to avoid sharing the
+Set `registry: sylphx-private` when building a source SHA with private dependencies to avoid sharing the
 resulting Keel binary and toolchain in the Actions cache. A source SHA still
 uses the source checkout, not a Cargo registry package. If that checkout is
 private, grant Git read access separately or supply it via `keel-src`.

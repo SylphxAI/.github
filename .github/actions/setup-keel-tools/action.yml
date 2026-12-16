@@ -17,8 +17,8 @@ inputs:
     default: KEEL_PIN
   registry:
     description: >
-      "auto" uses crates.io through 0.1.7448 and sylphx-private for newer versions.
-      "sylphx-private" also selects the private registry for older version pins.
+      All exact versions use sylphx-private, including in auto mode.
+      Set sylphx-private to disable shared caching for source builds.
       A full SHA always builds from source. With sylphx-private, source builds
       also skip the shared Keel cache. Private dependencies require the index
       and read credentials before this action.

@@ -37,19 +37,7 @@ case "$registry" in
   *) echo "unsupported Keel registry '$registry': use auto or sylphx-private" >&2; exit 1 ;;
 esac
 if [[ "$pin" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  # Match keel-pin-check's numeric (major, minor, patch) comparison against
-  # (0, 1, 7448). Trim leading zeroes; compare the patch by length first to
-  # avoid octal interpretation and integer overflow in Bash arithmetic.
-  IFS=. read -r major minor patch <<< "$pin"
-  major="${major#"${major%%[!0]*}"}"
-  minor="${minor#"${minor%%[!0]*}"}"
-  patch="${patch#"${patch%%[!0]*}"}"
-  if [[ "$registry" = sylphx-private || -n "$major" || ${#minor} -gt 1 || "$minor" = [2-9] ]] \
-    || [[ "$minor" = 1 && ( ${#patch} -gt 4 || ( ${#patch} -eq 4 && "$patch" > 7448 ) ) ]]; then
-    distribution=sylphx-private
-  else
-    distribution=crates-io
-  fi
+  distribution=sylphx-private
 elif [[ ! "$pin" =~ ^[0-9a-f]{40}$ ]]; then
   echo "the Keel pin must be a full commit sha or exact x.y.z: '$pin'" >&2
   exit 1
@@ -133,9 +121,6 @@ if [ "$(cat "$keel_root/stamp" 2>/dev/null || true)" != "$keel_stamp" ] || [ ! -
       echo "Could not install Keel $pin from sylphx-private. Configure the sylphx-private Cargo index and read credentials before setup-keel-tools (see docs/setup-keel-tools.md). No crates.io fallback." >&2
       exit "$status"
     }
-  elif [ "$distribution" = crates-io ]; then
-    cargo install sylphx-keel-cli --version "=$pin" --locked --root "$keel_root" \
-      --registry crates-io ${feature_args[@]+"${feature_args[@]}"}
   else
     src="${KEEL_SRC:-}"
     cloned=""

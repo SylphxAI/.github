@@ -126,31 +126,27 @@ class InstallerTest(unittest.TestCase):
     def builds(self):
         return self.cargo_log.read_text().splitlines() if self.cargo_log.exists() else []
 
-    def test_registry_pin_installs_exact_public_cli_and_reuses_warm_cache(self):
-        r = self.run_installer("install", str(self.root), KEEL_PIN="0.1.5938", WASM_BINDGEN="none",
+    def test_registry_pin_installs_exact_private_cli_and_reuses_local_stamp(self):
+        r = self.run_installer("install", str(self.root), KEEL_PIN="0.1.5938", WASM_BINDGEN="none", CARGO_REGISTRIES_SYLPHX_PRIVATE_INDEX="sparse+https://example.test/",
                                KEEL_REPO="/missing/source-repository")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(self.builds()), 1)
         self.assertIn("sylphx-keel-cli --version =0.1.5938 --locked --root", self.builds()[0])
         self.assertNotIn("--path", self.builds()[0])
-        r = self.run_installer("install", str(self.root), KEEL_PIN="0.1.5938", WASM_BINDGEN="none")
+        r = self.run_installer("install", str(self.root), KEEL_PIN="0.1.5938", WASM_BINDGEN="none", CARGO_REGISTRIES_SYLPHX_PRIVATE_INDEX="sparse+https://example.test/")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(self.builds()), 1)
         self.assertIn("from cache", r.stdout)
 
-    def test_auto_routes_registry_versions_numerically(self):
-        for pin, registry in (("0.1.7447", "crates-io"), ("0.1.7448", "crates-io"),
-                              ("0.1.7449", "sylphx-private"), ("0.1.7548", "sylphx-private"),
-                              ("0.0.10000", "crates-io"), ("0.2.0", "sylphx-private"),
-                              ("1.0.0", "sylphx-private"), ("0.01.07448", "crates-io"),
-                              ("0.1.18446744073709551616", "sylphx-private")):
+    def test_version_pins_never_select_the_public_index(self):
+        for pin in ("0.1.7447", "0.1.7448", "0.1.7449", "0.1.7548", "0.0.10000", "0.2.0",
+                    "1.0.0", "0.01.07448", "0.1.18446744073709551616"):
             with self.subTest(pin=pin):
                 result = self.run_installer("key", "distribution", KEEL_PIN=pin)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout.strip(), registry)
-        public = self.run_installer("install", str(self.root), KEEL_PIN="0.1.7448", WASM_BINDGEN="none")
-        self.assertEqual(public.returncode, 0, public.stderr)
-        self.assertIn("--registry crates-io", self.builds()[0])
+                self.assertEqual(result.stdout.strip(), "sylphx-private")
+                result = self.run_installer("key", "cacheable", KEEL_PIN=pin)
+                self.assertEqual(result.stdout.strip(), "false")
 
     def test_private_cli_uses_project_cargo_config_and_never_uses_public_registry(self):
         config = self.title / ".cargo/config.toml"
@@ -163,17 +159,18 @@ class InstallerTest(unittest.TestCase):
         self.assertIn(f"--registry sylphx-private --config {config}", self.builds()[0])
         self.assertTrue((self.root / "bin/keel").is_file())
 
-    def test_explicit_private_cannot_reuse_same_version_public_install(self):
-        env = {"KEEL_PIN": "0.1.7448", "WASM_BINDGEN": "none"}
-        public_key = self.run_installer("key", "keel", **env).stdout
+    def test_auto_cannot_reuse_same_version_public_install(self):
+        env = {"KEEL_PIN": "0.1.7448", "WASM_BINDGEN": "none",
+               "CARGO_REGISTRIES_SYLPHX_PRIVATE_INDEX": "sparse+https://example.test/"}
+        key = self.run_installer("key", "keel", **env).stdout.strip()
+        self.assertEqual(key, "keel-0.1.7448-sylphx-private")
         result = self.run_installer("install", str(self.root), **env)
         self.assertEqual(result.returncode, 0, result.stderr)
-        env.update(KEEL_REGISTRY="sylphx-private", CARGO_REGISTRIES_SYLPHX_PRIVATE_INDEX="sparse+https://example.test/")
-        self.assertNotEqual(self.run_installer("key", "keel", **env).stdout, public_key)
+        (self.root / "keel/stamp").write_text("keel=0.1.7448" + chr(10))
         result = self.run_installer("install", str(self.root), **env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(self.builds()), 2)
-        self.assertIn("--registry sylphx-private", self.builds()[-1])
+        self.assertTrue(all("--registry sylphx-private" in row for row in self.builds()))
 
     def test_unconfigured_private_registry_fails_without_fallback_or_stamp(self):
         result = self.run_installer("install", str(self.root), KEEL_PIN="0.1.7548", WASM_BINDGEN="none")
@@ -202,7 +199,7 @@ class InstallerTest(unittest.TestCase):
         self.assertNotIn("--registry", self.cargo_log.read_text())
 
     def test_registry_wrong_version_is_never_stamped_or_exposed(self):
-        r = self.run_installer("install", str(self.root), KEEL_PIN="0.1.5938", WASM_BINDGEN="none",
+        r = self.run_installer("install", str(self.root), KEEL_PIN="0.1.5938", WASM_BINDGEN="none", CARGO_REGISTRIES_SYLPHX_PRIVATE_INDEX="sparse+https://example.test/",
                                INSTALLED_KEEL_VERSION="0.1.0")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("expected keel 0.1.5938", r.stderr)
@@ -210,9 +207,9 @@ class InstallerTest(unittest.TestCase):
         self.assertFalse(self.github_path.exists())
 
     def test_registry_warm_cache_is_checked_again(self):
-        self.assertEqual(self.run_installer("install", str(self.root), KEEL_PIN="0.1.5938", WASM_BINDGEN="none").returncode, 0)
+        self.assertEqual(self.run_installer("install", str(self.root), KEEL_PIN="0.1.5938", WASM_BINDGEN="none", CARGO_REGISTRIES_SYLPHX_PRIVATE_INDEX="sparse+https://example.test/").returncode, 0)
         (self.root / "keel/bin/keel").write_text('#!/bin/sh\necho "keel 0.1.0"\n')
-        r = self.run_installer("install", str(self.root), KEEL_PIN="0.1.5938", WASM_BINDGEN="none")
+        r = self.run_installer("install", str(self.root), KEEL_PIN="0.1.5938", WASM_BINDGEN="none", CARGO_REGISTRIES_SYLPHX_PRIVATE_INDEX="sparse+https://example.test/")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("expected keel 0.1.5938", r.stderr)
 
