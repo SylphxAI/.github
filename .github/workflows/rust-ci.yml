@@ -58,10 +58,6 @@ on:
       host_acceptance:
         type: boolean
         default: false
-      cancel_failed_run:
-        description: Caller grants actions write only to failure handlers.
-        type: boolean
-        default: false
       workspace:
         description: Directory of the Cargo workspace, relative to the repository root.
         required: false
@@ -511,7 +507,16 @@ jobs:
           name: ${{ needs.archive.outputs.bundle }}
           path: ${{ runner.temp }}/suite
       - if: inputs.needs_postgres
-        run: bash scripts/ci-test-postgres.sh start
+        run: |
+          if ! bash scripts/ci-test-postgres.sh available; then
+            sudo -n apt-get update -qq
+            sudo -n apt-get install -y -qq postgresql-16
+          fi
+          bash scripts/ci-test-postgres.sh start
+      - if: inputs.project_hooks
+        uses: ./.github/actions/rust-build
+        with:
+          phase: test
       - name: Run archive partition
         env:
           PART: ${{ matrix.part }}
@@ -520,6 +525,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -n "$EXTRA" ]]; then FILTER="($FILTER) | ($EXTRA)"; fi
-          cargo nextest run --archive-file "$RUNNER_TEMP/suite/tests.tar.zst" --workspace-remap "$GITHUB_WORKSPACE"             --partition "hash:$PART" -E "$FILTER" --test-threads 8 --no-tests=fail
+          cargo nextest run --archive-file "$RUNNER_TEMP/suite/tests.tar.zst" --workspace-remap "$GITHUB_WORKSPACE" \
+            --partition "hash:$PART" -E "$FILTER" --test-threads 8 --no-tests=fail
       - if: always() && inputs.needs_postgres
         run: bash scripts/ci-test-postgres.sh stop
