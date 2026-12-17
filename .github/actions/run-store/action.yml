@@ -9,7 +9,7 @@ description: >
   GitHub OIDC token is exchanged for a run token scoped by the event (main, the
   merge queue and schedules write the protected scope, every other event the
   dev scope), so a pull request run can never write what a main run reads.
-  Bundles are at most 1 GiB, sent in requests of at most 64 MiB; a manifest
+  Bundles default to 1 GiB (RUN_STORE_MAX_BYTES on both ends), sent in requests of at most 64 MiB; a manifest
   commits large bundles after their isolated parts. Optional retention-days
   preserves an immutable handover for 1-30 days; empty keeps the cache policy.
   See docs/run-store.md.
