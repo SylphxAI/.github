@@ -29,35 +29,6 @@ name: Rust CI
 on:
   workflow_call:
     inputs:
-      packages:
-        description: Locked Cargo package selectors (-p name ... or --workspace); empty retains single-runner CI.
-        type: string
-        default: ''
-      partitions:
-        type: number
-        default: 1
-      needs_postgres:
-        description: Use caller scripts/ci-test-postgres.sh start/stop on each test runner.
-        type: boolean
-        default: false
-      fast_gate:
-        description: Required nextest filterset.
-        type: string
-        default: all()
-      background:
-        description: Additional filterset on non-gate runs (schedule or dispatch).
-        type: string
-        default: ''
-      project_hooks:
-        description: Enable caller .github/actions/rust-build phases prepare and finish.
-        type: boolean
-        default: false
-      docs:
-        type: string
-        default: ''
-      host_acceptance:
-        type: boolean
-        default: false
       workspace:
         description: Directory of the Cargo workspace, relative to the repository root.
         required: false
@@ -167,7 +138,6 @@ permissions:
 
 jobs:
   rust:
-    if: inputs.packages == ''
     name: Rust (fmt, clippy, test)
     # id-token: the compile cache (BuildCache) knows the job by its GitHub OIDC
     # identity. The caller's job must grant the same permission.
@@ -401,133 +371,3 @@ jobs:
           if [ "${werr:-0}" -gt 0 ]; then
             echo "::warning title=sccache cannot write::${werr} cache writes failed on backend ${BACKEND}; the next run will miss again"
           fi
-
-  archive:
-    if: inputs.packages != ''
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-large' }}
-    permissions: &cache
-      contents: read
-      id-token: write
-    timeout-minutes: ${{ inputs.timeout-minutes }}
-    outputs:
-      matrix: ${{ steps.plan.outputs.matrix }}
-      bundle: ${{ steps.plan.outputs.bundle }}
-    env:
-      CARGO_INCREMENTAL: '0'
-      CARGO_BUILD_JOBS: '4'
-      CARGO_PROFILE_DEV_DEBUG: '0'
-      CARGO_PROFILE_TEST_DEBUG: '0'
-      PACKAGES: ${{ inputs.packages }}
-      DOCS: ${{ inputs.docs }}
-    steps:
-      - &source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - id: plan
-        env:
-          COUNT: ${{ inputs.partitions }}
-        run: |
-          python3 - <<'PY'
-          import os, re, json
-          n = int(os.environ['COUNT'])
-          if not 1 <= n <= 64:
-              raise SystemExit('expected 1..64 partitions')
-          for key in ('PACKAGES', 'DOCS'):
-              if not re.fullmatch(r'--workspace|-p [a-zA-Z0-9_-]+(?: -p [a-zA-Z0-9_-]+)*', os.environ[key] or '--workspace'):
-                  raise SystemExit('invalid package selection')
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
-              print('matrix=' + json.dumps([f'{i}/{n}' for i in range(1, n+1)]), file=out)
-              print('bundle=nextest-' + os.environ['GITHUB_RUN_ATTEMPT'], file=out)
-          PY
-      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249
-        with:
-          toolchain: ${{ inputs.toolchain || 'stable' }}
-          components: clippy, rustfmt
-      - continue-on-error: true
-        uses: SylphxAI/.github/.github/actions/rust-sccache@682c660d89f4c08ed7d47cea5bbe2d336954bc70
-      - &nextest
-        name: Install verified nextest
-        run: |
-          set -euo pipefail
-          nextest_tgz="$RUNNER_TEMP/cargo-nextest.tar.gz"
-          curl -fsSL -o "$nextest_tgz" "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.150/cargo-nextest-0.9.150-x86_64-unknown-linux-gnu.tar.gz"
-          printf '%s  %s\n' "b0959bc64232974224cf9fb22c915845398c0e8668fa7831eb5b43fb1eef781f" "$nextest_tgz" | sha256sum -c -
-          mkdir -p "$HOME/.cargo/bin"
-          tar -xzf "$nextest_tgz" -C "$HOME/.cargo/bin" cargo-nextest
-          rm -f "$nextest_tgz"
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - if: inputs.project_hooks
-        uses: ./.github/actions/rust-build
-        with:
-          phase: prepare
-          builder-app-id: ${{ vars.SYLPHX_BUILDER_APP_ID }}
-          cargo-index-trust-policy: ${{ vars.SYLPHX_CARGO_INDEX_TRUST_POLICY }}
-          review-trust-policy: ${{ vars.SYLPHX_REVIEW_TRUST_POLICY }}
-          builder-key: ${{ secrets.GIT_DEPS_APP_KEY }}
-      - if: inputs.fmt
-        run: cargo fmt --all -- --check
-      - name: Compile once
-        run: |
-          set -euo pipefail
-          read -ra packages <<< "$PACKAGES"
-          cargo nextest archive --locked "${packages[@]}" --archive-file "$RUNNER_TEMP/tests.tar.zst"
-      - uses: SylphxAI/.github/.github/actions/run-store@682c660d89f4c08ed7d47cea5bbe2d336954bc70
-        with:
-          mode: put
-          name: ${{ steps.plan.outputs.bundle }}
-          path: ${{ runner.temp }}/tests.tar.zst
-      - name: Check all selected targets and doctests
-        run: |
-          set -euo pipefail
-          read -ra packages <<< "$PACKAGES"
-          cargo clippy --locked "${packages[@]}" --all-targets -- -D warnings
-          if [[ -n "$DOCS" ]]; then
-            read -ra docs <<< "$DOCS"
-            cargo test --locked --doc "${docs[@]}"
-          fi
-      - if: inputs.project_hooks && inputs.host_acceptance
-        uses: ./.github/actions/rust-build
-        with:
-          phase: finish
-
-  partitions:
-    needs: archive
-    permissions: *cache
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-large' }}
-    timeout-minutes: ${{ inputs.timeout-minutes }}
-    strategy:
-      fail-fast: true
-      matrix:
-        part: ${{ fromJSON(needs.archive.outputs.matrix) }}
-    steps:
-      - *source
-      - *nextest
-      - uses: SylphxAI/.github/.github/actions/run-store@682c660d89f4c08ed7d47cea5bbe2d336954bc70
-        with:
-          mode: get
-          name: ${{ needs.archive.outputs.bundle }}
-          path: ${{ runner.temp }}/suite
-      - if: inputs.needs_postgres
-        run: |
-          if ! bash scripts/ci-test-postgres.sh available; then
-            sudo -n apt-get update -qq
-            sudo -n apt-get install -y -qq postgresql-16
-          fi
-          bash scripts/ci-test-postgres.sh start
-      - if: inputs.project_hooks
-        uses: ./.github/actions/rust-build
-        with:
-          phase: test
-      - name: Run archive partition
-        env:
-          PART: ${{ matrix.part }}
-          FILTER: ${{ inputs.fast_gate }}
-          EXTRA: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && inputs.background || '' }}
-        run: |
-          set -euo pipefail
-          if [[ -n "$EXTRA" ]]; then FILTER="($FILTER) | ($EXTRA)"; fi
-          cargo nextest run --archive-file "$RUNNER_TEMP/suite/tests.tar.zst" --workspace-remap "$GITHUB_WORKSPACE" \
-            --partition "hash:$PART" -E "$FILTER" --test-threads 8 --no-tests=fail
-      - if: always() && inputs.needs_postgres
-        run: bash scripts/ci-test-postgres.sh stop
