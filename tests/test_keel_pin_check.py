@@ -548,6 +548,18 @@ class PrivateRegistryPinCheckTest(unittest.TestCase):
         self.assertIn(source, findings[0][2])
         self.assertIn(self.fx.c3, findings[0][2])
 
+    def test_tree_comparison_needs_only_commit_objects(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(repo, 'init', '-q', '--bare')
+            source = self.rewritten(self.fx.c3)
+            for sha in (self.fx.c3, source):
+                raw = subprocess.check_output(['git', 'cat-file', 'commit', sha], cwd=self.fx.remote)
+                subprocess.run(['git', 'hash-object', '-w', '-t', 'commit', '--stdin'],
+                               cwd=repo, input=raw, check=True, capture_output=True)
+            git(repo, 'update-ref', 'refs/heads/main', self.fx.c3)
+            keel = kpc.Keel(repo, 'refs/heads/main')
+            self.assertTrue(keel.rewritten_source(source, self.fx.c3))
+
     def test_different_tree_or_unresolvable_provenance_fails(self):
         for source in (self.fx.x1, 'f' * 40):
             with self.subTest(source=source):

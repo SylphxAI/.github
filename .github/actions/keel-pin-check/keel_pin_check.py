@@ -432,17 +432,20 @@ class Keel:
             return False
         # Rewritten commits may no longer be reachable from any fetched ref.
         # Request only the exact published object, without updating main or tags.
-        if git(["cat-file", "-t", source], self.dir, check=False).returncode:
+        kind = git(["cat-file", "-t", source], self.dir, check=False)
+        if kind.returncode:
             fetch = git(["fetch", "-q", "--no-tags", "--filter=tree:0", "--depth=1",
                          "origin", source], self.dir, check=False)
             if fetch.returncode:
                 return False
-        if git(["cat-file", "-t", source], self.dir, check=False).stdout.strip() != "commit":
+            kind = git(["cat-file", "-t", source], self.dir, check=False)
+        if kind.stdout.strip() != "commit":
             return False
         # Read tree IDs directly from the commits; the partial clone has no trees.
         def tree(sha):
-            result = git(["show", "-s", "--format=%T", sha], self.dir, check=False)
-            return result.stdout.strip() if result.returncode == 0 else None
+            result = git(["cat-file", "commit", sha], self.dir, check=False)
+            match = re.match(r"tree ([0-9a-f]{40})\n", result.stdout)
+            return match.group(1) if result.returncode == 0 and match else None
 
         expected = tree(literal)
         return bool(expected) and tree(source) == expected
