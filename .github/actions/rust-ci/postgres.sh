@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Disposable loopback-only server; never use an existing cluster or service.
+set -euo pipefail
+state="$RUNNER_TEMP/rust-ci-postgres"
+if [[ "$1" == stop ]]; then
+  if [[ -s "$state/data/postmaster.pid" ]]; then
+    "$(cat "$state/bin")/pg_ctl" -D "$state/data" -m immediate -w stop
+  fi
+  exit 0
+fi
+bin=$(pg_config --bindir || true)
+if [[ ! -x "$bin/initdb" ]]; then
+  sudo apt-get update -qq
+  sudo apt-get install -y -qq --no-install-recommends postgresql postgresql-contrib
+  bin=$(pg_config --bindir)
+fi
+mkdir -m 700 "$state"
+printf '%s
+' "$bin" > "$state/bin"
+port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+password=$(openssl rand -hex 24)
+echo "::add-mask::$password"
+"$bin/initdb" -D "$state/data" -U fixture --auth=scram-sha-256 --pwfile=<(echo "$password") --no-locale -E UTF8
+"$bin/pg_ctl" -D "$state/data" -l "$state/log" -w start \
+  -o "-h 127.0.0.1 -p $port -c unix_socket_directories= -c max_connections=1000 -c max_locks_per_transaction=256 -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=none -c pg_stat_statements.max=100000 -c jit=off"
+printf 'DATABASE_URL=postgresql://fixture:%s@127.0.0.1:%s/postgres
+' "$password" "$port" >> "$GITHUB_ENV"

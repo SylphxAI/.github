@@ -125,6 +125,46 @@ on:
         required: false
         type: number
         default: 45
+      private-registries:
+        description: Broker registry array as in prime-private-cargo; trust-policy required.
+        type: string
+        default: '[]'
+      extra-env:
+        description: JSON object of nonsecret build and test environment strings.
+        type: string
+        default: '{}'
+      partitions:
+        description: Zero keeps cargo test. 1-64 builds a nextest archive and runs hash partitions.
+        type: number
+        default: 0
+      packages:
+        description: Space-separated Cargo package names for archive and docs; empty selects workspace.
+        type: string
+        default: ''
+      filterset:
+        description: Nextest filterset expression.
+        type: string
+        default: ''
+      nextest-profile:
+        description: Nextest profile.
+        type: string
+        default: default
+      runtime-bins:
+        description: Space-separated extra binary names built from the workspace.
+        type: string
+        default: ''
+      postgres:
+        description: Start a disposable PostgreSQL server per partition and export DATABASE_URL.
+        type: boolean
+        default: false
+      fixture:
+        description: Bash script relative to workspace, run once per partition before tests.
+        type: string
+        default: ''
+      doctests:
+        description: Run cargo test --doc in a separate job.
+        type: boolean
+        default: false
     secrets:
       GIT_DEPS_APP_ID:
         description: Id of the caller's own reader App, installed on the owners in git-deps.
@@ -141,12 +181,15 @@ jobs:
     name: Rust (fmt, clippy, test)
     # id-token: the compile cache (BuildCache) knows the job by its GitHub OIDC
     # identity. The caller's job must grant the same permission.
-    permissions:
+    permissions: &permissions
       contents: read
       id-token: write
-    runs-on: ${{ github.event.repository.visibility == 'public' && inputs.runs-on == 'ubuntu-latest' && 'ubuntu-latest' || format('sylphx-linux-{0}{1}', inputs.runner-class == 'xlarge' && 'xlarge' || 'standard', github.event_name == 'merge_group' && '-merge' || '') }}
+    runs-on: &runner ${{ github.event.repository.visibility == 'public' && inputs.runs-on == 'ubuntu-latest' && 'ubuntu-latest' || format('sylphx-linux-{0}{1}', inputs.runner-class == 'xlarge' && 'xlarge' || 'standard', github.event_name == 'merge_group' && '-merge' || '') }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
-    env:
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      bundle: ${{ steps.plan.outputs.bundle }}
+    env: &build-env
       GIT_CONFIG_SYSTEM: /dev/null
       GIT_CONFIG_NOSYSTEM: '1'
       CARGO_INCREMENTAL: '0'
@@ -154,6 +197,11 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: '0'
       CARGO_TERM_COLOR: always
       SCCACHE_IDLE_TIMEOUT: '0'
+      PACKAGES: ${{ inputs.packages }}
+      BINS: ${{ inputs.runtime-bins }}
+      FILTERSET: ${{ inputs.filterset }}
+      PROFILE: ${{ inputs.nextest-profile }}
+      FIXTURE: ${{ inputs.fixture }}
       IN_WORKSPACE: ${{ inputs.workspace }}
       IN_CLASS: ${{ inputs.runner-class }}
       IN_TOOLCHAIN: ${{ inputs.toolchain }}
@@ -167,7 +215,8 @@ jobs:
       IN_NODE: ${{ inputs.node-version }}
       IN_NPM_CI: ${{ inputs.npm-ci }}
     steps:
-      - name: Validate inputs
+      - &step0
+        name: Validate inputs
         run: |
           set -euo pipefail
           [[ "$IN_WORKSPACE" =~ ^[A-Za-z0-9_./-]{1,200}$ && "$IN_WORKSPACE" != /* && "$IN_WORKSPACE" != *..* ]] || { echo "bad workspace"; exit 2; }
@@ -184,13 +233,15 @@ jobs:
           if [ ! -w "${HOME:-/}" ] || [ "${HOME:-/root}" = /root ]; then
             mkdir -p "$RUNNER_TEMP/home" && echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
           fi
-      - name: Checkout
+      - &step1
+        name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 10
         with:
           ref: ${{ github.event.inputs.code-merge || github.sha }}
           persist-credentials: false
-      - name: Rust toolchain
+      - &step2
+        name: Rust toolchain
         run: |
           set -euo pipefail
           export CARGO_HOME="$RUNNER_TEMP/cargo-home" RUSTUP_HOME="$RUNNER_TEMP/rustup-home"
@@ -226,20 +277,23 @@ jobs:
           fi
           rustup component add clippy rustfmt
           cargo --version
-      - name: System packages
+      - &step3
+        name: System packages
         if: inputs.apt-packages != ''
         run: |
           set -euo pipefail
           read -ra pkgs <<<"$IN_APT"
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends "${pkgs[@]}"
-      - name: Node for tests
+      - &step4
+        name: Node for tests
         if: inputs.node-version != ''
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ inputs.node-version }}
           package-manager-cache: false
-      - name: JavaScript test dependencies
+      - &step5
+        name: JavaScript test dependencies
         if: inputs.npm-ci
         working-directory: ${{ inputs.workspace }}
         run: |
@@ -247,7 +301,21 @@ jobs:
           test -f package.json
           test -f package-lock.json
           npm ci --ignore-scripts --include=dev --no-audit --no-fund
-      - name: Private git dependencies
+      - name: Plan partitions
+        id: plan
+        if: inputs.partitions != 0
+        env:
+          COUNT: ${{ inputs.partitions }}
+        run: |
+          set -euo pipefail
+          [[ "$COUNT" =~ ^[1-9][0-9]?$ && "$COUNT" -le 64 ]]
+          [[ "$PACKAGES" =~ ^[a-zA-Z0-9_\ -]*$ && "$BINS" =~ ^[a-zA-Z0-9_\ -]*$ ]]
+          [[ "$PROFILE" =~ ^[a-zA-Z0-9_-]+$ ]]
+          [[ "$FIXTURE" =~ ^[a-zA-Z0-9_./-]*$ && "$FIXTURE" != /* && "$FIXTURE" != *..* ]]
+          echo "shards=$(seq 1 "$COUNT" | jq -sc .)" >> "$GITHUB_OUTPUT"
+          echo "bundle=nextest-$GITHUB_RUN_ATTEMPT-$(cat /proc/sys/kernel/random/uuid)" >> "$GITHUB_OUTPUT"
+      - &step6
+        name: Private git dependencies
         if: inputs.git-deps != ''
         env:
           GIT_DEPS: ${{ inputs.git-deps }}
@@ -288,7 +356,8 @@ jobs:
           echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
       # Use the action from the called workflow's exact revision rather than
       # the caller tree or a separate pin that can lag behind the workflow.
-      - name: Checkout Rust cache action
+      - &step7
+        name: Checkout Rust cache action
         id: sccache-source
         continue-on-error: true
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -300,20 +369,56 @@ jobs:
           sparse-checkout: |
             .github/actions/rust-sccache
             .github/actions/_shared
+            .github/actions/rust-ci
+            .github/actions/prime-private-cargo
+            .github/actions/run-store
           persist-credentials: false
-      - name: Compile cache (sccache)
+      - &step8
+        name: Compile cache (sccache)
         id: sccache
         if: steps.sccache-source.outcome == 'success'
         continue-on-error: true
         uses: ./.rust-cache-source/.github/actions/rust-sccache
         with:
           key-prefix: ${{ inputs.key-prefix }}
-      - name: Compile without cache when unavailable
+      - &step9
+        name: Compile without cache when unavailable
         if: steps.sccache-source.outcome == 'failure' || steps.sccache.outcome == 'failure'
         run: |
           echo "::warning::sccache setup failed; compiling cold. Compiler and test failures remain blocking."
           echo "RUSTC_WRAPPER=" >> "$GITHUB_ENV"
           echo "### Rust compile cache unavailable: compiling cold" >> "$GITHUB_STEP_SUMMARY"
+      - &fetch
+        name: Fetch locked private crates and revoke grants
+        if: inputs.private-registries != '[]'
+        working-directory: ${{ inputs.workspace }}
+        env:
+          REGISTRIES: ${{ inputs.private-registries }}
+          TRUSTED: ${{ github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        run: |
+          set -euo pipefail
+          [[ "$TRUSTED" == true && "$IN_LOCKED" == true ]]
+          python3 -I "$GITHUB_WORKSPACE/.rust-cache-source/.github/actions/rust-ci/fetch.py"
+          echo CARGO_NET_OFFLINE=true >> "$GITHUB_ENV"
+      - &extra
+        name: Build and test environment
+        if: inputs.extra-env != '{}'
+        env:
+          EXTRA: ${{ inputs.extra-env }}
+        run: |
+          python3 -I - <<'PYTHON'
+          import json, os, re
+          values = json.loads(os.environ['EXTRA'])
+          if not isinstance(values, dict):
+              raise ValueError('expected an environment object')
+          with open(os.environ['GITHUB_ENV'], 'a') as out:
+              for key, value in values.items():
+                  if (not re.fullmatch('[A-Z_][A-Z_0-9]*', key) or '_' not in key
+                      or key.startswith(('GITHUB_', 'RUNNER_', 'ACTIONS_', 'IN_', 'LD_', 'GIT_', 'BASH_', 'NODE_', 'RUN_STORE_', 'CARGO_REGISTRIES_'))
+                      or not isinstance(value, str) or not value.isprintable()):
+                      raise ValueError('expected application environment strings')
+                  print(f'{key}={value}', file=out)
+          PYTHON
       - name: Format
         if: inputs.fmt
         working-directory: ${{ inputs.workspace }}
@@ -333,10 +438,10 @@ jobs:
           read -ra args <<<"$IN_CLIPPY"
           cargo clippy "${locked[@]}" "${feat[@]}" "${args[@]}"
       - name: Require test execution
-        if: inputs.test-args != ''
+        if: inputs.partitions == 0 && inputs.test-args != ''
         uses: SylphxAI/.github/.github/actions/setup-ci-test@main
       - name: Test
-        if: inputs.test-args != ''
+        if: inputs.partitions == 0 && inputs.test-args != ''
         working-directory: ${{ inputs.workspace }}
         run: |
           set -euo pipefail
@@ -351,6 +456,49 @@ jobs:
           exception=(); [ -n "$IN_TEST_EXCEPTIONS" ] && exception=(--exceptions "$IN_TEST_EXCEPTIONS")
           ci-test --format libtest --shard "rust:$IN_WORKSPACE" "${exception[@]}" -- \
             cargo test "${locked[@]}" "${feat[@]}" "${args[@]}"
+      - &nextest
+        name: Install nextest
+        if: inputs.partitions > 0
+        run: |
+          set -euo pipefail
+          file="$RUNNER_TEMP/nextest.tar.gz"
+          curl --retry 3 -fsSL -o "$file" https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.150/cargo-nextest-0.9.150-x86_64-unknown-linux-gnu.tar.gz
+          echo "b0959bc64232974224cf9fb22c915845398c0e8668fa7831eb5b43fb1eef781f  $file" | sha256sum -c -
+          tar xzf "$file" -C "$RUNNER_TEMP" cargo-nextest
+      - name: Archive tests once
+        if: inputs.partitions > 0
+        working-directory: ${{ inputs.workspace }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/nextest-bundle"
+          mkdir "$out"
+          args=()
+          if [[ "$IN_LOCKED" == true ]]; then args+=(--locked); fi
+          case "$IN_FEATURES" in
+            '') ;;
+            all) args+=(--all-features) ;;
+            *) args+=(--features "$IN_FEATURES") ;;
+          esac
+          if [[ -n "$BINS" ]]; then
+            bins=()
+            for bin in $BINS; do bins+=(--bin "$bin"); done
+            cargo build --workspace "${args[@]}" "${bins[@]}"
+            mkdir "$out/bin"
+            for bin in $BINS; do install -m755 "target/debug/$bin" "$out/bin/"; done
+          fi
+          for pkg in $PACKAGES; do args+=(-p "$pkg"); done
+          if [[ -z "$PACKAGES" ]]; then args+=(--workspace); fi
+          if [[ -n "$FILTERSET" ]]; then args+=(-E "$FILTERSET"); fi
+          "$RUNNER_TEMP/cargo-nextest" nextest archive -P "$PROFILE" "${args[@]}" --archive-file "$out/tests.tar.zst"
+      - name: Publish archive and runtime binaries
+        if: inputs.partitions > 0
+        uses: ./.rust-cache-source/.github/actions/run-store
+        env: &transfer
+          RUN_STORE_MAX_BYTES: '8589934592'
+        with:
+          mode: put
+          name: ${{ steps.plan.outputs.bundle }}
+          path: ${{ runner.temp }}/nextest-bundle
       - name: Cache report
         # Hit rate per run, for the before/after numbers (docs/rust-ci.md).
         if: always() && steps.sccache.outputs.backend != 'none' && steps.sccache.outputs.backend != ''
@@ -371,3 +519,93 @@ jobs:
           if [ "${werr:-0}" -gt 0 ]; then
             echo "::warning title=sccache cannot write::${werr} cache writes failed on backend ${BACKEND}; the next run will miss again"
           fi
+
+  partition:
+    needs: rust
+    if: inputs.partitions > 0
+    permissions: *permissions
+    runs-on: *runner
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.rust.outputs.shards) }}
+    env: *build-env
+    steps:
+      - *step0
+      - *step1
+      - *step7
+      - *step3
+      - *step4
+      - *step5
+      - *nextest
+      - name: Restore test bundle
+        uses: ./.rust-cache-source/.github/actions/run-store
+        env: *transfer
+        with:
+          mode: get
+          name: ${{ needs.rust.outputs.bundle }}
+          path: ${{ runner.temp }}/nextest-bundle
+      - *extra
+      - name: Start PostgreSQL
+        if: inputs.postgres
+        id: pg
+        run: bash .rust-cache-source/.github/actions/rust-ci/postgres.sh start
+      - name: Prepare fixtures
+        working-directory: ${{ inputs.workspace }}
+        run: |
+          set -euo pipefail
+          if [[ -d "$RUNNER_TEMP/nextest-bundle/bin" ]]; then
+            mkdir -p target/debug
+            install -m755 "$RUNNER_TEMP/nextest-bundle/bin/"* target/debug/
+            echo "$PWD/target/debug" >> "$GITHUB_PATH"
+            export PATH="$PWD/target/debug:$PATH"
+          fi
+          if [[ -n "$FIXTURE" ]]; then bash -- "$FIXTURE"; fi
+      - name: Run partition without compiling
+        working-directory: ${{ inputs.workspace }}
+        env:
+          PARTITION: hash:${{ matrix.shard }}/${{ inputs.partitions }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ -n "$FILTERSET" ]]; then args+=(-E "$FILTERSET"); fi
+          "$RUNNER_TEMP/cargo-nextest" nextest run --archive-file "$RUNNER_TEMP/nextest-bundle/tests.tar.zst"             --workspace-remap "$PWD" --extract-to "$PWD" --extract-overwrite -P "$PROFILE" "${args[@]}"             --partition "$PARTITION" --no-tests=fail --no-fail-fast
+      - name: Stop PostgreSQL
+        if: always() && inputs.postgres && steps.pg.outcome != 'skipped'
+        run: bash .rust-cache-source/.github/actions/rust-ci/postgres.sh stop
+
+  doctests:
+    if: inputs.doctests
+    permissions: *permissions
+    runs-on: *runner
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    env: *build-env
+    steps:
+      - *step0
+      - *step1
+      - *step2
+      - *step3
+      - *step4
+      - *step5
+      - *step6
+      - *step7
+      - *step8
+      - *step9
+      - *fetch
+      - *extra
+      - name: Documentation tests
+        working-directory: ${{ inputs.workspace }}
+        run: |
+          set -euo pipefail
+          [[ "$PACKAGES" =~ ^[a-zA-Z0-9_\ -]*$ ]]
+          args=()
+          if [[ "$IN_LOCKED" == true ]]; then args+=(--locked); fi
+          case "$IN_FEATURES" in
+            '') ;;
+            all) args+=(--all-features) ;;
+            *) args+=(--features "$IN_FEATURES") ;;
+          esac
+          for pkg in $PACKAGES; do args+=(-p "$pkg"); done
+          if [[ -z "$PACKAGES" ]]; then args+=(--workspace); fi
+          cargo test --doc "${args[@]}"
