@@ -15,9 +15,9 @@ sc = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(sc)
 a = sc.adoption
 TODAY = datetime.date(2026, 10, 30)
-OLD = "bc664ac7410c00d233fe4f729b6747969a4a9bed"
-ARCH = "096601dfd98afa27345312c615250212b9ea5e55"
-UNKNOWN = "6c3557dbf5a9169417ba915a643395dc752709f6"
+OLD = "e3b35a15f62d37933c67e87139058e4c5742d4a4"
+ARCH = "502258b926f65c537a576af88dbb516eef5b1207"
+UNKNOWN = "5b66cb676c393c6af5e308cb393adedab9781e5e"
 WORKFLOW = ".github/workflows/ci.yml"
 SOURCE = "src/jobs.rs"
 POLL = "fn run() {\n loop {\n  query();\n  sleep(1);\n }\n}\n"
@@ -102,7 +102,7 @@ class AdoptionTests(unittest.TestCase):
     def test_pin_only_bump_and_line_shift_keep_debt_but_span_edit_fails(self):
         f = self.fixture()
         _, adopted, _ = self.adopt(f)
-        f.commit({WORKFLOW: "# moved header\n" + workflow("422fdbf8529ec11f95c8ffa2de6e0a26ec251c67", verdict=True), SOURCE: "// context\n" + POLL})
+        f.commit({WORKFLOW: "# moved header\n" + workflow("a5a6b53e93c038f0fdc010022d3a1dbc3f414171", verdict=True), SOURCE: "// context\n" + POLL})
         _, report = f.check(adopted, 0)
         self.assertTrue(all(not row["changed"] for row in report["findings"]))
         previous = f.git("rev-parse", "HEAD")
@@ -191,8 +191,8 @@ class AdoptionTests(unittest.TestCase):
             f.plan(base)
 
     def test_old_checker_sources_match_all_four_census_profiles(self):
-        for pin in (OLD, "a7d2f765df5b91aad557962a70b6195985210464",
-                    "f488fc90cda8ee46a1c3baa3f5b608aea5004786", "8bbd9a31a5f0364e4f286e4bf675d7f01c0abea2"):
+        for pin in (OLD, "4cc3a2caaafe4e569a73b390e018723ce4aa60c8",
+                    "fbd4c49e0f8dd707f1f6dfe027e20cec29566d02", "c5727f01764950b65230a1d163c26d1483d1deb9"):
             with self.subTest(pin=pin):
                 profiles = a.old_checkers(sc.DictTree({WORKFLOW: workflow(pin)}), shared_repo=str(ROOT))
                 self.assertEqual(profiles[0]["rules"], [])
@@ -200,8 +200,8 @@ class AdoptionTests(unittest.TestCase):
 
     def test_published_model_checkers_allow_only_new_cache_rule_adoption(self):
         cache_rule = "architecture/C1/cache-economy"
-        for pin in ("083eff31aa012b3a24d5601abfc524ad461b2394",
-                    "77bd558b917b6926d2fe7695d347deff6c9b0fa4"):
+        for pin in ("1c8745e224bb74999d87c624bf67cdabaa4e7021",
+                    "098e6d2d3d8c2edcb5c0546cf778559dc9a20b8b"):
             with self.subTest(pin=pin):
                 tree = sc.DictTree({WORKFLOW: workflow(pin)})
                 profiles = a.old_checkers(tree, shared_repo=str(ROOT))

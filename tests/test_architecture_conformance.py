@@ -388,7 +388,7 @@ class BaselineEntryPointTests(unittest.TestCase):
             f = GitFixture(d)
             path, source = VIOLATIONS['C5']
             f.write({path: source, '.github/workflows/stack.yml':
-                     'uses: SylphxAI/.github/.github/actions/stack-conformance@bc664ac7410c00d233fe4f729b6747969a4a9bed # main\n'})
+                     'uses: SylphxAI/.github/.github/actions/stack-conformance@e3b35a15f62d37933c67e87139058e4c5742d4a4 # main\n'})
             f.commit()
             existing = f.git('rev-parse', 'HEAD').strip()
             row = a.evaluate(sc.DictTree({path: source}), 'SylphxAI/anyagents', None, TODAY)['findings'][0]
@@ -524,7 +524,7 @@ class HistoricalDecisionTests(unittest.TestCase):
     def test_offline_adoption_ignores_only_the_base_expiry(self):
         files, expected = self.files()
         files['.github/workflows/stack.yml'] = (
-            'uses: SylphxAI/.github/.github/actions/stack-conformance@bc664ac7410c00d233fe4f729b6747969a4a9bed # main\n')
+            'uses: SylphxAI/.github/.github/actions/stack-conformance@e3b35a15f62d37933c67e87139058e4c5742d4a4 # main\n')
         head = {path: text for path, text in files.items() if path != self.DECISIONS}
         report = sc.adoption.plan_adoption(sc.DictTree(files), sc.DictTree(head),
             'SylphxAI/anyagents', shared_repo=str(ROOT), today=self.TODAY)
@@ -566,7 +566,7 @@ class HistoricalDecisionTests(unittest.TestCase):
             f = GitFixture(d)
             path, source = VIOLATIONS['C5']
             f.write({path: source, self.DECISIONS: '{invalid', '.github/workflows/stack.yml':
-                     'uses: SylphxAI/.github/.github/actions/stack-conformance@bc664ac7410c00d233fe4f729b6747969a4a9bed # main\n'})
+                     'uses: SylphxAI/.github/.github/actions/stack-conformance@e3b35a15f62d37933c67e87139058e4c5742d4a4 # main\n'})
             f.commit()
             base = f.git('rev-parse', 'HEAD').strip()
             (f.root / self.DECISIONS).unlink()

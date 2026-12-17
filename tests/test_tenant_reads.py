@@ -14,7 +14,7 @@ sc = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(sc)
 reads = sc.architecture.tenant_reads
 RULE = "architecture/C2/tenant-read-functions"
-RELEASE = "0a8e0782e55506e4c61062f55a77428d7186d799"
+RELEASE = "5230d6cf9b3d1ce66e048ca6b6a5936b8f06c2e3"
 TODAY = datetime.date(2026, 10, 30)
 MANIFEST = '[project]\nname = "Example"\n[resources.database]\ntier = "starter"\n'
 V2_MANIFEST = 'version = "2"\n[[resources]]\nname = "primary"\nkind = "postgres"\ntier = "starter"\n'
