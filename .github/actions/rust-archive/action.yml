@@ -1,0 +1,113 @@
+name: rust-archive
+description: Build one nextest archive
+inputs:
+  packages:
+    description: packages
+    required: true
+  docs:
+    description: docs
+    required: true
+  partitions:
+    description: partitions
+    required: true
+  builder-app-id:
+    description: builder-app-id
+    required: true
+  builder-key:
+    description: builder-key
+    required: true
+  cargo-index-trust-policy:
+    description: cargo-index-trust-policy
+    required: true
+  review-trust-policy:
+    description: review-trust-policy
+    required: true
+  host_acceptance:
+    description: host_acceptance
+    required: true
+outputs:
+  matrix:
+    description: matrix
+    value: ${{ steps.plan.outputs.matrix }}
+  bundle:
+    description: bundle
+    value: ${{ steps.plan.outputs.bundle }}
+runs:
+  using: composite
+  steps:
+    - id: plan
+      env:
+        COUNT: ${{ inputs.partitions }}
+        PACKAGES: ${{ inputs.packages }}
+        DOCS: ${{ inputs.docs }}
+      run: |
+        python3 - <<'PY'
+        import os, re, json
+        n = int(os.environ['COUNT'])
+        if not 1 <= n <= 64:
+            raise SystemExit('expected 1..64 partitions')
+        for key in ('PACKAGES', 'DOCS'):
+            if not re.fullmatch(r'--workspace|-p [a-zA-Z0-9_-]+(?: -p [a-zA-Z0-9_-]+)*', os.environ[key] or '--workspace'):
+                raise SystemExit('invalid package selection')
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+            print('matrix=' + json.dumps([f'{i}/{n}' for i in range(1, n+1)]), file=out)
+            print('bundle=nextest-' + os.environ['GITHUB_RUN_ATTEMPT'], file=out)
+        PY
+      shell: bash
+    - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249
+      with:
+        toolchain: stable
+        components: clippy, rustfmt
+    - continue-on-error: true
+      uses: SylphxAI/.github/.github/actions/rust-sccache@682c660d89f4c08ed7d47cea5bbe2d336954bc70
+    - name: Install verified nextest
+      run: |
+        set -euo pipefail
+        nextest_tgz="$RUNNER_TEMP/cargo-nextest.tar.gz"
+        curl -fsSL -o "$nextest_tgz" "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.150/cargo-nextest-0.9.150-x86_64-unknown-linux-gnu.tar.gz"
+        printf '%s  %s\n' "b0959bc64232974224cf9fb22c915845398c0e8668fa7831eb5b43fb1eef781f" "$nextest_tgz" | sha256sum -c -
+        mkdir -p "$HOME/.cargo/bin"
+        tar -xzf "$nextest_tgz" -C "$HOME/.cargo/bin" cargo-nextest
+        rm -f "$nextest_tgz"
+        echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      shell: bash
+    - uses: ./.github/actions/rust-build
+      with:
+        phase: prepare
+        builder-app-id: ${{ inputs.builder-app-id }}
+        cargo-index-trust-policy: ${{ inputs.cargo-index-trust-policy }}
+        review-trust-policy: ${{ inputs.review-trust-policy }}
+        builder-key: ${{ inputs.builder-key }}
+    - run: cargo fmt --all -- --check
+      shell: bash
+    - name: Compile once
+      run: |
+        set -euo pipefail
+        read -ra packages <<< "$PACKAGES"
+        cargo nextest archive --locked "${packages[@]}" --archive-file "$RUNNER_TEMP/tests.tar.zst"
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+        DOCS: ${{ inputs.docs }}
+    - uses: SylphxAI/.github/.github/actions/run-store@682c660d89f4c08ed7d47cea5bbe2d336954bc70
+      with:
+        mode: put
+        name: ${{ steps.plan.outputs.bundle }}
+        path: ${{ runner.temp }}/tests.tar.zst
+    - name: Check all selected targets and doctests
+      run: |
+        set -euo pipefail
+        read -ra packages <<< "$PACKAGES"
+        cargo clippy --locked "${packages[@]}" --all-targets -- -D warnings
+        if [[ -n "$DOCS" ]]; then
+          read -ra docs <<< "$DOCS"
+          cargo test --locked --doc "${docs[@]}"
+        fi
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+        DOCS: ${{ inputs.docs }}
+    - if: inputs.host_acceptance == 'true'
+      uses: ./.github/actions/rust-build
+      with:
+        phase: finish

@@ -1,0 +1,53 @@
+name: rust-partition
+description: Run one hash partition without recompiling
+inputs:
+  part:
+    description: part
+    required: true
+  bundle:
+    description: bundle
+    required: true
+  fast_gate:
+    description: fast_gate
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install verified nextest
+      run: |
+        set -euo pipefail
+        nextest_tgz="$RUNNER_TEMP/cargo-nextest.tar.gz"
+        curl -fsSL -o "$nextest_tgz" "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.150/cargo-nextest-0.9.150-x86_64-unknown-linux-gnu.tar.gz"
+        printf '%s  %s\n' "b0959bc64232974224cf9fb22c915845398c0e8668fa7831eb5b43fb1eef781f" "$nextest_tgz" | sha256sum -c -
+        mkdir -p "$HOME/.cargo/bin"
+        tar -xzf "$nextest_tgz" -C "$HOME/.cargo/bin" cargo-nextest
+        rm -f "$nextest_tgz"
+        echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      shell: bash
+    - uses: SylphxAI/.github/.github/actions/run-store@682c660d89f4c08ed7d47cea5bbe2d336954bc70
+      with:
+        mode: get
+        name: ${{ inputs.bundle }}
+        path: ${{ runner.temp }}/suite
+    - run: |
+        if ! bash scripts/ci-test-postgres.sh available; then
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y -qq postgresql-18
+        fi
+        bash scripts/ci-test-postgres.sh start
+      shell: bash
+    - uses: ./.github/actions/rust-build
+      with:
+        phase: test
+    - name: Run archive partition
+      env:
+        PART: ${{ inputs.part }}
+        FILTER: ${{ inputs.fast_gate }}
+      run: |
+        set -euo pipefail
+        cargo nextest run --archive-file "$RUNNER_TEMP/suite/tests.tar.zst" --workspace-remap "$GITHUB_WORKSPACE" \
+          --partition "hash:$PART" -E "$FILTER" --test-threads 8 --no-tests=fail
+      shell: bash
+    - if: always()
+      run: bash scripts/ci-test-postgres.sh stop
+      shell: bash
