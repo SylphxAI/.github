@@ -33,6 +33,13 @@ tell a pin older than the cut from one that is off main. A short commit is expan
 the "tagged" test is on the tag's own commit (an annotated tag is peeled), not on any commit that merely
 sits in a tag's history, because the guide asks a title to pin the tag itself.
 
+After a history rewrite, a published registry source may no longer be on main. Only for
+registry provenance, the checker can fetch that exact commit from Keel and compare its
+root tree ID with the single literal commit pinned in `KEEL_PIN` or `deps/keel.rev`.
+If the literal commit is on main and the trees match, a notice names both commits and
+the literal pin counts for uniqueness and tag checks. Missing commits, differing trees,
+Git dependency refs and distinct commits already on main get no such exception.
+
 ## The ratchet
 
 A failure only stands when the pull request **changes the set of Keel commits the repository pins**,

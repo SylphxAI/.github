@@ -426,6 +426,30 @@ class Keel:
         self._cache[key] = res
         return res
 
+    def rewritten_source(self, source, literal):
+        """Only a resolved off-main registry commit can match the literal main pin."""
+        if not re.fullmatch(r"[0-9a-f]{40}", source) or not self.on_main(literal):
+            return False
+        # Rewritten commits may no longer be reachable from any fetched ref.
+        # Request only the exact published object, without updating main or tags.
+        kind = git(["cat-file", "-t", source], self.dir, check=False)
+        if kind.returncode:
+            fetch = git(["fetch", "-q", "--no-tags", "--filter=tree:0", "--depth=1",
+                         "origin", source], self.dir, check=False)
+            if fetch.returncode:
+                return False
+            kind = git(["cat-file", "-t", source], self.dir, check=False)
+        if kind.stdout.strip() != "commit":
+            return False
+        # Read tree IDs directly from the commits; the partial clone has no trees.
+        def tree(sha):
+            result = git(["cat-file", "commit", sha], self.dir, check=False)
+            match = re.match(r"tree ([0-9a-f]{40})\n", result.stdout)
+            return match.group(1) if result.returncode == 0 and match else None
+
+        expected = tree(literal)
+        return bool(expected) and tree(source) == expected
+
     def on_main(self, sha):
         return git(["merge-base", "--is-ancestor", sha, self.main_ref], self.dir, check=False).returncode == 0
 
@@ -448,7 +472,7 @@ def where_of(group, limit=3):
 
 
 def judge(pins, keel):
-    """[(level, pin or None, message)] for one tree's pins; level is "error" or "warning"."""
+    """[(level, pin or None, message)] for one tree's pins; level is "error", "warning" or "notice"."""
     findings, by_commit, unresolved = [], {}, {}
     registry = [p for p in pins if p.kind.startswith("registry")]
     versions = {p.value for p in registry}
@@ -489,6 +513,16 @@ def judge(pins, keel):
             by_commit.setdefault(sha, []).append(pin)
     for (value, why), group in unresolved.items():
         findings.append(("error", group[0], f"{where_of(group)} pins {value}, which is {why}"))
+    # Do not coalesce two main commits, Git refs, or conflicting literal pins.
+    literals = {sha for sha, group in by_commit.items() for p in group
+                if p.kind == "ref" and p.file in ("KEEL_PIN", "deps/keel.rev") and HEX_RE.fullmatch(p.value)}
+    if len(literals) == 1:
+        literal = next(iter(literals))
+        for sha, group in list(by_commit.items()):
+            if (sha != literal and all(p.kind in ("registry", "registry-private") for p in group)
+                    and not keel.on_main(sha) and keel.rewritten_source(sha, literal)):
+                by_commit[literal].extend(by_commit.pop(sha))
+                findings.append(("notice", group[0], f"Keel registry source {sha} has the same tree as main pin {literal}; counting as one commit"))
     for sha, group in by_commit.items():
         short = sha[:9]
         where = where_of(group)
@@ -521,7 +555,8 @@ def check(root, head, base, keel):
             notes.append("the pull request does not move the Keel pin, so failures are shown as warnings (a ratchet: existing forks stay green until a pin moves)")
     findings = judge(head_pins, keel)
     if not changed:
-        findings = [("warning", pin, msg + " [existing]") for _, pin, msg in findings]
+        findings = [(level, pin, msg) if level == "notice" else ("warning", pin, msg + " [existing]")
+                    for level, pin, msg in findings]
     return findings, notes, changed
 
 
