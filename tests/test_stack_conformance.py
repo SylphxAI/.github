@@ -1143,7 +1143,7 @@ app.get("/partner-api/v1-preview/demo", handle);
         self.assertIn("0 departure(s) found, 0 recorded", out)
 
     def test_pin_adoption_seeds_only_legacy_stack_already_observed_at_base(self):
-        old_pin = "ff58337df4d9c1d1b8ac624e594b0a92baf8c476"
+        old_pin = "ff0119cef5f9965f4b059467bb8c9e2798aa0289"
         workflow = ".github/workflows/ci.yml"
         caller = "steps:\n  - uses: SylphxAI/.github/.github/actions/stack-conformance@{}\n"
         path = "services/api/atlas.hcl"
@@ -1211,7 +1211,7 @@ app.get("/partner-api/v1-preview/demo", handle);
         with mock.patch.object(sc.model_pins, "load_aliases", return_value=ModelPinTest.ALIASES):
             base = self.commit({"src/client.ts": 'call("gpt-5.1-2025-11-13");\n',
                                 sc.BASELINE: "# existing stack baseline\n",
-                                '.github/workflows/stack.yml': 'uses: SylphxAI/.github/.github/actions/stack-conformance@bc664ac7410c00d233fe4f729b6747969a4a9bed # main\n'})
+                                '.github/workflows/stack.yml': 'uses: SylphxAI/.github/.github/actions/stack-conformance@e3b35a15f62d37933c67e87139058e4c5742d4a4 # main\n'})
             rows = sc.model_pins.scan(sc.Tree(self.repo, base), "", ModelPinTest.ALIASES,
                                       sc.architecture.source_views)["findings"]
             baseline = sc.model_pins.BASELINE_MARKER + "\n" + "\n".join(sc.model_pins.baseline_key(r) for r in rows) + "\n"

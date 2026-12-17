@@ -472,7 +472,7 @@ class HistoryTests(unittest.TestCase):
 jobs:
   migration-guard:
     steps:
-      - uses: SylphxAI/.github/.github/actions/migration-guard@ff58337df4d9c1d1b8ac624e594b0a92baf8c476
+      - uses: SylphxAI/.github/.github/actions/migration-guard@ff0119cef5f9965f4b059467bb8c9e2798aa0289
         with:
           dialect: postgres
           migration-directories: |
@@ -942,6 +942,12 @@ jobs:
 
     def test_recorded_unapplied_withdrawal_and_refusals(self):
         import hashlib
+        from datetime import datetime, timezone
+
+        clock = unittest.mock.patch.object(guard, "datetime", wraps=datetime)
+        self.addCleanup(clock.stop)
+        clock.start().now.return_value = datetime(2026, 12, 18, 4, tzinfo=timezone.utc)
+
         unapplied = "db/20261217091104_unapplied_kind.sql"
         sql = "ALTER TABLE accounts ADD COLUMN nickname text;\n"
         self.write(unapplied, sql)

@@ -22,7 +22,7 @@ class StagedRetirementTests(unittest.TestCase):
     def adopted(self):
         f = self.fixture()
         base = f.commit({WORKFLOW: workflow(OLD), sc.BASELINE: "# existing ratchet\n", **PROJECT})
-        f.write({WORKFLOW: workflow("e54a2255249c20995d23c3b3fc24363d0865fbbf")})
+        f.write({WORKFLOW: workflow("aa392dce620aae39a979a6e8a86b3ae57995036d")})
         f.git("add", ".")
         result = f.plan(base, f.git("write-tree"))
         adopted = f.commit({sc.BASELINE: result["baseline_text"]})
@@ -184,7 +184,7 @@ class StagedRetirementTests(unittest.TestCase):
         self.assertIn("unknown rule adoption marker", output)
 
     def test_old_solar_recognizer_prevents_category_rename_reset(self):
-        pin = "a9569436f04155e37cf6c5a93feb370ab7903d15"
+        pin = "8b0619b00f491ef3086d7bb7e73e9f82c459b249"
         tree = sc.Tree(str(ROOT), pin)
         profile = {"commit": pin, **sc.adoption.source_profile(tree)}
         self.assertEqual(sc.adoption.legacy_rules(profile, shared_repo=str(ROOT)), {r.RULE})
