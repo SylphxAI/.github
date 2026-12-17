@@ -11,8 +11,8 @@ A = sc.adoption
 ARCH = sc.architecture
 RULE = A.PORTABILITY_RULE
 COVERAGE = A.RUST_LITERAL_COVERAGE
-LEGACY = '6ec33ba0786f402e1c6857eea6f6e3e7c8ed967b'
-LEXICAL = 'd68026446d969c04a414a2abd40906db4aa8d929'
+LEGACY = '184792b16c1015736ed74c89a8a06c6f3778535e'
+LEXICAL = 'f058c56e58e37448289ecb39d94b375f8744c631'
 PATH = 'src/client.rs'
 # The old apostrophe regex consumes the lifetime through the SQL quote, then
 # consumes the remaining double quote through the destination's opening quote.

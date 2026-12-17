@@ -86,7 +86,7 @@ class ProjectPortabilityGateTests(unittest.TestCase):
 
     def test_selector_release_adopts_new_portability_and_legacy_rules(self):
         f = self.fixture()
-        old = '054710a09ce85a2e0edbc14599bd00df0db879be'
+        old = 'a4eca989317f85a68cef07f328925c40b4caf277'
         base = f.commit({WORKFLOW: workflow(old), SOURCE: BAD})
         f.commit({WORKFLOW: workflow(UNKNOWN)})
         result = f.plan(base)
@@ -111,7 +111,7 @@ class ProjectPortabilityGateTests(unittest.TestCase):
         baseline = (a.BASELINE_MARKER + '\n' + sc.adoption.RULE_MARKER + RULE + '\n' +
                     '\n'.join(a.baseline_key(row) for row in rows) + '\n')
         f = self.fixture()
-        base = f.commit({WORKFLOW: workflow('6ec33ba0786f402e1c6857eea6f6e3e7c8ed967b'),
+        base = f.commit({WORKFLOW: workflow('184792b16c1015736ed74c89a8a06c6f3778535e'),
                          path: source, sc.BASELINE: baseline})
         return f, base, path, source, baseline
 
@@ -186,7 +186,7 @@ class ProjectPortabilityGateTests(unittest.TestCase):
         baseline = (a.BASELINE_MARKER + '\n' + sc.adoption.RULE_MARKER + RULE + '\n' +
                     '\n'.join(a.baseline_key(row) for row in rows) + '\n')
         f = self.fixture()
-        base = f.commit({WORKFLOW: workflow('6ec33ba0786f402e1c6857eea6f6e3e7c8ed967b'),
+        base = f.commit({WORKFLOW: workflow('184792b16c1015736ed74c89a8a06c6f3778535e'),
                          path: source, sc.BASELINE: baseline})
         result = f.plan(base)
         self.assertEqual(result['evidence']['rekeyed_records'], 2)
@@ -252,7 +252,7 @@ class ProjectPortabilityGateTests(unittest.TestCase):
                     baseline = (a.BASELINE_MARKER + '\n' + sc.adoption.RULE_MARKER + RULE + '\n' +
                                 '\n'.join(a.baseline_key(row) for row in rows) + '\n')
                     f = self.fixture()
-                    base = f.commit({WORKFLOW: workflow('6ec33ba0786f402e1c6857eea6f6e3e7c8ed967b'),
+                    base = f.commit({WORKFLOW: workflow('184792b16c1015736ed74c89a8a06c6f3778535e'),
                                      path: source, sc.BASELINE: baseline})
                     result = f.plan(base)
                     self.assertEqual(result['evidence']['rekeyed_records'], 0 if prefix == 'r' else len(rows))

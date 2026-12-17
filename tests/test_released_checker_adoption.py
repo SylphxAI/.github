@@ -14,16 +14,16 @@ from test_rule_adoption import (
 
 
 RELEASES = (
-    "4dcc910606d7624150d2004f2dd970eb570de30e",
-    "9d1931731b8442a83b61203883dfd1a965e8e349",
-    "0a8e0782e55506e4c61062f55a77428d7186d799",
-    "b829fa2e3881ceadc0eaecdd39bf50e6611cff2b",
-    "a133c488a95f46ad5770a839d410231a9e668c52",
+    "5192bfe3b4f06adbcf42e9a5fd45852a52876032",
+    "6381138edc0063f2524aaaa1fadea32ac37a50a7",
+    "5230d6cf9b3d1ce66e048ca6b6a5936b8f06c2e3",
+    "a8e2510ed765bb11383ba782b30c198814362a4c",
+    "b49c60d64c036e200496e4a94b1c1623f4fba85a",
 )
 TENANT_RULE = "architecture/C2/tenant-read-functions"
 DEAL_RULE = "architecture/C1/deal-randomness"
 PORTABLE_RULE = "architecture/C1/project-portability"
-TENANT_RELEASE = "b7bc8bacfa4852175676a41f0b51068998bafd5a"
+TENANT_RELEASE = "65680072afd33b855b3a20c0751b63870b383a73"
 
 
 class ReleasedCheckerAdoptionTests(unittest.TestCase):

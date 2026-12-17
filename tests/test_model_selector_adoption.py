@@ -5,7 +5,7 @@ import unittest
 from test_rule_adoption import Fixture, ROOT, UNKNOWN, WORKFLOW, a, sc, workflow
 
 
-RELEASED = "96195d86b550ab1205159acb1ae0d75b1fbed47f"
+RELEASED = "0355299bbfb21bb7fa13104286921bc1e51ead1d"
 SELECTOR = "src/default.ts"
 SELECTED = 'const model = "new-vendor/future-line";\n'
 LEGACY = "src/legacy.ts"
