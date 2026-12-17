@@ -542,7 +542,7 @@ jobs:
 
   partition:
     needs: rust
-    if: inputs.partitions > 0
+    if: inputs.partitions != 0
     permissions: *permissions
     runs-on: *runner
     timeout-minutes: ${{ inputs.timeout-minutes }}
