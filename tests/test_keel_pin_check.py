@@ -533,6 +533,39 @@ class PrivateRegistryPinCheckTest(unittest.TestCase):
             result = run_check(self.fx, repo)
             return result, mocked
 
+    def rewritten(self, sha):
+        tree = git(self.fx.remote, 'rev-parse', sha + '^{tree}')
+        return git(self.fx.remote, 'commit-tree', tree, '-m', 'old history')
+
+    def test_rewritten_registry_source_matches_literal_main_tree(self):
+        source = self.rewritten(self.fx.c3)
+        files = self.graph()
+        files['KEEL_PIN'] = files['deps/keel.rev'] = self.fx.c3
+        self.fx.keel._cache.clear()
+        with unittest.mock.patch.object(kpc, 'registry_commit', return_value=(source, None)):
+            findings = kpc.judge(kpc.find_pins(files), self.fx.keel)
+        self.assertEqual([level for level, _, _ in findings], ['notice'])
+        self.assertIn(source, findings[0][2])
+        self.assertIn(self.fx.c3, findings[0][2])
+
+    def test_different_tree_or_unresolvable_provenance_fails(self):
+        for source in (self.fx.x1, 'f' * 40):
+            with self.subTest(source=source):
+                files = self.graph()
+                files['KEEL_PIN'] = self.fx.c3
+                (errors, _, _), _ = self.check(files, source)
+                self.assertTrue(any('not on Keel main' in e for e in errors), errors)
+                self.assertTrue(any('2 different Keel commits' in e for e in errors), errors)
+
+    def test_off_main_literal_cannot_anchor_provenance(self):
+        literal = self.rewritten(self.fx.c4)
+        git(self.fx.keel_dir, 'fetch', 'origin', literal)
+        files = self.graph()
+        files['KEEL_PIN'] = literal
+        (errors, _, _), _ = self.check(files, self.fx.c4)
+        self.assertTrue(any('not on Keel main' in e for e in errors), errors)
+        self.assertTrue(any('2 different Keel commits' in e for e in errors), errors)
+
     def test_exact_private_pin_and_graph_pass_and_use_private_channel(self):
         (errors, warnings, _), mocked = self.check(self.graph())
         self.assertEqual((errors, warnings), ([], []))
