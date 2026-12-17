@@ -198,3 +198,45 @@ bytes were verified from their pinned archive; version execution requires an
 ARM64 runner. Offline regressions in test_workflow_lint_release.py and
 test_release_download.py exercise all three consumer paths with both zero-network
 reuse and independent digest/version mismatches that fetch the verified asset.
+
+## Build once, run on multiple machines
+
+Leave partitions at zero for the original ci-test / cargo test gate.
+With 1–64 partitions, nextest replaces that gate (test-args and
+test-exceptions apply only to cargo test). Keep the caller's contents: read
+and id-token: write permissions. For example, add to the existing call:
+
+~~~yaml
+with:
+  partitions: 4
+  packages: server worker
+  nextest-profile: default
+  filterset: 'not test(/manual_/)'
+  runtime-bins: server worker
+  postgres: true
+  fixture: scripts/fixtures.sh
+  extra-env: '{"APP_CONSOLE":"stub","NEXTEST_TEST_THREADS":"3"}'
+  doctests: true
+~~~
+
+Use the Cargo workspace root. Package and binary names are space-separated;
+empty packages selects the workspace. The producer compiles extra binaries
+in the dev profile and publishes them beside the nextest archive in one
+run-store bundle (8 GiB packed limit on both ends, 64 MiB parts).
+Each shard checks out the same sources, restores target/debug binaries on
+PATH, optionally starts a loopback-only server (DATABASE_URL), runs the
+workspace-relative Bash fixture, then runs the archive without a Rust build.
+Write additional fixture variables to GITHUB_ENV. An empty shard fails;
+choose a count appropriate for the filtered suite. Doctests adds a separate
+Cargo job with the same packages and features. Use only non-secret application
+strings in extra-env, never production credentials.
+
+For a private repository, private-registries accepts the JSON registry array
+from prime-private-cargo with Broker trust-policy and repository required
+for every entry. Bind ci-name to the appropriate event and called workflow
+in Access. Use an authenticated sparse GitHub Raw index whose download path is
+under the same index root. Grant only to trusted code: Cargo reads repository
+configuration during fetch. Fork PRs and unlocked fetches are rejected. The
+build and docs jobs fetch with --locked, revoke registry grants and continue
+offline before clippy or compilation. Registry credentials are never sent to
+partitions. Set git-deps and its App secrets separately for private git URLs.

@@ -215,7 +215,7 @@ jobs:
       IN_NODE: ${{ inputs.node-version }}
       IN_NPM_CI: ${{ inputs.npm-ci }}
     steps:
-      - &step0
+      - &validate
         name: Validate inputs
         run: |
           set -euo pipefail
@@ -233,14 +233,14 @@ jobs:
           if [ ! -w "${HOME:-/}" ] || [ "${HOME:-/root}" = /root ]; then
             mkdir -p "$RUNNER_TEMP/home" && echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
           fi
-      - &step1
+      - &checkout
         name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 10
         with:
           ref: ${{ github.event.inputs.code-merge || github.sha }}
           persist-credentials: false
-      - &step2
+      - &toolchain
         name: Rust toolchain
         run: |
           set -euo pipefail
@@ -277,7 +277,7 @@ jobs:
           fi
           rustup component add clippy rustfmt
           cargo --version
-      - &step3
+      - &packages
         name: System packages
         if: inputs.apt-packages != ''
         run: |
@@ -285,14 +285,14 @@ jobs:
           read -ra pkgs <<<"$IN_APT"
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends "${pkgs[@]}"
-      - &step4
+      - &node
         name: Node for tests
         if: inputs.node-version != ''
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ inputs.node-version }}
           package-manager-cache: false
-      - &step5
+      - &npm
         name: JavaScript test dependencies
         if: inputs.npm-ci
         working-directory: ${{ inputs.workspace }}
@@ -310,14 +310,16 @@ jobs:
           set -euo pipefail
           [[ "$COUNT" =~ ^[1-9][0-9]?$ && "$COUNT" -le 64 ]]
           [[ "$PACKAGES" =~ ^[a-zA-Z0-9_\ -]*$ && "$BINS" =~ ^[a-zA-Z0-9_\ -]*$ ]]
+          for name in $PACKAGES $BINS; do [[ "$name" != -* ]]; done
           [[ "$PROFILE" =~ ^[a-zA-Z0-9_-]+$ ]]
           [[ "$FIXTURE" =~ ^[a-zA-Z0-9_./-]*$ && "$FIXTURE" != /* && "$FIXTURE" != *..* ]]
           echo "shards=$(seq 1 "$COUNT" | jq -sc .)" >> "$GITHUB_OUTPUT"
           echo "bundle=nextest-$GITHUB_RUN_ATTEMPT-$(cat /proc/sys/kernel/random/uuid)" >> "$GITHUB_OUTPUT"
-      - &step6
+      - &git-deps
         name: Private git dependencies
         if: inputs.git-deps != ''
         env:
+          PRIVATE: ${{ inputs.private-registries != '[]' }}
           GIT_DEPS: ${{ inputs.git-deps }}
           APP_ID: ${{ secrets.GIT_DEPS_APP_ID }}
           APP_KEY: ${{ secrets.GIT_DEPS_APP_KEY }}
@@ -325,6 +327,10 @@ jobs:
           set -euo pipefail
           if [ -z "$APP_ID" ] || [ -z "$APP_KEY" ]; then
             echo "::error::git-deps is set but GIT_DEPS_APP_ID / GIT_DEPS_APP_KEY are not passed"; exit 2
+          fi
+          if [[ "$PRIVATE" == true ]]; then
+            umask 077
+            export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/rust-ci.gitconfig"
           fi
           declare -A repos=()
           while IFS= read -r line; do
@@ -356,7 +362,7 @@ jobs:
           echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
       # Use the action from the called workflow's exact revision rather than
       # the caller tree or a separate pin that can lag behind the workflow.
-      - &step7
+      - &platform-source
         name: Checkout Rust cache action
         id: sccache-source
         continue-on-error: true
@@ -373,7 +379,7 @@ jobs:
             .github/actions/prime-private-cargo
             .github/actions/run-store
           persist-credentials: false
-      - &step8
+      - &sccache
         name: Compile cache (sccache)
         id: sccache
         if: steps.sccache-source.outcome == 'success'
@@ -381,13 +387,19 @@ jobs:
         uses: ./.rust-cache-source/.github/actions/rust-sccache
         with:
           key-prefix: ${{ inputs.key-prefix }}
-      - &step9
+      - &cold-cache
         name: Compile without cache when unavailable
         if: steps.sccache-source.outcome == 'failure' || steps.sccache.outcome == 'failure'
         run: |
           echo "::warning::sccache setup failed; compiling cold. Compiler and test failures remain blocking."
           echo "RUSTC_WRAPPER=" >> "$GITHUB_ENV"
           echo "### Rust compile cache unavailable: compiling cold" >> "$GITHUB_STEP_SUMMARY"
+      - &require-platform
+        name: Require pinned platform helpers
+        if: inputs.private-registries != '[]' || inputs.partitions > 0
+        env:
+          OUTCOME: ${{ steps.sccache-source.outcome }}
+        run: test "$OUTCOME" = success
       - &fetch
         name: Fetch locked private crates and revoke grants
         if: inputs.private-registries != '[]'
@@ -398,8 +410,15 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$TRUSTED" == true && "$IN_LOCKED" == true ]]
+          if [[ -f "$RUNNER_TEMP/rust-ci.gitconfig" ]]; then
+            export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/rust-ci.gitconfig"
+          fi
           python3 -I "$GITHUB_WORKSPACE/.rust-cache-source/.github/actions/rust-ci/fetch.py"
           echo CARGO_NET_OFFLINE=true >> "$GITHUB_ENV"
+      - &cleanup
+        name: Remove fetch-only Git configuration
+        if: always() && inputs.private-registries != '[]' && inputs.git-deps != ''
+        run: rm -f -- "$RUNNER_TEMP/rust-ci.gitconfig"
       - &extra
         name: Build and test environment
         if: inputs.extra-env != '{}'
@@ -479,6 +498,7 @@ jobs:
             all) args+=(--all-features) ;;
             *) args+=(--features "$IN_FEATURES") ;;
           esac
+          export CARGO_TARGET_DIR="$PWD/target"
           if [[ -n "$BINS" ]]; then
             bins=()
             for bin in $BINS; do bins+=(--bin "$bin"); done
@@ -532,12 +552,13 @@ jobs:
         shard: ${{ fromJSON(needs.rust.outputs.shards) }}
     env: *build-env
     steps:
-      - *step0
-      - *step1
-      - *step7
-      - *step3
-      - *step4
-      - *step5
+      - *validate
+      - *checkout
+      - *platform-source
+      - *require-platform
+      - *packages
+      - *node
+      - *npm
       - *nextest
       - name: Restore test bundle
         uses: ./.rust-cache-source/.github/actions/run-store
@@ -582,17 +603,19 @@ jobs:
     timeout-minutes: ${{ inputs.timeout-minutes }}
     env: *build-env
     steps:
-      - *step0
-      - *step1
-      - *step2
-      - *step3
-      - *step4
-      - *step5
-      - *step6
-      - *step7
-      - *step8
-      - *step9
+      - *validate
+      - *checkout
+      - *toolchain
+      - *packages
+      - *node
+      - *npm
+      - *git-deps
+      - *platform-source
+      - *sccache
+      - *cold-cache
+      - *require-platform
       - *fetch
+      - *cleanup
       - *extra
       - name: Documentation tests
         working-directory: ${{ inputs.workspace }}
