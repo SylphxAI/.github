@@ -92,11 +92,42 @@ push_branch() {
   git_c push origin "HEAD:refs/heads/$branch"
 }
 
-# bot_identity: the App's own git identity, from the step environment.
+# Explicit identities must be complete and survive Git's normalization.
+validate_commit_identity() {
+  python3 - "$1" "$2" <<'PYTHON'
+import re
+import sys
+
+name, email = sys.argv[1:]
+if not name or not email:
+    sys.exit("::error::Set commit-author-name and commit-author-email together or omit both")
+if not name.isprintable() or not name.strip() or re.search(r"[<>]", name):
+    sys.exit("::error::Invalid commit-author-name: expected a printable Git name")
+
+local, _, domain = email.partition("@")
+atom = r"[a-zA-Z0-9!#$%&'*+/=?^_~{|}-]+"
+label = r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
+if (len(email) > 254 or len(local) > 64
+        or not re.fullmatch(rf"{atom}(?:[.]{atom})*", local)
+        or not re.fullmatch(rf"{label}(?:[.]{label})+", domain)):
+    sys.exit("::error::Invalid commit-author-email: expected a plain address such as user@example.org")
+PYTHON
+}
+
 bot_identity() {
-  local slug="${APP_SLUG:-red-main}"
-  export GIT_AUTHOR_NAME="${slug}[bot]"
-  export GIT_AUTHOR_EMAIL="${APP_ID:-0}+${slug}[bot]@users.noreply.github.com"
+  local slug="${APP_SLUG:-red-main}" name="${RED_MAIN_AUTHOR_NAME:-}" email="${RED_MAIN_AUTHOR_EMAIL:-}"
+  if [[ -n $name || -n $email ]]; then
+    validate_commit_identity "$name" "$email" || return 1
+    if [[ $(GIT_AUTHOR_NAME="$name" GIT_AUTHOR_EMAIL="$email" git var GIT_AUTHOR_IDENT) != "$name <$email> "* ]]; then
+      echo '::error::Git cannot preserve commit-author-name or commit-author-email exactly' >&2
+      return 1
+    fi
+    export GIT_AUTHOR_NAME="$name"
+    export GIT_AUTHOR_EMAIL="$email"
+  else
+    export GIT_AUTHOR_NAME="${slug}[bot]"
+    export GIT_AUTHOR_EMAIL="${APP_ID:-0}+${slug}[bot]@users.noreply.github.com"
+  fi
   export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME"
   export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 }
