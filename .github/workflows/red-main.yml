@@ -137,6 +137,16 @@ name: Red main
 on:
   workflow_call:
     inputs:
+      commit-author-name:
+        description: 'Revert author and committer. Supply both identity inputs or neither (App bot).'
+        type: string
+        required: false
+        default: ''
+      commit-author-email:
+        description: 'Required with commit-author-name. Use a plain address such as user@example.org.'
+        type: string
+        required: false
+        default: ''
       mode:
         description: 'repair (existing behavior) or lifecycle (owned alerts only; no CI/source mutations).'
         type: string
@@ -396,6 +406,8 @@ jobs:
       # own default branch from the event payload, else `main`.
       TRUNK: ${{ inputs.trunk || github.event.repository.default_branch || 'main' }}
       REPO: ${{ github.repository }}
+      RED_MAIN_AUTHOR_NAME: ${{ inputs.commit-author-name }}
+      RED_MAIN_AUTHOR_EMAIL: ${{ inputs.commit-author-email }}
       RUN_STORE_JUNIT: ${{ github.workspace }}/.red-main-store/.github/actions/run-store/get-junit.py
       VERIFY_WORKFLOW: ${{ inputs.verify-workflow }}
       VERIFY_CHECK_NAME: ${{ inputs.verify-check-name || 'verified' }}

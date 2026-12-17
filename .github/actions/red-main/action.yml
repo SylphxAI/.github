@@ -3,6 +3,14 @@ name: Red main (top-level identity)
 description: Broker-only repair or owned-alert lifecycle. Caller owns self-hosted job, permissions, environment and repository
   concurrency; external tenant reusable workflow remains unchanged.
 inputs:
+  commit-author-name:
+    description: Revert author and committer. Supply both identity inputs or neither (App bot).
+    required: false
+    default: ''
+  commit-author-email:
+    description: Required with commit-author-name. Use a plain address such as user@example.org.
+    required: false
+    default: ''
   mode:
     description: repair (existing behavior) or lifecycle (owned alerts only; no CI/source mutations).
     default: repair
@@ -164,6 +172,8 @@ runs:
     env:
       TRUNK: ${{ inputs.trunk || github.event.repository.default_branch || 'main' }}
       REPO: ${{ github.repository }}
+      RED_MAIN_AUTHOR_NAME: ${{ inputs.commit-author-name }}
+      RED_MAIN_AUTHOR_EMAIL: ${{ inputs.commit-author-email }}
       RUN_STORE_JUNIT: ${{ github.workspace }}/.red-main-store/.github/actions/run-store/get-junit.py
       VERIFY_WORKFLOW: ${{ inputs.verify-workflow }}
       VERIFY_CHECK_NAME: ${{ inputs.verify-check-name || 'verified' }}
@@ -180,6 +190,8 @@ runs:
     env:
       TRUNK: ${{ inputs.trunk || github.event.repository.default_branch || 'main' }}
       REPO: ${{ github.repository }}
+      RED_MAIN_AUTHOR_NAME: ${{ inputs.commit-author-name }}
+      RED_MAIN_AUTHOR_EMAIL: ${{ inputs.commit-author-email }}
       RUN_STORE_JUNIT: ${{ github.workspace }}/.red-main-store/.github/actions/run-store/get-junit.py
       VERIFY_WORKFLOW: ${{ inputs.verify-workflow }}
       VERIFY_CHECK_NAME: ${{ inputs.verify-check-name || 'verified' }}
@@ -236,6 +248,8 @@ runs:
     env:
       TRUNK: ${{ inputs.trunk || github.event.repository.default_branch || 'main' }}
       REPO: ${{ github.repository }}
+      RED_MAIN_AUTHOR_NAME: ${{ inputs.commit-author-name }}
+      RED_MAIN_AUTHOR_EMAIL: ${{ inputs.commit-author-email }}
       RUN_STORE_JUNIT: ${{ github.workspace }}/.red-main-store/.github/actions/run-store/get-junit.py
       VERIFY_WORKFLOW: ${{ inputs.verify-workflow }}
       VERIFY_CHECK_NAME: ${{ inputs.verify-check-name || 'verified' }}
@@ -265,6 +279,8 @@ runs:
     env:
       TRUNK: ${{ inputs.trunk || github.event.repository.default_branch || 'main' }}
       REPO: ${{ github.repository }}
+      RED_MAIN_AUTHOR_NAME: ${{ inputs.commit-author-name }}
+      RED_MAIN_AUTHOR_EMAIL: ${{ inputs.commit-author-email }}
       RUN_STORE_JUNIT: ${{ github.workspace }}/.red-main-store/.github/actions/run-store/get-junit.py
       VERIFY_WORKFLOW: ${{ inputs.verify-workflow }}
       VERIFY_CHECK_NAME: ${{ inputs.verify-check-name || 'verified' }}
@@ -292,6 +308,8 @@ runs:
     env:
       TRUNK: ${{ inputs.trunk || github.event.repository.default_branch || 'main' }}
       REPO: ${{ github.repository }}
+      RED_MAIN_AUTHOR_NAME: ${{ inputs.commit-author-name }}
+      RED_MAIN_AUTHOR_EMAIL: ${{ inputs.commit-author-email }}
       RUN_STORE_JUNIT: ${{ github.workspace }}/.red-main-store/.github/actions/run-store/get-junit.py
       VERIFY_WORKFLOW: ${{ inputs.verify-workflow }}
       VERIFY_CHECK_NAME: ${{ inputs.verify-check-name || 'verified' }}
@@ -319,6 +337,8 @@ runs:
     env:
       TRUNK: ${{ inputs.trunk || github.event.repository.default_branch || 'main' }}
       REPO: ${{ github.repository }}
+      RED_MAIN_AUTHOR_NAME: ${{ inputs.commit-author-name }}
+      RED_MAIN_AUTHOR_EMAIL: ${{ inputs.commit-author-email }}
       RUN_STORE_JUNIT: ${{ github.workspace }}/.red-main-store/.github/actions/run-store/get-junit.py
       VERIFY_WORKFLOW: ${{ inputs.verify-workflow }}
       VERIFY_CHECK_NAME: ${{ inputs.verify-check-name || 'verified' }}
@@ -341,6 +361,8 @@ runs:
     env:
       TRUNK: ${{ inputs.trunk || github.event.repository.default_branch || 'main' }}
       REPO: ${{ github.repository }}
+      RED_MAIN_AUTHOR_NAME: ${{ inputs.commit-author-name }}
+      RED_MAIN_AUTHOR_EMAIL: ${{ inputs.commit-author-email }}
       RUN_STORE_JUNIT: ${{ github.workspace }}/.red-main-store/.github/actions/run-store/get-junit.py
       VERIFY_WORKFLOW: ${{ inputs.verify-workflow }}
       VERIFY_CHECK_NAME: ${{ inputs.verify-check-name || 'verified' }}
@@ -415,6 +437,8 @@ runs:
     env:
       TRUNK: ${{ inputs.trunk || github.event.repository.default_branch || 'main' }}
       REPO: ${{ github.repository }}
+      RED_MAIN_AUTHOR_NAME: ${{ inputs.commit-author-name }}
+      RED_MAIN_AUTHOR_EMAIL: ${{ inputs.commit-author-email }}
       RUN_STORE_JUNIT: ${{ github.workspace }}/.red-main-store/.github/actions/run-store/get-junit.py
       VERIFY_WORKFLOW: ${{ inputs.verify-workflow }}
       VERIFY_CHECK_NAME: ${{ inputs.verify-check-name || 'verified' }}
@@ -456,6 +480,8 @@ runs:
     env:
       TRUNK: ${{ inputs.trunk || github.event.repository.default_branch || 'main' }}
       REPO: ${{ github.repository }}
+      RED_MAIN_AUTHOR_NAME: ${{ inputs.commit-author-name }}
+      RED_MAIN_AUTHOR_EMAIL: ${{ inputs.commit-author-email }}
       RUN_STORE_JUNIT: ${{ github.workspace }}/.red-main-store/.github/actions/run-store/get-junit.py
       VERIFY_WORKFLOW: ${{ inputs.verify-workflow }}
       VERIFY_CHECK_NAME: ${{ inputs.verify-check-name || 'verified' }}
@@ -482,6 +508,8 @@ runs:
     env:
       TRUNK: ${{ inputs.trunk || github.event.repository.default_branch || 'main' }}
       REPO: ${{ github.repository }}
+      RED_MAIN_AUTHOR_NAME: ${{ inputs.commit-author-name }}
+      RED_MAIN_AUTHOR_EMAIL: ${{ inputs.commit-author-email }}
       RUN_STORE_JUNIT: ${{ github.workspace }}/.red-main-store/.github/actions/run-store/get-junit.py
       VERIFY_WORKFLOW: ${{ inputs.verify-workflow }}
       VERIFY_CHECK_NAME: ${{ inputs.verify-check-name || 'verified' }}
@@ -571,6 +599,8 @@ runs:
     env:
       TRUNK: ${{ inputs.trunk || github.event.repository.default_branch || 'main' }}
       REPO: ${{ github.repository }}
+      RED_MAIN_AUTHOR_NAME: ${{ inputs.commit-author-name }}
+      RED_MAIN_AUTHOR_EMAIL: ${{ inputs.commit-author-email }}
       RUN_STORE_JUNIT: ${{ github.workspace }}/.red-main-store/.github/actions/run-store/get-junit.py
       VERIFY_WORKFLOW: ${{ inputs.verify-workflow }}
       VERIFY_CHECK_NAME: ${{ inputs.verify-check-name || 'verified' }}
@@ -617,6 +647,8 @@ runs:
     env:
       TRUNK: ${{ inputs.trunk || github.event.repository.default_branch || 'main' }}
       REPO: ${{ github.repository }}
+      RED_MAIN_AUTHOR_NAME: ${{ inputs.commit-author-name }}
+      RED_MAIN_AUTHOR_EMAIL: ${{ inputs.commit-author-email }}
       RUN_STORE_JUNIT: ${{ github.workspace }}/.red-main-store/.github/actions/run-store/get-junit.py
       VERIFY_WORKFLOW: ${{ inputs.verify-workflow }}
       VERIFY_CHECK_NAME: ${{ inputs.verify-check-name || 'verified' }}
@@ -659,6 +691,8 @@ runs:
     env:
       TRUNK: ${{ inputs.trunk || github.event.repository.default_branch || 'main' }}
       REPO: ${{ github.repository }}
+      RED_MAIN_AUTHOR_NAME: ${{ inputs.commit-author-name }}
+      RED_MAIN_AUTHOR_EMAIL: ${{ inputs.commit-author-email }}
       RUN_STORE_JUNIT: ${{ github.workspace }}/.red-main-store/.github/actions/run-store/get-junit.py
       VERIFY_WORKFLOW: ${{ inputs.verify-workflow }}
       VERIFY_CHECK_NAME: ${{ inputs.verify-check-name || 'verified' }}
@@ -695,6 +729,8 @@ runs:
     env:
       TRUNK: ${{ inputs.trunk || github.event.repository.default_branch || 'main' }}
       REPO: ${{ github.repository }}
+      RED_MAIN_AUTHOR_NAME: ${{ inputs.commit-author-name }}
+      RED_MAIN_AUTHOR_EMAIL: ${{ inputs.commit-author-email }}
       RUN_STORE_JUNIT: ${{ github.workspace }}/.red-main-store/.github/actions/run-store/get-junit.py
       VERIFY_WORKFLOW: ${{ inputs.verify-workflow }}
       VERIFY_CHECK_NAME: ${{ inputs.verify-check-name || 'verified' }}
@@ -768,6 +804,8 @@ runs:
     env:
       TRUNK: ${{ inputs.trunk || github.event.repository.default_branch || 'main' }}
       REPO: ${{ github.repository }}
+      RED_MAIN_AUTHOR_NAME: ${{ inputs.commit-author-name }}
+      RED_MAIN_AUTHOR_EMAIL: ${{ inputs.commit-author-email }}
       RUN_STORE_JUNIT: ${{ github.workspace }}/.red-main-store/.github/actions/run-store/get-junit.py
       VERIFY_WORKFLOW: ${{ inputs.verify-workflow }}
       VERIFY_CHECK_NAME: ${{ inputs.verify-check-name || 'verified' }}
@@ -845,6 +883,8 @@ runs:
     env:
       TRUNK: ${{ inputs.trunk || github.event.repository.default_branch || 'main' }}
       REPO: ${{ github.repository }}
+      RED_MAIN_AUTHOR_NAME: ${{ inputs.commit-author-name }}
+      RED_MAIN_AUTHOR_EMAIL: ${{ inputs.commit-author-email }}
       RUN_STORE_JUNIT: ${{ github.workspace }}/.red-main-store/.github/actions/run-store/get-junit.py
       VERIFY_WORKFLOW: ${{ inputs.verify-workflow }}
       VERIFY_CHECK_NAME: ${{ inputs.verify-check-name || 'verified' }}
@@ -1184,6 +1224,8 @@ runs:
     env:
       TRUNK: ${{ inputs.trunk || github.event.repository.default_branch || 'main' }}
       REPO: ${{ github.repository }}
+      RED_MAIN_AUTHOR_NAME: ${{ inputs.commit-author-name }}
+      RED_MAIN_AUTHOR_EMAIL: ${{ inputs.commit-author-email }}
       RUN_STORE_JUNIT: ${{ github.workspace }}/.red-main-store/.github/actions/run-store/get-junit.py
       VERIFY_WORKFLOW: ${{ inputs.verify-workflow }}
       VERIFY_CHECK_NAME: ${{ inputs.verify-check-name || 'verified' }}
@@ -1213,6 +1255,8 @@ runs:
     env:
       TRUNK: ${{ inputs.trunk || github.event.repository.default_branch || 'main' }}
       REPO: ${{ github.repository }}
+      RED_MAIN_AUTHOR_NAME: ${{ inputs.commit-author-name }}
+      RED_MAIN_AUTHOR_EMAIL: ${{ inputs.commit-author-email }}
       RUN_STORE_JUNIT: ${{ github.workspace }}/.red-main-store/.github/actions/run-store/get-junit.py
       VERIFY_WORKFLOW: ${{ inputs.verify-workflow }}
       VERIFY_CHECK_NAME: ${{ inputs.verify-check-name || 'verified' }}
@@ -1801,6 +1845,8 @@ runs:
     env:
       TRUNK: ${{ inputs.trunk || github.event.repository.default_branch || 'main' }}
       REPO: ${{ github.repository }}
+      RED_MAIN_AUTHOR_NAME: ${{ inputs.commit-author-name }}
+      RED_MAIN_AUTHOR_EMAIL: ${{ inputs.commit-author-email }}
       RUN_STORE_JUNIT: ${{ github.workspace }}/.red-main-store/.github/actions/run-store/get-junit.py
       VERIFY_WORKFLOW: ${{ inputs.verify-workflow }}
       VERIFY_CHECK_NAME: ${{ inputs.verify-check-name || 'verified' }}
@@ -1880,6 +1926,8 @@ runs:
     env:
       TRUNK: ${{ inputs.trunk || github.event.repository.default_branch || 'main' }}
       REPO: ${{ github.repository }}
+      RED_MAIN_AUTHOR_NAME: ${{ inputs.commit-author-name }}
+      RED_MAIN_AUTHOR_EMAIL: ${{ inputs.commit-author-email }}
       RUN_STORE_JUNIT: ${{ github.workspace }}/.red-main-store/.github/actions/run-store/get-junit.py
       VERIFY_WORKFLOW: ${{ inputs.verify-workflow }}
       VERIFY_CHECK_NAME: ${{ inputs.verify-check-name || 'verified' }}
@@ -1919,6 +1967,8 @@ runs:
     env:
       TRUNK: ${{ inputs.trunk || github.event.repository.default_branch || 'main' }}
       REPO: ${{ github.repository }}
+      RED_MAIN_AUTHOR_NAME: ${{ inputs.commit-author-name }}
+      RED_MAIN_AUTHOR_EMAIL: ${{ inputs.commit-author-email }}
       RUN_STORE_JUNIT: ${{ github.workspace }}/.red-main-store/.github/actions/run-store/get-junit.py
       VERIFY_WORKFLOW: ${{ inputs.verify-workflow }}
       VERIFY_CHECK_NAME: ${{ inputs.verify-check-name || 'verified' }}
