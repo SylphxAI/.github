@@ -1,4 +1,4 @@
-# ADR-0002: Org-wide release tooling — retire @sylphx/bump, standardize on Changesets
+# ADR-0003: Org-wide release tooling — retire @sylphx/bump, standardize on Changesets
 
 - Status: Accepted
 - Date: 2026-06-27

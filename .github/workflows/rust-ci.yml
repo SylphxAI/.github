@@ -19,9 +19,10 @@ name: Rust CI
 # identity (`id-token: write`, granted to the job below and by the caller's
 # `rust` job in the starter); the organization secrets are the fallback.
 #
-# Spend: self-hosted by default. `runner-class` picks a Sylphx label, and a
-# merge group runs on that class's -merge lane. Only an explicit `runs-on:
-# ubuntu-latest` on a public repository opts into free standard hosted capacity.
+# Spend: self-hosted by default. `runner-class` picks a canonical Sylphx label
+# (`small`, `standard`, `large`, `large-main`, `xlarge`, `2xlarge`). Only an
+# explicit `runs-on: ubuntu-latest` on a public repository opts into free
+# standard hosted capacity.
 #
 # Trust boundary: caller inputs never reach a shell body. They travel through
 # `env:` and are validated against a strict pattern before use.
@@ -66,7 +67,7 @@ on:
         type: string
         default: ''
       runner-class:
-        description: standard or xlarge (xlarge only after a measured need).
+        description: small, standard, large, large-main, xlarge, or 2xlarge (default standard).
         required: false
         type: string
         default: standard
@@ -184,7 +185,7 @@ jobs:
     permissions: &permissions
       contents: read
       id-token: write
-    runs-on: &runner ${{ github.event.repository.visibility == 'public' && inputs.runs-on == 'ubuntu-latest' && 'ubuntu-latest' || format('sylphx-linux-{0}{1}', inputs.runner-class == 'xlarge' && 'xlarge' || 'standard', github.event_name == 'merge_group' && '-merge' || '') }}
+    runs-on: &runner ${{ github.event.repository.visibility == 'public' && inputs.runs-on == 'ubuntu-latest' && 'ubuntu-latest' || format('sylphx-linux-{0}', inputs.runner-class == '2xlarge' && '2xlarge' || inputs.runner-class == 'xlarge' && 'xlarge' || inputs.runner-class == 'large-main' && 'large-main' || inputs.runner-class == 'large' && 'large' || inputs.runner-class == 'small' && 'small' || 'standard') }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
@@ -193,7 +194,7 @@ jobs:
       GIT_CONFIG_SYSTEM: /dev/null
       GIT_CONFIG_NOSYSTEM: '1'
       CARGO_INCREMENTAL: '0'
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
       CARGO_TERM_COLOR: always
       SCCACHE_IDLE_TIMEOUT: '0'
@@ -220,7 +221,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$IN_WORKSPACE" =~ ^[A-Za-z0-9_./-]{1,200}$ && "$IN_WORKSPACE" != /* && "$IN_WORKSPACE" != *..* ]] || { echo "bad workspace"; exit 2; }
-          [[ "$IN_CLASS" == standard || "$IN_CLASS" == xlarge ]] || { echo "bad runner-class"; exit 2; }
+          [[ "$IN_CLASS" == small || "$IN_CLASS" == standard || "$IN_CLASS" == large || "$IN_CLASS" == large-main || "$IN_CLASS" == xlarge || "$IN_CLASS" == 2xlarge ]] || { echo "bad runner-class"; exit 2; }
           [[ "$IN_TOOLCHAIN" =~ ^[A-Za-z0-9._-]{0,64}$ ]] || { echo "bad toolchain"; exit 2; }
           [[ "$IN_FEATURES" =~ ^[A-Za-z0-9_,/-]{0,200}$ ]] || { echo "bad features"; exit 2; }
           [[ "$IN_PREFIX" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || { echo "bad key-prefix"; exit 2; }
@@ -244,13 +245,16 @@ jobs:
         name: Rust toolchain
         run: |
           set -euo pipefail
-          export CARGO_HOME="$RUNNER_TEMP/cargo-home" RUSTUP_HOME="$RUNNER_TEMP/rustup-home"
-          mkdir -p "$CARGO_HOME/bin" "$RUSTUP_HOME"
-          { echo "CARGO_HOME=$CARGO_HOME"; echo "RUSTUP_HOME=$RUSTUP_HOME"; } >> "$GITHUB_ENV"
+          export CARGO_HOME="$RUNNER_TEMP/cargo-home"
+          mkdir -p "$CARGO_HOME/bin"
+          echo "CARGO_HOME=$CARGO_HOME" >> "$GITHUB_ENV"
           echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
           export PATH="$CARGO_HOME/bin:$PATH"
-          curl --proto '=https' --tlsv1.2 --retry 10 --retry-connrefused -sSfL https://sh.rustup.rs \
-            | sh -s -- --default-toolchain none --profile minimal -y --no-modify-path
+          if [ -d /cache/cargo-registry ] && [ -w /cache/cargo-registry ]; then
+            ln -sfn /cache/cargo-registry "$CARGO_HOME/registry"
+          elif [ -d /cache/cargo ] && [ -r /cache/cargo ]; then
+            ln -sfn /cache/cargo "$CARGO_HOME/registry"
+          fi
           cd "$IN_WORKSPACE"
           # The toolchain input when given, else the repository's pinned
           # toolchain (the workspace or any parent up to the checkout), else stable.
@@ -260,22 +264,70 @@ jobs:
             for f in rust-toolchain.toml rust-toolchain; do
               [ -f "$dir/$f" ] && { pinned="$dir/$f"; break 2; }
             done
-            [ "$dir" = "$GITHUB_WORKSPACE" ] || [ "$dir" = / ] && break
+            [ "$dir" = "${GITHUB_WORKSPACE:-}" ] || [ "$dir" = / ] && break
             dir="$(dirname "$dir")"
           done
+          wanted=""
           if [ -n "$IN_TOOLCHAIN" ]; then
-            echo "toolchain from input: $IN_TOOLCHAIN"
-            rustup toolchain install "$IN_TOOLCHAIN" --profile minimal
-            rustup default "$IN_TOOLCHAIN"
+            wanted="$IN_TOOLCHAIN"
           elif [ -n "$pinned" ]; then
-            echo "toolchain from $pinned"
-            rustup toolchain install
-            rustup default "$(rustup show active-toolchain | cut -d' ' -f1)"
+            wanted="$(sed -nE 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$pinned" | head -n1)"
+            if [ -z "$wanted" ]; then
+              wanted="$(head -n1 "$pinned" | tr -d '[:space:]')"
+            fi
           else
-            echo "no rust-toolchain file: stable"
-            rustup default stable
+            wanted="stable"
           fi
-          rustup component add clippy rustfmt
+          # Prefer preinstalled runner toolchain (/opt/rustup + /opt/cargo/bin or PATH)
+          # to avoid downloading rustup/rustc on every job.
+          pre_rustup=""
+          pre_rustup_home=""
+          if [ -x /opt/cargo/bin/rustup ] && [ -d /opt/rustup ]; then
+            pre_rustup=/opt/cargo/bin/rustup
+            pre_rustup_home=/opt/rustup
+          elif command -v rustup >/dev/null 2>&1; then
+            pre_rustup="$(command -v rustup)"
+            pre_rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
+          fi
+          reused=0
+          if [ -n "$pre_rustup" ] && [ -d "$pre_rustup_home" ]; then
+            if matched="$(RUSTUP_HOME="$pre_rustup_home" "$pre_rustup" toolchain list 2>/dev/null | awk '{print $1}' | grep -E "^${wanted}(-|$)" | head -n1)" && [ -n "$matched" ]; then
+              if RUSTUP_HOME="$pre_rustup_home" "$pre_rustup" run "$matched" cargo clippy --version >/dev/null 2>&1 \
+                 && RUSTUP_HOME="$pre_rustup_home" "$pre_rustup" run "$matched" rustfmt --version >/dev/null 2>&1; then
+                pre_bin="$(dirname "$pre_rustup")"
+                echo "reusing preinstalled toolchain: $matched ($pre_rustup_home)"
+                echo "RUSTUP_HOME=$pre_rustup_home" >> "$GITHUB_ENV"
+                echo "RUSTUP_TOOLCHAIN=$matched" >> "$GITHUB_ENV"
+                echo "$pre_bin" >> "$GITHUB_PATH"
+                export RUSTUP_HOME="$pre_rustup_home" RUSTUP_TOOLCHAIN="$matched" PATH="$pre_bin:$PATH"
+                reused=1
+              fi
+            fi
+          fi
+          if [ "$reused" -eq 0 ]; then
+            export RUSTUP_HOME="$RUNNER_TEMP/rustup-home"
+            mkdir -p "$RUSTUP_HOME"
+            echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
+            if [ -x /usr/local/bin/rustup-init ]; then
+              /usr/local/bin/rustup-init --default-toolchain none --profile minimal -y --no-modify-path
+            else
+              curl --proto '=https' --tlsv1.2 --retry 10 --retry-connrefused -sSfL https://sh.rustup.rs \
+                | sh -s -- --default-toolchain none --profile minimal -y --no-modify-path
+            fi
+            if [ -n "$IN_TOOLCHAIN" ]; then
+              echo "toolchain from input: $IN_TOOLCHAIN"
+              rustup toolchain install "$IN_TOOLCHAIN" --profile minimal
+              rustup default "$IN_TOOLCHAIN"
+            elif [ -n "$pinned" ]; then
+              echo "toolchain from $pinned"
+              rustup toolchain install
+              rustup default "$(rustup show active-toolchain | cut -d' ' -f1)"
+            else
+              echo "no rust-toolchain file: stable"
+              rustup default stable
+            fi
+            rustup component add clippy rustfmt
+          fi
           cargo --version
       - &packages
         name: System packages
@@ -314,7 +366,8 @@ jobs:
           [[ "$PROFILE" =~ ^[a-zA-Z0-9_-]+$ ]]
           [[ "$FIXTURE" =~ ^[a-zA-Z0-9_./-]*$ && "$FIXTURE" != /* && "$FIXTURE" != *..* ]]
           echo "shards=$(seq 1 "$COUNT" | jq -sc .)" >> "$GITHUB_OUTPUT"
-          echo "bundle=nextest-$GITHUB_RUN_ATTEMPT-$(cat /proc/sys/kernel/random/uuid)" >> "$GITHUB_OUTPUT"
+          uuid="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen | tr '[:upper:]' '[:lower:]')"
+          echo "bundle=nextest-$GITHUB_RUN_ATTEMPT-$uuid" >> "$GITHUB_OUTPUT"
       - &git-deps
         name: Private git dependencies
         if: inputs.git-deps != ''
@@ -355,6 +408,16 @@ jobs:
             echo "::add-mask::$token"
             for r in "${list[@]}"; do
               git config --global url."https://x-access-token:${token}@github.com/$owner/$r".insteadOf "https://github.com/$owner/$r"
+              if [ "$owner" = "SylphxAI" ] && [ "$r" = "cargo-index" ] && [ "$PRIVATE" != true ]; then
+                umask 077
+                cred_file="$RUNNER_TEMP/sylphx-private-registry.token"
+                helper="$RUNNER_TEMP/sylphx-private-registry-token"
+                printf 'Bearer %s\n' "$token" > "$cred_file"
+                chmod 600 "$cred_file"
+                printf "#!/usr/bin/env bash\nset -euo pipefail\ncat \"\${RUNNER_TEMP:?}/sylphx-private-registry.token\"\n" > "$helper"
+                chmod 700 "$helper"
+                echo "CARGO_REGISTRIES_SYLPHX_PRIVATE_CREDENTIAL_PROVIDER=cargo:token-from-stdout $helper" >> "$GITHUB_ENV"
+              fi
             done
             echo "read-only token for $owner: ${repos[$owner]}"
           done
@@ -455,7 +518,7 @@ jobs:
             *) feat=(--features "$IN_FEATURES") ;;
           esac
           read -ra args <<<"$IN_CLIPPY"
-          cargo clippy "${locked[@]}" "${feat[@]}" "${args[@]}"
+          cargo clippy ${locked[@]+"${locked[@]}"} ${feat[@]+"${feat[@]}"} ${args[@]+"${args[@]}"}
       - name: Require test execution
         if: inputs.partitions == 0 && inputs.test-args != ''
         uses: SylphxAI/.github/.github/actions/setup-ci-test@main
@@ -473,13 +536,18 @@ jobs:
           esac
           read -ra args <<<"$IN_TEST"
           exception=(); [ -n "$IN_TEST_EXCEPTIONS" ] && exception=(--exceptions "$IN_TEST_EXCEPTIONS")
-          ci-test --format libtest --shard "rust:$IN_WORKSPACE" "${exception[@]}" -- \
-            cargo test "${locked[@]}" "${feat[@]}" "${args[@]}"
+          ci-test --format libtest --shard "rust:$IN_WORKSPACE" ${exception[@]+"${exception[@]}"} -- \
+            cargo test ${locked[@]+"${locked[@]}"} ${feat[@]+"${feat[@]}"} ${args[@]+"${args[@]}"}
       - &nextest
         name: Install nextest
         if: inputs.partitions > 0
         run: |
           set -euo pipefail
+          if pre="$(command -v cargo-nextest 2>/dev/null)" && [ -x "$pre" ]; then
+            echo "reusing preinstalled cargo-nextest: $pre"
+            ln -sf "$pre" "$RUNNER_TEMP/cargo-nextest"
+            exit 0
+          fi
           file="$RUNNER_TEMP/nextest.tar.gz"
           curl --retry 3 -fsSL -o "$file" https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.150/cargo-nextest-0.9.150-x86_64-unknown-linux-gnu.tar.gz
           echo "b0959bc64232974224cf9fb22c915845398c0e8668fa7831eb5b43fb1eef781f  $file" | sha256sum -c -

@@ -70,6 +70,8 @@ jobs:
           fi
       - name: Check mechanism boundaries
         run: python3 scripts/check_mechanism_boundary.py --policy .architecture-policy.json
+      - name: Check file-size ratchet
+        run: python3 scripts/policy_ratchet.py --root . --full --no-clean-cut
       - name: Check Changesets publisher syntax
         run: node --check .github/actions/setup-changesets-publisher/changesets-publish.mjs
 
@@ -338,7 +340,7 @@ jobs:
       npm-ci: true
 
   ci-range-consumer:
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || (github.event_name == 'merge_group' && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard') }}
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-standard' }}
     # Both independent selections may exhaust the bounded proof ancestor walk.
     # Budget for both walks plus the required final contract assertions.
     timeout-minutes: 10
