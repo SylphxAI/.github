@@ -223,6 +223,16 @@ def current_rules():
             | {"force-push", "legacy/solar2d", RUST_LITERAL_COVERAGE, STACK_CONVERGENCE_RULE})
 
 
+def retired_rules():
+    "Previously published architecture rule markers intentionally retired."
+    active = current_rules()
+    return {
+        rule for profile in load_registry()["profiles"].values()
+        for rule in profile["rules"]
+        if rule.startswith("architecture/") and rule not in active
+    }
+
+
 def profile_id(profile):
     return hashlib.sha256(json.dumps(profile, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
@@ -440,9 +450,12 @@ def baseline_validation(head_text, base_text, architecture):
                     errors.append("architecture baseline record requires its rule adoption marker: " + entry)
         if architecture.LEGACY_BASELINE_MARKER in (text or "").splitlines():
             errors.append("legacy architecture baseline v1 requires explicit reviewed migration to v2")
-    for rule in sorted(adopted_rules(base_text) - adopted_rules(head_text)):
+    active = current_rules()
+    retired = retired_rules()
+    for rule in sorted((adopted_rules(base_text) & active) - adopted_rules(head_text)):
         errors.append("rule adoption marker cannot be removed: " + rule)
-    for rule in sorted(adopted_rules(head_text) - current_rules()):
+    allowed_head = active | (retired & adopted_rules(base_text))
+    for rule in sorted(adopted_rules(head_text) - allowed_head):
         errors.append("unknown rule adoption marker: " + rule)
     return errors
 

@@ -263,6 +263,34 @@ class AdoptionTests(unittest.TestCase):
         output, _ = f.check(base, 1)
         self.assertIn('client/bot/src/setup.py', output)
 
+    def test_retired_rule_markers_may_persist_from_base_or_be_removed_but_not_newly_added(self):
+        retired = "architecture/C4/undeclared-setting"
+        active = "architecture/C1/cache-economy"
+        base_with_both = "\n".join([
+            sc.architecture.BASELINE_MARKER,
+            a.RULE_MARKER + active,
+            a.RULE_MARKER + retired,
+        ]) + "\n"
+        head_removed_retired = "\n".join([
+            sc.architecture.BASELINE_MARKER,
+            a.RULE_MARKER + active,
+        ]) + "\n"
+        head_removed_active = "\n".join([
+            sc.architecture.BASELINE_MARKER,
+            a.RULE_MARKER + retired,
+        ]) + "\n"
+        self.assertIn(retired, a.retired_rules())
+        self.assertEqual(a.baseline_validation(base_with_both, base_with_both, sc.architecture), [])
+        self.assertEqual(a.baseline_validation(head_removed_retired, base_with_both, sc.architecture), [])
+        self.assertIn(
+            "rule adoption marker cannot be removed: " + active,
+            a.baseline_validation(head_removed_active, base_with_both, sc.architecture),
+        )
+        self.assertIn(
+            "unknown rule adoption marker: " + retired,
+            a.baseline_validation(base_with_both, head_removed_retired, sc.architecture),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
