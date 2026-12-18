@@ -142,6 +142,8 @@ def source_profile(tree):
     if "delivery_ratchets" in stack:
         line_sources["delivery_ratchets"] = bind(PREFIX + "delivery_ratchets.py", ast.parse,
                                                 required="delivery ratchet source missing")
+        if "workflow_concurrency" in line_sources["delivery_ratchets"]:
+            bind(PREFIX + "workflow_concurrency.py", ast.parse, required="workflow concurrency checker missing")
         bind("scripts/merge_lane.py", ast.parse, required="delivery workflow evaluator missing")
         bind("policy/merge-runner-labels.json", json.loads, required="delivery runner policy missing")
     if "platform_ratchets" in line_sources:
@@ -193,12 +195,9 @@ def source_profile(tree):
                           and isinstance(node.value.value, str) and any(isinstance(target, ast.Name)
                           and target.id in declarations for target in node.targets)}
     if ("delivery_ratchets", "findings") in calls:
-        declarations = {
-            "PR_RUNNER", "TRUNK_CANCEL", "CRATE_GROWTH", "TEST_BINARY_BLOAT",
-            "MIGRATION_NAME", "HARDCODED_MERGE_RUNNER", "PR_LABEL_RUNNER_ROUTING",
-            "PUBLIC_ONLY_JOB_GATE", "SYLPHX_MIGRATE_LINT_PARITY",
-            "DUAL_MIGRATION_DIRS", "UNBOUNDED_DUAL_TRACK",
-        }
+        declarations = {"PR_RUNNER", "TRUNK_CANCEL", "PER_RUN_PUSH_CONCURRENCY", "CRATE_GROWTH", "TEST_BINARY_BLOAT",
+            "MIGRATION_NAME", "HARDCODED_MERGE_RUNNER", "PR_LABEL_RUNNER_ROUTING", "PUBLIC_ONLY_JOB_GATE",
+            "SYLPHX_MIGRATE_LINT_PARITY", "DUAL_MIGRATION_DIRS", "UNBOUNDED_DUAL_TRACK"}
         rules |= {node.value.value for node in ast.parse(line_sources["delivery_ratchets"]).body
                   if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
                   and any(isinstance(target, ast.Name) and target.id in declarations for target in node.targets)}
