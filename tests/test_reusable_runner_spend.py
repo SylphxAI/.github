@@ -39,9 +39,8 @@ class ReusableRunnerSpend(unittest.TestCase):
         for event in EVENTS:
             for present in (False, True):
                 with self.subTest(event=event, repository_present=present):
-                    expected = 'sylphx-linux-standard-merge' if event == 'merge_group' else 'sylphx-linux-standard'
                     self.assertEqual(rust_routes(event, private=True, override='ubuntu-latest',
-                                                 repository_present=present), {expected})
+                                                 repository_present=present), {'sylphx-linux-standard'})
 
     def test_public_caller_with_hosted_override_gets_ubuntu_latest(self):
         for event in EVENTS:
@@ -54,15 +53,14 @@ class ReusableRunnerSpend(unittest.TestCase):
                 result = rust_routes(event, private=False, override='ubuntu-latest', repository_present=False)
                 self.assertTrue(all(label.startswith('sylphx-linux-') for label in result))
 
-    def test_no_input_preserves_old_size_and_merge_labels(self):
+    def test_no_input_preserves_canonical_size_labels(self):
         for private in (True, False):
             for event in EVENTS:
-                for size in ('standard', 'xlarge'):
+                for size in ('small', 'standard', 'large', 'large-main', 'xlarge', '2xlarge'):
                     for present in (True, False):
                         with self.subTest(private=private, event=event, size=size, present=present):
-                            old = expression(OLD_RUST, {'inputs.runner-class': {size}, 'github.event_name': {event}})
                             self.assertEqual(rust_routes(event, private=private, size=size,
-                                                         repository_present=present), old)
+                                                         repository_present=present), {f'sylphx-linux-{size}'})
 
     def test_unknown_visibility_and_inputs_cannot_declare_public(self):
         import yaml

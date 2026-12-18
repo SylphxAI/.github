@@ -61,6 +61,13 @@ class RustCheckWorkflow(unittest.TestCase):
         self.assertNotIn("continue-on-error", steps["cargo check"])
         self.assertNotIn("Swatinem", self.text)
 
+    def test_toolchain_reuses_preinstalled_runner_and_wires_fast_linker(self) -> None:
+        spec = yaml.safe_load(self.text)
+        tc = next(s["run"] for s in spec["jobs"]["check"]["steps"] if s.get("name") == "Rust toolchain")
+        self.assertIn("/opt/cargo/bin/rustup", tc)
+        self.assertIn("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER", tc)
+        self.assertIn("CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse", tc)
+
     def test_unpinned_workspace_falls_back_to_stable(self) -> None:
         self.assertIn("rustup default stable", self.text)
 

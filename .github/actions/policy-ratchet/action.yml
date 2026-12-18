@@ -1,5 +1,5 @@
 name: Policy ratchet (CI Fitness Gates)
-description: Enforce shared SylphxAI org mechanical fitness gates (<= 800 LOC ratchet, dual-path banlist, net-negative clean-cut).
+description: Enforce shared SylphxAI org mechanical fitness gates (<= 500 LOC ratchet, dual-path banlist, net-negative clean-cut).
 
 inputs:
   root:

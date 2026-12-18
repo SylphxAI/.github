@@ -2,7 +2,7 @@
 """Shared org-wide Standard-as-Code CI Fitness Ratchet.
 
 Enforces three mechanical fitness gates cleanly across SylphxAI repositories:
-  1. Law 1 File-Size Ratchet (<= 800 LOC ceiling, `.github/file-size-ratchet.json`).
+  1. Law 1 File-Size Ratchet (<= 500 LOC ceiling, `.github/file-size-ratchet.json`).
   2. Optional Dual-Path Banlist (`.github/dual-path-banlist.json`): zero new
      additions matching retiring module/import/route regex patterns in git diff.
   3. Optional Net-Negative Clean-Cut Gate: commits whose subject starts with
@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-DEFAULT_MAX_LOC = 800
+DEFAULT_MAX_LOC = 500
 DEFAULT_RATCHET_PATH = ".github/file-size-ratchet.json"
 DEFAULT_BANLIST_PATH = ".github/dual-path-banlist.json"
 EMPTY_TREE_SHA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -459,7 +459,7 @@ def evaluate(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Shared SylphxAI org CI Fitness Ratchet (Law 1 <=800 LOC, dual-path banlist, clean-cut)"
+        description="Shared SylphxAI org CI Fitness Ratchet (Law 1 <=500 LOC, dual-path banlist, clean-cut)"
     )
     parser.add_argument("--root", required=True, help="Repository root directory")
     parser.add_argument("--base", default="", help="Base commit SHA")

@@ -53,8 +53,8 @@ class RustCiWorkflow(unittest.TestCase):
     def setUp(self) -> None:
         self.text = WORKFLOW.read_text()
 
-    def test_shared_dev_profile_keeps_line_tables_without_repo_boilerplate(self) -> None:
-        self.assertEqual(job()["env"]["CARGO_PROFILE_DEV_DEBUG"], "line-tables-only")
+    def test_shared_dev_profile_aligns_zero_debug_for_fleet_sccache_hits(self) -> None:
+        self.assertEqual(job()["env"]["CARGO_PROFILE_DEV_DEBUG"], "0")
         self.assertEqual(job()["env"]["CARGO_PROFILE_TEST_DEBUG"], "0")
 
     def test_inputs_are_not_spliced_into_run_bodies(self) -> None:
@@ -64,13 +64,34 @@ class RustCiWorkflow(unittest.TestCase):
 
     def test_hosted_override_is_explicit_public_and_standard_only(self) -> None:
         runs_on = job()["runs-on"]
-        self.assertIn("sylphx-linux-{0}{1}", runs_on)
-        self.assertIn("inputs.runner-class == 'xlarge' && 'xlarge' || 'standard'", runs_on)
-        self.assertIn("github.event_name == 'merge_group' && '-merge' || ''", runs_on)
+        self.assertIn("sylphx-linux-{0}", runs_on)
+        self.assertIn("inputs.runner-class == 'xlarge' && 'xlarge'", runs_on)
+        self.assertIn("inputs.runner-class == 'large-main' && 'large-main'", runs_on)
+        self.assertNotIn("-merge", runs_on)
         self.assertIn("github.event.repository.visibility == 'public' && inputs.runs-on == 'ubuntu-latest' && 'ubuntu-latest'", runs_on)
         spec = yaml.safe_load(self.text)[True]["workflow_call"]["inputs"]
         self.assertEqual(spec["runs-on"]["default"], "")
         self.assertNotRegex(self.text, r"(macos|windows)-(latest|\d)")
+
+    def test_fast_linker_wired_without_polluting_rustflags(self) -> None:
+        toolchain = step("Rust toolchain")["run"]
+        self.assertIn("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER", toolchain)
+        self.assertIn("cc-fast-linker", toolchain)
+        self.assertIn("CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse", toolchain)
+        self.assertNotIn("RUSTFLAGS", job()["env"])
+
+    def test_toolchain_and_nextest_prefer_preinstalled_runner_binaries(self) -> None:
+        toolchain = step("Rust toolchain")["run"]
+        self.assertIn("/opt/cargo/bin/rustup", toolchain)
+        self.assertIn("/opt/rustup", toolchain)
+        self.assertIn("/usr/local/bin/rustup-init", toolchain)
+        nextest = step("Install nextest")["run"]
+        self.assertIn("command -v cargo-nextest", nextest)
+
+    def test_private_cargo_index_configures_token_provider(self) -> None:
+        git_deps = step("Private git dependencies")["run"]
+        self.assertIn("CARGO_REGISTRIES_SYLPHX_PRIVATE_CREDENTIAL_PROVIDER", git_deps)
+        self.assertIn("cargo:token-from-stdout", git_deps)
 
     def test_job_may_request_an_oidc_token_and_nothing_else_beyond_read(self) -> None:
         # BuildCache authenticates the job by its GitHub OIDC identity.
