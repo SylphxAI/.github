@@ -218,19 +218,12 @@ def model_rules(source):
 
 
 def current_rules():
-    return (architecture_rules((HERE / "architecture.py").read_text())
-            | model_rules((HERE / "model_pins.py").read_text())
-            | {"force-push", "legacy/solar2d", RUST_LITERAL_COVERAGE, STACK_CONVERGENCE_RULE})
+    return architecture_rules((HERE / "architecture.py").read_text()) | model_rules((HERE / "model_pins.py").read_text()) | {"force-push", "legacy/solar2d", RUST_LITERAL_COVERAGE, STACK_CONVERGENCE_RULE}
 
 
 def retired_rules():
-    "Previously published architecture rule markers intentionally retired."
     active = current_rules()
-    return {
-        rule for profile in load_registry()["profiles"].values()
-        for rule in profile["rules"]
-        if rule.startswith("architecture/") and rule not in active
-    }
+    return {r for p in load_registry()["profiles"].values() for r in p["rules"] if r.startswith("architecture/") and r not in active}
 
 
 def profile_id(profile):
@@ -440,23 +433,17 @@ def baseline_validation(head_text, base_text, architecture):
     for label, text in (("head", head_text), ("base", base_text)):
         entries = [" ".join(line.split("#", 1)[0].split()) for line in (text or "").splitlines()]
         seen = set()
+        rules = adopted_rules(text)
         for entry in filter(None, entries):
-            if entry in seen:
-                errors.append("duplicate baseline record in " + label + ": " + entry)
+            if entry in seen: errors.append("duplicate baseline record in " + label + ": " + entry)
             seen.add(entry)
-            if entry.startswith("architecture "):
-                parts = entry.split()
-                if len(parts) != 6 or "architecture/" + parts[1] + "/" + parts[2] not in adopted_rules(text):
-                    errors.append("architecture baseline record requires its rule adoption marker: " + entry)
+            if entry.startswith("architecture ") and (len(entry.split()) != 6 or "architecture/" + "/".join(entry.split()[1:3]) not in rules):
+                errors.append("architecture baseline record requires its rule adoption marker: " + entry)
         if architecture.LEGACY_BASELINE_MARKER in (text or "").splitlines():
             errors.append("legacy architecture baseline v1 requires explicit reviewed migration to v2")
-    active = current_rules()
-    retired = retired_rules()
-    for rule in sorted((adopted_rules(base_text) & active) - adopted_rules(head_text)):
-        errors.append("rule adoption marker cannot be removed: " + rule)
-    allowed_head = active | (retired & adopted_rules(base_text))
-    for rule in sorted(adopted_rules(head_text) - allowed_head):
-        errors.append("unknown rule adoption marker: " + rule)
+    active, base_rules, head_rules = current_rules(), adopted_rules(base_text), adopted_rules(head_text)
+    errors += ["rule adoption marker cannot be removed: " + r for r in sorted((base_rules & active) - head_rules)]
+    errors += ["unknown rule adoption marker: " + r for r in sorted(head_rules - (active | (retired_rules() & base_rules)))]
     return errors
 
 
