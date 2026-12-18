@@ -9,6 +9,13 @@ import tomllib
 
 PR_RUNNER = "no-pr-xlarge-gate"
 TRUNK_CANCEL = "no-cancel-in-progress-trunk-verify"
+PER_RUN_PUSH_CONCURRENCY = "no-per-run-push-concurrency"
+_WC_SPEC = importlib.util.spec_from_file_location("workflow_concurrency", Path(__file__).with_name("workflow_concurrency.py"))
+_wc = importlib.util.module_from_spec(_WC_SPEC)
+_WC_SPEC.loader.exec_module(_wc)
+TRUNK_LANE = _wc.TRUNK_LANE
+collect_concurrency_debt = _wc.collect_concurrency_debt
+starts_on_main = _wc.starts_on_main
 CRATE_GROWTH = "no-mega-crate-growth"
 TEST_BINARY_BLOAT = "no-integration-test-binary-bloat"
 MIGRATION_NAME = "no-sequential-sql-migrations"
@@ -58,33 +65,12 @@ MAX_INTEGRATION_TEST_BINARIES = 10
 WORKFLOW_PATH = re.compile(r"^\.github/workflows/[^/]+\.ya?ml$")
 BIG_RUNNERS = frozenset(f"sylphx-linux-{size}{suffix}" for size in ("xlarge", "2xlarge") for suffix in ("", "-merge"))
 PRE_MERGE = {"pull_request", "pull_request_target", "merge_group"}
-# Only mutating release/deploy/publish lanes must refuse in-flight trunk
-# cancellation. Read-only cumulative Verify/CI lanes on Direct-Trunk SHOULD
-# preempt superseded runs with `cancel-in-progress: true` (ADR-01KYTNE0B96325DDAD28FD1341).
-TRUNK_LANE = re.compile(r"(?<![a-z])(?:release|deploy(?:ment)?|publish)(?![a-z])", re.I)
 MIGRATION_DIRS = {"migrations", "migrations_pg", "drizzle"}
 ULID = re.compile(r"[0-7][0-9A-HJKMNP-TV-Z]{25}", re.I | re.ASCII)
 
 
 def row(path, rule, reason, line=1):
     return {"path": path, "line": line, "rule": rule, "reason": reason}
-
-
-def starts_on_main(config):
-    config = config or {}
-    if not isinstance(config, dict):
-        return True
-    if "branches" in config:
-        # GitHub's negative patterns are ordered: a later inclusion can re-add main.
-        enabled = False
-        for pattern in config["branches"] or []:
-            if fnmatch.fnmatchcase("main", pattern.removeprefix("!")):
-                enabled = not pattern.startswith("!")
-        return enabled
-    if "tags" in config or "tags-ignore" in config:
-        return "branches-ignore" in config and not any(
-            fnmatch.fnmatchcase("main", p) for p in (config["branches-ignore"] or []))
-    return not any(fnmatch.fnmatchcase("main", p) for p in (config.get("branches-ignore") or []))
 
 
 def _raw_merge_labels(value):
@@ -217,25 +203,7 @@ def workflow_debt(workflows, *, repository="", visibility=""):
                             job_lines.get(path, {}).get(job_id, 1),
                         )
     for path, document in documents.items():
-        trigger = document.get("on")
-        event_map = trigger if isinstance(trigger, dict) else dict.fromkeys(gh.events(document))
-        contexts = [{"github.event_name": {event}, "github.ref": {"refs/heads/main"}, "github.ref_name": {"main"}}
-                    for event, config in event_map.items()
-                    if event in {"push", "workflow_dispatch", "schedule", "workflow_run", "repository_dispatch", "release"}
-                    and starts_on_main(config)]
-        workflow_lane = TRUNK_LANE.search(PurePosixPath(path).stem) or TRUNK_LANE.search(str(document.get("name", "")))
-        locations = [("workflow", document)] if workflow_lane else []
-        locations.extend((f"job {job_id!r}", job) for job_id, job in document["jobs"].items()
-                         if isinstance(job, dict) and (workflow_lane or TRUNK_LANE.search(job_id)
-                                                        or TRUNK_LANE.search(str(job.get("name", "")))))
-        for location, config in locations:
-            concurrency = config.get("concurrency")
-            if not isinstance(concurrency, dict) or "cancel-in-progress" not in concurrency:
-                continue
-            cancel = concurrency["cancel-in-progress"]
-            if any(gh.runnable(config, ctx) and gh.expression(cancel, ctx) == {True} for ctx in contexts):
-                debt[(path, TRUNK_CANCEL, location)] = row(path, TRUNK_CANCEL,
-                    f"{location} cancels in-flight trunk release/deploy/publish runs. Set cancel-in-progress: false or restrict it to pull_request.")
+        collect_concurrency_debt(path, document, gh, row, debt)
     return debt
 
 
