@@ -9,7 +9,6 @@ import tomllib
 
 PR_RUNNER = "no-pr-xlarge-gate"
 TRUNK_CANCEL = "no-cancel-in-progress-trunk-verify"
-CRATE_GROWTH = "no-mega-crate-growth"
 TEST_BINARY_BLOAT = "no-integration-test-binary-bloat"
 MIGRATION_NAME = "no-sequential-sql-migrations"
 HARDCODED_MERGE_RUNNER = "no-hardcoded-merge-runner"
@@ -53,7 +52,6 @@ RUNNER_LABEL_TOKEN = re.compile(
     re.I,
 )
 HARD_FAIL_WORKFLOW_RULES = frozenset({PR_LABEL_RUNNER_ROUTING})
-MAX_CRATE_RS_FILES = 250
 MAX_INTEGRATION_TEST_BINARIES = 10
 WORKFLOW_PATH = re.compile(r"^\.github/workflows/[^/]+\.ya?ml$")
 BIG_RUNNERS = frozenset(f"sylphx-linux-{size}{suffix}" for size in ("xlarge", "2xlarge") for suffix in ("", "-merge"))
@@ -312,17 +310,10 @@ def crate_counts(tree, paths, skip):
 def crate_findings(head, base, current, previous, added, removed, skip):
     if not any(path.endswith(".rs") or PurePosixPath(path).name == "Cargo.toml" for path in added | removed):
         return
-    after, after_bins = _crate_stats(head, current, skip)
-    has_big_crate = any(n >= MAX_CRATE_RS_FILES for n in after.values())
-    has_many_bins = any(n > MAX_INTEGRATION_TEST_BINARIES for n in after_bins.values())
-    if not has_big_crate and not has_many_bins:
+    _, after_bins = _crate_stats(head, current, skip)
+    if not any(n > MAX_INTEGRATION_TEST_BINARIES for n in after_bins.values()):
         return
-    before, before_bins = _crate_stats(base, previous, skip)
-    for root in sorted(after):
-        prev = before.get(root, 0)
-        if after[root] >= MAX_CRATE_RS_FILES and after[root] > prev:
-            yield row(str(PurePosixPath(root, "Cargo.toml")), CRATE_GROWTH,
-                      f"Rust package grew from {prev} to {after[root]} .rs files (ceiling: <{MAX_CRATE_RS_FILES}). Extract a crate or reduce its net file count.")
+    _, before_bins = _crate_stats(base, previous, skip)
     for root in sorted(after_bins):
         prev = before_bins.get(root, 0)
         if after_bins[root] > MAX_INTEGRATION_TEST_BINARIES and after_bins[root] > prev:

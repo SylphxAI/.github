@@ -703,14 +703,14 @@ jobs:
           [[ -s "${SKOPEO_AUTH_FILE:-}" ]] || fail "registry auth file missing (the auth step did not write it)"
           # skopeo's own errors go to the log; the auth file is read by path
           # and its contents are never printed.
-          skopeo copy --authfile "${SKOPEO_AUTH_FILE}" --all --preserve-digests \
+          skopeo copy --retry-times 5 --authfile "${SKOPEO_AUTH_FILE}" --all --preserve-digests \
             "oci:${OCI_DIR}" "docker://${LANE_IMAGE}:${IMAGE_TAG}"
           if [ -f "${BUILD_EVIDENCE_OCI_DIR}/index.json" ]; then
-            skopeo copy --authfile "${SKOPEO_AUTH_FILE}" --preserve-digests \
+            skopeo copy --retry-times 5 --authfile "${SKOPEO_AUTH_FILE}" --preserve-digests \
               "oci:${BUILD_EVIDENCE_OCI_DIR}" "docker://${LANE_IMAGE}:${BUILD_EVIDENCE_TAG}"
           fi
           if [[ "${BUILDKIT_CACHE_MODE:-none}" == "registry" && -f "${BUILDKIT_CACHE_DIR}/index.json" ]]; then
-            skopeo copy --authfile "${SKOPEO_AUTH_FILE}" --all --preserve-digests \
+            skopeo copy --retry-times 5 --authfile "${SKOPEO_AUTH_FILE}" --all --preserve-digests \
               "oci:${BUILDKIT_CACHE_DIR}" "docker://${LANE_IMAGE}:${BUILDKIT_CACHE_TAG}" \
               || echo "::warning::buildkit registry cache push skipped"
           fi

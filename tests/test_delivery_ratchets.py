@@ -110,21 +110,13 @@ jobs:
         ))
         self.assertEqual(self.findings(), set())
 
-    def test_mega_package_growth_respects_nested_packages_and_net_shrink(self):
-        self.write('Cargo.toml', '[workspace]\nmembers = ["engine", "small"]\n')
-        for directory in ('engine', 'engine/plugins/child', 'small'):
-            self.write(f'{directory}/Cargo.toml', '[package]\nname = "crate"\n')
+    def test_mega_crate_file_count_growth_is_no_longer_blocked(self):
+        self.write('Cargo.toml', '[workspace]\nmembers = ["engine"]\n')
+        self.write('engine/Cargo.toml', '[package]\nname = "crate"\n')
         for n in range(250):
             self.write(f'engine/src/{n}.rs', '')
         self.base = self.commit()
         self.write('engine/src/new.rs', '')
-        self.write('engine/plugins/child/src/lib.rs', '')
-        self.write('small/src/lib.rs', '')
-        self.assertEqual(self.findings(), {(R.CRATE_GROWTH, 'engine/Cargo.toml')})
-        (self.repo / 'engine/src/1.rs').unlink()
-        self.assertEqual(self.findings(), set())
-        (self.repo / 'engine/src/2.rs').unlink()
-        (self.repo / 'engine/src/3.rs').rename(self.repo / 'small/src/moved.rs')
         self.assertEqual(self.findings(), set())
 
     def test_migrations_admit_new_valid_names_and_leave_applied_names_alone(self):
@@ -141,29 +133,13 @@ jobs:
 
     def test_rule_categories_cannot_be_recorded_as_departures(self):
         categories = {
-            R.PR_RUNNER, R.TRUNK_CANCEL, R.CRATE_GROWTH, R.TEST_BINARY_BLOAT,
+            R.PR_RUNNER, R.TRUNK_CANCEL, R.TEST_BINARY_BLOAT,
             R.MIGRATION_NAME, R.HARDCODED_MERGE_RUNNER, R.PR_LABEL_RUNNER_ROUTING,
             R.PUBLIC_ONLY_JOB_GATE, R.SYLPHX_MIGRATE_LINT_PARITY,
             R.DUAL_MIGRATION_DIRS, R.UNBOUNDED_DUAL_TRACK,
         }
         records = {rule + ' some/path' for rule in categories}
         self.assertEqual(sc.tree_ratchet_records(records), records)
-
-    def test_mega_crate_blocks_first_time_crossing_250_and_new_giant_crate(self):
-        self.write('edge/Cargo.toml', '[package]\nname = "edge"\n')
-        for n in range(249):
-            self.write(f'edge/src/{n}.rs', '')
-        self.base = self.commit()
-        # Crossing 249 -> 250 must fail immediately
-        self.write('edge/src/249.rs', '')
-        self.assertEqual(self.findings(), {(R.CRATE_GROWTH, 'edge/Cargo.toml')})
-        (self.repo / 'edge/src/249.rs').unlink()
-        self.assertEqual(self.findings(), set())
-        # Creating a brand-new crate with 250 .rs files must fail immediately
-        self.write('giant/Cargo.toml', '[package]\nname = "giant"\n')
-        for n in range(250):
-            self.write(f'giant/src/{n}.rs', '')
-        self.assertEqual(self.findings(), {(R.CRATE_GROWTH, 'giant/Cargo.toml')})
 
     def test_integration_test_binary_bloat_ratchet_and_grouped_harnesses(self):
         self.write('svc/Cargo.toml', '[package]\nname = "svc"\n')

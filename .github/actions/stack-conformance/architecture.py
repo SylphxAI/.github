@@ -49,9 +49,9 @@ LIMITS = [
     "C1 recognizes explicit first-party/network-trust success branches; indirect authorization behavior requires semantic review.",
     "C2 recognizes provider constructors/secret environment names; it does not prove that all duplicate capabilities are absent.",
     "C3 checks shared-engine executable imports/constants and bundled company Skills; runtime-supplied tenant configuration is allowed.",
-    "C4 recognizes literal environment reads and duplicate unconditional literal defaults in Python; dynamic settings and cross-module authority need review.",
+    "C4 recognizes duplicate unconditional literal defaults in Python; dynamic settings and cross-module authority need review.",
     "C5 recognizes polling loops, transport sleeps, polling interval callbacks and declared request-driven warm floors. Unclassified HPA/KEDA workloads are not assumed request-driven.",
-    "C6 recognizes unexplained lint suppressions and routes declared retired in a migration contract; arbitrary dead code needs caller analysis.",
+    "C6 recognizes routes declared retired in a migration contract; arbitrary dead code needs caller analysis.",
     "C7 recognizes failure-only CI verdicts and merge-only completion branches; it cannot infer every product's acceptance contract.",
     "Deal randomness recognizes named Rust/JS/TS/Java/Lua/C# deal, shuffle and card/tile/dice draw paths, same-file helper calls and explicit RNG bindings/imports. Unknown cross-module seed origins, arbitrary aliases and native client distribution require the separate inventory and live verification.",
     "Source findings on changed lines fail the change gate. Production database declaration gaps require an explicit shrinking baseline even on unrelated changes. Unchanged or unread scope is not certified clean.",
@@ -117,12 +117,7 @@ _PLAY_BILLING_SIGNAL_RE = re.compile(
     r'(?:/(?:purchases|subscriptions|subscriptionsv2|inappproducts|voidedpurchases|monetization|orders|externaltransactions)(?:/|["\x27\s?]|$)|\b(?:purchases|subscriptions|subscriptionsv2|inappproducts|voidedpurchases|externaltransactions|verifyreceipt|acknowledge|consume)\b)',
     re.I,
 )
-_ENV_READS_RE = re.compile(
-    r'''(?:\b(?:std::)?env::var(?:_os)?\s*\(\s*|\bos\.(?:getenv\s*\(|environ(?:\.get\s*\(|\s*\[))\s*|\bprocess\.env\s*\[\s*)["']([A-Z][A-Z0-9_]+)["']|\bprocess\.env\.([A-Z][A-Z0-9_]+)'''
-)
 _SET_INTERVAL_RE = re.compile(r"\bsetInterval\s*\(")
-_SUPPRESSION_RE = re.compile(r"#\s*\[allow\s*\([^)]*\)\]|eslint-disable[^\n]*|#\s*(?:noqa|type:\s*ignore)[^\n]*")
-_SUPPRESSION_REASON_RE = re.compile(r"(?:reason|because)\s*[:=]?\s*\S+(?:\s+\S+){2,}", re.I)
 _MERGE_COMPLETE_RE = re.compile(r"\bif\b[^\n{}:]*\bmerged\b[^\n{}:]*[{:][\s\S]{0,180}?\b(?:settle_completed|mark_complete|complete_goal)\s*\(")
 _MERGE_EVIDENCE_RE = re.compile(r"\b(?:evidence|receipt|deployed|verified)\b")
 _MERGE_NEGATION_RE = re.compile(r"!|\bnot\b|\|\||\bor\b|==\s*(?:false|False|None|null)")
@@ -914,17 +909,6 @@ def scan_file(path, text, repository, declared, retired_routes, *, tree=None, _v
                         add(m.start(), "C3", "downstream-config", "Shared engine compiles a downstream identity into executable configuration")
         if "bundled_skills" in pathlib.PurePosixPath(path).name and clean.strip():
             add(0, "C3", "bundled-method", "Company Skill bodies belong in replaceable configuration, not engine source")
-    if "env::var" in clean or "os.getenv" in clean or "os.environ" in clean or "process.env" in clean:
-        for m in _ENV_READS_RE.finditer(clean):
-            if _env_tracker is not None:
-                _env_tracker[0] = True
-            name = m.group(1) or m.group(2)
-            if not code[m.start():m.start()+2].strip():
-                continue
-            if pathlib.PurePosixPath(path).name == "build.rs" and (name.startswith("CARGO_") or name in {"OUT_DIR", "TARGET", "HOST", "PROFILE", "OPT_LEVEL", "DEBUG", "NUM_JOBS", "RUSTC", "RUSTDOC", "RUSTC_LINKER", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "RUSTFLAGS"}):
-                continue
-            if name not in declared and not name.startswith(("GITHUB_", "RUNNER_")) and name not in {"CI", "HOME", "PATH", "TMPDIR"}:
-                add(m.start(), "C4", "undeclared-setting", "Literal environment read lacks a declaration in the environment schema or sample")
     if suffix == ".py" and "DEFAULT_" in text:
         defaults = {}
         for node in ast.parse(text).body:
@@ -953,16 +937,6 @@ def scan_file(path, text, repository, declared, retired_routes, *, tree=None, _v
             rearm = r"\bsetTimeout\s*\(\s*(?:\(\s*\)\s*=>\s*)?" + re.escape(name) + r"\b"
             if READ.search(body) and re.search(rearm, body) and not re.search(r"\b(?:if|return|throw)\b", body):
                 add(header, "C5", "polling-timer", "A timer re-arms a state read without an exit instead of subscribing to events", end)
-    if "eslint-disable" in text or ("#" in text and ("allow" in text or "noqa" in text or "type:" in text)):
-        for m in _SUPPRESSION_RE.finditer(text):
-            # A suppression must be an actual comment or Rust attribute, not quoted text.
-            if text[m.start():m.start()+2] != "#[" and not any(start <= m.start() < end for start, end in comments):
-                continue
-            if text[m.start():m.start()+2] == "#[" and not code[m.start():m.start()+2].strip():
-                continue
-            line = text[text.rfind("\n", 0, m.start())+1:text.find("\n", m.end()) if "\n" in text[m.end():] else len(text)]
-            if not _SUPPRESSION_REASON_RE.search(line):
-                add(m.start(), "C6", "unexplained-suppression", "Lint suppression needs its narrow constraint and reason")
     for route in retired_routes:
         if route not in clean:
             continue

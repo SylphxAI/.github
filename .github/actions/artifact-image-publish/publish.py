@@ -482,6 +482,8 @@ def push(directory, reference, auth_file):
         [
             "skopeo",
             "copy",
+            "--retry-times",
+            "5",
             "--authfile",
             str(auth_file),
             "--all",

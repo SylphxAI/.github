@@ -323,8 +323,8 @@ class GitTreeTests(unittest.TestCase):
             self.assertEqual(c_a_base, u_a_base)
             head_env = {r["line"] for r in c_a_head["findings"] if r["path"] == "src/env.rs"}
             base_env = {r["line"] for r in c_a_base["findings"] if r["path"] == "src/env.rs"}
-            self.assertEqual(head_env, {2})
-            self.assertEqual(base_env, {3})
+            self.assertEqual(head_env, set())
+            self.assertEqual(base_env, set())
             self.assertTrue(c_f_base["findings"])
             self.assertFalse(c_f_head["findings"])
             self.assertIn("crate/src/deal.rs", {r["path"] for r in c_a_base["findings"]})

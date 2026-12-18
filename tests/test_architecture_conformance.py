@@ -21,18 +21,18 @@ VIOLATIONS = {
     'C1': ('src/auth.rs', 'fn auth() { if is_internal { return Ok(()); } }\n'),
     'C2': ('src/pay.ts', 'const payment = new Stripe(key);\n'),
     'C3': ('src/config.rs', 'const TENANT: &str = "cubeage";\n'),
-    'C4': ('src/settings.py', 'import os\nvalue = os.getenv("UNDECLARED_SETTING")\n'),
+    'C4': ('src/settings.py', 'DEFAULT_PORT = 80\nDEFAULT_PORT = 81\n'),
     'C5': ('src/tasks.rs', 'async fn tasks() {\n loop {\n query();\n sleep(1);\n }\n}\n'),
-    'C6': ('src/module.rs', '#[allow(dead_code)]\nfn old() {}\n'),
+    'C6': ('src/module.rs', 'fn register() { router.route("/old", handler); }\n'),
     'C7': ('.github/workflows/ci.yml', 'jobs:\n  verdict:\n    if: needs.test.result != \'failure\'\n'),
 }
 CLEAN = {
     'C1': ('src/auth.rs', 'fn auth() { if is_internal { authorize(grant)?; return Ok(()); } }\n'),
     'C2': ('src/pay.ts', 'const payment = platform.money.checkout(grant);\n'),
     'C3': ('src/config.rs', 'fn run(config: TenantConfig) { engine.run(config); }\n'),
-    'C4': ('src/settings.py', 'import os\nvalue = os.getenv("DECLARED_SETTING")\n'),
+    'C4': ('src/settings.py', 'DEFAULT_PORT = 80\n'),
     'C5': ('src/tasks.rs', 'async fn tasks() {\n for attempt in 0..3 {\n fetch();\n sleep(1);\n }\n}\n'),
-    'C6': ('src/module.rs', '#[allow(dead_code)] // reason: called by external ABI\nfn callback() {}\n'),
+    'C6': ('src/module.rs', 'fn register() { router.route("/new", handler); }\n'),
     'C7': ('.github/workflows/ci.yml', 'jobs:\n  verdict:\n    if: needs.test.result != \'failure\' && needs.test.result != \'cancelled\'\n'),
 }
 
@@ -43,7 +43,9 @@ class GitFixture:
         self.git('init', '-q', '-b', 'main')
         self.git('config', 'user.name', 'Test')
         self.git('config', 'user.email', 'test@example.invalid')
-        self.write({'README.md': 'test\n', '.env.example': 'DECLARED_SETTING=\n'})
+        self.write({'README.md': 'test\n',
+                    '.env.example': 'DECLARED_SETTING=\n',
+                    '.github/architecture-migrations.json': json.dumps({'completed': True, 'retired_routes': ['/old']})})
         self.commit()
         self.base = self.git('rev-parse', 'HEAD').strip()
 
@@ -148,17 +150,18 @@ class PublicEntryPointTests(unittest.TestCase):
             self.assertEqual(report['findings'][0]['disposition'], 'inherited')
             self.assertFalse(report['semantic_census_complete'])
 
-    def test_removing_declaration_rescans_unchanged_consumers(self):
+    def test_retired_theater_rules_emit_no_findings(self):
         with tempfile.TemporaryDirectory() as d:
             f = GitFixture(d)
-            f.write(dict([CLEAN['C4']]))
+            f.write({
+                'src/env.py': 'import os\nv = os.getenv("ANY_UNDECLARED_VAR")\n',
+                'src/env.rs': '#[allow(dead_code)]\nfn x() { let _ = std::env::var("ANY_UNDECLARED_VAR"); }\n',
+                'src/lint.ts': '/* eslint-disable */\nexport const v = process.env.ANY_UNDECLARED_VAR;\n',
+            })
             f.commit()
-            before = f.git('rev-parse', 'HEAD').strip()
-            f.write({'.env.example': '# setting was removed\n'})
-            f.commit()
-            result, report = f.check(base=before)
-            self.assertEqual(result.returncode, 1, result.stdout)
-            self.assertEqual(report['findings'][0]['class'], 'C4')
+            result, report = f.check()
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(report['findings'], [])
 
     def test_missing_base_fails_without_claiming_a_clean_report(self):
         with tempfile.TemporaryDirectory() as d:
@@ -329,12 +332,6 @@ class AdversarialContextTests(unittest.TestCase):
         for path, source in [('src/a.py', 'while attempts < 3:\n    fetch()\n    attempts += 1\n    sleep(1)\n'),
                              ('src/a.rs', 'while attempts < 3 { fetch(); attempts += 1; sleep(1); }')]:
             self.assertEqual(self.evaluate({path: source})['findings'], [])
-
-    def test_literal_env_read_variations_share_declaration(self):
-        for path, source in [('src/a.py', 'import os\nv = os.environ.get("DECLARED_SETTING")\n'),
-                             ('src/a.ts', 'const v = process.env["DECLARED_SETTING"];\n')]:
-            self.assertEqual(self.evaluate({path: source})['findings'][0]['class'], 'C4')
-            self.assertEqual(self.evaluate({path: source, '.env.example': 'DECLARED_SETTING=\n'})['findings'], [])
 
     def test_yaml_comments_and_descriptions_are_not_executable_verdicts(self):
         source = '# if: needs.x.result != "failure"\ndescription: jq all(.[]; .result != "failure")\n'
@@ -519,7 +516,7 @@ class HistoricalDecisionTests(unittest.TestCase):
                 if change == 'new-violation':
                     self.assertEqual([(row['path'], row['rule']) for row in report['findings']
                                       if row['disposition'] == 'regression'],
-                                     [('src/new.rs', 'unexplained-suppression')])
+                                     [('src/new.rs', 'retired-route')])
 
     def test_offline_adoption_ignores_only_the_base_expiry(self):
         files, expected = self.files()
@@ -582,8 +579,8 @@ class HistoricalDecisionTests(unittest.TestCase):
     def test_expired_head_preserves_475_records_and_reports_a_real_stale_record(self):
         case = json.loads((ROOT / 'tests/fixtures/architecture-expired-decision/case.json').read_text())
         files = {case['path']: '// context\n' * case['prefix_lines'] + case['source'],
-                 'src/settings.py': 'import os\n' + ''.join(
-                     f'value_{n} = os.getenv("SETTING_{n}")\n' for n in range(case['inherited_settings']))}
+                 'src/settings.py': ''.join(
+                     f'DEFAULT_SETTING_{n} = 1\nDEFAULT_SETTING_{n} = 2\n' for n in range(case['inherited_settings']))}
         rows = a.evaluate(sc.DictTree(files), 'example/product', None, self.TODAY)['findings']
         self.assertEqual(len(rows), 475)
         polling = next(row for row in rows if row['rule'] == 'polling-loop')
@@ -593,7 +590,7 @@ class HistoricalDecisionTests(unittest.TestCase):
         files[self.DECISIONS] = json.dumps({'version': 1, 'decisions': [decision]})
         files[sc.BASELINE] = (a.BASELINE_MARKER + '\n' + sc.adoption.RULE_MARKER +
             'architecture/C5/polling-loop\n' + sc.adoption.RULE_MARKER +
-            'architecture/C4/undeclared-setting\n' + '\n'.join(map(a.baseline_key, rows)) + '\n')
+            'architecture/C4/competing-default\n' + '\n'.join(map(a.baseline_key, rows)) + '\n')
         with tempfile.TemporaryDirectory() as d:
             f = GitFixture(d)
             f.write(files)
@@ -603,7 +600,7 @@ class HistoricalDecisionTests(unittest.TestCase):
                 with self.subTest(stale=stale):
                     if stale:
                         f.write({'src/settings.py': files['src/settings.py'].replace(
-                            'value_473 = os.getenv("SETTING_473")\n', '')})
+                            'DEFAULT_SETTING_473 = 1\nDEFAULT_SETTING_473 = 2\n', '')})
                         f.commit()
                     result, report = f.check(base=base, repository='example/product', today=self.TODAY)
                     self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -692,20 +689,6 @@ class DistributionTests(unittest.TestCase):
 class StandardFitRegressionTests(unittest.TestCase):
     evaluate = StructuralBoundaryTests.evaluate
 
-    def test_script_environment_is_declared_and_missing_schema_refuses(self):
-        declaration = {'type': 'object', 'properties': {
-            'PUBLISH_TOKEN': {'type': 'string', 'writeOnly': True}}}
-        files = {'scripts/publisher.py': 'import os\ntoken = os.environ["PUBLISH_TOKEN"]\n',
-                 'scripts/env.schema.json': json.dumps(declaration)}
-        self.assertEqual(self.evaluate(files)['findings'], [])
-        del declaration['properties']['PUBLISH_TOKEN']
-        files['scripts/env.schema.json'] = json.dumps(declaration)
-        findings = self.evaluate(files)['findings']
-        self.assertEqual(len(findings), 1)
-        self.assertEqual(findings[0]['rule'], 'undeclared-setting')
-        self.assertEqual(findings[0]['path'], 'scripts/publisher.py')
-
-
     def test_negative_fixture_declarations_are_excluded_but_real_invalid_configs_fail(self):
         invalid = {'sylphx.toml': 'this is = = not toml\n', 'env.schema.json': '{invalid\n'}
         for name, source in invalid.items():
@@ -718,23 +701,6 @@ class StandardFitRegressionTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'invalid environment declaration'):
                     self.evaluate({'config/' + name: source})
 
-    def test_fixture_environment_keys_cannot_authorize_production_reads(self):
-        fixtures = {
-            'tools/fixtures/valid/sylphx.toml': '[env]\nFIXTURE_SETTING = "example"\n',
-            'tests/env.schema.json': '{"properties":{"FIXTURE_SETTING":{"type":"string"}}}\n',
-            'tools/__fixtures__/.env.example': 'FIXTURE_SETTING=\n',
-            '.github/actions/test/fixture.yml': 'env:\n  FIXTURE_SETTING: example\n',
-        }
-        source = 'import os\nvalue = os.getenv("FIXTURE_SETTING")\n'
-        for path, declaration in fixtures.items():
-            with self.subTest(path=path):
-                report = self.evaluate({path: declaration, 'src/settings.py': source})
-                self.assertEqual([row['rule'] for row in report['findings']], ['undeclared-setting'])
-                real = 'config/' + pathlib.PurePosixPath(path).name
-                if path.endswith('.yml'):
-                    real = '.github/workflows/ci.yml'
-                self.assertEqual(self.evaluate({real: declaration, 'src/settings.py': source})['findings'], [])
-
     def test_vendor_scope_excludes_dependency_sources_and_configuration_only(self):
         for scope in ('thirdparty', 'third_party', 'third-party', 'external'):
             with self.subTest(scope=scope):
@@ -742,20 +708,15 @@ class StandardFitRegressionTests(unittest.TestCase):
                 files = {vendor + 'setup.py': 'print "Python 2 dependency"\n',
                          vendor + 'sylphx.toml': 'this is = = not toml\n',
                          vendor + '.env.example': 'VENDOR_SETTING=\n',
-                         'src/thirdparty_adapter.py': 'import os\nvalue = os.getenv("VENDOR_SETTING")\n'}
+                         'src/thirdparty_adapter.py': 'DEFAULT_VENDOR = 1\nDEFAULT_VENDOR = 2\n'}
                 report = self.evaluate(files)
                 self.assertEqual(report['unreadable'], [])
                 self.assertEqual([row['path'] for row in report['findings']], ['src/thirdparty_adapter.py'])
-                self.assertEqual(report['findings'][0]['rule'], 'undeclared-setting')
+                self.assertEqual(report['findings'][0]['rule'], 'competing-default')
                 self.assertEqual(len(report['excluded_paths']), 3)
                 files['client/robot_socket/bot/src/setup.py'] = 'print "invalid production Python"\n'
                 self.assertEqual([row['path'] for row in self.evaluate(files)['unreadable']],
                                  ['client/robot_socket/bot/src/setup.py'])
-
-    def test_sylphx_environment_tables_and_inline_tables_declare_names(self):
-        toml = '[env.CUBEAGE_ADMIN_CONNECT_URL]\nvalue = "https://example.invalid"\n[env]\nSECOND_SETTING = { value = "x" }\n'
-        source = 'import os\na = os.getenv("CUBEAGE_ADMIN_CONNECT_URL")\nb = os.environ.get("SECOND_SETTING")\n'
-        self.assertEqual(self.evaluate({'sylphx.toml': toml, 'src/a.py': source})['findings'], [])
 
     def test_toml_service_idle_floor_needs_a_recorded_decision(self):
         source = '[[services]]\nname = "api"\nmin_instances = 2\n'
@@ -915,36 +876,6 @@ class CatalogAndDeclarationCorrections(unittest.TestCase):
             self.assertEqual(self.evaluate({'src/a.rs': 'const TENANT: &str = "' + name + '";\n'})['findings'][0]['class'], 'C3')
         self.assertEqual(self.evaluate({'src/a.rs': 'const TENANT: &str = "TACHYN";\n'})['findings'], [])
         self.assertEqual(self.evaluate({'src/a.rs': 'use tachyn_suffix;\n'})['findings'], [])
-
-    def test_action_environment_mapping_is_a_declaration(self):
-        files = {'.github/actions/action/action.yml': 'runs:\n  steps:\n    - env:\n        DECLARED_SETTING: ${{ inputs.setting }}\n      run: command\n',
-                 'src/a.py': 'import os\na = os.getenv("DECLARED_SETTING")\n'}
-        self.assertEqual(self.evaluate(files)['findings'], [])
-
-    def test_yaml_declaration_removal_flags_new_gap_and_preserves_old_debt(self):
-        with tempfile.TemporaryDirectory() as d:
-            f = GitFixture(d)
-            f.write({'.github/workflows/check.yml': 'jobs:\n  test:\n    env:\n      WAS_DECLARED: literal\n',
-                     'src/a.py': 'import os\na = os.getenv("WAS_DECLARED")\nb = os.getenv("OLD_UNDECLARED")\n'})
-            f.commit()
-            before = f.git('rev-parse', 'HEAD').strip()
-            f.write({'.github/workflows/check.yml': 'jobs:\n  test:\n    name: changed\n'})
-            f.commit()
-            result, report = f.check(base=before)
-            self.assertEqual(result.returncode, 1, result.stdout)
-            rows = {r['line']: r['disposition'] for r in report['findings']}
-            self.assertEqual(rows[2], 'regression')
-            self.assertEqual(rows[3], 'inherited')
-
-
-    def test_cargo_build_script_standard_env_vars_are_allowed(self):
-        files = {
-            'crates/keel-example-services/build.rs': 'fn main() { let _ = std::env::var_os("OUT_DIR"); let _ = std::env::var("CARGO_MANIFEST_DIR"); }\n',
-            'crates/keel-example-services/src/lib.rs': 'pub fn bad() { let _ = std::env::var_os("OUT_DIR"); }\n',
-        }
-        findings = self.evaluate(files)['findings']
-        self.assertEqual([f['path'] for f in findings], ['crates/keel-example-services/src/lib.rs'])
-
 
     def test_prepare_cached_and_rust_retain_eviction_are_not_economy_cache_reads(self):
         files = {
