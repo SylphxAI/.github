@@ -111,6 +111,11 @@ jobs:
           rollup_version=$(node -p 'require(process.env.RUNNER_TEMP + "/ci-test-runners/node_modules/rollup/package.json").version')
           rollup_arch=$(node -p 'process.arch')
           npm install --prefix "$RUNNER_TEMP/ci-test-runners" --ignore-scripts --no-audit --no-fund "@rollup/rollup-linux-${rollup_arch}-gnu@${rollup_version}"
+      - name: Offline Money and crates.io action tests
+        run: |
+          python3 .github/actions/money-access-verify/money-access-verify.test.py
+          python3 .github/actions/ensure-trusted-publishers/test-ensure-trusted-publishers.py
+          bash -n .github/actions/money-catalogue-apply/money-catalogue-apply.sh
       - name: Unit tests
         env:
           GITHUB_TOKEN: ${{ github.token }}

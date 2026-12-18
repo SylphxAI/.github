@@ -1,0 +1,18 @@
+name: Verify Money access
+description: Check the caller's environment and scope fences, or run offline unit tests.
+inputs:
+  test-only:
+    description: Run offline tests instead of requesting an OIDC token
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        TEST_ONLY: ${{ inputs.test-only }}
+      run: |
+        case "$TEST_ONLY" in
+          true) python3 "$GITHUB_ACTION_PATH/money-access-verify.test.py" ;;
+          false) python3 "$GITHUB_ACTION_PATH/money-access-verify.py" ;;
+          *) exit 2 ;;
+        esac
