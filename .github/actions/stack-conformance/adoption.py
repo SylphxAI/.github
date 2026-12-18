@@ -140,8 +140,8 @@ def source_profile(tree):
             bind(PREFIX + "source_scope.py", ast.parse, required=missing)
             line_sources[name] = bind(PREFIX + name + ".py", ast.parse, required=missing)
     if "delivery_ratchets" in stack:
-        line_sources["delivery_ratchets"] = bind(PREFIX + "delivery_ratchets.py", ast.parse,
-                                                required="delivery ratchet source missing")
+        line_sources["delivery_ratchets"] = bind(PREFIX + "delivery_ratchets.py", ast.parse, required="delivery ratchet source missing")
+        if PREFIX + "orphan_workspace.py" in paths: bind(PREFIX + "orphan_workspace.py", ast.parse)
         bind("scripts/merge_lane.py", ast.parse, required="delivery workflow evaluator missing")
         bind("policy/merge-runner-labels.json", json.loads, required="delivery runner policy missing")
     if "platform_ratchets" in line_sources:
@@ -194,7 +194,7 @@ def source_profile(tree):
                           and target.id in declarations for target in node.targets)}
     if ("delivery_ratchets", "findings") in calls:
         declarations = {
-            "PR_RUNNER", "TRUNK_CANCEL", "CRATE_GROWTH", "TEST_BINARY_BLOAT",
+            "PR_RUNNER", "TRUNK_CANCEL", "CRATE_GROWTH", "TEST_BINARY_BLOAT", "ORPHAN_WORKSPACE",
             "MIGRATION_NAME", "HARDCODED_MERGE_RUNNER", "PR_LABEL_RUNNER_ROUTING",
             "PUBLIC_ONLY_JOB_GATE", "SYLPHX_MIGRATE_LINT_PARITY",
             "DUAL_MIGRATION_DIRS", "UNBOUNDED_DUAL_TRACK",

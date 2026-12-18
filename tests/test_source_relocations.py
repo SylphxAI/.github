@@ -37,7 +37,7 @@ class RelocationTests(unittest.TestCase):
         self.commit()
         self.base = self.git('rev-parse', 'HEAD')
         self.write('legacy/hk/server/package.json', '{"dependencies":{"hono":"4"}}\n')
-        self.write('legacy/hk/src/config.py', 'import os\nvalue = os.getenv("HISTORICAL_UNKNOWN")\n')
+        self.write('legacy/hk/src/config.py', 'DEFAULT_HISTORICAL = 1\nDEFAULT_HISTORICAL = 2\n')
         self.write('legacy/hk/.github/stack-departures.txt', 'ts-server server/package.json hono\n# architecture-ratchet-v2\n')
         self.write('legacy/hk/db/0014_historical.sql', 'DROP TABLE historical_unused;\n')
         self.commit()
@@ -126,7 +126,7 @@ class RelocationTests(unittest.TestCase):
             self.records()
 
     def test_new_architecture_debt_and_baseline_growth_still_fail(self):
-        self.write('legacy/hk/src/new.py', 'import os\nvalue = os.getenv("NEW_UNKNOWN")\n')
+        self.write('legacy/hk/src/new.py', 'DEFAULT_NEW = 1\nDEFAULT_NEW = 2\n')
         self.write('legacy/hk/other/package.json', '{"dependencies":{"express":"5"}}\n')
         baseline = self.root / 'legacy/hk/.github/stack-departures.txt'
         baseline.write_text(baseline.read_text() + 'ts-server other/package.json express\n')
@@ -181,7 +181,7 @@ class RelocationTests(unittest.TestCase):
         self.assertEqual(0, result, report.get('legacy_errors'))
         self.assertTrue(report['source_relocations'])
         self.assertTrue(all(row['disposition'] == 'inherited' for row in report['findings']))
-        self.write('src/new.py', 'import os\nvalue = os.getenv("CANONICAL_NEW_UNKNOWN")\n')
+        self.write('src/new.py', 'DEFAULT_CANONICAL = 1\nDEFAULT_CANONICAL = 2\n')
         self.commit()
         result, report = self.public_check(self.anchor)
         self.assertEqual(1, result)

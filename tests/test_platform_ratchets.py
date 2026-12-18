@@ -507,7 +507,7 @@ class PlatformGitTest(unittest.TestCase):
             "crates/craton-core/Cargo.toml": '[package]\nname = "craton-core"\npublish = false\n[dependencies]\n',
             "crates/craton-core/src/lib.rs": "#![no_std]\npub fn ok() -> u32 { 1 }\n",
             "crates/craton-space/Cargo.toml": '[package]\nname = "craton-space"\npublish = false\n[dependencies]\ncraton-core = { path = "../craton-core" }\n',
-            "crates/craton-space/src/lib.rs": "#![no_std]\n// std::vec comment and \"std::io\" literal allowed\npub const ZERO: usize = 0;\n",
+            "crates/craton-space/src/lib.rs": "#![no_std]\n// std::vec comment and \"std::io\" literal allowed\npub const ZERO: usize = 0;\n", "arena/Cargo.toml": '[package]\nname = "craton-arena"\npublish = false\n',
         })
         # DM #20 proprietary cutover PR: delete LICENSE-MIT/LICENSE-APACHE/release.yml, add proprietary
         # root LICENSE + Sylphx Limited / SylphxAI/craton ownership in README/docs/.github, explicit

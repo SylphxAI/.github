@@ -10,6 +10,7 @@ import tomllib
 PR_RUNNER = "no-pr-xlarge-gate"
 TRUNK_CANCEL = "no-cancel-in-progress-trunk-verify"
 TEST_BINARY_BLOAT = "no-integration-test-binary-bloat"
+ORPHAN_WORKSPACE = "no-orphan-cargo-workspace"
 MIGRATION_NAME = "no-sequential-sql-migrations"
 HARDCODED_MERGE_RUNNER = "no-hardcoded-merge-runner"
 PR_LABEL_RUNNER_ROUTING = "no-pr-label-runner-routing"
@@ -617,12 +618,20 @@ def dual_track_findings(head, current, added, changed, skip):
                 yield row(path, UNBOUNDED_DUAL_TRACK, info)
 
 
+def _load_orphan_workspace():
+    spec = importlib.util.spec_from_file_location("orphan_workspace", Path(__file__).with_name("orphan_workspace.py"))
+    mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); return mod
+
+_orphan_workspace = _load_orphan_workspace()
+
+
 def findings(head, base, changed, regular_paths, skip, *, repository="", visibility=""):
     current = regular_paths(head.entries(), head.entries())
     previous = regular_paths(base.entries(), base.entries())
     added, removed = current - previous, previous - current
     yield from workflow_findings(head, base, current, previous, changed, repository=repository, visibility=visibility)
     yield from crate_findings(head, base, current, previous, added, removed, skip)
+    yield from _orphan_workspace.orphan_workspace_findings(head, base, current, previous, added, removed, changed, skip, row)
     yield from migration_findings(current, added, skip)
     yield from dual_migration_dir_findings(head, current, added, skip)
     yield from dual_track_findings(head, current, added, changed, skip)

@@ -480,10 +480,7 @@ def push(directory, reference, auth_file):
     # Tool failures do not echo provider-supplied credentials into logs.
     result = subprocess.run(
         [
-            "skopeo",
-            "copy",
-            "--retry-times",
-            "5",
+            "skopeo", "copy", "--retry-times", "5",
             "--authfile",
             str(auth_file),
             "--all",

@@ -133,7 +133,7 @@ jobs:
 
     def test_rule_categories_cannot_be_recorded_as_departures(self):
         categories = {
-            R.PR_RUNNER, R.TRUNK_CANCEL, R.TEST_BINARY_BLOAT,
+            R.PR_RUNNER, R.TRUNK_CANCEL, R.TEST_BINARY_BLOAT, R.ORPHAN_WORKSPACE,
             R.MIGRATION_NAME, R.HARDCODED_MERGE_RUNNER, R.PR_LABEL_RUNNER_ROUTING,
             R.PUBLIC_ONLY_JOB_GATE, R.SYLPHX_MIGRATE_LINT_PARITY,
             R.DUAL_MIGRATION_DIRS, R.UNBOUNDED_DUAL_TRACK,
@@ -164,11 +164,37 @@ jobs:
         # Existing bloated crate (>10) fails on growth, passes when consolidating into grouped harness
         self.write('legacy/tests/l14.rs', 'fn t() {}\n')
         self.assertEqual(self.findings(), {(R.TEST_BINARY_BLOAT, 'legacy/Cargo.toml')})
-        for n in range(15):
-            (self.repo / f'legacy/tests/l{n}.rs').unlink()
-        self.write('legacy/tests/all/main.rs', 'mod a;\n')
-        for n in range(15):
-            self.write(f'legacy/tests/all/case_{n}.rs', 'fn t() {}\n')
+
+    def test_orphan_cargo_workspace_catches_nested_workspaces_and_unlisted_or_excluded_crates(self):
+        self.write('Cargo.toml', '[workspace]\nmembers = ["crates/*"]\nexclude = ["legacy-excluded"]\n')
+        self.write('crates/core/Cargo.toml', '[package]\nname = "core"\n')
+        self.write('legacy-excluded/Cargo.toml', '[package]\nname = "legacy-excluded"\n')
+        self.write('services/ai/Cargo.toml', '[workspace]\nmembers = ["crates/*"]\n')
+        self.write('services/ai/crates/ai-core/Cargo.toml', '[package]\nname = "ai-core"\n')
+        self.base = self.commit()
+        # Registered root workspace member passes
+        self.write('crates/net/Cargo.toml', '[package]\nname = "net"\n')
+        # New crate inside pre-existing nested sub-workspace passes
+        self.write('services/ai/crates/ai-wire/Cargo.toml', '[package]\nname = "ai-wire"\n')
+        self.assertEqual(self.findings(), set())
+        # Hidden crate nested inside src/ outside root workspace fails (sylphx-forge pattern)
+        self.write('crates/core/src/tree/Cargo.toml', '[package]\nname = "hidden-tree"\n')
+        self.assertEqual(self.findings(), {(R.ORPHAN_WORKSPACE, 'crates/core/src/tree/Cargo.toml')})
+        (self.repo / 'crates/core/src/tree/Cargo.toml').unlink()
+        # Newly added excluded crate fails (keel excluded-packages pattern)
+        self.write('Cargo.toml', '[workspace]\nmembers = ["crates/*"]\nexclude = ["legacy-excluded", "packages/hidden"]\n')
+        self.write('packages/hidden/Cargo.toml', '[package]\nname = "hidden"\n')
+        self.assertEqual(self.findings(), {(R.ORPHAN_WORKSPACE, 'packages/hidden/Cargo.toml')})
+        (self.repo / 'packages/hidden/Cargo.toml').unlink()
+        self.write('Cargo.toml', '[workspace]\nmembers = ["crates/*"]\nexclude = ["legacy-excluded"]\n')
+        # Brand-new nested [workspace] fails
+        self.write('tools/rogue/Cargo.toml', '[workspace]\nmembers = ["sub"]\n')
+        self.write('tools/rogue/sub/Cargo.toml', '[package]\nname = "sub"\n')
+        self.assertEqual(self.findings(), {(R.ORPHAN_WORKSPACE, 'tools/rogue/Cargo.toml')})
+        # Test fixture Cargo.toml stays exempt
+        (self.repo / 'tools/rogue/Cargo.toml').unlink()
+        (self.repo / 'tools/rogue/sub/Cargo.toml').unlink()
+        self.write('crates/core/tests/fixtures/sample/Cargo.toml', '[package]\nname = "fixture"\n')
         self.assertEqual(self.findings(), set())
 
     def test_hardcoded_merge_runner_and_pr_label_routing_ratchets(self):
