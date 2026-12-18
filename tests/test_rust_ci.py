@@ -73,6 +73,13 @@ class RustCiWorkflow(unittest.TestCase):
         self.assertEqual(spec["runs-on"]["default"], "")
         self.assertNotRegex(self.text, r"(macos|windows)-(latest|\d)")
 
+    def test_fast_linker_wired_without_polluting_rustflags(self) -> None:
+        toolchain = step("Rust toolchain")["run"]
+        self.assertIn("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER", toolchain)
+        self.assertIn("cc-fast-linker", toolchain)
+        self.assertIn("CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse", toolchain)
+        self.assertNotIn("RUSTFLAGS", job()["env"])
+
     def test_toolchain_and_nextest_prefer_preinstalled_runner_binaries(self) -> None:
         toolchain = step("Rust toolchain")["run"]
         self.assertIn("/opt/cargo/bin/rustup", toolchain)
