@@ -1,0 +1,19 @@
+name: Ensure crates.io trusted publishers
+description: Register the caller's release.yml and crates-io environment for each listed crate.
+inputs:
+  crates:
+    description: Space-separated crate names
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        CRATES: ${{ inputs.crates }}
+      run: |
+        read -ra crates <<< "$CRATES"
+        args=()
+        for crate in "${crates[@]}"; do args+=(--crate "$crate"); done
+        python3 -I "$GITHUB_ACTION_PATH/ensure-trusted-publishers.py" "${args[@]}" \
+          --owner "$GITHUB_REPOSITORY_OWNER" --repo "${GITHUB_REPOSITORY#*/}" \
+          --workflow release.yml --environment crates-io

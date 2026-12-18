@@ -7,7 +7,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
-from merge_lane import expression, runner_evaluations, merge_lane_findings
+from merge_lane import runner_evaluations, merge_lane_findings
 
 WORKFLOWS = {p.name: p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')}
 
@@ -79,8 +79,7 @@ class PublicHostedRunners(unittest.TestCase):
             for route in routes:
                 with self.subTest(private=private, payload=payload, event=route.event):
                     self.assertEqual(route.errors, ())
-                    expected = ('ubuntu-latest' if not private else 'sylphx-linux-standard-merge'
-                                if route.event == 'merge_group' else 'sylphx-linux-standard')
+                    expected = ('ubuntu-latest' if not private else 'sylphx-linux-standard')
                     self.assertEqual(route.values, {expected})
 
     def test_cache_retention_always_uses_self_hosted_lane(self):
@@ -94,12 +93,10 @@ class PublicHostedRunners(unittest.TestCase):
                     self.assertEqual(route.errors, ())
                     self.assertEqual(route.values, {'sylphx-linux-standard'})
 
-    def test_rust_call_without_override_has_identical_old_labels(self):
-        # Omitting the new input must preserve both size and merge-lane behavior,
-        # not replace the old dynamic selector with a fixed standard label.
-        old = "${{ format('sylphx-linux-{0}{1}', inputs.runner-class == 'xlarge' && 'xlarge' || 'standard', github.event_name == 'merge_group' && '-merge' || '') }}"
+    def test_rust_call_without_override_preserves_canonical_size_on_every_event(self):
+        # R8: merge_group must keep the requested size without a retired alias.
         for private in (False, True):
-            for size in ('standard', 'xlarge'):
+            for size in ('small', 'standard', 'large', 'large-main', 'xlarge', '2xlarge'):
                 for event in ('pull_request', 'merge_group', 'workflow_dispatch', 'push'):
                     caller = f'''on: {event}
 jobs:
@@ -110,9 +107,9 @@ jobs:
 '''
                     route, = runner_evaluations({'caller.yml': caller,
                                                  'rust-ci.yml': WORKFLOWS['rust-ci.yml']}, private=private)
-                    context = {'inputs.runner-class': {size}, 'github.event_name': {event}}
+                    self.assertEqual(route.event, event)
                     self.assertEqual(route.errors, ())
-                    self.assertEqual(route.values, expression(old, context))
+                    self.assertEqual(route.values, {f'sylphx-linux-{size}'})
 
     def test_private_call_cannot_select_hosted_even_with_override(self):
         for private in (False, True):
@@ -127,8 +124,7 @@ jobs:
                 routes = runner_evaluations({'caller.yml': caller,
                                              'rust-ci.yml': WORKFLOWS['rust-ci.yml']}, private=private)
                 for route in routes:
-                    expected = 'ubuntu-latest' if not private and override == 'ubuntu-latest' else (
-                        'sylphx-linux-standard-merge' if route.event == 'merge_group' else 'sylphx-linux-standard')
+                    expected = 'ubuntu-latest' if not private and override == 'ubuntu-latest' else 'sylphx-linux-standard'
                     self.assertEqual(route.errors, ())
                     self.assertEqual(route.values, {expected})
 
