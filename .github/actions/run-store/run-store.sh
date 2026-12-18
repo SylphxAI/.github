@@ -8,8 +8,8 @@
 #      BUILD_CACHE_URL, BUILD_CACHE_NETWORK, BUILD_CACHE_MAX_TIME (seconds for
 #      each token attempt, default 10), RUN_STORE_MAX_BYTES (default 1 GiB, the
 #      gateway's largest entry), RUN_STORE_RETRY_DELAY (backoff base seconds, default 2),
-#      RUN_STORE_REQUEST_BUDGET (total seconds: 600 for public GET, 300 for other transfers, 120 otherwise),
-#      RUN_STORE_REQUEST_ATTEMPTS (max attempts: 15 for public GET, 12 for cluster GET, 5 otherwise),
+#      RUN_STORE_REQUEST_BUDGET (total seconds: 600 for public GET and PUT, 300 for cluster GET, 120 otherwise),
+#      RUN_STORE_REQUEST_ATTEMPTS (max attempts: 15 for public GET and PUT, 12 for cluster GET, 5 otherwise),
 #      RUN_STORE_REQUEST_MAX_TIME (attempt seconds: 180 for GET/PUT, 30 for HEAD),
 #      RUN_STORE_STALL_TIME (GET low-speed window seconds, default 30),
 #      RUN_STORE_OIDC_MAX_TIME (OIDC attempt seconds, default 30),
@@ -237,8 +237,8 @@ request_entry() {
         attempts="${RUN_STORE_REQUEST_ATTEMPTS:-12}"
       fi
     else
-      budget="${RUN_STORE_REQUEST_BUDGET:-300}"
-      attempts="${RUN_STORE_REQUEST_ATTEMPTS:-5}"
+      budget="${RUN_STORE_REQUEST_BUDGET:-600}"
+      attempts="${RUN_STORE_REQUEST_ATTEMPTS:-15}"
     fi
   fi
   if [ "$method" = GET ]; then

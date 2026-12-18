@@ -380,9 +380,9 @@ class RunStoreTest(unittest.TestCase):
         source = self.dir / "upload.txt"
         source.write_text("payload")
         for index, (overrides, oidc, mint, transfer, head, control_budget, put_budget, get_budget, stall) in enumerate((
-            ({}, "30", "10", "180", "30", "120", "300", "600", "30"),
-            ({"RUN_STORE_OIDC_MAX_TIME": "45"}, "45", "10", "180", "30", "120", "300", "600", "30"),
-            ({"BUILD_CACHE_NETWORK": "cluster"}, "30", "10", "180", "30", "120", "300", "300", "30"),
+            ({}, "30", "10", "180", "30", "120", "600", "600", "30"),
+            ({"RUN_STORE_OIDC_MAX_TIME": "45"}, "45", "10", "180", "30", "120", "600", "600", "30"),
+            ({"BUILD_CACHE_NETWORK": "cluster"}, "30", "10", "180", "30", "120", "600", "300", "30"),
             ({"BUILD_CACHE_MAX_TIME": "7", "RUN_STORE_REQUEST_MAX_TIME": "17",
               "RUN_STORE_REQUEST_BUDGET": "42", "RUN_STORE_STALL_TIME": "3"},
              "30", "7", "17", "17", "42", "42", "42", "3"),
@@ -1038,7 +1038,7 @@ class RunStoreTest(unittest.TestCase):
         self.assertEqual(out["unavailable"], "true")
         self.assertIn("store unavailable", log)
         self.assertIn("curl exit 28", log)
-        self.assertRegex(log, r"network run-store-put: attempt=1/5 curl_exit=28 .*http_code=100 stop=retry")
+        self.assertRegex(log, r"network run-store-put: attempt=1/15 curl_exit=28 .*http_code=100 stop=retry")
         self.assertRegex(log, r"network run-store-put: .*curl_exit=28 .*stop=budget-exhausted")
         self.assertGreaterEqual(self.fake.continued_put_sizes.count(part_bytes), 2)
         puts = {path for method, path, _ in self.fake.requests if method == "PUT"}
@@ -1092,7 +1092,7 @@ class RunStoreTest(unittest.TestCase):
         rc, log, _ = self.run_store("put", "f", src, REQUIRED="false")
         self.assertEqual(rc, 1, log)
         self.assertIn("::error::run-store put f: could not store the bundle (HTTP 507 ", log)
-        self.assertEqual(sum(1 for r in self.fake.requests if r[0] == "PUT"), 5)
+        self.assertEqual(sum(1 for r in self.fake.requests if r[0] == "PUT"), 15)
 
     def test_protected_rerun_keeps_the_first_entry(self) -> None:
         src = self.dir / "f.txt"
