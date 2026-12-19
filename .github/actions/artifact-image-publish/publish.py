@@ -25,6 +25,8 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "_shared"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from federation_org import InvalidFederationOrg, exchange_document, read_federation_org
 from access_ready import ReadinessError, issued_subject, read_identity, wait_for_identity
 
 API = "https://api.sylphx.com"
@@ -234,6 +236,7 @@ def write_auth(directory, token, auth):
 
 class Access:
     def __init__(self, ci_name):
+        federation_org = read_federation_org()
         self.key = ""
         self.expiry = 0.0
         url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]
@@ -261,14 +264,11 @@ class Access:
                 + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]
             },
         )
-        token = oidc.get("value")
-        if not isinstance(token, str) or not token:
-            raise ValueError("GitHub OIDC response has no token")
         answer = json_request(
             API + "/v1/access/github/token",
             step="access-exchange",
             method="POST",
-            document={"name": ci_name, "token": token},
+            document=exchange_document(ci_name, oidc, federation_org),
         )
         key = answer.get("api_key")
         wait = answer.get("active_after_ms", 0)
@@ -806,7 +806,7 @@ def main():
         signal.signal(number, lambda signum, frame: sys.exit(128 + signum))
     try:
         run()
-    except (HttpFailure, ReadinessFailure) as error:
+    except (HttpFailure, ReadinessFailure, InvalidFederationOrg) as error:
         print(str(error), file=sys.stderr)
         return 1
     except (
