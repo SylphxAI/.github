@@ -50,11 +50,11 @@ fallback after the primary CDN attempts are exhausted. The fallback stays
 within the original deadline and must pass the same pinned checksum.
 API-only clients and object-store bucket/lifecycle mutations are outside this policy.
 
-Run-store GET/PUT use a 180-second attempt cap. The request budget, including
-retries and backoff, is 600 seconds for public GET (up to 15 attempts) and 300
-seconds for cluster GET (up to 12 attempts) and PUT (5 attempts). Only GET
-aborts below 1 byte/second for 30 seconds (`RUN_STORE_STALL_TIME`). HEAD uses
-the shared defaults; OIDC and token mint use the same 120-second budget and
+Run-store entry requests allow 5 seconds to connect and 120 seconds total,
+including retries and backoff. GET/PUT attempts are capped at 60 seconds
+(up to 15 attempts for public GET and PUT, 12 for cluster GET). Only GET
+aborts below 1 KiB/second for 15 seconds (`RUN_STORE_STALL_TIME`). HEAD uses
+30-second attempts; OIDC and token mint use the same 120-second budget and
 separate attempt limits of 30 seconds (`RUN_STORE_OIDC_MAX_TIME`) and 10 seconds
 (`BUILD_CACHE_MAX_TIME`). Explicit `RUN_STORE_REQUEST_BUDGET`,
 `RUN_STORE_REQUEST_ATTEMPTS` (GET/PUT/HEAD only),

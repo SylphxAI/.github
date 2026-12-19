@@ -243,14 +243,14 @@ headers, URLs and credentials are never printed. These diagnostics do not
 attribute an earlier 413 whose response metadata was not retained.
 
 Network requests use the [shared bounded retry policy](../.github/actions/_shared/network.md):
-at most five attempts per request by default (up to 15 for public GET and 12
+at most five attempts per request by default (up to 15 for PUT and public GET, 12
 for cluster GET, overridable up to 20 via `RUN_STORE_REQUEST_ATTEMPTS`), with
 capped exponential backoff, `Retry-After` compliance and jitter for transient
 transport errors, HTTP 429 and HTTP 5xx. HTTP 401, 403 and 404 are never
-retried. GET and PUT use a 180-second attempt cap. Public GET has a 600-second
-per-request retry budget so a slow first attempt does not truncate the next
-full attempt; cluster GET and all PUT requests retain 300 seconds. Only GET aborts below 1 byte/second for
-`RUN_STORE_STALL_TIME` seconds (default 30); a download can continue past the
+retried. Entry requests have a 5-second connect timeout. GET and PUT use a
+60-second attempt cap within a 120-second per-request budget including retries
+and sleeps. Only GET aborts below 1 KiB/second for `RUN_STORE_STALL_TIME`
+seconds (default 15); a download can continue past the
 stall window while making progress. PUT has no low-speed abort: the gateway
 can be silent after receiving the upload while it commits the entry, before
 sending the final response. HEAD and token requests retain a 120-second budget

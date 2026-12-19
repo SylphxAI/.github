@@ -357,11 +357,12 @@ class RunStoreTest(unittest.TestCase):
                 "        maximum = sys.argv[sys.argv.index('--max-time') + 1]\n"
                 "        budget = sys.argv[sys.argv.index('--budget') + 1]\n"
                 "        speed = ':'.join(sys.argv[sys.argv.index(opt) + 1] for opt in ('--speed-time', '--speed-limit')) if '--speed-time' in sys.argv else '-'\n"
+                "        connect = ':' + sys.argv[sys.argv.index('--connect-timeout') + 1] if '--connect-timeout' in sys.argv else ''\n"
                 "    except (ValueError, IndexError):\n"
                 "        pass\n"
                 "    else:\n"
                 "        with open(os.environ['RUN_STORE_TEST_TRACE'], 'a') as output:\n"
-                "            output.write(f'{label}:{maximum}:{budget}:{speed}\\n')\n"
+                "            output.write(f'{label}:{maximum}:{budget}:{speed}{connect}\\n')\n"
                 "os.execv(sys.executable, [sys.executable, *sys.argv[1:]])\n"
             )
             wrapper.chmod(0o755)
@@ -380,9 +381,9 @@ class RunStoreTest(unittest.TestCase):
         source = self.dir / "upload.txt"
         source.write_text("payload")
         for index, (overrides, oidc, mint, transfer, head, control_budget, put_budget, get_budget, stall) in enumerate((
-            ({}, "30", "10", "180", "30", "120", "600", "600", "30"),
-            ({"RUN_STORE_OIDC_MAX_TIME": "45"}, "45", "10", "180", "30", "120", "600", "600", "30"),
-            ({"BUILD_CACHE_NETWORK": "cluster"}, "30", "10", "180", "30", "120", "600", "300", "30"),
+            ({}, "30", "10", "60", "30", "120", "120", "120", "15"),
+            ({"RUN_STORE_OIDC_MAX_TIME": "45"}, "45", "10", "60", "30", "120", "120", "120", "15"),
+            ({"BUILD_CACHE_NETWORK": "cluster"}, "30", "10", "60", "30", "120", "120", "120", "15"),
             ({"BUILD_CACHE_MAX_TIME": "7", "RUN_STORE_REQUEST_MAX_TIME": "17",
               "RUN_STORE_REQUEST_BUDGET": "42", "RUN_STORE_STALL_TIME": "3"},
              "30", "7", "17", "17", "42", "42", "42", "3"),
@@ -395,7 +396,7 @@ class RunStoreTest(unittest.TestCase):
                 self.assertEqual(
                     trace.read_text().splitlines(),
                     [f"run-store-oidc:{oidc}:{control_budget}:-", f"run-store-mint:{mint}:{control_budget}:-",
-                     f"run-store-put:{transfer}:{put_budget}:-", f"run-store-head:{head}:{control_budget}:-"],
+                     f"run-store-put:{transfer}:{put_budget}:-:5", f"run-store-head:{head}:{control_budget}:-:5"],
                 )
                 trace.write_text("")
                 rc, log, out = self.run_store(
@@ -406,8 +407,8 @@ class RunStoreTest(unittest.TestCase):
                 self.assertEqual(
                     trace.read_text().splitlines(),
                     [f"run-store-oidc:{oidc}:{control_budget}:-", f"run-store-mint:{mint}:{control_budget}:-",
-                     f"run-store-get:{transfer}:{get_budget}:{stall}:1",
-                     f"run-store-get:{transfer}:{get_budget}:{stall}:1"],
+                     f"run-store-get:{transfer}:{get_budget}:{stall}:1024:5",
+                     f"run-store-get:{transfer}:{get_budget}:{stall}:1024:5"],
                 )
 
     def test_invalid_oidc_deadlines_fall_back_to_thirty_seconds(self) -> None:
@@ -989,10 +990,15 @@ class RunStoreTest(unittest.TestCase):
         src.write_text("payload")
         self.assertEqual(self.run_store("put", "many-503", src)[0], 0)
         self.fake.get_replies = [503] * 7
-        rc, log, out = self.run_store("get", "many-503", self.dir / "d")
+        rc, log, out = self.run_store("get", "many-503", self.dir / "d", RUN_STORE_RETRY_DELAY="0.01")
         self.assertEqual(rc, 0, log)
         self.assertEqual(out["found"], "true")
         self.assertIn("attempt=7/15", log)
+        delays = [float(line.split("retry_in=")[1][:-1]) for line in log.splitlines() if "stop=retry " in line]
+        self.assertEqual(len(delays), 7, log)
+        for attempt, delay in enumerate(delays):
+            base = 0.01 * 2 ** attempt
+            self.assertTrue(base <= delay <= base * 1.25, log)
 
     def test_put_part_survives_silent_commit_after_continue(self) -> None:
         # A part over 1 MiB makes system curl send Expect: 100-continue.

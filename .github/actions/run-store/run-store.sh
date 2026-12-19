@@ -8,10 +8,10 @@
 #      BUILD_CACHE_URL, BUILD_CACHE_NETWORK, BUILD_CACHE_MAX_TIME (seconds for
 #      each token attempt, default 10), RUN_STORE_MAX_BYTES (default 1 GiB, the
 #      gateway's largest entry), RUN_STORE_RETRY_DELAY (backoff base seconds, default 2),
-#      RUN_STORE_REQUEST_BUDGET (total seconds: 600 for public GET and PUT, 300 for cluster GET, 120 otherwise),
+#      RUN_STORE_REQUEST_BUDGET (total seconds per request, default 120),
 #      RUN_STORE_REQUEST_ATTEMPTS (max attempts: 15 for public GET and PUT, 12 for cluster GET, 5 otherwise),
-#      RUN_STORE_REQUEST_MAX_TIME (attempt seconds: 180 for GET/PUT, 30 for HEAD),
-#      RUN_STORE_STALL_TIME (GET low-speed window seconds, default 30),
+#      RUN_STORE_REQUEST_MAX_TIME (attempt seconds: 60 for GET/PUT, 30 for HEAD),
+#      RUN_STORE_STALL_TIME (GET low-speed window seconds, default 15),
 #      RUN_STORE_OIDC_MAX_TIME (OIDC attempt seconds, default 30),
 #      ACTIONS_ID_TOKEN_REQUEST_URL, ACTIONS_ID_TOKEN_REQUEST_TOKEN,
 #      GITHUB_OUTPUT, RUNNER_TEMP.
@@ -220,33 +220,25 @@ if [ "$MODE" = get ] || [ -n "$retention_days" ]; then entry="$api/v1/retained/$
 request_entry() {
   local method="$1" dest="$2" context="$3" c rc=0 max budget attempts stall
   shift 3
+  # The shared retry deadline includes all attempts, backoff and Retry-After.
+  budget="${RUN_STORE_REQUEST_BUDGET:-120}"
   if [ "$method" = HEAD ]; then
     max="${RUN_STORE_REQUEST_MAX_TIME:-30}"
-    budget="${RUN_STORE_REQUEST_BUDGET:-120}"
     attempts="${RUN_STORE_REQUEST_ATTEMPTS:-5}"
   else
-    max="${RUN_STORE_REQUEST_MAX_TIME:-180}"
-    # Allow multiple full attempts on GET transfers so Retry-After waits across
-    # transient object-store breaker cycles can still use the request budget.
-    if [ "$method" = GET ]; then
-      if [ "$transfer_network" = public ]; then
-        budget="${RUN_STORE_REQUEST_BUDGET:-600}"
-        attempts="${RUN_STORE_REQUEST_ATTEMPTS:-15}"
-      else
-        budget="${RUN_STORE_REQUEST_BUDGET:-300}"
-        attempts="${RUN_STORE_REQUEST_ATTEMPTS:-12}"
-      fi
+    max="${RUN_STORE_REQUEST_MAX_TIME:-60}"
+    if [ "$method" = GET ] && [ "$transfer_network" = cluster ]; then
+      attempts="${RUN_STORE_REQUEST_ATTEMPTS:-12}"
     else
-      budget="${RUN_STORE_REQUEST_BUDGET:-600}"
       attempts="${RUN_STORE_REQUEST_ATTEMPTS:-15}"
     fi
   fi
   if [ "$method" = GET ]; then
     # Only streaming downloads should use the low-speed window. A PUT can
     # go quiet after 100 Continue while the gateway commits the uploaded body.
-    stall="${RUN_STORE_STALL_TIME:-30}"
-    [[ "$stall" =~ ^[1-9][0-9]{0,2}$ ]] || stall=30
-    set -- --speed-time "$stall" --speed-limit 1 "$@"
+    stall="${RUN_STORE_STALL_TIME:-15}"
+    [[ "$stall" =~ ^[1-9][0-9]{0,2}$ ]] || stall=15
+    set -- --speed-time "$stall" --speed-limit 1024 "$@"
   fi
   if [ "$method" = PUT ] && [ -n "$retention_days" ]; then
     # The root commits last. Pieces get an extra day, and the root receipt
@@ -260,7 +252,7 @@ request_entry() {
   fi
   c="$(printf 'header = "Authorization: Bearer %s"\n' "$token" \
     | http_request "run-store-$(printf '%s' "$method" | tr '[:upper:]' '[:lower:]')" "$max" "$budget" --attempts "$attempts" \
-      -K - -X "$method" --connect-timeout 20 \
+      -K - -X "$method" --connect-timeout 5 \
       -D "$work/headers" -o "$dest" "$@" "$entry")" || rc=$?
   [[ "$c" =~ ^[0-9]{3}$ ]] || c=000
   case "$rc:$c" in
