@@ -31,6 +31,10 @@ WORKFLOW_LINT_RULES=artifact-retention python3 path/to/workflow-lint/contract.py
 
 With full lint selected, the contract scans `.github/workflows/*.yml` and `*.yaml` in the checkout:
 
+- Workflow and job concurrency groups (including shorthand) must not use
+  `github.run_id`, `github.run_attempt`, `github.run_number` or `github.sha`, even in
+  report-only mode. Group by workflow and ref or PR number instead so a new
+  commit can supersede an earlier run.
 - Every executable job declares `timeout-minutes`. A reusable-workflow call
   job cannot have this field under GitHub's schema; check the called workflow's
   executable jobs instead.

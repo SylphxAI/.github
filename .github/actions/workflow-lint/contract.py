@@ -26,6 +26,7 @@ from typing import NamedTuple
 
 import yaml
 
+from concurrency_group import scan_concurrency_group
 from perf_gate import delivered, excludes_pre_merge, _strip_comment
 from expected_checks import DECLARATION, check_declaration
 
@@ -296,10 +297,6 @@ def scan_direct_trunk_concurrency(file, document, add):
     conc = fields(conc_node)
     if not conc or "cancel-in-progress" not in conc:
         return
-    group = scalar(conc.get("group"))
-    # Per-run-id groups do not serialize trunk pushes against each other.
-    if "github.run_id" in group and "github.ref" not in group:
-        return
     cancel_node = conc["cancel-in-progress"]
     cancel_raw = scalar(cancel_node).strip()
     # R3: pending pushes can coalesce, but active main verification must finish.
@@ -385,9 +382,11 @@ def scan_workflow(file, text, evaluations=None, *, artifact_ci_caller=False):
         findings.append(Finding(file, node.start_mark.line + 1, problem, blocking))
 
     scan_direct_trunk_concurrency(file, document, add)
+    scan_concurrency_group(fields(document).get("concurrency"), "workflow", add)
 
     for name, node in jobs.items():
         job = fields(node)
+        scan_concurrency_group(job.get("concurrency"), f"job {name}", add)
         routes = [e for e in evaluations if e.job == name and
                   e.file == file.removeprefix('.github/workflows/')]
         scan_io_job(document, name, node, add, routes)

@@ -68,14 +68,13 @@ class MetadataEvents(unittest.TestCase):
             # fork's common branch name or the trunk's branch name.
             self.assertIn('github.event.pull_request.number || github.event.inputs.code-pr', group)
             self.assertIn("format('pr-{0}'", group)
-            self.assertIn("format('run-{0}', github.run_id)" if path == CODE[0] else
-                          "format('{0}-{1}', github.event_name, github.ref)", group)
+            self.assertIn("format('{0}-{1}', github.event_name, github.ref)", group)
             self.assertNotIn('github.head_ref', group)
         for path in METADATA:
             concurrency = document(path)['concurrency']
-            # A base edit has a unique run key: subsequent text edits cannot
+            # A base edit has a separate PR key: subsequent text edits cannot
             # replace it while pending or cancel it after dispatch starts.
-            self.assertIn("github.event.changes.base && format('base-{0}', github.run_id)",
+            self.assertIn("github.event.changes.base && format('base-{0}', github.event.pull_request.number)",
                           concurrency['group'])
             self.assertEqual(concurrency['cancel-in-progress'],
                              "${{ github.event_name == 'pull_request' }}")
