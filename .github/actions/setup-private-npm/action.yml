@@ -1,0 +1,21 @@
+name: setup-private-npm
+description: Configure scoped package reads for Bun, npm and pnpm on an ephemeral runner.
+inputs:
+  scope:
+    description: npm organization scope including the leading at sign.
+    default: '@sylphxai'
+  registry-url:
+    description: HTTPS registry base URL.
+    default: 'https://npm.pkg.github.com'
+  token:
+    description: Read-only package token for the selected registry.
+    default: '${{ github.token }}'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PRIVATE_NPM_SCOPE: ${{ inputs.scope }}
+        PRIVATE_NPM_REGISTRY: ${{ inputs.registry-url }}
+        PRIVATE_NPM_TOKEN: ${{ inputs.token }}
+      run: python3 -I "$GITHUB_ACTION_PATH/setup.py"
