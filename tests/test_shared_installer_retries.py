@@ -73,10 +73,14 @@ class Endpoint:
         self.server.server_close()
 
 
+GITLEAKS_BINARY = b"synthetic executable bytes"
+GITLEAKS_DIGEST = hashlib.sha256(GITLEAKS_BINARY).hexdigest()
+
+
 def gitleaks_archive():
     output = io.BytesIO()
     with tarfile.open(fileobj=output, mode="w:gz") as archive:
-        body = b"synthetic executable bytes"
+        body = GITLEAKS_BINARY
         member = tarfile.TarInfo("gitleaks")
         member.size = len(body)
         archive.addfile(member, io.BytesIO(body))
@@ -146,6 +150,9 @@ class InstallerRetryTests(unittest.TestCase):
         self.assertIn("stop=budget-exhausted", log.getvalue())
         self.assert_redacted(log)
 
+    # Exercise the download path even on runners with a valid pre-baked gitleaks.
+    # Keep the real binary verifier active, but pin the fixture's executable bytes.
+    @patch.dict(secret.BINARY_CHECKSUMS, x86_64=GITLEAKS_DIGEST)
     def test_gitleaks_retries_and_still_checks_the_archive_digest(self):
         archive, binary = gitleaks_archive()
         path = f"/gitleaks/gitleaks/releases/download/v{secret.VERSION}/gitleaks_{secret.VERSION}_linux_x64.tar.gz"
@@ -166,6 +173,7 @@ class InstallerRetryTests(unittest.TestCase):
         self.assertEqual(log.getvalue().count("stop=retry"), 2)
         self.assert_redacted(log)
 
+    @patch.dict(secret.BINARY_CHECKSUMS, x86_64=GITLEAKS_DIGEST)
     def test_gitleaks_permanent_refusal_is_not_retried_or_installed(self):
         for code in (401, 403, 404):
             with self.subTest(code=code):

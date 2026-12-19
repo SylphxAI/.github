@@ -376,12 +376,12 @@ class ConformantTest(unittest.TestCase):
         pins = audit.uses_refs((STARTERS / "red-main.yml").read_text(), r"\.github/workflows/red-main\.yml")
         self.assertEqual(len(pins), 1, pins)
         self.assertEqual(pins, ["main"])
-        # New starters can adopt a fix before it becomes mandatory for existing callers.
         result = subprocess.run(
             ["git", "merge-base", "--is-ancestor", FLOOR, "HEAD"],
             cwd=ROOT, capture_output=True, text=True,
         )
-        self.assertEqual(result.returncode, 0, f"{pins[0]} must meet floor {FLOOR}: {result.stderr}")
+        self.assertEqual(result.returncode, 0, f"{pins[0]} must meet floor {FLOOR}: {result.stderr}"
+                         " (requires full history; for shallow clones run git fetch --unshallow)")
 
     def test_tenant_organization_notify_is_conformant(self) -> None:
         self.assertEqual(failing(run_rows(conformant("Cubeage", on_red="notify"))), set())
