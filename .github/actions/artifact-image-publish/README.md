@@ -10,7 +10,10 @@ contacting Access or publishing anything.
 
 The only destination input is the canonical `project` resource name. The
 action exchanges the job's GitHub OIDC token, with audience `sylphx-access`, at
-`POST https://api.sylphx.com/v1/access/github/token` using `ci-name`. It calls
+`POST https://api.sylphx.com/v1/access/github/token` using `ci-name`.
+For an org-stored policy, also set `federation-org` to the raw org ID (without
+`orgs/`). This selects only that org's policies, with no static fallback.
+Omit it or leave it empty for a static manifest declaration. The action calls
 `POST /v1/{project}/artifacts:prepareUpload` for two unique upload references.
 Runtime and evidence use the same server-selected `<org>/<project>-image`
 repository. No registry name, repository, API key, or internal credential is

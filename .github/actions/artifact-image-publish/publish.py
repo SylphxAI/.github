@@ -232,8 +232,16 @@ def write_auth(directory, token, auth):
             json.dump(value, stream)
 
 
+class InvalidFederationOrg(ValueError):
+    def __init__(self):
+        super().__init__("federation-org must be a raw org ID (org_...) without slashes or whitespace")
+
+
 class Access:
     def __init__(self, ci_name):
+        federation_org = os.environ.get("INPUT_FEDERATION_ORG", "")
+        if federation_org and not re.fullmatch(r"org_[a-z0-9]+", federation_org):
+            raise InvalidFederationOrg()
         self.key = ""
         self.expiry = 0.0
         url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]
@@ -264,11 +272,14 @@ class Access:
         token = oidc.get("value")
         if not isinstance(token, str) or not token:
             raise ValueError("GitHub OIDC response has no token")
+        document = {"name": ci_name, "token": token}
+        if federation_org:
+            document["org"] = federation_org
         answer = json_request(
             API + "/v1/access/github/token",
             step="access-exchange",
             method="POST",
-            document={"name": ci_name, "token": token},
+            document=document,
         )
         key = answer.get("api_key")
         wait = answer.get("active_after_ms", 0)
@@ -806,7 +817,7 @@ def main():
         signal.signal(number, lambda signum, frame: sys.exit(128 + signum))
     try:
         run()
-    except (HttpFailure, ReadinessFailure) as error:
+    except (HttpFailure, ReadinessFailure, InvalidFederationOrg) as error:
         print(str(error), file=sys.stderr)
         return 1
     except (

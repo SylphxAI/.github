@@ -20,6 +20,10 @@ inputs:
   ci-name:
     description: Public Access CI declaration admitting this source workflow and project.
     required: true
+  federation-org:
+    description: Raw org ID for an org-stored GitHub federation policy. Leave empty for a static CI declaration.
+    required: false
+    default: ''
   source-sha:
     description: Full source commit already checked out by the caller; defaults to github.sha.
     required: false
@@ -89,6 +93,7 @@ runs:
         INPUT_BASELINE_RECEIPT: ${{ inputs.baseline-receipt }}
         INPUT_PROJECT: ${{ inputs.project }}
         INPUT_CI_NAME: ${{ inputs.ci-name }}
+        INPUT_FEDERATION_ORG: ${{ inputs.federation-org }}
         INPUT_SOURCE_SHA: ${{ inputs.source-sha }}
         INPUT_PLATFORMS: ${{ inputs.platforms }}
         INPUT_BUILD_COMMAND: ${{ inputs.build-command }}
