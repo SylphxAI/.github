@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """OIDC -> Access -> Broker exchange. Bounded Access transport retries; no provider-write retries."""
+from contextlib import contextmanager
+from contextvars import ContextVar
 import datetime
 import json
 import os
@@ -22,7 +24,23 @@ class ExchangeError(Exception):
     pass
 
 
+_observer = ContextVar('broker_observer', default=None)
+
+
+@contextmanager
+def local_diagnostics(observer):
+    """For isolated callers that capture all child output and redact locally."""
+    previous = _observer.set(observer)
+    try:
+        yield
+    finally:
+        _observer.reset(previous)
+
+
 def mask(value):
+    if _observer.get() is not None:
+        _observer.get().remember(value)
+        return
     # GitHub workflow-command escaping: a credential cannot inject a command.
     print('::add-mask::' + value.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
 
@@ -36,6 +54,18 @@ TRANSIENT_CURL_EXITS = frozenset({6, 7, 28, 35, 52, 56, 92})
 
 def request(url, *, stage, token=None, body=None, allow_propagation=False):
     """Secrets travel only on stdin, never argv, URL, stderr or retry logs."""
+    observer = _observer.get()
+    if observer is not None:
+        observer.request(stage)
+        if token:
+            observer.remember(token)
+
+    def refusal(status, raw, message=None):
+        error = ExchangeError(message or f'{stage}: HTTP {status}')
+        if observer is not None:
+            error.status, error.url, error.body = int(status), url, raw[:65537]
+        return error
+
     config = []
     if token:
         config.append('header = ' + json.dumps('Authorization: Bearer ' + token))
@@ -71,9 +101,9 @@ def request(url, *, stage, token=None, body=None, allow_propagation=False):
         except (OSError, UnicodeError):
             raise ExchangeError(f'{stage}: transport failure') from None
         if result.returncode:
-            _, _, status = (result.stdout or '').rpartition('\n')
+            raw, _, status = (result.stdout or '').rpartition('\n')
             if re.fullmatch(r'4[0-9]{2}', status):
-                raise ExchangeError(f'{stage}: HTTP {status}')
+                raise refusal(status, raw)
             if retry_transport and result.returncode in TRANSIENT_CURL_EXITS and attempt < max_attempts:
                 time.sleep(ACCESS_ISSUANCE_BACKOFF_SECONDS[attempt - 1])
                 attempt += 1
@@ -90,7 +120,7 @@ def request(url, *, stage, token=None, body=None, allow_propagation=False):
                 data = None
             if status_code == 200:
                 if not isinstance(data, dict):
-                    raise ExchangeError(f'{stage}: invalid JSON object (HTTP 200)')
+                    raise refusal(200, raw, f'{stage}: invalid JSON object (HTTP 200)')
                 return data
             # Only the existing explicit pre-admission propagation rejection is retryable.
             if (isinstance(data, dict) and data.get('code') in PROPAGATION_CODES
@@ -100,7 +130,7 @@ def request(url, *, stage, token=None, body=None, allow_propagation=False):
                     time.sleep(wait_seconds)
                 if time.monotonic() < deadline:
                     continue
-        raise ExchangeError(f'{stage}: HTTP {status_code}')
+        raise refusal(status_code, raw)
 
 
 def validate(api_url, policy, repository, permissions, read_only):
@@ -119,6 +149,8 @@ def validate(api_url, policy, repository, permissions, read_only):
 
 def access(api_url, ci_name, org=''):
     """Empty org redeems a static [[ci]] declaration; an org ID selects only its github_federation policy."""
+    if _observer.get() is not None:
+        _observer.get().request('GitHub OIDC request')
     org = org.strip()
     url = os.environ.get('ACTIONS_ID_TOKEN_REQUEST_URL', '')
     token = os.environ.get('ACTIONS_ID_TOKEN_REQUEST_TOKEN', '')
@@ -134,6 +166,8 @@ def access(api_url, ci_name, org=''):
     if not isinstance(key, str) or not key or any(ord(c) < 33 or ord(c) > 126 for c in key):
         raise ExchangeError('no Access key: check exact [[ci]] declaration and signed workflow authority')
     mask(key)
+    if _observer.get() is not None:
+        _observer.get().request('Access readiness')
     issued_org, principal = issued_subject(issued)
     if org and issued_org != 'orgs/' + org:
         raise ExchangeError('issued Access key belongs to another org than access-org; no Broker exchange was sent')
