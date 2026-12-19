@@ -194,7 +194,16 @@ jobs:
             export RUSTUP_HOME="$RUNNER_TEMP/rustup-home"
             mkdir -p "$RUSTUP_HOME"
             echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
-            if ! command -v rustup >/dev/null 2>&1 && [ -x /usr/local/bin/rustup-init ]; then
+            # A missing toolchain does not mean rustup itself is missing.
+            if rustup_bin="$(command -v rustup)"; then
+              echo "using installed rustup: $rustup_bin"
+            elif [ -x /opt/cargo/bin/rustup ]; then
+              export PATH="/opt/cargo/bin:$PATH"
+              echo /opt/cargo/bin >> "$GITHUB_PATH"
+            elif [ -x "$HOME/.cargo/bin/rustup" ]; then
+              export PATH="$HOME/.cargo/bin:$PATH"
+              echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            elif [ -x /usr/local/bin/rustup-init ]; then
               /usr/local/bin/rustup-init --default-toolchain none --profile minimal -y --no-modify-path
             else
               curl --proto '=https' --tlsv1.2 --retry 10 --retry-connrefused -sSfL https://sh.rustup.rs \

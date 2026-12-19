@@ -123,9 +123,10 @@ class ToolchainSelectionTest(unittest.TestCase):
     """The toolchain step honours a rust-toolchain file and falls back to stable
     (a tenant repository without one failed: "no default is configured")."""
 
-    def run_step(self, with_file: bool) -> list[str]:
+    def run_step(self, with_file: bool, job_name: str = "check") -> list[str]:
         import os, subprocess, tempfile, yaml
-        job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["check"]
+        workflow = WORKFLOW if job_name == "check" else WORKFLOW.with_name("rust-ci.yml")
+        job = yaml.safe_load(workflow.read_text())["jobs"][job_name]
         script = next(s["run"] for s in job["steps"] if s.get("name") == "Rust toolchain")
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp, "repo"); (root / "ws").mkdir(parents=True)
@@ -133,15 +134,21 @@ class ToolchainSelectionTest(unittest.TestCase):
                 (root / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "1.90.0"\n')
             fake = pathlib.Path(tmp, "bin"); fake.mkdir()
             log = pathlib.Path(tmp, "log")
-            (fake / "curl").write_text("#!/bin/sh\necho 'exit 0'\n")
+            (fake / "curl").write_text("#!/bin/sh\nexit 99\n")
             (fake / "rustup").write_text(f'#!/bin/sh\necho "$*" >> {log}\n[ "$1 $2" = "show active-toolchain" ] && echo "1.90.0-x86_64 (overridden)"\nexit 0\n')
             (fake / "cargo").write_text("#!/bin/sh\necho cargo\n")
             for f in fake.iterdir(): f.chmod(0o755)
             env = dict(os.environ, PATH=f"{fake}:{os.environ['PATH']}", RUNNER_TEMP=tmp,
                        GITHUB_ENV=str(pathlib.Path(tmp, "env")), GITHUB_PATH=str(pathlib.Path(tmp, "path")),
-                       GITHUB_WORKSPACE=str(root), IN_WORKSPACE="ws")
+                       GITHUB_WORKSPACE=str(root), IN_WORKSPACE="ws", IN_TOOLCHAIN="")
             subprocess.run(["bash", "-c", script], cwd=root, env=env, check=True, capture_output=True)
             return log.read_text().splitlines()
+
+    def test_ci_reuses_rustup_on_toolchain_miss(self) -> None:
+        calls = self.run_step(with_file=True, job_name="rust")
+        self.assertIn("toolchain install", calls)
+        self.assertIn("default 1.90.0-x86_64", calls)
+        self.assertIn("component add clippy rustfmt", calls)
 
     def test_pinned_file_is_installed(self) -> None:
         calls = self.run_step(with_file=True)
