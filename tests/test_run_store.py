@@ -393,23 +393,17 @@ class RunStoreTest(unittest.TestCase):
                 name = f"separate-deadlines-{index}"
                 rc, log, _ = self.run_store("put", name, source, RUN_STORE_TEST_TRACE=str(trace), **overrides)
                 self.assertEqual(rc, 0, log)
-                self.assertEqual(
-                    trace.read_text().splitlines(),
-                    [f"run-store-oidc:{oidc}:{control_budget}:-", f"run-store-mint:{mint}:{control_budget}:-",
-                     f"run-store-put:{transfer}:{put_budget}:-:5", f"run-store-head:{head}:{control_budget}:-:5"],
-                )
+                control = [f"run-store-oidc:{oidc}:{control_budget}:-", f"run-store-mint:{mint}:{control_budget}:-"]
+                put = [f"run-store-put:{transfer}:{put_budget}:-:5", f"run-store-head:{head}:{control_budget}:-:5"]
+                self.assertEqual(trace.read_text().splitlines(), control + put)
                 trace.write_text("")
                 rc, log, out = self.run_store(
                     "get", name, self.dir / f"download-{index}", RUN_STORE_TEST_TRACE=str(trace), **overrides
                 )
                 self.assertEqual(rc, 0, log)
                 self.assertEqual(out["found"], "true")
-                self.assertEqual(
-                    trace.read_text().splitlines(),
-                    [f"run-store-oidc:{oidc}:{control_budget}:-", f"run-store-mint:{mint}:{control_budget}:-",
-                     f"run-store-get:{transfer}:{get_budget}:{stall}:1024:5",
-                     f"run-store-get:{transfer}:{get_budget}:{stall}:1024:5"],
-                )
+                get = f"run-store-get:{transfer}:{get_budget}:{stall}:1024:5"
+                self.assertEqual(trace.read_text().splitlines(), control + [get, get])
 
     def test_invalid_oidc_deadlines_fall_back_to_thirty_seconds(self) -> None:
         source = self.dir / "upload.txt"
