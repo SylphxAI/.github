@@ -46,8 +46,10 @@ class FetchTests(unittest.TestCase):
 
     def check(self, stage, kind, expected):
         out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), self.assertRaises(Exception):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), self.assertRaises(Exception) as caught:
             fetcher.fetch(self.env.copy())
+        if stage == 'grant_revoke':
+            self.assertIs(caught.exception, self.revoke.side_effect)
         self.assertEqual(out.getvalue(), '')
         log = err.getvalue()
         self.assertNotIn('Canary', log)
@@ -79,6 +81,7 @@ class FetchTests(unittest.TestCase):
             opener.return_value.open.side_effect = failure(401)
             log = self.check('fetch_index', 'HTTPError', 'status=401 url=host/path/[REDACTED]')
             self.assertIn('code=denied message=policy mismatch', log)
+            self.assertTrue(opener.return_value.open.side_effect.closed)
             self.revoke.assert_called_once_with(GRANT)
 
     def cargo(self, error):
@@ -118,6 +121,23 @@ class FetchTests(unittest.TestCase):
         self.revoke.side_effect = HTTPError('https://host/path?queryCanary', 502, 'reasonCanary', {},
                                            io.BytesIO(b'<html>opaqueCanary</html>'))
         log = self.check('grant_revoke', 'HTTPError', 'status=502 url=host/path')
+        self.assertEqual(len(log.splitlines()), 1)
+        self.assertTrue(self.revoke.side_effect.closed)
+
+    def test_failed_response_read_and_close_preserve_the_original_error(self):
+        class BrokenBody(io.BytesIO):
+            def read(self, *args):
+                raise OSError("readCanary")
+
+            def close(self):
+                super().close()
+                raise OSError("closeCanary")
+
+        body = BrokenBody()
+        self.cargo(None)
+        self.revoke.side_effect = HTTPError('https://host/path', 503, 'reasonCanary', {}, body)
+        log = self.check('grant_revoke', 'HTTPError', 'status=503 url=host/path')
+        self.assertTrue(body.closed)
         self.assertEqual(len(log.splitlines()), 1)
 
     def test_all_grants_revoked_in_reverse_order(self):

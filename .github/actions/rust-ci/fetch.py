@@ -103,6 +103,11 @@ class Diagnostics:
                 line += self.http(exc)
         except Exception:
             pass  # Never let malformed diagnostics replace the original failure.
+        finally:
+            # HTTPError owns a response. Implicit cleanup can log its unredacted reason.
+            if isinstance(exc, HTTPError):
+                with contextlib.suppress(Exception):
+                    exc.close()
         print(line, file=sys.stderr)
 
     @contextlib.contextmanager
