@@ -53,6 +53,7 @@ CLEAN_CUT = "org:rulings/de-glue-clean-cut-mandate"
 CONVERGENCE_CATEGORIES = frozenset({"migration-config", "migration-package", "sqlite-runtime", "web-runtime"})
 SHADOW_INSTRUCTION_CATEGORY = "shadow-instruction-file"
 SHADOW_INSTRUCTION_NAMES = {"agents.md", "claude.md"}
+MAX_ROOT_AGENTS_MD_LINES = 120
 SHADOW_INSTRUCTION_FIXTURE_DIRS = {"fixtures", "__fixtures__", "testdata"}
 RATCHET_FIXTURE_DIRS = SHADOW_INSTRUCTION_FIXTURE_DIRS | {"test", "tests", "__tests__", "docs"}
 TEST_FILENAME = re.compile(r"^test_|[._-](?:test|spec)\.", re.I)
@@ -956,6 +957,10 @@ def shadow_instruction_paths(tree) -> set[str]:
     for path in tree.entries():
         *directories, name = path.split("/")
         if name.lower() in SHADOW_INSTRUCTION_NAMES and SHADOW_INSTRUCTION_FIXTURE_DIRS.isdisjoint(directories):
+            if not directories and name == "AGENTS.md":
+                content = tree.read(path)
+                if content is not None and len(content.splitlines()) <= MAX_ROOT_AGENTS_MD_LINES:
+                    continue
             paths.add(path)
     return paths
 
