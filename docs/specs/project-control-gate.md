@@ -4,9 +4,9 @@
 
 **Retired for GroundAtlas product dogfood** (2026-07-18).
 
-Per-repo GroundAtlas package/action dogfood is no longer required. Capability
-home: Sylphx Enact **Repository Ingestion**
-([current specification](https://github.com/SylphxAI/enact/blob/main/docs/specs/repository-ingestion.md)).
+Per-repo GroundAtlas package/action dogfood is no longer required. The
+[former repository ingestion specification](https://github.com/SylphxAI/enact/blob/main/docs/specs/repository-ingestion.md)
+is archived.
 
 Residual local validation (non-GA) lives in
 `.github/workflows/project-control.yml`.

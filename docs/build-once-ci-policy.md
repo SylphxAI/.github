@@ -5,16 +5,24 @@
 
 Do not invent alternate ADR filenames (e.g. `ADR-01KYTNAGENTFASTTRUNK01`).
 
-## One sentence
+## Internal development
 
-Internal agents land small batches on **direct-trunk**. Repository CI verifies **source correctness only**. Platform builds the **production artifact once**. CI and build run **in parallel**. Deploy promotes the **same immutable digest**.
+Internal agents submit small changes directly to trunk. Verify affected inputs
+against the current base before submission. If another writer advanced trunk,
+reapply the change to the new base and recheck affected inputs. Preserve branch
+protections. Use deterministic evidence for routine internal admission without waiting
+for a PR, human approval or a model review. External contributions keep their PR checks.
+
+Use one authoritative writer per repository. During a forge migration, confirm
+the last accepted revision and fence the previous writer before admitting writes
+on the new one. Mirror delivery must never start a second build.
 
 ## Authority
 
 | Scope | Authority |
 | --- | --- |
-| Work / claim / review / progress | Enact |
-| Source history / commit / PR | Git / forge |
+| Task, claim, acceptance criteria and progress | Spiron |
+| Source history, exact revision and trunk admission | Authoritative forge |
 | Source correctness | Repository CI |
 | Production packaging | **Sylphx Platform only** |
 | Deploy / health / rollback | Sylphx Platform |
@@ -33,47 +41,62 @@ Aggregate source verdict: `source-ci/pass`.
 | Lane | Scope |
 | --- | --- |
 | Local / pre-commit | fast affected checks only (p95 &lt; 2 min) |
-| Internal `main` push | formal source CI once + Platform build once (parallel) |
+| Selected `main` revision | One source CI run and one Platform build in parallel |
 | External PR | presubmit source feedback only |
 | Scheduled / postsubmit | full matrix, fuzz, deep security, perf, broad E2E — non-blocking |
 
-## Concurrency (mandatory fleet standard)
+## Concurrency
 
-**Do not** use `github.sha` in concurrency groups.  
-**Do not** add a `free-runners` (or any API cancel-superseded-main) job.
+On GitHub, use one stable group per workflow and branch for push events.
+Keep PR feedback separate. This example applies to a source workflow with
+push and pull request triggers.
 
 ```yaml
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened]
 concurrency:
-  group: ci-${{ github.workflow }}-${{
-    github.event.pull_request.number || github.ref
-  }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 ```
 
-| Event | Cancels |
-| --- | --- |
-| New commit on same PR | Previous PR CI for that PR |
-| New push to `main` | Previous `main` CI for that workflow |
-| Unrelated PR | Nothing (different group) |
+A push starts immediately when idle. Under load, let the active run finish and
+keep a single [pending run](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
+A new push replaces the pending run. Avoid a polling job or a per-commit group.
+Compare the selected revision with the last authenticated successful ancestor.
+Cover every intervening change, even if its own run never started. Without a
+trustworthy baseline, run every lane. Reconcile against the current trunk tip
+before promotion because workflow arrival order can differ from commit order.
 
-`github.ref` on `push` is `refs/heads/main`, so tip supersession is native—no custom free-runners controller.
-
-Trunk self-heal: Enterprise True Direct-Trunk (`SylphxAI/.github` `red-main.yml`) is enabled by default (`merge = "direct"`, `on_red = "revert"` -> 120s direct auto-revert onto `main` on confirmed deterministic failures; zero merge queue, zero per-repo `[ci]` override required).
+Repositories calling [red-main](../.github/workflows/red-main.yml) inherit
+`merge = "direct"` and `on_red = "revert"`. The handler checks that a confirmed
+failure still applies before attempting a direct revert within its 120-second
+default deadline. An unavailable write path leaves recovery outstanding.
 
 ## Platform
 
 - One production build per SHA → OCI digest  
 - Artifact smoke on that digest  
 - Promote same digest across environments (build once, deploy many)  
-- After Verification: CI success ∧ build ready ∧ artifact smoke → deploy that digest  
+- Require source and artifact evidence for that revision and digest before promotion.
 
 ## Agent occupancy
 
-After source lands: checkpoint exact SHA → `work.defer` for CI/build/deploy → release claim/Run. Do not babysit delivery in-session.
+Record the immutable revision and a durable task reference before releasing
+the worker. Reconcile CI, delivery and runtime evidence by revision and digest
+on receipt. Deduplicate replayed events. A task requesting admission can close
+on a verified trunk receipt. A production fix also requires a matching release
+and evidence that the affected operation now succeeds. These are engineering
+acceptance criteria. Other task types supply their own criteria.
 
 ## Template
 
-See [ci-template.md](ci-template.md) and the starters in [workflow-templates/](../workflow-templates/).
+The [PR starter](../workflow-templates/ci-fast-path.yml) covers presubmit
+feedback. Internal direct pushes need a trunk producer, for example the
+[push trigger in the Rust starter](../workflow-templates/rust-ci.yml).
+Keep a single producer when adapting the [CI template](ci-template.md).
 
 ## Allowed exceptions
 

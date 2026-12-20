@@ -38,7 +38,11 @@ for deploy and release workflows so bursts cannot starve production.
 
 ## Triggers
 
-Code CI uses `pull_request: types: [opened, synchronize, reopened]`,
+Internal changes follow the [direct-trunk policy](build-once-ci-policy.md).
+Keep one formal push workflow for the trunk revision. The PR starter covers
+external contributions and does not provide that push workflow.
+
+PR code CI uses `pull_request: types: [opened, synchronize, reopened]`,
 `merge_group` where the queue is enabled, and explicit `workflow_dispatch`.
 Do not add a duplicate `push: main` suite. Install the companion
 [`pr-metadata.yml`](../workflow-templates/pr-metadata.yml) and require its
@@ -104,8 +108,8 @@ verdict runtimes read only that immutable data.
    from a PR head SHA or a green check name. A moved base, another queued
    change, incomplete evidence, or a tree mismatch runs the affected suite.
    Use the same inputs/toolchain on both events for reusable checks.
-3. Remove duplicate verification on `push: main`; keep deploy/release and
-   behavior that genuinely requires trunk. Never treat a PR, queue, nightly
+3. Keep a single formal producer on `push: main`. Reuse exact inputs when
+   the source policy permits. Never treat a PR, queue, nightly
    or manual check as authorization for a deployment that requires native
    trunk proof.
 4. Where `module_size_scan.py` exists, freeze it at **≥1,500 lines**,

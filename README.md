@@ -103,5 +103,6 @@ Current scope, source payloads and the migration constraint are in
 [Enterprise repository rules](docs/enterprise-rulesets.md). Merge queues remain
 repository-level policy.
 
-This repository requires inherited `ci-ok`, repository `pr-metadata`, and the
-native merge queue.
+Use the [fleet delivery policy](docs/build-once-ci-policy.md) for internal changes.
+This repository runs Project control on trunk pushes and keeps a separate
+`pr-metadata` workflow for PRs. Check active branch rules for enforced gates.

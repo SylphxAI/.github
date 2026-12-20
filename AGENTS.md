@@ -18,12 +18,10 @@ Knowledge: `org:governance/agents-full`.
 - Work in your own worktree under `/scratch/wt/`, never in a shared clone; no
   `git stash`, no `--no-verify`. The desk is IO-bound, so run only the narrowest
   test locally and leave full runs to CI.
-- Routine changes land through the merge queue on green deterministic CI, without
-  a manual diff-review gate. Arm with
-  `gh pr merge --auto --squash --match-head-commit <sha> <N>` and read back
-  `isInMergeQueue`. Keep `OrganizationAdmin` break-glass (`always`) in GitHub
-  rulesets for incident and governance recovery, not routine merges. See the
-  [merge-queue runbook](https://github.com/SylphxAI/sylphx/blob/main/docs/runbooks/merge-queue.md).
+- Follow the [fleet delivery policy](docs/build-once-ci-policy.md) for internal
+  direct-trunk changes. Check the current base and effective repository rules
+  before landing. Retain external PR gates and any enforced merge queue.
+  Reserve `OrganizationAdmin` break-glass for incident and governance recovery.
 - Before removing or renaming a shared action or workflow, check callers across
   all four organizations: `gh search code "<name>" --owner SylphxAI --owner
   Cubeage --owner EpiowAI --owner OzyrixLtd`.

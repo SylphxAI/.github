@@ -8,7 +8,7 @@ Actions.
 ## Boundary
 
 It owns reusable GitHub surfaces that serve more than one repository. Product
-code, repository-specific policy, runtime state, delivery evidence, and Sylphx Enact state stay with their owning repositories.
+code, repository-specific policy, runtime state, delivery evidence and task records stay with their owning systems.
 
 Public surfaces:
 
@@ -23,7 +23,7 @@ Public surfaces:
 - `workflow-templates/` (starter workflows)
 - `templates/`, `brand/`, and `COMPANY.md`
 
-Live standards and instructions are in AnyAgents Org OS (`org:standards/*` and workspace skills).
+Live standards and instructions are in Spiron (`org:standards/*` and workspace skills).
 
 ## Delivery
 
@@ -32,8 +32,7 @@ runtime deploy. `.github/workflows/project-control.yml` validates the shared
 Changesets publisher; reusable workflow or action changes also require a
 successful consumer invocation.
 
-Repository scanning belongs to [Sylphx Enact Repository
-Ingestion](https://github.com/SylphxAI/enact/blob/main/docs/specs/repository-ingestion.md).
+Repository ingestion stays outside this repository's delivery checks.
 
 Platform repository renaming and shared-policy compatibility are documented in
 [docs/platform-repository-rename.md](docs/platform-repository-rename.md).
