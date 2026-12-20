@@ -580,19 +580,19 @@ class GitTest(unittest.TestCase):
                           "--repository", repository, "--shared-source", str(ROOT), "--report", str(pathlib.Path(self.repo) / ".git" / "report.json")])
         return rc, out.getvalue()
 
-    def test_shadow_instruction_file_rejects_root_nested_and_mixed_case_additions(self):
+    def test_shadow_instruction_file_allows_lean_root_agents_md_and_rejects_bloated_nested_or_claude(self):
         base = self.commit({"README.md": "Project overview\n"})
-        paths = ("AGENTS.md", "services/foo/CLAUDE.md", "apps/bar/Agents.md",
-                 "vendor/claude.MD")
-        head = self.commit({path: "# Instructions\n" for path in paths})
+        rc, out = self.check(base, self.commit({"AGENTS.md": "# Repo Guide\n" + "- rule\n" * 30}))
+        self.assertEqual(rc, 0, out)
+        paths = ("services/foo/CLAUDE.md", "apps/bar/Agents.md", "vendor/claude.MD", "CLAUDE.md")
+        head = self.commit({**{p: "# Instructions\n" for p in paths}, "AGENTS.md": "# Bloated\n" + "line\n" * 125})
         rc, output = self.check(base, head)
         self.assertEqual(rc, 1, output)
-        for path in paths:
-            self.assertIn(f"new shadow-instruction-file {path!r}", output)
+        for path in (*paths, "AGENTS.md"): self.assertIn(f"new shadow-instruction-file {path!r}", output)
         self.assertIn("Workspace instructions and Org/Domain knowledge", output)
 
     def test_shadow_instruction_file_rejects_renames(self):
-        base = self.commit({"CONTRIBUTING.md": "# Contributor guide\n",
+        base = self.commit({"CONTRIBUTING.md": "# Contributor guide\n" + "line\n" * 125,
                             "service/CLAUDE.md": "# Legacy instructions\n"})
         self.git("mv", "CONTRIBUTING.md", "AGENTS.md")
         self.git("mv", "service/CLAUDE.md", "CLAUDE.md")
@@ -613,10 +613,10 @@ class GitTest(unittest.TestCase):
         self.assertIn(f"new shadow-instruction-file {renamed!r}", output)
 
     def test_shadow_instruction_file_advises_on_inherited_paths_even_when_edited(self):
-        base = self.commit({"AGENTS.md": "# Legacy instructions\nMore detail.\n",
+        base = self.commit({"AGENTS.md": "# Legacy instructions\n" + "line\n" * 125 + "line\n" * 125,
                             "services/foo/CLAUDE.md": "# Legacy instructions\n"})
         head = self.commit({"README.md": "Project overview\n",
-                            "AGENTS.md": "# Legacy instructions\n"})
+                            "AGENTS.md": "# Legacy instructions\n" + "line\n" * 125})
         for check_base in (base, ""):
             with self.subTest(base=check_base):
                 rc, output = self.check(check_base, head)
@@ -625,13 +625,13 @@ class GitTest(unittest.TestCase):
                 self.assertIn("::notice::shadow-instruction-file 'services/foo/CLAUDE.md'", output)
 
     def test_shadow_instruction_file_allows_deletion_but_not_reintroduction(self):
-        base = self.commit({"AGENTS.md": "# Legacy instructions\n"})
+        base = self.commit({"AGENTS.md": "# Legacy instructions\n" + "line\n" * 125})
         self.git("rm", "AGENTS.md")
         head = self.commit({})
         rc, output = self.check(base, head)
         self.assertEqual(rc, 0, output)
         self.assertNotIn("shadow-instruction-file", output)
-        readded = self.commit({"AGENTS.md": "# Legacy instructions\n"})
+        readded = self.commit({"AGENTS.md": "# Legacy instructions\n" + "line\n" * 125})
         rc, output = self.check(head, readded)
         self.assertEqual(rc, 1, output)
         self.assertIn("new shadow-instruction-file 'AGENTS.md'", output)
@@ -658,9 +658,9 @@ class GitTest(unittest.TestCase):
             for inherited in (False, True):
                 with self.subTest(baseline=baseline, inherited=inherited):
                     self.git("reset", "--hard", root)
-                    base = self.commit({"AGENTS.md": "# Instructions\n"}) if inherited else root
+                    base = self.commit({"AGENTS.md": "# Instructions\n" + "line\n" * 125}) if inherited else root
                     head = self.commit({baseline: "shadow-instruction-file AGENTS.md\n",
-                                        "AGENTS.md": "# Instructions\n"})
+                                        "AGENTS.md": "# Instructions\n" + "line\n" * 125})
                     rc, output = self.check(base, head)
                     self.assertEqual(rc, 1, output)
                     self.assertIn("shadow-instruction-file baseline record cannot be added", output)
