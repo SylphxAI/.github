@@ -123,6 +123,17 @@ class CurlRetryTest(unittest.TestCase):
         self.assertEqual(log.count("stop=retry"), 4)
         self.assert_safe_diagnostic(log)
 
+    def test_require_retry_after_affects_only_named_responses_and_opted_in_callers(self):
+        default, _, endpoint, _, _ = self.fetch([507, 200])
+        self.assertEqual(default, net.Result("200", 0))
+        self.assertEqual(len(endpoint.requests), 2)
+        policy = net.Policy(attempts=3, base_delay=0, require_retry_after=(507,))
+        result, log, endpoint, _, _ = self.fetch([503, 507, 200], policy)
+        self.assertEqual(result, net.Result("507", 0))
+        self.assertEqual(len(endpoint.requests), 2)
+        self.assertIn("stop=missing-retry-after", log)
+        self.assert_safe_diagnostic(log)
+
     def test_deadline_exhaustion_bounds_the_final_inflight_request_and_logs_timings(self):
         result, log, endpoint, _, elapsed = self.fetch(
             ["timeout"], net.Policy(budget=0.12, attempt_time=10, base_delay=0))

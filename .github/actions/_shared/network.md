@@ -17,6 +17,11 @@ Exits 16 and 92 are HTTP/2 framing and stream errors. With a zero curl exit,
 HTTP 000 (no status), 408, 429 and statuses >=500 (including CDN 618) retry.
 Other 4xx responses are permanent even if the body then times out, except
 release-download 403s that carry an explicit GitHub rate-limit header.
+Callers can narrow the default with `--require-retry-after STATUS` or
+`Policy(require_retry_after=(status,))`. The chosen response must already be
+retryable and include a valid delay within the remaining budget. Without a
+valid hint the helper returns that response immediately. Other status codes
+and callers retain their existing policy.
 There is no retry of a successful upload or an application-level refusal.
 An uncertain upload reuses the same key, headers and bytes; the gateway's
 immutable-entry conflict is still handled by run-store. A retained-key miss

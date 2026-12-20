@@ -246,8 +246,12 @@ Network requests use the [shared bounded retry policy](../.github/actions/_share
 at most five attempts per request by default (up to 15 for PUT and public GET, 12
 for cluster GET, overridable up to 20 via `RUN_STORE_REQUEST_ATTEMPTS`), with
 capped exponential backoff, `Retry-After` compliance and jitter for transient
-transport errors, HTTP 429 and HTTP 5xx. HTTP 401, 403 and 404 are never
-retried. Entry requests have a 5-second connect timeout. GET and PUT use a
+transport errors, HTTP 429 and HTTP 5xx. A PUT refused with HTTP 507 needs a
+valid `Retry-After` within the existing budget before another upload attempt.
+The action reports `capacity=org_cap` or `capacity=backend_capacity` only for
+recognized gateway errors. Other responses report `capacity=unknown`. Check the
+serving gateway’s effective organization limit or the storage backend’s quota
+before retrying a failed job. HTTP 401, 403 and 404 are never retried. Entry requests have a 5-second connect timeout. GET and PUT use a
 60-second attempt cap within a 120-second per-request budget including retries
 and sleeps. Only GET aborts below 1 KiB/second for `RUN_STORE_STALL_TIME`
 seconds (default 15); a download can continue past the

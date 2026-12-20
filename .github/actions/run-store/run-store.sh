@@ -115,8 +115,13 @@ http_request() {
     attempts="$2"
     shift 2
   fi
+  if [ "$label" = run-store-put ]; then
+    set -- --require-retry-after 507 -- "$@"
+  else
+    set -- -- "$@"
+  fi
   python3 "$retry_helper" --label "$label" --attempts "$attempts" --max-time "$max" \
-    --budget "$budget" --base-delay "$delay" -- "$@"
+    --budget "$budget" --base-delay "$delay" "$@"
 }
 curl_url() {
   local value="$1"
@@ -296,6 +301,28 @@ else:
 PYID
 }
 
+# Only classify bounded, recognized gateway responses. A proxy or an older
+# gateway can return a different shape, which conveys no capacity detail.
+capacity_reason() {
+  python3 - "$work/resp" <<'PYCAP'
+import json, sys
+reason = "unknown"
+try:
+    with open(sys.argv[1], "rb") as stream:
+        raw = stream.read(4097)
+    if len(raw) <= 4096:
+        error = json.loads(raw)["error"]
+        if error["code"] == "RESOURCE_EXHAUSTED":
+            reason = {
+                "The org's build cache is full.": "org_cap",
+                "The build cache is full.": "backend_capacity",
+            }.get(error["message"], "unknown")
+except (OSError, KeyError, ValueError, TypeError, RecursionError):
+    pass
+print(reason)
+PYCAP
+}
+
 retention_receipt() {
   [ -n "$retention_days" ] || return 0
   python3 - "$work/headers" "$retention_days" <<'PYRETENTION'
@@ -438,7 +465,12 @@ if [ "$MODE" = put ]; then
         fi
         stored=yes
         ;;
-      400 | 403 | 411 | 413 | 507) reason="HTTP $code packed_bytes=$bytes request_bytes=$(file_bytes "$payload") response_id=$(response_id)" ;;
+      400 | 403 | 411 | 413 | 507)
+        reason="HTTP $code packed_bytes=$bytes request_bytes=$(file_bytes "$payload") response_id=$(response_id)"
+        if [ "$code" = 507 ]; then
+          reason="$reason capacity=$(capacity_reason)"
+        fi
+        ;;
       *) reason="HTTP $code" ;;
     esac
     [ -n "$stored" ] || fail "could not store the bundle ($reason)"

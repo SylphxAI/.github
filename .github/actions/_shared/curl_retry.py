@@ -39,9 +39,11 @@ class Policy:
     budget: float = 120
     attempt_time: float = 30
     base_delay: float = 2
+    require_retry_after: tuple[int, ...] = ()
 
     def __post_init__(self):
         if (not 1 <= self.attempts <= 20 or
+                any(not 400 <= status <= 599 for status in self.require_retry_after) or
                 any(not math.isfinite(n) or n <= 0 for n in (self.budget, self.attempt_time)) or
                 not math.isfinite(self.base_delay) or self.base_delay < 0):
             raise ValueError("invalid network retry policy")
@@ -230,6 +232,8 @@ def run(curl_args, *, config=b"", label, policy=Policy(), destination=None, max_
                     if attempt == policy.attempts else "budget-exhausted" if remaining <= 0 else "retry")
             retry_after = (retry_after_seconds(header_path)
                            if stop == "retry" and result.returncode == 0 and result.code != "000" else None)
+            if stop == "retry" and int(result.code) in policy.require_retry_after and retry_after is None:
+                stop = "missing-retry-after"
             minimum = retry_after if retry_after is not None else 0.0
             exp_delay = min(policy.base_delay * 2 ** (attempt - 1), max(policy.base_delay * 8, 20.0))
             delay = min(max(exp_delay, minimum) * random.uniform(1, 1.25),
@@ -313,6 +317,7 @@ def main():
     parser.add_argument("--budget", type=float, default=120)
     parser.add_argument("--max-time", type=float, default=30)
     parser.add_argument("--base-delay", type=float, default=2)
+    parser.add_argument("--require-retry-after", action="append", type=int, default=[], metavar="STATUS")
     parser.add_argument("--fail-http", action="store_true")
     parser.add_argument("curl_args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -321,7 +326,8 @@ def main():
     config = sys.stdin.buffer.read() if "-K" in curl_args else b""
     result = run(curl_args, config=config, label=args.label,
                  policy=Policy(attempts=args.attempts, budget=args.budget,
-                               attempt_time=args.max_time, base_delay=args.base_delay))
+                               attempt_time=args.max_time, base_delay=args.base_delay,
+                               require_retry_after=tuple(args.require_retry_after)))
     print(result.code)
     return result.returncode or (22 if args.fail_http and int(result.code) >= 400 else 0)
 

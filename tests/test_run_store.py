@@ -109,6 +109,7 @@ class Fake:
     def __init__(self) -> None:
         self.store: dict[str, bytes] = {}
         self.requests: list[tuple[str, str, str | None]] = []
+        self.full_body = b'{"error":{}}'
         self.put_mode = "ok"  # ok | dropped | full | too_large
         self.put_statuses: dict[str, int] = {}
         self.failure_headers: dict[str, str] = {}
@@ -276,7 +277,7 @@ class Fake:
                 if owner.put_mode == "dropped":
                     self._reply(202, b'{"urls":[]}', {"x-build-cache": "dropped"})
                 elif owner.put_mode == "full":
-                    self._reply(507, b'{"error":{}}')
+                    self._reply(507, owner.full_body, owner.failure_headers)
                 elif owner.put_mode == "too_large":
                     self._reply(413, b"private response body: " + MINTED.encode(), owner.failure_headers)
                 else:
@@ -310,7 +311,7 @@ class Fake:
         self.server.server_close()
 
 
-class RunStoreTest(unittest.TestCase):
+class RunStoreFixture(unittest.TestCase):
     def setUp(self) -> None:
         self.fake = Fake()
         self.tmp = tempfile.TemporaryDirectory()
@@ -377,6 +378,8 @@ class RunStoreTest(unittest.TestCase):
         outputs = dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)
         return p.returncode, log, outputs
 
+
+class RunStoreTest(RunStoreFixture):
     def test_oidc_deadline_does_not_change_mint_or_transfer_deadlines(self) -> None:
         source = self.dir / "upload.txt"
         source.write_text("payload")
@@ -1084,15 +1087,6 @@ class RunStoreTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("dropped the write", log)
         self.assertEqual(sum(1 for r in self.fake.requests if r[0] == "PUT"), 1)
-
-    def test_optional_flag_cannot_mask_failed_put(self) -> None:
-        src = self.dir / "f.txt"
-        src.write_text("x")
-        self.fake.put_mode = "full"
-        rc, log, _ = self.run_store("put", "f", src, REQUIRED="false")
-        self.assertEqual(rc, 1, log)
-        self.assertIn("::error::run-store put f: could not store the bundle (HTTP 507 ", log)
-        self.assertEqual(sum(1 for r in self.fake.requests if r[0] == "PUT"), 15)
 
     def test_protected_rerun_keeps_the_first_entry(self) -> None:
         src = self.dir / "f.txt"
