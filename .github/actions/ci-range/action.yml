@@ -3,12 +3,12 @@ description: >
   The commit range a CI run covers and which of the caller's lanes it
   selects - one answer for the merge-queue gate and the post-merge verify
   workflow (docs/optimistic-merge.md). Pull request: its base. Merge group:
-  the group's base. Push or dispatch: the last commit whose full suite passed
-  (the newest ancestor with an authenticated successful `verified` job from
+  the group's base. Push or dispatch by default: the last commit whose full suite passed
+  (the newest ancestor with an authenticated successful aggregate job from
   a full push of the approved workflow on the tracked branch). Schedule: everything.
   Outputs `base`, `run` (JSON lane -> bool; use
   `fromJSON(needs.<job>.outputs.run).<lane>`) and `changed`.
-  The base is read one commit at a time, newest first, so its cost follows
+  By default the base is read one commit at a time, newest first, so its cost follows
   the range and never the length of the history. Commits without a matching
   successful check do not require Jobs API reads; all other candidates still
   require full producer proof. Branch-wide run history is read
@@ -26,6 +26,22 @@ inputs:
   mode:
     description: "range (default), run for a post-main verified verdict, or merge-group for an exact-tree PR proof."
     default: range
+  range-aggregate:
+    description: >
+      Exact aggregate job name for the push ancestor in range mode. Set this
+      in the trusted workflow to the job that requires all source checks.
+      A missing or unconfirmed match yields no base. Differential gates must
+      handle an empty base explicitly.
+    default: verified
+  range-ancestor:
+    description: >
+      Optional full commit SHA for a push with no lanes. Select this exact
+      first-parent ancestor instead of walking up to 200 candidates. Its latest
+      matching push must independently pass the same aggregate authentication.
+      Use only for an additional cumulative comparison alongside the push
+      check. The candidate may be older than the newest proof. Missing proof
+      yields an empty base. Callers must check it before comparing trees.
+    default: ""
   proof-run:
     description: "Run id for mode=run; empty selects the newest full push of the approved workflow."
     default: ""
@@ -128,6 +144,8 @@ runs:
     - id: range
       shell: bash
       env:
+        RANGE_ANCESTOR: ${{ inputs.range-ancestor }}
+        RANGE_AGGREGATE: ${{ inputs.range-aggregate }}
         PROOF_MODE: ${{ inputs.mode }}
         PROOF_IDENTITY: ${{ inputs.proof-run }}
         PROOF_WORKFLOW: ${{ inputs.proof-workflow }}

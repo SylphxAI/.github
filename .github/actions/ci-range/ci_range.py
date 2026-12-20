@@ -8,10 +8,12 @@ verify workflow agree on what "changed" means:
                  merge commit, so base..HEAD is exactly the change)
   merge_group    base = the merge group's base commit (everything the group adds)
   push, dispatch base = the newest first-parent ancestor with an authenticated
-                 successful `verified` job from a full push of the approved
+                 successful aggregate (default `verified`) from a full push of the approved
                  workflow on the tracked branch (200 commits at most), read
                  one exact commit at a time, so the reads follow the range and
-                 never the length of the history.
+                 never the length of the history. A base-only push may
+                 instead request a specific authenticated first-parent ancestor
+                 for an additional cumulative check beyond that walk.
                  Diagnostic, recording and merge-group runs never count.
                  One run therefore covers every commit since the last one whose
                  full suite passed, never a single commit (a base of HEAD~1
@@ -154,7 +156,7 @@ def is_ancestor(base: str, head: str = "HEAD") -> bool:
 
 
 def last_verified(repo: str, workflow_file: str, branch: str) -> str:
-    """The last commit whose full suite passed, or '' (every lane runs)."""
+    """Select an authenticated ancestor, or return an empty base."""
     # The helper is also embedded verbatim in red-main.yml (enforced by a
     # source-equality test). Both consumers use one producer/origin contract.
     import importlib.util
@@ -163,7 +165,24 @@ def last_verified(repo: str, workflow_file: str, branch: str) -> str:
     proof = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(proof)
     try:
-        return proof.last_verified(repo, branch, workflow_file)
+        aggregate = os.environ.get("RANGE_AGGREGATE", VERIFY_CHECK)
+        if not aggregate or not aggregate.isprintable() or aggregate != aggregate.strip():
+            raise ValueError("range-aggregate must name an exact job")
+        candidate = os.environ.get("RANGE_ANCESTOR", "")
+        if candidate:
+            # A stale anchor can mask a revert in an endpoint diff. It must
+            # never select lanes or replace the caller's immediate push gate.
+            if os.environ["GITHUB_EVENT_NAME"] != "push" or os.environ["LANES"].strip():
+                raise ValueError("range-ancestor requires a base-only push")
+            if not proof.valid_sha(candidate):
+                raise ValueError("invalid range-ancestor commit")
+            distance = git("rev-list", "--first-parent", "--count", f"{candidate}..HEAD")
+            if distance == "0" or git("rev-parse", "--verify", f"HEAD~{distance}") != candidate:
+                raise ValueError("range-ancestor is not a strict first-parent ancestor")
+            if proof.sha_verdict(repo, branch, workflow_file, candidate, aggregate) != "success":
+                raise ValueError("range-ancestor has no authenticated success")
+            return candidate
+        return proof.last_verified(repo, branch, workflow_file, name=aggregate)
     except Exception as error:
         print(f"::warning::authenticated post-main base unavailable ({error}); every lane runs")
         return ""

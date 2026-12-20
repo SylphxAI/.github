@@ -70,6 +70,16 @@ Cover every intervening change, even if its own run never started. Without a
 trustworthy baseline, run every lane. Reconcile against the current trunk tip
 before promotion because workflow arrival order can differ from commit order.
 
+For a differential check, keep the immediate push comparison. A cumulative
+comparison also catches changes from replaced pushes, but an endpoint diff
+alone cannot see a change that was later undone. The [ci-range action](../.github/actions/ci-range/action.yml)
+accepts a trusted workflow's exact aggregate job name via `range-aggregate`.
+For a base-only push beyond its 200-commit walk, pass a full SHA via
+`range-ancestor`. The action checks first-parent history and authenticates
+that revision's push, job and linked check. A marker alone proves nothing.
+An empty base means coverage is unknown. Run a full check or leave coverage
+unconfirmed. Advance a cumulative checkpoint only after its own checks pass.
+
 Repositories calling [red-main](../.github/workflows/red-main.yml) inherit
 `merge = "direct"` and `on_red = "revert"`. The handler checks that a confirmed
 failure still applies before attempting a direct revert within its 120-second
