@@ -86,9 +86,6 @@ class Diagnostics:
         return detail
 
     def report(self, exc):
-        # prime.fetch translates HTTPError to SetupError without exposing its body.
-        if isinstance(exc, prime.SetupError) and isinstance(exc.__context__, HTTPError):
-            exc = exc.__context__
         line = f'::error::Private registry stage={self.stage} exception={type(exc).__name__}'
         try:
             if isinstance(exc, subprocess.CalledProcessError):
@@ -149,7 +146,7 @@ def fetch(env):
             diagnostics.remember(token)
             diagnostics.stage = 'fetch_index'
             auth = 'Bearer ' + token
-            raw = prime.fetch(index, auth)
+            raw = prime.read_config(index, auth)
             download = json.loads(raw)['dl']
             if not download.startswith(index.removeprefix('sparse+')) or '..' in download.split('/'):
                 raise prime.SetupError('Download URL outside the trusted index')

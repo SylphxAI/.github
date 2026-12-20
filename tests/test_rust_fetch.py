@@ -75,7 +75,7 @@ class FetchTests(unittest.TestCase):
                                                              for raw in replies]):
                 self.check(stage, 'ExchangeError', 'status=403')
 
-    def test_index_wrapped_http_error(self):
+    def test_index_http_error(self):
         with patch.object(fetcher.prime, 'exchange', return_value={'token': GRANT}), \
                 patch.object(fetcher.prime, 'build_opener') as opener:
             opener.return_value.open.side_effect = failure(401)
@@ -86,7 +86,7 @@ class FetchTests(unittest.TestCase):
 
     def cargo(self, error):
         self.enterContext(patch.object(fetcher.prime, 'exchange', return_value={'token': GRANT}))
-        self.enterContext(patch.object(fetcher.prime, 'fetch', return_value=json.dumps({'dl': URL})))
+        self.enterContext(patch.object(fetcher.prime, 'read_config', return_value=json.dumps({'dl': URL})))
         self.enterContext(patch.object(fetcher.prime, 'seed'))
         return self.enterContext(patch.object(subprocess, 'run', side_effect=error))
 
@@ -146,7 +146,7 @@ class FetchTests(unittest.TestCase):
         entries = json.loads(self.env['REGISTRIES'])
         entries.append(dict(entries[0], name='extra', index='sparse+' + URL + 'extra/'))
         self.env['REGISTRIES'] = json.dumps(entries)
-        fetcher.prime.fetch.side_effect = [json.dumps({'dl': URL}), json.dumps({'dl': URL + 'extra/'})]
+        fetcher.prime.read_config.side_effect = [json.dumps({'dl': URL}), json.dumps({'dl': URL + 'extra/'})]
         self.revoke.side_effect = [failure(403), None]
         log = self.check('cargo_fetch', 'CalledProcessError', 'exit=1')
         self.assertIn('stage=grant_revoke', log)

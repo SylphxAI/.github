@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Seed private sparse indexes before Cargo's unauthenticated config probe."""
 
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -126,15 +127,23 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def fetch(index, auth):
-    request = Request(index.removeprefix('sparse+') + 'config.json', headers={'Authorization': auth})
+    """Report only the status for the standalone action."""
     try:
-        with build_opener(NoRedirect).open(request, timeout=30) as reply:
-            raw = reply.read(65537)
-        if len(raw) > 65536:
-            raise SetupError('config.json exceeds 64 KiB')
-        config = json.loads(raw, object_pairs_hook=unique_object)
+        return read_config(index, auth)
     except HTTPError as exc:
+        with contextlib.suppress(Exception):
+            exc.close()
         raise SetupError(f'config.json fetch returned HTTP {exc.code}') from None
+
+
+def read_config(index, auth):
+    """The caller owns HTTP errors and must close them after diagnostics."""
+    request = Request(index.removeprefix('sparse+') + 'config.json', headers={'Authorization': auth})
+    with build_opener(NoRedirect).open(request, timeout=30) as reply:
+        raw = reply.read(65537)
+    if len(raw) > 65536:
+        raise SetupError('config.json exceeds 64 KiB')
+    config = json.loads(raw, object_pairs_hook=unique_object)
     if (not isinstance(config, dict) or config.get('auth-required') is not True
             or not isinstance(config.get('dl'), str) or not config['dl'].startswith('https://')):
         raise SetupError('config.json must declare auth-required: true and an HTTPS download URL')

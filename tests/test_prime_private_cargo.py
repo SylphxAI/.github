@@ -83,8 +83,23 @@ class PrimePrivateCargo(unittest.TestCase):
             with self.assertRaisesRegex(prime.SetupError, 'auth-required'):
                 prime.fetch(STATIC['index'], 'Bearer dummy')
             open_url.side_effect = HTTPError(request.full_url, 404, 'hidden', {}, None)
-            with self.assertRaisesRegex(prime.SetupError, 'HTTP 404'):
+            with self.assertRaisesRegex(prime.SetupError, 'HTTP 404') as caught:
                 prime.fetch(STATIC['index'], 'Bearer dummy')
+            self.assertTrue(open_url.side_effect.closed)
+            self.assertNotIn('hidden', str(caught.exception))
+
+    def test_config_error_keeps_only_status_even_if_close_fails(self):
+        class BrokenBody(io.BytesIO):
+            def close(self):
+                super().close()
+                raise OSError('private close details')
+
+        body = BrokenBody()
+        with patch.object(prime, 'build_opener') as opener:
+            opener.return_value.open.side_effect = HTTPError('https://host/path', 500, 'private reason', {}, body)
+            with self.assertRaisesRegex(prime.SetupError, '^config.json fetch returned HTTP 500$'):
+                prime.fetch(STATIC['index'], 'Bearer dummy')
+        self.assertTrue(body.closed)
 
     def test_workflow_primes_legacy_and_list_before_keel_and_cargo(self):
         action = yaml.safe_load((ACTION / 'action.yml').read_text())

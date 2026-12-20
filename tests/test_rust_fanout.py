@@ -66,7 +66,7 @@ class Fanout(unittest.TestCase):
         for download in ['https://other.invalid/', url + 'artifacts/{crate}']:
             with (patch.object(fetcher.prime, 'exchange', return_value={'token': 'fixture'}),
                   patch.object(fetcher.prime, 'mask'), patch.object(fetcher.prime, 'seed'),
-                  patch.object(fetcher.prime, 'fetch', return_value=json.dumps({'dl': download})),
+                  patch.object(fetcher.prime, 'read_config', return_value=json.dumps({'dl': download})),
                   patch.object(fetcher, 'revoke') as revoke,
                   patch.object(subprocess, 'run', side_effect=RuntimeError) as cargo):
                 with self.assertRaises((RuntimeError, fetcher.prime.SetupError)):
