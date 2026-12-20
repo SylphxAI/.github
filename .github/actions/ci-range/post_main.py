@@ -35,9 +35,7 @@ JOB_PAGE_SIZE = 30
 JOB_PAGE_LIMIT = (PAGE_LIMIT * PAGE_SIZE + JOB_PAGE_SIZE - 1) // JOB_PAGE_SIZE
 RUN_PAGE_LIMIT = 50  # 5,000 retained runs of one workflow.
 WALK_LIMIT = 200
-# Red-main can lag hundreds of direct pushes. Bound remote reads separately
-# (one parent and one check-list request per ancestor before proof reads).
-REMOTE_WALK_LIMIT = 350
+REMOTE_WALK_LIMIT = 350  # Red-main can lag hundreds of direct pushes.
 
 
 API_BACKOFF = (1, 2, 4)  # Four attempts, including the initial request.
@@ -406,11 +404,7 @@ def authenticated_job(run, job, repo):
 
 
 def checked_verdict(run, repo, branch, workflow, name="verified"):
-    """Authenticated aggregate, or required work failed before self-cancellation.
-
-    Failure fallback never admits a deploy or a baseline: success still requires
-    the original aggregate job/check. Cancellation alone is neither red nor green.
-    """
+    """Authenticate the aggregate. A pre-cancellation failure can only prove failure."""
     origin = producer_origin(run, repo, branch, workflow)
     if origin != "eligible":
         return origin
@@ -437,14 +431,8 @@ def checked_verdict(run, repo, branch, workflow, name="verified"):
 
 
 def branch_history(repo, branch, workflow, reader=None):
-    """Every retained push run of a workflow on a branch, or an error.
-
-    GitHub caps a filtered run list at 1,000 results: past that, total_count
-    still counts every run while the pages come back empty, so a filtered read
-    of a busy workflow can never be complete. Only the unfiltered list is, so
-    it is read whole and filtered here. A row that cannot be placed stays in,
-    for the caller's origin check to refuse.
-    """
+    """Read all retained runs, then filter. GitHub truncates filtered lists at 1,000
+    despite a larger total_count. Preserve unplaceable rows for origin checks."""
     rows = paged(f"repos/{repo}/actions/workflows/{workflow.rsplit('/', 1)[-1]}/runs",
                  "workflow_runs", reader, RUN_PAGE_LIMIT)
     return [row for row in rows if not (
@@ -494,18 +482,37 @@ def local_ancestors(head):
 
 
 def remote_ancestors(repo, sha):
-    for _ in range(REMOTE_WALK_LIMIT):
-        parents = api(f"repos/{repo}/commits/{sha}").get("parents", [])
+    """Walk immutable first-parent links. List order may interleave merged branches."""
+    page, seen = {}, set()
+    for depth in range(REMOTE_WALK_LIMIT):
+        if not valid_sha(sha):
+            raise ValueError("invalid remote head")
+        seen.add(sha)
+        if sha not in page:
+            # Keep short walks cheap. Resume at the missing link on a merge-heavy page.
+            size = min(8 if depth == 0 else PAGE_SIZE, REMOTE_WALK_LIMIT - depth)
+            rows = api(f"repos/{repo}/commits?sha={sha}&per_page={size}")
+            if not isinstance(rows, list) or not 1 <= len(rows) <= size:
+                raise ValueError("invalid remote commit page")
+            page = {}
+            for row in rows:
+                key = row.get("sha") if isinstance(row, dict) else None
+                if not valid_sha(key) or key in page:
+                    raise ValueError("invalid or duplicate remote commit")
+                page[key] = row.get("parents")
+        parents = page.get(sha)
+        if not isinstance(parents, list):
+            raise ValueError("missing remote parent list")
         if not parents:
             return
-        sha = parents[0]["sha"]
+        sha = parents[0].get("sha") if isinstance(parents[0], dict) else None
+        if not valid_sha(sha) or sha in seen:
+            raise ValueError("invalid or cyclic remote first parent")
         yield sha
 
 
 def has_successful_check(repo, sha, name):
-    """The commit-scoped check list can eliminate candidates, never authenticate one."""
-    # The latest check in the list can belong to a different workflow or attempt.
-    # Read all matches; only sha_verdict can identify the authoritative producer.
+    """Read all matches because a later check can belong to a different attempt or workflow."""
     query = urlencode({"check_name": name, "app_id": ACTIONS_APP_ID, "filter": "all"})
     checks = paged(f"repos/{repo}/commits/{sha}/check-runs?{query}", "check_runs")
     return any(
@@ -518,12 +525,8 @@ def has_successful_check(repo, sha, name):
 
 
 def last_verified(repo, branch, workflow, head="HEAD", name="verified", remote=False):
-    """The newest first-parent ancestor with an authenticated success, or "".
-
-    Starts at the head's parent. Commits without a successful check stay in
-    the unverified range without a Jobs API lookup. A successful check is
-    only a hint: the existing run, job and check proof still decides the base.
-    """
+    """Select the newest first-parent ancestor with an authenticated successful aggregate.
+    Check lists prune the walk. Only the exact run, job and linked check establish proof."""
     for sha in remote_ancestors(repo, head) if remote else local_ancestors(head):
         if has_successful_check(repo, sha, name) and sha_verdict(repo, branch, workflow, sha, name) == "success":
             return sha
@@ -534,14 +537,8 @@ PENDING_STATUSES = ("queued", "in_progress", "waiting", "pending", "requested")
 
 
 def failed_jobs(repo, identity, branch="main", workflow="verify.yml", with_annotations=False):
-    """Failing jobs of a completed run. Complete, valid jobs establish them.
-
-    A job that is still queued or running (a non-lane job such as an alert that
-    outlives the run's verdict) cannot have failed, so it is skipped; but only
-    once the run itself is read back as completed. Anything else (an unknown
-    status, a completed job without a known conclusion, an unreadable run)
-    is an error, so the caller escalates instead of reading a partial list.
-    """
+    """Require complete, valid job evidence. Ignore pending jobs only if the run
+    itself has completed, since non-lane jobs can outlive the verdict."""
     if not isinstance(identity, str) or re.fullmatch(r"[1-9][0-9]*", identity) is None:
         raise ValueError("invalid workflow run identity")
     jobs = paged(f"repos/{repo}/actions/runs/{identity}/jobs?filter=latest", "jobs")

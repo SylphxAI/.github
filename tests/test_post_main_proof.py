@@ -69,10 +69,11 @@ class Forge:
             verdict = self.verdicts.get(index, "failure")
             rows = [objects(self.rows[index], verdict)[1]] if verdict is not None else []
             return {"total_count": len(rows), "check_runs": rows}
-        if "/commits/" in path:
-            sha = path.rsplit("/", 1)[1]
-            position = self.commits.index(sha) + 1
-            return {"parents": [{"sha": self.commits[position]}] if position < len(self.commits) else []}
+        if "/commits?" in path:
+            sha, size = path.split("sha=")[1].split("&per_page=")
+            start = self.commits.index(sha)
+            return [{"sha": head, "parents": [{"sha": p} for p in self.commits[i + 1:i + 2]]}
+                    for i, head in enumerate(self.commits[start:start + int(size)], start)]
         if "/check-runs/" in path:
             return self.check
         if "/jobs?" in path:
@@ -185,7 +186,6 @@ class ProofTest(unittest.TestCase):
 
     def test_omitted_newest_same_sha_producer_never_exposes_older_proof(self):
         old = run(1)
-        job, check = objects(old, "success")
         for verdict in ("success", "failure"):
             job, check = objects(old, verdict)
             def api(path):
@@ -193,14 +193,14 @@ class ProofTest(unittest.TestCase):
                     return {"total_count": 2, "workflow_runs": [old]}
                 if "/check-runs?" in path:
                     return {"total_count": 1, "check_runs": [objects(old)[1]]}
-                if "/commits/" in path:
-                    return {"parents": [{"sha": SHA}]}
+                if "/commits?" in path:
+                    return [{"sha": "b" * 40, "parents": [{"sha": SHA}]}]
                 return {"total_count": 1, "jobs": [job]} if "/jobs?" in path else check
             with self.subTest(older=verdict), patch.object(proof, "api", side_effect=api):
                 with self.assertRaisesRegex(ValueError, "inconsistent"):
                     proof.sha_verdict(REPO, "main", "verify.yml", SHA)
-                with self.assertRaises(ValueError):
-                    proof.last_verified(REPO, "main", "verify.yml", SHA, remote=True)
+                with self.assertRaisesRegex(ValueError, "inconsistent"):
+                    proof.last_verified(REPO, "main", "verify.yml", "b" * 40, remote=True)
 
     def test_newest_same_sha_found_on_later_page(self):
         newest = run(300)
@@ -228,7 +228,7 @@ class ProofTest(unittest.TestCase):
         for failure in ("unknown", RuntimeError("HTTP 502")):
             with self.subTest(failure=failure), patch.object(proof, "push_runs", return_value=[row]), \
                     patch.object(proof, "has_successful_check", side_effect=lambda _repo, sha, _name: sha == row["head_sha"]), \
-                    patch.object(proof, "api", return_value={"parents": [{"sha": row["head_sha"]}]}), \
+                    patch.object(proof, "remote_ancestors", return_value=[row["head_sha"]]), \
                     patch.object(proof, "checked_verdict", side_effect=failure if isinstance(failure, Exception) else None,
                                  return_value=failure):
                 if isinstance(failure, Exception):
@@ -571,11 +571,11 @@ class BaseWalkTest(unittest.TestCase):
                 self.assertRaisesRegex(RuntimeError, "HTTP 502"):
             proof.last_verified(REPO, "main", "verify.yml", forge.commits[0])
 
-    def test_the_remote_walk_reads_the_same_base_one_commit_at_a_time(self):
+    def test_the_remote_walk_reads_the_same_base_from_one_parent_page(self):
         forge = Forge(verdicts={3: "success"})
         with patch.object(proof, "api", side_effect=forge):
             self.assertEqual(proof.last_verified(REPO, "main", "verify.yml", forge.commits[0], remote=True), forge.commits[3])
-        self.assertEqual(len([path for path in forge.reads if "/commits/" in path and "/check-runs?" not in path]), 3)
+        self.assertEqual(sum("/commits?" in path for path in forge.reads), 1)
 
     def test_remote_red_main_can_reach_a_distant_proof_but_stays_bounded(self):
         for depth in (222, proof.REMOTE_WALK_LIMIT, proof.REMOTE_WALK_LIMIT + 1):
