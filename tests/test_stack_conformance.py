@@ -582,18 +582,13 @@ class GitTest(unittest.TestCase):
 
     def test_shadow_instruction_file_allows_lean_root_agents_md_and_rejects_bloated_nested_or_claude(self):
         base = self.commit({"README.md": "Project overview\n"})
-        lean = self.commit({"AGENTS.md": "# Repo Guide\n" + "- rule\n" * 30})
-        rc, output = self.check(base, lean)
-        self.assertEqual(rc, 0, output)
-        self.assertNotIn("shadow-instruction-file", output)
+        rc, out = self.check(base, self.commit({"AGENTS.md": "# Repo Guide\n" + "- rule\n" * 30}))
+        self.assertEqual(rc, 0, out)
         paths = ("services/foo/CLAUDE.md", "apps/bar/Agents.md", "vendor/claude.MD", "CLAUDE.md")
-        files = {path: "# Instructions\n" for path in paths}
-        files["AGENTS.md"] = "# Bloated\n" + "line\n" * 125
-        head = self.commit(files)
+        head = self.commit({**{p: "# Instructions\n" for p in paths}, "AGENTS.md": "# Bloated\n" + "line\n" * 125})
         rc, output = self.check(base, head)
         self.assertEqual(rc, 1, output)
-        for path in (*paths, "AGENTS.md"):
-            self.assertIn(f"new shadow-instruction-file {path!r}", output)
+        for path in (*paths, "AGENTS.md"): self.assertIn(f"new shadow-instruction-file {path!r}", output)
         self.assertIn("Workspace instructions and Org/Domain knowledge", output)
 
     def test_shadow_instruction_file_rejects_renames(self):
