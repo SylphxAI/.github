@@ -1,0 +1,232 @@
+"""Strict YAML loader and validator for [ci] image_publish_workflows.
+
+Plane 1 mechanical validation: zero arbitrary run: steps, zero YAML anchors,
+aliases, merge keys, or duplicate keys, and strict allowlists on triggers,
+permissions, job keys, and protected-ref guards.
+"""
+from __future__ import annotations
+
+import json
+import re
+import yaml
+
+RULE_WORKFLOW = "ci-standard-no-adhoc-workflow"
+_ATTEST_USES_RE = re.compile(r"actions/attest@[0-9a-f]{40}")
+_ALLOWED_TOP_KEYS_NO_WRITE = frozenset({"env", "defaults"})
+_ALLOWED_TOP_PERM_VALS = frozenset({"read", "none"})
+_ALLOWED_LANE_JOB_KEYS = frozenset({"name", "if", "needs", "uses", "permissions", "with", "secrets", "timeout-minutes"})
+_ALLOWED_LANE_PERMS = {"contents": "read", "actions": "read", "packages": "read", "id-token": "write"}
+_ALLOWED_ATTEST_JOB_KEYS = frozenset({"name", "needs", "runs-on", "permissions", "steps", "timeout-minutes"})
+_ALLOWED_ATTEST_PERMS = {"attestations": "write", "id-token": "write", "contents": "read"}
+_ALLOWED_ATTEST_STEP_KEYS = frozenset({"name", "id", "uses", "with", "timeout-minutes"})
+_GUARD_CLAUSE_RE = re.compile(
+    r"(?:github\.ref\s*==\s*'refs/heads/main'"
+    r"|github\.ref_protected"
+    r"|github\.event\.repository\.private"
+    r"|github\.event_name\s*==\s*'(?:push|workflow_dispatch|release)'"
+    r"|github\.repository_id\s*==\s*'[0-9]+')"
+)
+
+
+def _row(path: str, reason: str, line: int = 1) -> dict:
+    return {"path": path, "line": line, "rule": RULE_WORKFLOW, "reason": reason}
+
+
+class _StrictSafeLoader(yaml.SafeLoader):
+    """Rejects duplicate mapping keys, anchors, aliases, and merge keys."""
+
+    def compose_node(self, parent, index):
+        if isinstance(self.peek_event(), yaml.AliasEvent):
+            mark = self.peek_event().start_mark
+            raise yaml.YAMLError(f"YAML aliases are forbidden (line {mark.line + 1}).")
+        node = super().compose_node(parent, index)
+        if getattr(self, "_last_anchor", None):
+            raise yaml.YAMLError("YAML anchors are forbidden.")
+        return node
+
+    def compose_document(self):
+        self.anchors = {}
+        return super().compose_document()
+
+    def compose_mapping_node(self, anchor):
+        if anchor is not None:
+            raise yaml.YAMLError("YAML anchors are forbidden.")
+        return super().compose_mapping_node(anchor)
+
+    def compose_sequence_node(self, anchor):
+        if anchor is not None:
+            raise yaml.YAMLError("YAML anchors are forbidden.")
+        return super().compose_sequence_node(anchor)
+
+    def compose_scalar_node(self, anchor):
+        if anchor is not None:
+            raise yaml.YAMLError("YAML anchors are forbidden.")
+        return super().compose_scalar_node(anchor)
+
+    def construct_mapping(self, node, deep=False):
+        mapping: dict = {}
+        for key_node, value_node in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                raise yaml.YAMLError(f"YAML merge key '<<' is forbidden (line {key_node.start_mark.line + 1}).")
+            key = self.construct_object(key_node, deep=deep)
+            if not isinstance(key, (str, int, float, bool, type(None))):
+                raise yaml.YAMLError(f"Unhashable YAML key at line {key_node.start_mark.line + 1}.")
+            if key in mapping:
+                raise yaml.YAMLError(f"Duplicate YAML mapping key {key!r} (line {key_node.start_mark.line + 1}).")
+            mapping[key] = self.construct_object(value_node, deep=deep)
+        return mapping
+
+
+def _valid_protected_ref_guard(expr: object) -> bool:
+    if not isinstance(expr, str):
+        return False
+    norm = " ".join(expr.strip().split())
+    if norm.startswith("${{") and norm.endswith("}}"):
+        norm = norm[3:-2].strip()
+    if not norm or "||" in norm or "!" in norm:
+        return False
+    parts = [p.strip() for p in norm.split("&&")]
+    return bool(parts) and all(_GUARD_CLAUSE_RE.fullmatch(p) for p in parts)
+
+
+def _needs_set(job: dict) -> set[str]:
+    needs = job.get("needs")
+    if isinstance(needs, str):
+        return {needs}
+    if isinstance(needs, list) and all(isinstance(n, str) for n in needs):
+        return set(needs)
+    return set()
+
+
+def _depends_on(jobs: dict[str, dict], job_id: str, target: str) -> bool:
+    seen, stack = set(), list(_needs_set(jobs.get(job_id, {})))
+    while stack:
+        cur = stack.pop()
+        if cur == target:
+            return True
+        if cur in seen or cur not in jobs:
+            continue
+        seen.add(cur)
+        stack.extend(_needs_set(jobs[cur]))
+    return False
+
+
+def _extract_triggers(doc: dict, path: str) -> tuple[dict[str, object], list[dict]]:
+    if "on" in doc and True in doc:
+        return {}, [_row(path, f"{path} must not declare both quoted \"on\" and bare on: keys.")]
+    if "on" in doc:
+        trig = doc["on"]
+    elif True in doc:
+        trig = doc[True]
+    else:
+        return {}, [_row(path, f"{path} must declare an 'on:' trigger block.")]
+    if isinstance(trig, dict):
+        bad = [k for k in trig if not isinstance(k, str)]
+        if bad:
+            return {}, [_row(path, f"{path} trigger keys must be strings (found: {bad!r}).")]
+        return trig, []
+    if isinstance(trig, list):
+        if not trig or not all(isinstance(e, str) for e in trig):
+            return {}, [_row(path, f"{path} trigger list must contain non-empty strings.")]
+        return {e: None for e in trig}, []
+    if isinstance(trig, str) and trig.strip():
+        return {trig: None}, []
+    return {}, [_row(path, f"{path} has invalid 'on:' trigger declaration.")]
+
+
+def validate_image_publish_names(ci_cfg: dict, policy: dict) -> tuple[list[str], list[dict]]:
+    img_pol = policy.get("image_publish_policy", {})
+    img_key = img_pol.get("manifest_key", "image_publish_workflows")
+    raw_imgs = ci_cfg.get(img_key)
+    if raw_imgs is None:
+        return [], []
+    if not isinstance(raw_imgs, list):
+        return [], [_row("sylphx.toml", f"[ci] {img_key} must be a list of workflow filenames.")]
+    name_pats = [re.compile(pat) for pat in img_pol.get("allowed_name_patterns", [])]
+    valid: list[str] = []
+    seen: set[str] = set()
+    errors: list[dict] = []
+    for item in raw_imgs:
+        if not isinstance(item, str) or not item.strip() or item != item.strip():
+            errors.append(_row("sylphx.toml", f"[ci] {img_key} entry {item!r} must be a non-empty trimmed filename."))
+            continue
+        if "/" in item or "\\" in item or ".." in item or not any(p.fullmatch(item) for p in name_pats):
+            errors.append(_row("sylphx.toml", f"Image publish workflow {item!r} violates allowed filename patterns (*-image.yml, vcs-bench-tools.yml, docker-publish.yml)."))
+            continue
+        if item in seen:
+            errors.append(_row("sylphx.toml", f"Duplicate entry '{item}' in [ci] {img_key}."))
+            continue
+        seen.add(item)
+        valid.append(item)
+    return valid, errors
+
+
+def check_image_publish_workflow(path: str, text: str, policy: dict) -> list[dict]:
+    img_pol = policy.get("image_publish_policy", {})
+    lane_re = re.compile(img_pol.get("lane_ref_pattern", r"SylphxAI/\.github/\.github/workflows/image-lane\.yml@(?:main|[0-9a-f]{40})"))
+    allowed_trigs = set(img_pol.get("allowed_triggers", ["push", "workflow_dispatch", "release"]))
+    try:
+        doc = yaml.load(text, Loader=_StrictSafeLoader)
+    except yaml.YAMLError as exc:
+        return [_row(path, f"Invalid or disallowed YAML in {path}: {exc}")]
+    if not isinstance(doc, dict):
+        return [_row(path, f"{path} must be a YAML mapping.")]
+    hits: list[dict] = []
+    for bad_top in sorted(_ALLOWED_TOP_KEYS_NO_WRITE & set(doc)):
+        hits.append(_row(path, f"{path} top-level '{bad_top}' is forbidden in image_publish_workflows."))
+    top_perms = doc.get("permissions")
+    if top_perms is not None:
+        if not isinstance(top_perms, dict) or any(not isinstance(k, str) or v not in _ALLOWED_TOP_PERM_VALS for k, v in top_perms.items()):
+            hits.append(_row(path, f"{path} top-level permissions must be a read/none mapping (no write-all or write scopes)."))
+    on_map, trig_errs = _extract_triggers(doc, path)
+    hits.extend(trig_errs)
+    for ev in sorted(on_map):
+        if ev not in allowed_trigs:
+            hits.append(_row(path, f"{path} trigger '{ev}' is forbidden in image_publish_workflows (allowed: {', '.join(sorted(allowed_trigs))})."))
+    raw_jobs = doc.get("jobs")
+    if not isinstance(raw_jobs, dict) or not raw_jobs:
+        return hits + [_row(path, f"{path} must declare a non-empty top-level 'jobs' mapping.")]
+    jobs: dict[str, dict] = {}
+    for jid, job in raw_jobs.items():
+        if not isinstance(jid, str) or not isinstance(job, dict):
+            hits.append(_row(path, f"Job {jid!r} must be a YAML mapping."))
+        else:
+            jobs[jid] = job
+    lane_jobs: set[str] = set()
+    other_jobs: dict[str, dict] = {}
+    for jid, job in jobs.items():
+        if (coe := job.get("continue-on-error")) is not None and str(coe).strip().lower() != "false":
+            hits.append(_row(path, f"Job '{jid}' must not set continue-on-error ({coe!r})."))
+        if "-merge" in json.dumps(job.get("runs-on", "")).lower():
+            hits.append(_row(path, f"Job '{jid}' uses retired '-merge' alias; use canonical sylphx-linux-large."))
+        uses = job.get("uses")
+        if isinstance(uses, str) and lane_re.fullmatch(uses):
+            lane_jobs.add(jid)
+            if extra_keys := sorted(set(job) - _ALLOWED_LANE_JOB_KEYS):
+                hits.append(_row(path, f"Image-lane job '{jid}' has disallowed key(s): {', '.join(extra_keys)}."))
+            if "if" in job and not _valid_protected_ref_guard(job["if"]):
+                hits.append(_row(path, f"Image-lane job '{jid}' has disallowed if: expression; only strict protected-main guard predicates are allowed."))
+            perms = job.get("permissions")
+            if perms is not None and (not isinstance(perms, dict) or any(_ALLOWED_LANE_PERMS.get(k) != v for k, v in perms.items())):
+                hits.append(_row(path, f"Image-lane job '{jid}' permissions exceed the image-lane allowlist."))
+        else:
+            other_jobs[jid] = job
+    if not lane_jobs:
+        hits.append(_row(path, f"{path} must invoke SylphxAI/.github/.github/workflows/image-lane.yml@main (or pinned 40-hex SHA)."))
+    for jid, job in other_jobs.items():
+        extra_keys = sorted(set(job) - _ALLOWED_ATTEST_JOB_KEYS)
+        if extra_keys:
+            hits.append(_row(path, f"Attestation job '{jid}' has disallowed key(s): {', '.join(extra_keys)}."))
+        perms = job.get("permissions")
+        if (not isinstance(perms, dict) or perms.get("attestations") != "write"
+                or any(_ALLOWED_ATTEST_PERMS.get(k) != v for k, v in perms.items())):
+            hits.append(_row(path, f"Attestation job '{jid}' permissions must be a subset of {_ALLOWED_ATTEST_PERMS} containing attestations: write."))
+        steps = job.get("steps")
+        if (not isinstance(steps, list) or not steps
+                or not all(isinstance(s, dict) and set(s) <= _ALLOWED_ATTEST_STEP_KEYS
+                           and isinstance(s.get("uses"), str) and _ATTEST_USES_RE.fullmatch(s["uses"])
+                           for s in steps)):
+            hits.append(_row(path, f"Attestation job '{jid}' steps must consist exclusively of actions/attest@<40-hex> steps (no run: or arbitrary actions)."))
+        if not any(_depends_on(jobs, jid, lj) for lj in lane_jobs):
+            hits.append(_row(path, f"Attestation job '{jid}' must depend on an image-lane.yml caller job."))
+    return hits

@@ -55,6 +55,11 @@ Standard consumer repositories may only contain:
   - `pages`: `pages-publish.yml`
   - `npm`: `publish-npm.yml`
   - `keel_consumer`: `keel-pin-check.yml`, `keel-repin.yml`
+- Distinct OIDC image-publisher workflows (declared explicitly in `sylphx.toml` `[ci] image_publish_workflows = [...]` so separate image identities preserve cryptographic OIDC `workflow`/`job_workflow_ref` uniqueness):
+  - Allowed filename patterns: `*-image.yml`, `vcs-bench-tools.yml`, `docker-publish.yml`
+  - Must trigger only on `push`, `workflow_dispatch`, or `release` (no `pull_request` / `merge_group` / `schedule`)
+  - Must invoke `SylphxAI/.github/.github/workflows/image-lane.yml@main` (or an exact 40-hex commit SHA); optional `if:` guards may contain only conjunctions of protected-main predicates (`github.ref == 'refs/heads/main'`, `github.ref_protected`, `github.event.repository.private`, `github.event_name == 'push'|'workflow_dispatch'|'release'`, `github.repository_id == '<digits>'`).
+  - Only dependent Sigstore attestation jobs (strictly `permissions` subset of `{attestations: write, id-token: write, contents: read}` containing `attestations: write`, no `env`/`container`/`services`/`if`/`continue-on-error`, and **every** step strictly `actions/attest@<40-hex>` with zero `run:` steps) are permitted alongside image-lane jobs. Duplicate YAML keys, anchors, aliases, merge keys, and top-level `env`/`defaults`/write permissions fail closed.
 - `SylphxAI/.github` (`org_control_workflows`, top-level immutable policy key — cannot be requested via `[ci] classes`): exact 18 org-control workflows listed in `policy/ci-5-gate-standard.json`.
 
 Any workflow file or stray script (`.py`, `README.md`, etc.) outside the approved allowlist fails closed under `enforce` mode, and any **newly added** non-standard file fails closed immediately even under `staged` mode.
@@ -65,6 +70,7 @@ Any workflow file or stray script (`.py`, `README.md`, etc.) outside the approve
 [ci]
 standard = "5-gate"
 classes = ["release"]        # optional: release, pages, npm, keel_consumer
+image_publish_workflows = ["vcs-bench-tools.yml"] # optional: distinct OIDC image-lane publishers
 formal = "lean4"             # or "none" (non-core repos only)
 formal_reason = "..."        # required when formal = "none"
 ```

@@ -268,6 +268,109 @@ class CiStandardPolicyTests(unittest.TestCase):
         weak = dict(tree, **{".github/workflows/ci.yml": caller.replace("conformance-mode: enforce", "conformance-mode: staged")})
         self.assertTrue(any("conformance-mode" in r["reason"] for r in CS.full_tree_findings(_MemTree(weak), set(weak), repository="SylphxAI/infra")))
 
+    def test_image_publish_workflows_allowlist_and_anti_smuggling(self) -> None:
+        good_lane = (
+            "name: Publish bench tools\n"
+            "on: [workflow_dispatch]\n"
+            "permissions: {}\n"
+            "jobs:\n"
+            "  image:\n"
+            "    if: >-\n"
+            "      github.event_name == 'workflow_dispatch' && github.repository_id == '1473073602' &&\n"
+            "      github.ref == 'refs/heads/main' && github.ref_protected && github.event.repository.private\n"
+            "    uses: SylphxAI/.github/.github/workflows/image-lane.yml@c901a140ff4927894d80b18c53efa841aec94d67\n"
+            "    permissions:\n"
+            "      contents: read\n"
+            "      actions: read\n"
+            "      packages: read\n"
+            "      id-token: write\n"
+            "  attest:\n"
+            "    needs: [image]\n"
+            "    runs-on: sylphx-linux-standard\n"
+            "    permissions:\n"
+            "      contents: read\n"
+            "      attestations: write\n"
+            "      id-token: write\n"
+            "    steps:\n"
+            "      - name: Attest digest\n"
+            "        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6\n"
+        )
+        good_tree = {
+            ".github/workflows/ci.yml": VALID_CI,
+            ".github/workflows/vcs-bench-tools.yml": good_lane,
+            ".github/workflows/api-image.yml": "on: [push]\njobs:\n  image:\n    if: github.ref == 'refs/heads/main'\n    uses: SylphxAI/.github/.github/workflows/image-lane.yml@main\n",
+            "sylphx.toml": '[ci]\nstandard = "5-gate"\nimage_publish_workflows = ["vcs-bench-tools.yml", "api-image.yml"]\nformal = "none"\nformal_reason = "test"\n',
+        }
+        self.assertEqual(CS.full_tree_findings(_MemTree(good_tree), set(good_tree), repository="SylphxAI/infra"), [])
+
+        # Reject bad filename pattern, traversal, duplicate, trailing newline, unhashable TOML list-in-list.
+        bad_name = {
+            ".github/workflows/ci.yml": VALID_CI,
+            ".github/workflows/adhoc.yml": "on: [push]\njobs:\n  image:\n    uses: SylphxAI/.github/.github/workflows/image-lane.yml@main\n",
+            "sylphx.toml": '[ci]\nstandard = "5-gate"\nimage_publish_workflows = ["adhoc.yml", "../escape-image.yml", "api-image.yml", "api-image.yml", "bad-image.yml\\n", ["nested-image.yml"]]\nformal = "none"\nformal_reason = "test"\n',
+        }
+        bad_reasons = "\n".join(r["reason"] for r in CS.full_tree_findings(_MemTree(bad_name), set(bad_name), repository="SylphxAI/infra"))
+        for needle in ("adhoc.yml", "../escape-image.yml", "Duplicate entry", "trimmed filename", "bad-image.yml"):
+            self.assertIn(needle, bad_reasons)
+
+        # Reject decoy any(...) smuggling, extra permissions scopes, container/env/defaults, if: ${{false}}/!true/0,
+        # trailing newline in uses:, missing file, and non-dict job entry.
+        smuggled = {
+            ".github/workflows/ci.yml": VALID_CI,
+            ".github/workflows/api-image.yml": (
+                "on: [pull_request, push]\n"
+                "env:\n  BAD: 1\n"
+                "defaults:\n  run:\n    shell: bash\n"
+                "permissions: write-all\n"
+                "jobs:\n"
+                "  image:\n"
+                "    if: ${{false}}\n"
+                "    uses: SylphxAI/.github/.github/workflows/image-lane.yml@main\n"
+                "  image_b:\n"
+                "    if: \"!true\"\n"
+                "    uses: SylphxAI/.github/.github/workflows/image-lane.yml@main\n"
+                "  broken: oops\n"
+                "  sneaky:\n"
+                "    needs: [image]\n"
+                "    runs-on: sylphx-linux-standard\n"
+                "    container: alpine\n"
+                "    env:\n      X: 1\n"
+                "    permissions:\n"
+                "      attestations: write\n"
+                "      contents: write\n"
+                "      packages: write\n"
+                "    steps:\n"
+                "      - if: false\n"
+                "        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6\n"
+                "      - run: echo arbitrary\n"
+            ),
+            ".github/workflows/docker-publish.yml": "on: [push]\njobs:\n  b:\n    uses: \"SylphxAI/.github/.github/workflows/image-lane.yml@main\\n\"\n",
+            "sylphx.toml": '[ci]\nstandard = "5-gate"\nimage_publish_workflows = ["api-image.yml", "docker-publish.yml", "missing-image.yml"]\nformal = "none"\nformal_reason = "test"\n',
+        }
+        s_reasons = "\n".join(r["reason"] for r in CS.full_tree_findings(_MemTree(smuggled), set(smuggled), repository="SylphxAI/infra"))
+        for needle in (
+            "pull_request", "top-level 'env'", "top-level 'defaults'", "write-all",
+            "disallowed if:", "must be a YAML mapping", "disallowed key(s): container, env",
+            "permissions must be a subset", "exclusively of actions/attest",
+            "must invoke", "does not exist",
+        ):
+            self.assertIn(needle, s_reasons)
+
+        # Reject duplicate YAML keys, anchors/aliases, merge keys, and dual "on": / on:.
+        for label, bad_yaml, expect in (
+            ("dual_on", '"on": [push]\non: [workflow_dispatch]\njobs:\n  i:\n    uses: SylphxAI/.github/.github/workflows/image-lane.yml@main\n', 'both quoted "on" and bare on:'),
+            ("dup_key", "on: [push]\njobs:\n  i:\n    uses: SylphxAI/.github/.github/workflows/image-lane.yml@main\n  i:\n    uses: SylphxAI/.github/.github/workflows/image-lane.yml@main\n", "Duplicate YAML mapping key"),
+            ("anchor", "on: [push]\njobs:\n  i: &a\n    uses: SylphxAI/.github/.github/workflows/image-lane.yml@main\n", "anchors are forbidden"),
+            ("merge", "on: [push]\njobs:\n  i:\n    <<: {}\n    uses: SylphxAI/.github/.github/workflows/image-lane.yml@main\n", "merge key"),
+        ):
+            t = {
+                ".github/workflows/ci.yml": VALID_CI,
+                ".github/workflows/x-image.yml": bad_yaml,
+                "sylphx.toml": '[ci]\nstandard = "5-gate"\nimage_publish_workflows = ["x-image.yml"]\nformal = "none"\nformal_reason = "test"\n',
+            }
+            got = "\n".join(r["reason"] for r in CS.full_tree_findings(_MemTree(t), set(t), repository="SylphxAI/infra"))
+            self.assertIn(expect, got, label)
+
 
 if __name__ == "__main__":
     unittest.main()
