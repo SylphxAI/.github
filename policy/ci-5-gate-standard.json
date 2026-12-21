@@ -168,6 +168,42 @@
       "workspace"
     ]
   },
+  "indexnow_policy": {
+    "manifest_key": "indexnow_workflows",
+    "allowed_name_patterns": [
+      "^indexnow\\.yml$"
+    ],
+    "uses_pattern": "^SylphxAI/\\.github/\\.github/workflows/indexnow\\.yml@(?:main|[0-9a-f]{40})$",
+    "allowed_triggers": [
+      "check_run",
+      "workflow_dispatch"
+    ],
+    "allowed_branches": [
+      "main",
+      "master"
+    ],
+    "allowed_top_keys": [
+      "name",
+      "on",
+      "permissions",
+      "concurrency",
+      "jobs"
+    ],
+    "allowed_top_permissions": {
+      "contents": "read"
+    },
+    "allowed_job_keys": [
+      "name",
+      "if",
+      "permissions",
+      "uses",
+      "with"
+    ],
+    "allowed_job_permissions": {
+      "contents": "read",
+      "checks": "read"
+    }
+  },
   "org_control_workflows": [
     "actions-cache-prune.yml",
     "app-fast-ci.yml",
@@ -176,6 +212,7 @@
     "expected-checks.yml",
     "image-attest-lane.yml",
     "image-lane.yml",
+    "indexnow.yml",
     "live-surface-oracle.yml",
     "pr-metadata.yml",
     "project-control.yml",
