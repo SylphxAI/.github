@@ -156,6 +156,7 @@
             "exact_lakefile_toml_allowlist",
             "strict_json_no_symlinks_or_duplicate_keys",
             "lexer_aware_strip_and_ban_lean_io_lake_imports",
+            "ban_string_interpolation_in_spec_modules",
             "exact_1_to_1_unique_print_axioms_match"
           ],
           "toolchain_install_preference": "atomic_pinned_download_without_large_cache_upload"
@@ -166,6 +167,10 @@
           "min_seeded_cases": 10000,
           "compare_mode": "bit_for_bit_next_state_and_decision",
           "mutation_kill_required": true,
+          "cargo_feature_gate": "required-features = [\"lean-oracle\"]",
+          "fail_closed_if_oracle_missing": true,
+          "allow_silent_skip_when_oracle_missing": false,
+          "invoked_from_verify_sh": true,
           "manifest_fields": [
             "formal_oracle",
             "formal_differential_test"

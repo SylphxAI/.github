@@ -32,11 +32,16 @@ class FormalDifferentialStandardTests(unittest.TestCase):
         self.assertEqual(stage_a["verify_script"], "formal/*/verify.sh")
         self.assertEqual(stage_a["allowed_axioms"], fp["allowed_axioms"])
         self.assertIn("reject_formal_and_dot_lake_symlinks_before_skip", stage_a["verify_sh_hardening"])
+        self.assertIn("ban_string_interpolation_in_spec_modules", stage_a["verify_sh_hardening"])
         self.assertIn("exact_1_to_1_unique_print_axioms_match", stage_a["verify_sh_hardening"])
 
         stage_b = fp["stages"]["stage_b_differential_oracle"]
         self.assertGreaterEqual(stage_b["min_seeded_cases"], 10000)
         self.assertTrue(stage_b["mutation_kill_required"])
+        self.assertEqual(stage_b["cargo_feature_gate"], 'required-features = ["lean-oracle"]')
+        self.assertTrue(stage_b["fail_closed_if_oracle_missing"])
+        self.assertFalse(stage_b["allow_silent_skip_when_oracle_missing"])
+        self.assertTrue(stage_b["invoked_from_verify_sh"])
         self.assertEqual(stage_b["manifest_fields"], ["formal_oracle", "formal_differential_test"])
 
         pruning = fp["test_pruning_rule"]

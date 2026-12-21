@@ -44,13 +44,17 @@ Standalone shadow-model Lean 4 proofs suffer from **Model-Code Drift**: a bug or
 - Every `formal/*/verify.sh` must enforce hardened integrity checks:
   1. Reject `formal` and `.lake` symlinks *before* skipping `.lake` during file discovery.
   2. Enforce an exact `lakefile.toml` allowlist and strict JSON parsing (reject symlinks and duplicate keys).
-  3. Strip comments/strings with a lexer-aware pass and ban meta/IO escapes (`{Lean, IO, Lake}` imports, `sorry`, `admit`, `axiom`, `unsafe`, `implemented_by`, `extern`, `partial`, `native_decide`, `sorryAx`, `#eval`).
+  3. Strip comments/strings with a lexer-aware pass and ban meta/IO escapes (`{Lean, IO, Lake}` imports, string interpolation in spec/proof modules, `sorry`, `admit`, `axiom`, `unsafe`, `implemented_by`, `extern`, `partial`, `native_decide`, `sorryAx`, `#eval`).
   4. Require an exact 1-to-1 unique `#print axioms` match across all declared theorems/lemmas.
 
 ### Stage B — Code-Linked Differential Oracle (`lake build <oracle>`)
 
 - Add a minimal executable Lean 4 CLI oracle (`lake build <oracle>`) that reads JSON/NDJSON state+event transitions on stdin and prints the proved Lean 4 next-state/decision on stdout.
 - Run a real production differential test harness (`10,000+` deterministic seeded randomized transitions plus edge cases) executing the **actual production Rust or TypeScript functions** and asserting bit-for-bit output equivalence against the compiled Lean 4 oracle in CI.
+- **Fail-closed execution contract (never silent-skip green)**:
+  - For Rust crates, gate the differential test target via `required-features = ["lean-oracle"]` (defining `lean-oracle = []` under `[features]` — zero breakage on default `cargo test`, zero hidden `#[ignore]`).
+  - Inside the differential test harness, **always fail closed (`panic!` / `.expect(...)`)** if the compiled Lean 4 oracle binary is missing (never silently `return;` green with `0` verified transitions).
+  - Invoke the differential test harness directly from `formal/*/verify.sh` (e.g., `cargo test -p <crate> --features lean-oracle --test <harness>`) so every `verify.sh` run proves **both** Stage A theorems and Stage B production-code conformance atomically.
 - **Mutation-kill discipline**: verify uncheatability by mutating one guard or operator (`<` -> `<=` or dropping a boundary check) in the **real production code** and confirming the differential test fails immediately.
 - **Optional manifest opt-in (`sylphx.toml`)**: repositories that wire a Stage-B bridge declare both keys together (`[ci] formal_oracle` under `formal/` excluding `/.lake/`, and `[ci] formal_differential_test` outside `formal/`); omitting both keys preserves full backward compatibility for existing `formal = "lean4"` and `formal = "none"` repositories.
 - Plane 1 (`ci_standard.py`) validates manifest pairing, safe repo-relative paths, non-`none` formal mode, `formal/**/lean-toolchain` presence, and file existence in the committed Git tree; Plane 2 (independent zero-context red-team review) checks that the oracle and harness are non-vacuous and kill real mutations.
