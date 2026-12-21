@@ -138,7 +138,64 @@
         "Quot.sound"
       ],
       "opt_out_field": "[ci] formal = \"none\" + non-empty formal_reason",
-      "core_repos_mandatory": true
+      "core_repos_mandatory": true,
+      "stages": {
+        "stage_a_proof": {
+          "description": "Machine-checked Lean 4 mathematical proof under formal/ or formal/<suite>/ with zero sorry and standard axioms only.",
+          "verify_scripts": [
+            "formal/verify.sh",
+            "formal/*/verify.sh"
+          ],
+          "toolchain_preference": "leanprover/lean4:v4.37.1",
+          "dependencies": "Init/Std only",
+          "max_sorry": 0,
+          "allowed_axioms": [
+            "propext",
+            "Classical.choice",
+            "Quot.sound"
+          ],
+          "verify_sh_hardening": [
+            "reject_formal_and_dot_lake_symlinks_before_skip",
+            "exact_lakefile_toml_allowlist",
+            "strict_json_no_symlinks_or_duplicate_keys",
+            "reject_string_interpolation_during_lexing_before_string_stripping",
+            "lexer_aware_strip_and_ban_lean_io_lake_imports",
+            "ban_init_io_dbg_trace_opaque_and_meta_keywords_in_spec_modules",
+            "io_allowed_only_in_stage_b_oracle_main_entrypoint",
+            "exact_1_to_1_unique_print_axioms_match"
+          ],
+          "toolchain_install_preference": "atomic_pinned_download_without_large_cache_upload"
+        },
+        "stage_b_differential_oracle": {
+          "description": "AWS Cedar-style compiled Lean 4 executable oracle invoked against the real production Rust or TypeScript engine to eliminate Model-Code Drift.",
+          "oracle_build_cmd": "lake build <oracle>",
+          "min_seeded_cases": 10000,
+          "compare_mode": "bit_for_bit_next_state_and_decision",
+          "mutation_kill_required": true,
+          "cargo_feature_gate": "required-features = [\"lean-oracle\"]",
+          "fail_closed_if_oracle_missing": true,
+          "allow_silent_skip_when_oracle_missing": false,
+          "invoked_from_verify_sh": true,
+          "verify_sh_builds_oracle_before_harness": true,
+          "manifest_fields": [
+            "formal_oracle",
+            "formal_differential_test"
+          ]
+        }
+      },
+      "test_pruning_rule": {
+        "prune_redundant_combinatorial_unit_tests_when_oracle_covered": true,
+        "keep_readable_examples_range": [
+          3,
+          5
+        ],
+        "keep_all_boundary_tests": [
+          "real_postgres",
+          "k8s_or_cluster",
+          "dst_chaos",
+          "black_box_e2e"
+        ]
+      }
     },
     "real-contracts": {
       "order": 3,
@@ -199,6 +256,7 @@
         "shared_harness_pg18_3_role_split_without_superuser_exposure",
         "no_unregistered_ignore_or_zero_assertion_test_targets",
         "lean4_compiler_and_exact_theorem_set_axiom_audit",
+        "opt_in_stage_b_formal_bridge_manifest_validation",
         "physical_runtime_latency_and_lock_budgets"
       ]
     },

@@ -276,14 +276,50 @@ def _check_ci_yml_structure(text: str, policy: dict) -> list[dict]:
     return hits
 
 
-def _scan_formal_manifest(ci_cfg: dict, paths, formal_required: bool) -> list[dict]:
-    suites = sorted(
+def _formal_suites(paths) -> list[str]:
+    return sorted(
         p for p in paths
         if p == "formal/lean-toolchain"
         or (len(parts := PurePosixPath(p).parts) == 3 and parts[0] == "formal" and parts[1] != ".lake" and parts[2] == "lean-toolchain")
     )
+
+
+def _check_formal_bridge_manifest(ci_cfg: dict, paths, suites: list[str]) -> list[dict]:
+    has_oracle, has_diff = "formal_oracle" in ci_cfg, "formal_differential_test" in ci_cfg
+    if not (has_oracle or has_diff):
+        return []
+    errs: list[dict] = []
+    if str(ci_cfg.get("formal", "")).strip().lower() == "none":
+        errs.append(_row("sylphx.toml", RULE_FORMAL, "Cannot declare formal_oracle/formal_differential_test when [ci] formal = \"none\"."))
+    if not (has_oracle and has_diff):
+        errs.append(_row("sylphx.toml", RULE_FORMAL, "Stage-B differential bridge requires both [ci] formal_oracle and formal_differential_test."))
+    if not suites:
+        errs.append(_row("sylphx.toml", RULE_FORMAL, "Stage-B differential bridge requires formal/lean-toolchain (or formal/<suite>/lean-toolchain)."))
+    for key in ("formal_oracle", "formal_differential_test"):
+        if key not in ci_cfg:
+            continue
+        raw = ci_cfg[key]
+        if not isinstance(raw, str) or not raw or raw != raw.strip() or "\x00" in raw or "\\" in raw or raw.startswith("/"):
+            errs.append(_row("sylphx.toml", RULE_FORMAL, f"[ci] {key} must be a non-empty repo-relative path.")); continue
+        pp = PurePosixPath(raw)
+        if not pp.parts or pp.as_posix() != raw or ".." in pp.parts:
+            errs.append(_row("sylphx.toml", RULE_FORMAL, f"[ci] {key} '{raw}' must be normalized without '.' or '..' segments.")); continue
+        if key == "formal_oracle" and (pp.parts[0] != "formal" or ".lake" in pp.parts):
+            errs.append(_row("sylphx.toml", RULE_FORMAL, f"[ci] formal_oracle '{raw}' must live under formal/ (excluding .lake/)."))
+        elif key == "formal_oracle" and suites and not any(raw.startswith(PurePosixPath(tc).parent.as_posix() + "/") for tc in suites):
+            errs.append(_row("sylphx.toml", RULE_FORMAL, f"[ci] formal_oracle '{raw}' must live inside a formal suite with its own lean-toolchain."))
+        elif key == "formal_differential_test" and pp.parts[0] == "formal":
+            errs.append(_row("sylphx.toml", RULE_FORMAL, f"[ci] formal_differential_test '{raw}' must target production code outside formal/."))
+        if raw not in paths:
+            errs.append(_row(raw, RULE_FORMAL, f"Declared [ci] {key} '{raw}' does not exist in repository."))
+    return errs
+
+
+def _scan_formal_manifest(ci_cfg: dict, paths, formal_required: bool) -> list[dict]:
+    suites = _formal_suites(paths)
+    bridge_errs = _check_formal_bridge_manifest(ci_cfg, paths, suites)
     if suites:
-        errs: list[dict] = []
+        errs: list[dict] = list(bridge_errs)
         for tc in suites:
             sdir = PurePosixPath(tc).parent.as_posix() + "/"
             has_lean = any(
@@ -297,12 +333,12 @@ def _scan_formal_manifest(ci_cfg: dict, paths, formal_required: bool) -> list[di
     reason = str(ci_cfg.get("formal_reason", "")).strip()
     if formal_val == "none":
         if formal_required:
-            return [_row("sylphx.toml", RULE_FORMAL, "Core repository cannot opt out via formal = \"none\"; add machine-checked Lean 4 specs under formal/.")]
+            return [_row("sylphx.toml", RULE_FORMAL, "Core repository cannot opt out via formal = \"none\"; add machine-checked Lean 4 specs under formal/.")] + bridge_errs
         if not reason:
-            return [_row("sylphx.toml", RULE_FORMAL, "[ci] formal = \"none\" requires a non-empty formal_reason justification.")]
-        return []
+            return [_row("sylphx.toml", RULE_FORMAL, "[ci] formal = \"none\" requires a non-empty formal_reason justification.")] + bridge_errs
+        return bridge_errs
     msg = "Core repository requires formal/lean-toolchain (or formal/<suite>/lean-toolchain) and >=1 .lean proof file." if formal_required else "Non-core repo without formal/ Lean proofs must declare [ci] formal = \"none\" and formal_reason."
-    return [_row("sylphx.toml", RULE_FORMAL, msg)]
+    return [_row("sylphx.toml", RULE_FORMAL, msg)] + bridge_errs
 
 
 def _scan_code_file(path: str, text: str, added_lines: set[int] | None,
@@ -376,6 +412,8 @@ def _evaluate(head, base, current, previous, changed, *, repository: str = "", m
             head._prefetch([".github/workflows/ci.yml"])
             hits.extend(_check_ci_yml_structure(head.read(".github/workflows/ci.yml", encoding_errors="replace") or "", policy))
         hits.extend(_scan_formal_manifest(ci_cfg, current, formal_required))
+    elif mode == "staged" and ("formal_oracle" in ci_cfg or "formal_differential_test" in ci_cfg):
+        hits.extend(_check_formal_bridge_manifest(ci_cfg, current, _formal_suites(current)))
 
     scan_all = mode == "enforce" and base is None
     targets = sorted(p for p in (current if scan_all else changed) if p in current and not _skip_code(p)

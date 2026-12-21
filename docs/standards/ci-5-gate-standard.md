@@ -28,10 +28,44 @@ A static script cannot tell whether a test asserts meaningful behavior or whethe
 | Gate | Job ID | Target Budget | Runner | Required Contract |
 | --- | --- | --- | --- | --- |
 | 1 | `static-and-policy` | `<=60s` (1 job) | `sylphx-linux-control` | Compile/typecheck, `fmt`, strict lint (`clippy -D warnings` / `biome`), module/hexagonal dependency boundaries, expand-contract SQL safety, zero secrets, **and CI Standard Conformance Check** (strict workflow allowlist + 5-Gate structure). Gates all heavy builds. |
-| 2 | `formal-proofs` | `<=60s` | `sylphx-linux-standard` | Machine-checked Lean 4 specs (`lake build`, `0 sorry`, standard axioms only `{propext, Classical.choice, Quot.sound}`) for Crown-Jewel state machines. Core repos are mandatory; non-core repos opt out explicitly via `sylphx.toml` `[ci] formal = "none"` + non-empty `formal_reason`. |
+| 2 | `formal-proofs` | `<=60s` | `sylphx-linux-standard` | Two-stage `formal = "lean4"`: **Stage A** machine-checked Lean 4 proofs (`formal/*/verify.sh`, `0 sorry`, standard axioms only `{propext, Classical.choice, Quot.sound}`) + **Stage B** AWS Cedar-style compiled Lean 4 differential oracle against the real production Rust/TS engine (`10,000+` seeded transitions + mutation-kill). Core repos are mandatory; non-core repos opt out explicitly via `sylphx.toml` `[ci] formal = "none"` + non-empty `formal_reason`. |
 | 3 | `real-contracts` | `<=5m` | `sylphx-linux-large-main` (`main`) / `sylphx-linux-large` (PR/MQ) | Real PostgreSQL 18 with strictly separate `NOSUPERUSER NOBYPASSRLS` roles (`*_app`, `*_xt`, `*_migrator`). **Hard ban on `IN ROLE *_app, *_xt` combined roles and superuser RLS tests.** Zero unregistered `#[ignore]` tests. Mandatory adversarial negative matrix: cross-tenant, expired/forged future tokens, revoked grants, replay. |
 | 4 | `scale-and-chaos` | `<=4m` | `sylphx-linux-large-main` (`main`) / `sylphx-linux-large` (PR/MQ) | Deterministic Simulation / Fault-Injection Testing (random kills, dropped events, clock skew, 409 lock contention -> `0` invariant violations) + production-scale CPU/latency/lock budgets (zero heavy CPU inside open PG `write_tx`, zero multi-table `ACCESS EXCLUSIVE` locks). |
 | 5 | `e2e-and-live-truth` | `<=5m` / post-deploy | `sylphx-linux-standard` | Real built-artifact black-box E2E + post-deploy 1-SQL Live Production Invariant Probe (`violating_rows == 0`). |
+
+## Gate 2: Two-Stage `formal = "lean4"` Standard (AWS Cedar Differential Bridge)
+
+Standalone shadow-model Lean 4 proofs suffer from **Model-Code Drift**: a bug or refactor in production Rust or TypeScript will not fail a disconnected proof. To eliminate drift without replacing old test bloat with proof theater, `formal = "lean4"` is standardized into two stages:
+
+### Stage A — Mathematical Proof (`formal/verify.sh` or `formal/*/verify.sh`)
+
+- Toolchain: `leanprover/lean4:v4.37.1`, `Init`/`Std` only, `0 sorry`, and standard axioms only (`{propext, Classical.choice, Quot.sound}`).
+- Install toolchains via atomic pinned downloads (`curl` to temp file + `sha256sum -c` + atomic `mv` / backup swap); avoid large (`~661 MB`) `actions/cache` uploads of Lean toolchains.
+- Every `formal/verify.sh` / `formal/*/verify.sh` must enforce hardened integrity checks:
+  1. Reject `formal` and `.lake` symlinks *before* skipping `.lake` during file discovery.
+  2. Enforce an exact `lakefile.toml` allowlist and strict JSON parsing (reject symlinks and duplicate keys).
+  3. Reject `s!"` / `m!"` / `f!"` string interpolation in spec/proof modules **during** lexing (before strings are stripped, so `{...}` can never smuggle code), emit a space when a block comment closes (no `unsafe/-x-/def` token gluing), then ban meta/IO escapes in spec/proof modules: `{Lean, IO, Lake}` imports, `Init`-exported `IO.*`, `dbg_trace`, `opaque`, `sorry`, `admit`, `axiom`, `unsafe`, `implemented_by`, `extern`, `partial`, `native_decide`, `sorryAx`, `#eval`, and metaprogramming keywords. The only `IO` exception is the Stage B oracle entrypoint (`Main.lean`, `def main : IO Unit`), which must not be imported by any spec/proof module.
+  4. Require an exact 1-to-1 unique `#print axioms` match across all declared theorems/lemmas.
+
+### Stage B — Code-Linked Differential Oracle (`lake build <oracle>`)
+
+- Add a minimal executable Lean 4 CLI oracle (`lake build <oracle>`) that reads JSON/NDJSON state+event transitions on stdin and prints the proved Lean 4 next-state/decision on stdout.
+- Run a real production differential test harness (`10,000+` deterministic seeded randomized transitions plus edge cases) executing the **actual production Rust or TypeScript functions** and asserting bit-for-bit output equivalence against the compiled Lean 4 oracle in CI.
+- **Fail-closed execution contract (never silent-skip green)**:
+  - For Rust crates, gate the differential test target via `required-features = ["lean-oracle"]` (defining `lean-oracle = []` under `[features]` — zero breakage on default `cargo test`, zero hidden `#[ignore]`).
+  - Inside the differential test harness, **always fail closed (`panic!` / `.expect(...)`)** if the compiled Lean 4 oracle binary is missing (never silently `return;` green with `0` verified transitions).
+  - Inside `verify.sh`, run `lake build <oracle>` first, then invoke the differential test harness directly (e.g., `cargo test --locked -p <crate> --features lean-oracle --test <harness>`) so every `verify.sh` run proves **both** Stage A theorems and Stage B production-code conformance atomically. Only an explicit `--lean-only` flag may skip the harness; unknown arguments exit non-zero.
+- **Mutation-kill discipline**: verify uncheatability by mutating one guard or operator (`<` -> `<=` or dropping a boundary check) in the **real production code** and confirming the differential test fails immediately.
+- **Optional manifest opt-in (`sylphx.toml`)**: repositories that wire a Stage-B bridge declare both keys together (`[ci] formal_oracle` under `formal/` excluding `/.lake/`, and `[ci] formal_differential_test` outside `formal/`); omitting both keys preserves full backward compatibility for existing `formal = "lean4"` and `formal = "none"` repositories.
+- Plane 1 (`ci_standard.py`) validates manifest pairing, safe normalized repo-relative paths, non-`none` formal mode, that `formal_oracle` sits inside a suite with its own `lean-toolchain`, and file existence in the committed Git tree (it reads Git blobs and never follows symlinks; runtime symlink rejection is Stage A `verify.sh`'s job); Plane 2 (independent zero-context red-team review) checks that the oracle and harness are non-vacuous and kill real mutations.
+
+### Test Pruning Rule (Zero Duplication)
+
+Once a pure domain module is protected by a Stage-B Lean 4 Differential Oracle, agents **SHOULD prune redundant hand-written combinatorial logic unit tests** covering the same transition space:
+
+- **Keep** `3–5` readable example tests that document intended domain behavior for human reviewers.
+- **Keep ALL real-dependency boundary tests**: real PostgreSQL 18 3-role RLS/migration contracts, Kubernetes/cluster contracts, DST/chaos fault-injection tests, and built-artifact black-box E2E tests.
+- **Prune** repetitive hand-enumerated branch/matrix unit tests that duplicate invariants already proved in Stage A and differentially fuzzed on `10,000+` seeded cases in Stage B.
 
 ## Single Required Gate, Speed Budgets & Runner Routing
 
@@ -84,6 +118,9 @@ broker_publish_workflows = ["publish-sdks.yml"]   # optional: distinct broker-pi
 crates_publish_workflows = ["publish.yml"]        # optional: crates.io OIDC trusted publishers
 formal = "lean4"             # or "none" (non-core repos only)
 formal_reason = "..."        # required when formal = "none"
+# Optional Stage-B differential bridge (declare both together; omit if not yet bridged):
+# formal_oracle = "formal/example-oracle/Main.lean"
+# formal_differential_test = "crates/example/tests/differential_oracle.rs"
 ```
 
 Temporary `#[ignore]` tests are prohibited unless registered in `.github/ignored-tests.json` with a non-empty `reason`, ISO `reviewed_at`, and ISO `expires_at` (`1..=90` days):
@@ -146,3 +183,15 @@ Never add ad-hoc per-repo CI. When a real verification gap is discovered, upgrad
 | `SylphxAI/sylphx-forge` | `release` | No | 2 | 1 (`publish-oci.yml` -> `release.yml`) | Declare `[ci] formal = "none"` + reason (or add Lean 4). |
 
 *Note*: `SylphxAI/.github` is governed as `org_control` (18 approved control workflows incl. `standard-ci.yml`). Wave-2 follow-up repos: `SylphxAI/growth` (5), `SylphxAI/partners` (3), `SylphxAI/suite` (7), `SylphxAI/solid-web` (2).
+
+## Consumer App Pure-Rust Stage A+B Targets (Audit `2026-12-21`)
+
+Top zero-I/O pure-Rust module in each consumer app with a real Rust engine, ready for Stage A (Lean 4 proof) + Stage B (compiled differential oracle against real production Rust):
+
+| Repo | Top Pure-Rust Target | LOC | Key Pure Entrypoints / Constants | Why Ideal & Prunable Tests After Stage B |
+| --- | --- | ---: | --- | --- |
+| `SylphxAI/kalkas` | `src/engine/scheduler.rs` | 858 | `Stage`, `StageStatus`, `is_due`, `retry_due`, `Retry`, `MAX_RETRIES_PER_DAY = 4`, `RETRY_AFTER_SECS`, `NOT_READY_MIN_SECS = 7_200`, `EARLY_SECS = 600` | Pure `i64`/`u32`/`Option<u8>` UTC-day cadence & retry-backoff state machine (zero floats, zero DB I/O outside `run_tick`). Prune combinatorial retry/reset tests among 11 inline tests -> keep 3–5 examples + `tests/engine_{postgres,ledger}.rs` & `tests/api_rest.rs`. *(Runner-up: `src/engine/promotion.rs`, 130 LOC.)* |
+| `SylphxAI/tachyn` | `crates/tachyn-core/src/auto_learn.rs` | 959 | `Pool`, `Watch`, `Primer`, `Action`, `Seen`, `Ended`, `Step`, `WATCH_MS`, `SETTLE_MS`, `COMMIT_MS`, `PROMOTE_USES = 2`, `POOLED = 128`, `PRIMED = 256` | Clock-injected (`now_ms: u64`), zero-I/O, zero-float state machine guarding double-confirmation learning, mid-word settle deferral, eviction on correction, and bounded memory. Prune combinatorial transition tests among 13 inline tests -> keep 3–5 examples + `pipeline.rs` / `services/api/tests/*`. |
+| `SylphxAI/pixzy` | `vault/crates/pixzy-vault-core/src/dedup/candidates.rs` | 131 | `link_perceptual`, 256-bit `pdq::Hash` (`[u32; 8]`) pigeonhole banding, burst-window two-pointer union-find (`root`/`unite`) | Zero-I/O, zero-float integer banding & union-find core. Stage A proves the pigeonhole recall theorem (Hamming distance `<= strict` guarantees band collision across `count = max(strict + 1, 8)` bands); Stage B fuzzes `link_perceptual` across 10,000+ hash/timestamp batches. Prune repetitive clustering matrix cases in `dedup/tests.rs` (6 tests) + inline test (1) -> keep 3–5 examples + E2E/recovery boundary tests. |
+| `SylphxAI/tryit` | `crates/puzzled-core/src/capabilities/puzzle_play/domain/wordle_eval.rs` | 370 | `LetterStatus`, `evaluate_guess`, `is_winning_guess`, `is_perfect_game`, `format_score_display`, `compare_for_percentile`, `validate_and_score` | Zero-I/O, zero-float anti-cheat evaluator with duplicate-letter multiset conservation, claim validation, and percentile total-order invariants. Prune redundant combinatorial cases among 13 inline tests -> keep 3–5 examples + server/DB/E2E tests. *(Runner-up: `scoring.rs`, 314 LOC, 9 inline tests.)* |
+| `SylphxAI/luzzy` | `crates/luzzy-core/src/coach/stream_gate.rs` | 339 | `Gated`, `StreamGate::new`, `push`, `finish` | Safety-critical, zero-I/O, zero-float streaming prefix automaton guaranteeing `crisis::SAFETY_SENTINEL` never leaks across arbitrary chunk splits and clean text passes through unchanged (`<=9` byte tail holdback). Prune chunk-split matrix tests among 11 inline tests -> keep 3–5 examples + `*_postgres.rs` boundary tests. *(Runner-up: `streak.rs`, 343 LOC, 15 inline tests.)* |
