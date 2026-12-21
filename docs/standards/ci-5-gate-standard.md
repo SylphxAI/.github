@@ -65,6 +65,10 @@ Standard consumer repositories may only contain:
   - Explicit top-level `permissions` (`{}` or read/none mapping; never omitted, `null`, or `write-all`), zero top-level `env`/`defaults`, strict YAML loader, no reusable `uses:`/`secrets:` jobs, zero job/step `continue-on-error`, zero retired `-merge` aliases
   - Job-level `permissions` strictly scoped: broker jobs (`broker-write-token@main`) allow `{contents: read, actions: read, id-token: write}`; GitHub Packages npm sibling jobs (`actions/setup-node@<40-hex>` with `registry-url: https://npm.pkg.github.com`) allow `{contents: read, actions: read, packages: write}`; all other jobs strictly `read`/`none`
   - Must invoke `SylphxAI/.github/.github/actions/broker-write-token@main` in at least one active (non-falsy `if:`) job step.
+- Distinct crates.io OIDC trusted-publisher workflows (declared explicitly in `sylphx.toml` `[ci] crates_publish_workflows = ["publish.yml"]` to preserve crates.io trusted-publisher filename bindings):
+  - Allowed triggers: `push` (strictly `branches: [main]` and/or `tags: [v*]`, no bare/wildcard push) and `workflow_dispatch`
+  - Explicit top-level `permissions` (`{}` or read/none mapping; never omitted, `null`, or `write-all`), zero top-level `env`/`defaults`, strict YAML loader, no reusable `uses:`/`secrets:` jobs, zero job/step `continue-on-error`, zero retired `-merge` aliases
+  - Job-level `permissions` strictly scoped: `id-token: write` and optional `contents: write` (or `contents: read`) are allowed **only** on jobs bound to `environment: crates-io` invoking an active pinned `rust-lang/crates-io-auth-action@<40-hex>` step with non-falsy `if:`; all other jobs strictly `read`/`none`.
 - `SylphxAI/.github` (`org_control_workflows`, top-level immutable policy key — cannot be requested via `[ci] classes`): exact 18 org-control workflows listed in `policy/ci-5-gate-standard.json`.
 
 Any workflow file or stray script (`.py`, `README.md`, etc.) outside the approved allowlist fails closed under `enforce` mode, and any **newly added** non-standard file fails closed immediately even under `staged` mode.
@@ -77,6 +81,7 @@ standard = "5-gate"
 classes = ["release"]        # optional: release, pages, npm, keel_consumer
 image_publish_workflows = ["vcs-bench-tools.yml"] # optional: distinct OIDC image-lane publishers
 broker_publish_workflows = ["publish-sdks.yml"]   # optional: distinct broker-pinned SDK publishers
+crates_publish_workflows = ["publish.yml"]        # optional: crates.io OIDC trusted publishers
 formal = "lean4"             # or "none" (non-core repos only)
 formal_reason = "..."        # required when formal = "none"
 ```

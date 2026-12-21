@@ -131,7 +131,7 @@ def _added_line_numbers(old_text: str, new_text: str) -> set[int]:
     return added
 
 
-def _resolve_mode_and_allowlist(repository: str, ci_cfg: dict, policy: dict, mode_override: str | None) -> tuple[str, set[str], bool, list[str], list[str], list[dict]]:
+def _resolve_mode_and_allowlist(repository: str, ci_cfg: dict, policy: dict, mode_override: str | None) -> tuple[str, set[str], bool, list[str], list[str], list[str], list[dict]]:
     rollout = policy.get("rollout", {})
     repo_low = repository.strip().lower()
     org_control = {r.lower() for r in rollout.get("org_control_repos", [])}
@@ -143,7 +143,7 @@ def _resolve_mode_and_allowlist(repository: str, ci_cfg: dict, policy: dict, mod
 
     if repo_low in org_control:
         mode = "org_control" if not mode_override or mode_override == "auto" else mode_override
-        return mode, set(policy.get("org_control_workflows", [])), False, [], [], errors
+        return mode, set(policy.get("org_control_workflows", [])), False, [], [], [], errors
 
     declared_classes = set(staged.get(repo_low, {}).get("classes", []))
     cfg_classes = ci_cfg.get("classes")
@@ -170,12 +170,15 @@ def _resolve_mode_and_allowlist(repository: str, ci_cfg: dict, policy: dict, mod
 
     valid_imgs, img_errors = _IP.validate_image_publish_names(ci_cfg, policy)
     valid_brokers, broker_errors = _IP.validate_broker_publish_names(ci_cfg, policy)
+    valid_crates, crates_errors = _IP.validate_crates_publish_names(ci_cfg, policy)
     errors.extend(img_errors)
     errors.extend(broker_errors)
+    errors.extend(crates_errors)
     if mode in {"enforce", "staged"}:
         allowed.update(valid_imgs)
         allowed.update(valid_brokers)
-    return mode, allowed, formal_required, valid_imgs, valid_brokers, errors
+        allowed.update(valid_crates)
+    return mode, allowed, formal_required, valid_imgs, valid_brokers, valid_crates, errors
 
 
 def _workflow_entries(paths) -> list[str]:
@@ -324,7 +327,7 @@ def _evaluate(head, base, current, previous, changed, *, repository: str = "", m
     now = today or datetime.now(timezone.utc).date()
     reg_path = policy["ignore_registry"]["path"]
     ci_cfg, cfg_errors = _read_sylphx_ci_config(head, current)
-    mode, allowed, formal_required, valid_imgs, valid_brokers, mode_errors = _resolve_mode_and_allowlist(repository, ci_cfg, policy, mode_override)
+    mode, allowed, formal_required, valid_imgs, valid_brokers, valid_crates, mode_errors = _resolve_mode_and_allowlist(repository, ci_cfg, policy, mode_override)
     ignore_reg, reg_errors = _parse_ignore_registry(head, current, policy, now)
     hits: list[dict] = [*cfg_errors, *mode_errors, *reg_errors]
 
@@ -356,6 +359,15 @@ def _evaluate(head, base, current, previous, changed, *, repository: str = "", m
                 hits.append(_row(wp, RULE_WORKFLOW, f"Declared broker publish workflow '{wp}' does not exist."))
             else:
                 hits.extend(_IP.check_broker_publish_workflow(wp, head.read(wp, encoding_errors="replace") or "", policy))
+
+    if mode in {"enforce", "staged"} and valid_crates:
+        crates_paths = [f"{WORKFLOW_DIR}{item}" for item in valid_crates]
+        head._prefetch([p for p in crates_paths if p in current])
+        for wp in crates_paths:
+            if wp not in current:
+                hits.append(_row(wp, RULE_WORKFLOW, f"Declared crates publish workflow '{wp}' does not exist."))
+            else:
+                hits.extend(_IP.check_crates_publish_workflow(wp, head.read(wp, encoding_errors="replace") or "", policy))
 
     if mode == "enforce":
         if ".github/workflows/ci.yml" not in current:

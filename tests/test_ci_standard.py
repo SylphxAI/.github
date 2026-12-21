@@ -440,11 +440,12 @@ class CiStandardPolicyTests(unittest.TestCase):
         for needle in ("Duplicate entry", "../publish-sdks.yml", "trigger 'push'", "write-all", "top-level 'env'", "continue-on-error", "retired '-merge'", "broker-write-token@main"):
             self.assertIn(needle, reasons)
 
-        # Unlisted mode must NOT insert broker_publish_workflows into allowlist.
-        unlisted_cfg = {"broker_publish_workflows": ["publish-sdks.yml"]}
-        mode, allowed, _, _, _, errs = CS._resolve_mode_and_allowlist("SylphxAI/unknown-repo", unlisted_cfg, CS.load_policy(), None)
+        # Unlisted mode must NOT insert broker_publish_workflows or crates_publish_workflows into allowlist.
+        unlisted_cfg = {"broker_publish_workflows": ["publish-sdks.yml"], "crates_publish_workflows": ["publish.yml"]}
+        mode, allowed, _, _, _, _, errs = CS._resolve_mode_and_allowlist("SylphxAI/unknown-repo", unlisted_cfg, CS.load_policy(), None)
         self.assertEqual(mode, "unlisted")
         self.assertNotIn("publish-sdks.yml", allowed)
+        self.assertNotIn("publish.yml", allowed)
         self.assertEqual(errs, [])
 
 
