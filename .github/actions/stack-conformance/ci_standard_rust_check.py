@@ -24,7 +24,6 @@ def _load(name: str, filename: str):
 _IP = _load("ci_std_ip_for_rc", "ci_standard_image_publish.py")
 _MC = _load("ci_std_mc_for_rc", "ci_standard_money_catalogue.py")
 
-RULE_WORKFLOW = _IP.RULE_WORKFLOW
 _row = _IP._row
 
 _REQUIRED_POLICY_KEYS = (
@@ -39,7 +38,8 @@ _REQUIRED_POLICY_KEYS = (
     "allowed_with_keys",
 )
 _ALLOWED_INPUT_KEYS = frozenset({"description", "required", "type", "default"})
-_ALLOWED_INPUT_TYPES = frozenset({"string", "boolean"})
+_EXPECTED_INPUT_TYPES = {"ref": "string", "packages": "string", "tests": "boolean", "workspace": "string", "request": "string"}
+_STATIC_NAME_RE = re.compile(r"^[A-Za-z0-9._:/ -]+$")
 _RUN_NAME_RE = re.compile(r"^(?:sylphx-check \$\{\{ inputs\.request \}\}|[A-Za-z0-9._:/ -]+)$")
 
 
@@ -106,6 +106,10 @@ def check_rust_check_workflow(path: str, text: str, policy: dict) -> list[dict]:
     hits: list[dict] = []
     if extra_top := sorted(set(doc) - allowed_top, key=str):
         hits.append(_row(path, f"{path} has disallowed top-level key(s): {', '.join(map(str, extra_top))}."))
+    if "name" in doc:
+        nm = doc["name"]
+        if not isinstance(nm, str) or not _STATIC_NAME_RE.fullmatch(nm):
+            hits.append(_row(path, f"{path} top-level 'name' must be a static literal (got {nm!r})."))
     if "run-name" in doc:
         rn = doc["run-name"]
         if not isinstance(rn, str) or not _RUN_NAME_RE.fullmatch(rn):
@@ -115,6 +119,8 @@ def check_rust_check_workflow(path: str, text: str, policy: dict) -> list[dict]:
 
     on_map, trig_errs = _IP._extract_triggers(doc, path)
     hits.extend(trig_errs)
+    if "workflow_dispatch" not in on_map:
+        hits.append(_row(path, f"{path} must declare 'workflow_dispatch' trigger."))
     for ev in sorted(on_map, key=str):
         if ev not in allowed_trigs:
             hits.append(_row(path, f"{path} trigger '{ev}' is forbidden in rust_check_workflows (allowed: {', '.join(sorted(allowed_trigs, key=str))})."))
@@ -130,8 +136,18 @@ def check_rust_check_workflow(path: str, text: str, policy: dict) -> list[dict]:
                 if bad_in := sorted(set(inputs) - allowed_inputs, key=str):
                     hits.append(_row(path, f"{path} workflow_dispatch.inputs forbids key(s): {', '.join(map(str, bad_in))}."))
                 for in_name, spec in sorted(inputs.items(), key=lambda kv: str(kv[0])):
-                    if not isinstance(spec, dict) or (set(spec) - _ALLOWED_INPUT_KEYS) or spec.get("type") not in _ALLOWED_INPUT_TYPES:
-                        hits.append(_row(path, f"{path} input '{in_name}' must be a mapping with allowed keys and type string|boolean."))
+                    want_t = _EXPECTED_INPUT_TYPES.get(in_name)
+                    if not isinstance(spec, dict) or (set(spec) - _ALLOWED_INPUT_KEYS) or (want_t and spec.get("type") != want_t):
+                        hits.append(_row(path, f"{path} input '{in_name}' must be a mapping with allowed keys and type {want_t or 'string|boolean'}."))
+                        continue
+                    if "description" in spec and not isinstance(spec["description"], str):
+                        hits.append(_row(path, f"{path} input '{in_name}' description must be a string."))
+                    if "required" in spec and not isinstance(spec["required"], bool):
+                        hits.append(_row(path, f"{path} input '{in_name}' required must be a YAML 1.2 boolean."))
+                    if "default" in spec:
+                        ok_def = isinstance(spec["default"], bool) if spec.get("type") == "boolean" else isinstance(spec["default"], str)
+                        if not ok_def:
+                            hits.append(_row(path, f"{path} input '{in_name}' default must match type {spec.get('type')!r}."))
 
     raw_jobs = doc.get("jobs")
     if not isinstance(raw_jobs, dict) or set(raw_jobs) != {"check"} or not isinstance(raw_jobs.get("check"), dict):
@@ -139,6 +155,10 @@ def check_rust_check_workflow(path: str, text: str, policy: dict) -> list[dict]:
     job = raw_jobs["check"]
     if extra_jk := sorted(set(job) - allowed_job_keys, key=str):
         hits.append(_row(path, f"Job 'check' has disallowed key(s): {', '.join(map(str, extra_jk))}."))
+    if "name" in job:
+        jn = job["name"]
+        if not isinstance(jn, str) or not _STATIC_NAME_RE.fullmatch(jn):
+            hits.append(_row(path, f"Job 'check' name must be a static literal (got {jn!r})."))
     jperms = job.get("permissions")
     if not isinstance(jperms, dict) or jperms.get("contents") != "read" or any(allowed_job_perms.get(k) != v for k, v in jperms.items()):
         hits.append(_row(path, f"Job 'check' permissions must contain contents: read and stay within {allowed_job_perms} (got {jperms!r})."))
