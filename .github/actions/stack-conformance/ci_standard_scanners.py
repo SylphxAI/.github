@@ -22,7 +22,7 @@ RULE_IGNORE = "ci-standard-no-unregistered-ignore"
 
 _ROLE_PRIV_KEYWORDS = frozenset({"superuser", "bypassrls"})
 _SEPARATE_ROLE_RE = re.compile(r"_(?:app|xt|migrator)$", re.I)
-_URL_SCHEME_RE = re.compile(r"\b([A-Za-z0-9_]*URL)\s*=\s*['\"]?postgres(?:ql)?://([A-Za-z0-9_.-]+)[:@]", re.I)
+_URL_SCHEME_RE = re.compile(r"\b([A-Za-z0-9_]*URL)\s*[:=]\s*['\"]?postgres(?:ql)?://([A-Za-z0-9_.-]+)[:@]", re.I)
 _SUPERUSER_LOGINS = frozenset({"postgres", "fixture", "admin", "root"})
 _SQL_SNIPPET_RE = re.compile(r"(?is)\b(?:CREATE|ALTER)\s+ROLE\b[^;\"']*(?:;|$|[\"\'])|\bGRANT\b[^;\"']*\bTO\b[^;\"']*(?:;|$|[\"\'])")
 _SHELL_VAR_QUOTE_RE = re.compile(r'\\"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?\\"|\\"([A-Za-z_][A-Za-z0-9_]*)\\"|"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?"')

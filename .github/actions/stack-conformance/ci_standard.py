@@ -221,8 +221,8 @@ def _check_ci_yml_structure(text: str, policy: dict) -> list[dict]:
     caller_id = policy.get("caller_job_id", "gates")
     verdict_id = policy.get("required_gate", "ci-ok")
     for jid, job in jobs.items():
-        if str(job.get("continue-on-error", "")).lower() == "true":
-            hits.append(_row(path, RULE_STRUCTURE, f"Job '{jid}' must not set continue-on-error: true."))
+        if (coe := job.get("continue-on-error")) is not None and str(coe).strip().lower() != "false":
+            hits.append(_row(path, RULE_STRUCTURE, f"Job '{jid}' must not set continue-on-error ({coe!r})."))
         if "-merge" in json.dumps(job.get("runs-on", "")).lower():
             hits.append(_row(path, RULE_STRUCTURE, f"Job '{jid}' uses retired '-merge' alias; use canonical sylphx-linux-large."))
     verdict = jobs.get(verdict_id)
@@ -259,12 +259,22 @@ def _check_ci_yml_structure(text: str, policy: dict) -> list[dict]:
 
 
 def _scan_formal_manifest(ci_cfg: dict, paths, formal_required: bool) -> list[dict]:
-    has_tc = "formal/lean-toolchain" in paths
-    has_lean = any(p.startswith("formal/") and p.endswith(".lean") for p in paths)
-    if has_tc and has_lean:
-        return []
-    if has_tc and not has_lean:
-        return [_row("formal/lean-toolchain", RULE_FORMAL, "formal/lean-toolchain exists without any Lean 4 .lean proof files under formal/.")]
+    suites = sorted(
+        p for p in paths
+        if p == "formal/lean-toolchain"
+        or (len(parts := PurePosixPath(p).parts) == 3 and parts[0] == "formal" and parts[1] != ".lake" and parts[2] == "lean-toolchain")
+    )
+    if suites:
+        errs: list[dict] = []
+        for tc in suites:
+            sdir = PurePosixPath(tc).parent.as_posix() + "/"
+            has_lean = any(
+                p.startswith(sdir) and p.endswith(".lean") and "/.lake/" not in p and PurePosixPath(p).name != "lakefile.lean"
+                for p in paths
+            )
+            if not has_lean:
+                errs.append(_row(tc, RULE_FORMAL, f"{tc} exists without any Lean 4 .lean proof files under {sdir}."))
+        return errs
     formal_val = str(ci_cfg.get("formal", "")).strip().lower()
     reason = str(ci_cfg.get("formal_reason", "")).strip()
     if formal_val == "none":
@@ -273,7 +283,7 @@ def _scan_formal_manifest(ci_cfg: dict, paths, formal_required: bool) -> list[di
         if not reason:
             return [_row("sylphx.toml", RULE_FORMAL, "[ci] formal = \"none\" requires a non-empty formal_reason justification.")]
         return []
-    msg = "Core repository requires formal/lean-toolchain and >=1 .lean proof file under formal/." if formal_required else "Non-core repo without formal/ Lean proofs must declare [ci] formal = \"none\" and formal_reason."
+    msg = "Core repository requires formal/lean-toolchain (or formal/<suite>/lean-toolchain) and >=1 .lean proof file." if formal_required else "Non-core repo without formal/ Lean proofs must declare [ci] formal = \"none\" and formal_reason."
     return [_row("sylphx.toml", RULE_FORMAL, msg)]
 
 

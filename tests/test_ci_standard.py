@@ -126,7 +126,7 @@ class CiStandardPolicyTests(unittest.TestCase):
         bad_ci = (
             VALID_CI.replace("on: [pull_request, merge_group, push]", "on: [pull_request]")
             .replace("runs-on: sylphx-linux-large", "runs-on: sylphx-linux-large-merge", 1)
-            .replace("needs: [static-and-policy]\n    runs-on: sylphx-linux-standard", "continue-on-error: true\n    runs-on: sylphx-linux-standard", 1)
+            .replace("needs: [static-and-policy]\n    runs-on: sylphx-linux-standard", "continue-on-error: ${{ true }}\n    runs-on: sylphx-linux-standard", 1)
         )
         bad = {
             ".github/workflows/ci.yml": bad_ci,
@@ -138,9 +138,22 @@ class CiStandardPolicyTests(unittest.TestCase):
         for needle in ("helper.py", "merge_group", "push", "continue-on-error", "formal-proofs", "retired '-merge'", ".lean proof files"):
             self.assertIn(needle, reasons)
 
-        # Core repo cannot opt out.
+        # Core repo cannot opt out, but multi-suite formal/<suite>/lean-toolchain satisfies it.
         core = {".github/workflows/ci.yml": VALID_CI, "sylphx.toml": '[ci]\nstandard = "5-gate"\nformal = "none"\nformal_reason = "skip"\n'}
         self.assertTrue(any(r["rule"] == CS.RULE_FORMAL for r in CS.full_tree_findings(_MemTree(core), set(core), repository="SylphxAI/sylphx")))
+        multi = {
+            ".github/workflows/ci.yml": VALID_CI,
+            "sylphx.toml": '[ci]\nstandard = "5-gate"\n',
+            "formal/money-ledger/lean-toolchain": "leanprover/lean4:v4.14.0\n",
+            "formal/money-ledger/Ledger.lean": "theorem ok : True := trivial\n",
+            "formal/tenant-isolation/lean-toolchain": "leanprover/lean4:v4.14.0\n",
+            "formal/tenant-isolation/Iso.lean": "theorem iso : True := trivial\n",
+        }
+        self.assertEqual(CS.full_tree_findings(_MemTree(multi), set(multi), repository="SylphxAI/sylphx"), [])
+        empty_suite = dict(multi, **{"formal/empty-suite/lean-toolchain": "leanprover/lean4:v4.14.0\n"})
+        self.assertTrue(any("empty-suite" in r["path"] for r in CS.full_tree_findings(_MemTree(empty_suite), set(empty_suite), repository="SylphxAI/sylphx")))
+        lake_tc = dict(multi, **{"formal/.lake/lean-toolchain": "leanprover/lean4:v4.14.0\n"})
+        self.assertEqual(CS.full_tree_findings(_MemTree(lake_tc), set(lake_tc), repository="SylphxAI/sylphx"), [])
 
     def test_combined_rls_role_grant_graph_and_superuser_urls(self) -> None:
         bad_sh = (
@@ -173,6 +186,9 @@ class CiStandardPolicyTests(unittest.TestCase):
         pg_sh = f'DATABASE_URL={_pg_uri("fixture")}\n'
         self.assertEqual(CS.findings(_MemTree({".github/actions/rust-ci/postgres.sh": pg_sh}), _MemTree({}), {".github/actions/rust-ci/postgres.sh"}, set(), {".github/actions/rust-ci/postgres.sh"}, repository="SylphxAI/.github"), [])
         self.assertTrue(CS.findings(_MemTree({".github/actions/rust-ci/postgres.sh": pg_sh}), _MemTree({}), {".github/actions/rust-ci/postgres.sh"}, set(), {".github/actions/rust-ci/postgres.sh"}, repository="SylphxAI/anyagents"))
+        # YAML colon-separated DATABASE_URL must also be caught.
+        yml_bad = f"env:\n  DATABASE_URL: {_pg_uri('postgres')}\n"
+        self.assertEqual(len(CS.findings(_MemTree({".github/workflows/ci.yml": yml_bad}), _MemTree({}), {".github/workflows/ci.yml"}, set(), {".github/workflows/ci.yml"})), 1)
 
     def test_lean_lexer_interpolation_primes_comment_space_and_axioms(self) -> None:
         sneaky = (
