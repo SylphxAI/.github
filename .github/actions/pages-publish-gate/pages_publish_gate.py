@@ -98,8 +98,8 @@ def commit_tree(record: dict) -> tuple[str, str]:
         tree = record["commit"]["tree"]["sha"]
         if FULL_SHA.fullmatch(sha) and FULL_SHA.fullmatch(tree):
             return sha, tree
-    except (KeyError, TypeError):
-        pass
+    except (KeyError, TypeError) as err:
+        raise ReadError("missing or invalid commit or tree SHA") from err
     raise ReadError("missing or invalid commit or tree SHA")
 
 
