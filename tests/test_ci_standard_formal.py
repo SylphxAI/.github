@@ -49,6 +49,16 @@ class FormalDifferentialStandardTests(unittest.TestCase):
         self.assertTrue(stage_b["verify_sh_builds_oracle_before_harness"])
         self.assertEqual(stage_b["manifest_fields"], ["formal_oracle", "formal_differential_test"])
 
+        stage_c = fp["stages"]["stage_c_whitebox_rust"]
+        self.assertEqual(stage_c["primary_tool"], "kani")
+        self.assertEqual(stage_c["proof_attribute"], "#[kani::proof]")
+        self.assertEqual(stage_c["required_crate_domains"], ["money", "auth", "custody", "core_state_machines"])
+        self.assertTrue(stage_c["fail_closed_if_tool_missing"])
+        self.assertFalse(stage_c["allow_silent_skip"])
+        self.assertTrue(stage_c["mutation_kill_required"])
+        self.assertEqual(stage_c["extraction_track"]["tools"], ["charon", "aeneas"])
+        self.assertEqual(stage_c["manifest_fields"], ["formal_kani"])
+
         pruning = fp["test_pruning_rule"]
         self.assertTrue(pruning["prune_redundant_combinatorial_unit_tests_when_oracle_covered"])
         self.assertEqual(pruning["keep_readable_examples_range"], [3, 5])
@@ -122,6 +132,37 @@ class FormalDifferentialStandardTests(unittest.TestCase):
         joined = "\n".join(r["reason"] for r in rows)
         self.assertIn("both [ci] formal_oracle and formal_differential_test", joined)
         self.assertIn("lean-toolchain", joined)
+
+    def test_stage_c_kani_opt_in_and_negative_matrix(self) -> None:
+        kani_file = "crates/engine/src/kani_proofs.rs"
+        tree = _lean_tree(f'formal_kani = "{kani_file}"\n', {kani_file: "#[kani::proof]\nfn p() {}\n"})
+        self.assertEqual(CS.full_tree_findings(_MemTree(tree), set(tree), repository="SylphxAI/anyagents"), [])
+        self.assertEqual(CS._evaluate(_MemTree(tree), None, set(tree), set(), set(), repository="SylphxAI/anyagents", mode_override="staged"), [])
+
+        cases = [
+            ("kani_none", f'formal_kani = "{kani_file}"\n', 'when [ci] formal = "none"'),
+            ("kani_non_str", "formal_kani = 123\n", "non-empty repo-relative path"),
+            ("kani_dot", 'formal_kani = "."\n', "normalized without '.' or '..'"),
+            ("kani_traversal", f'formal_kani = "crates/../{kani_file}"\n', "normalized without '.' or '..'"),
+            ("kani_leading_slash", f'formal_kani = "/{kani_file}"\n', "non-empty repo-relative path"),
+            ("kani_inside_formal", 'formal_kani = "formal/kernel/Spec.lean"\n', "Rust .rs harness outside formal/"),
+            ("kani_not_rs", 'formal_kani = "sylphx.toml"\n', "Rust .rs harness outside formal/"),
+            ("kani_missing", 'formal_kani = "crates/engine/src/missing_kani.rs"\n', "does not exist"),
+        ]
+        for label, extra, needle in cases:
+            if label == "kani_none":
+                files = {".github/workflows/ci.yml": VALID_CI, "sylphx.toml": f'[ci]\nstandard = "5-gate"\nformal = "none"\nformal_reason = "x"\n{extra}'}
+                repo = "SylphxAI/infra"
+            else:
+                files = _lean_tree(extra, {kani_file: "#[kani::proof]\nfn p() {}\n"})
+                repo = "SylphxAI/anyagents"
+            rows = CS.full_tree_findings(_MemTree(files), set(files), repository=repo)
+            self.assertTrue(any(r["rule"] == CS.RULE_FORMAL and needle in r["reason"] for r in rows), (label, rows))
+
+        # Staged opt-in with broken formal_kani must fail closed.
+        bad_staged = _lean_tree('formal_kani = "crates/engine/src/missing_kani.rs"\n')
+        rows = CS._evaluate(_MemTree(bad_staged), None, set(bad_staged), set(), set(), repository="SylphxAI/anyagents", mode_override="staged")
+        self.assertTrue(any(r["rule"] == CS.RULE_FORMAL and "does not exist" in r["reason"] for r in rows), rows)
 
 
 if __name__ == "__main__":

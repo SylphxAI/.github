@@ -181,6 +181,37 @@
             "formal_oracle",
             "formal_differential_test"
           ]
+        },
+        "stage_c_whitebox_rust": {
+          "description": "White-box real-Rust symbolic verification (AWS Kani) proving all execution paths, hidden branches, panic-freedom, and overflow-freedom directly over compiled Rust, plus the Charon + Aeneas Rust-to-Lean-4 zero-duplication extraction track.",
+          "primary_tool": "kani",
+          "proof_attribute": "#[kani::proof]",
+          "required_crate_domains": [
+            "money",
+            "auth",
+            "custody",
+            "core_state_machines"
+          ],
+          "targets": [
+            "hidden_branch_bugs",
+            "panic_freedom",
+            "integer_overflow_freedom",
+            "bounds_safety"
+          ],
+          "fail_closed_if_tool_missing": true,
+          "allow_silent_skip": false,
+          "mutation_kill_required": true,
+          "extraction_track": {
+            "tools": [
+              "charon",
+              "aeneas"
+            ],
+            "purpose": "Rust-to-Lean-4 zero-duplication extraction for pure zero-I/O modules",
+            "status": "recommended_track"
+          },
+          "manifest_fields": [
+            "formal_kani"
+          ]
         }
       },
       "test_pruning_rule": {
@@ -257,6 +288,7 @@
         "no_unregistered_ignore_or_zero_assertion_test_targets",
         "lean4_compiler_and_exact_theorem_set_axiom_audit",
         "opt_in_stage_b_formal_bridge_manifest_validation",
+        "opt_in_stage_c_kani_whitebox_manifest_validation",
         "physical_runtime_latency_and_lock_budgets"
       ]
     },
