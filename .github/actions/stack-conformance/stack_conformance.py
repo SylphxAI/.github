@@ -82,7 +82,7 @@ TREE_RATCHET_CATEGORIES = {SHADOW_INSTRUCTION_CATEGORY, RETIRED_HOST_CATEGORY, R
                           "no-unsafe-browser-launch-flags", "no-new-rsa",
                           "keel-proprietary-perimeter", "no-legacy-ai-completions-endpoint",
                           "no-cell-asymmetry-drift", "no-string-matched-retry-whitelist", "no-public-saas-plumbing-leak",
-                          "sylphx-migrate-lint-ci-parity", "no-dual-migration-dirs", "no-unbounded-dual-track"}
+                          "sylphx-migrate-lint-ci-parity", "no-dual-migration-dirs", "no-unbounded-dual-track", "ci-standard-no-adhoc-workflow", "ci-standard-5-gate-structure", "ci-standard-formal-proofs", "ci-standard-lean-no-sorry-or-axiom", "ci-standard-no-combined-rls-role", "ci-standard-no-unregistered-ignore"}
 # api.sandboxes.sylphx.net is the dedicated isolated tenant-content origin,
 # not a split platform API. Never redirect its traffic to the platform API.
 RETIRED_HOSTS = re.compile(

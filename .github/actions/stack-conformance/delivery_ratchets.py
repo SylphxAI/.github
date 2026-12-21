@@ -249,6 +249,7 @@ def full_tree_findings(head, regular_paths, *, repository="", visibility=""):
             if key[1] in HARD_FAIL_WORKFLOW_RULES:
                 yield after[key]
     yield from sylphx_migrate_lint_findings(head, current)
+    yield from _ci_standard.full_tree_findings(head, current, repository=repository)
 
 
 def workflow_findings(head, base, current, previous, changed, *, repository="", visibility=""):
@@ -618,16 +619,12 @@ def dual_track_findings(head, current, added, changed, skip):
                 yield row(path, UNBOUNDED_DUAL_TRACK, info)
 
 
-def _load_orphan_workspace():
-    spec = importlib.util.spec_from_file_location("orphan_workspace", Path(__file__).with_name("orphan_workspace.py"))
+def _load_sibling(name):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(f"{name}.py"))
     mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); return mod
-
-_orphan_workspace = _load_orphan_workspace()
-
-
+_orphan_workspace, _ci_standard = _load_sibling("orphan_workspace"), _load_sibling("ci_standard")
 def findings(head, base, changed, regular_paths, skip, *, repository="", visibility=""):
-    current = regular_paths(head.entries(), head.entries())
-    previous = regular_paths(base.entries(), base.entries())
+    current, previous = regular_paths(head.entries(), head.entries()), regular_paths(base.entries(), base.entries())
     added, removed = current - previous, previous - current
     yield from workflow_findings(head, base, current, previous, changed, repository=repository, visibility=visibility)
     yield from crate_findings(head, base, current, previous, added, removed, skip)
@@ -636,3 +633,4 @@ def findings(head, base, changed, regular_paths, skip, *, repository="", visibil
     yield from dual_migration_dir_findings(head, current, added, skip)
     yield from dual_track_findings(head, current, added, changed, skip)
     yield from sylphx_migrate_lint_findings(head, current)
+    yield from _ci_standard.findings(head, base, current, previous, changed, repository=repository)
