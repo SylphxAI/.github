@@ -518,7 +518,7 @@ class PlatformGitTest(unittest.TestCase):
             "LICENSE": "Copyright (c) 2026 Sylphx Limited (UK). All rights reserved. Proprietary.\n",
             "README.md": "# Craton\nPrivate closed-source Layer-0 foundation owned by Sylphx Limited (`SylphxAI/craton`).\n",
             "docs/architecture.md": "Internal Sylphx Limited proprietary algorithm library.\n",
-            ".github/workflows/verify.yml": (
+            ".github/workflows/ci.yml": (
                 "name: Verify\njobs:\n  ci:\n    steps:\n"
                 "      - uses: SylphxAI/.github/.github/actions/stack-conformance@main\n"
                 "      # DM #20: never run cargo publish or touch crates.io\n"
@@ -1384,7 +1384,7 @@ class PlatformGitTest(unittest.TestCase):
         private_main = self.commit({
             "Cargo.toml": '[workspace]\nmembers = ["crates/keel"]\n[workspace.package]\nlicense-file = "LICENSE"\npublish = ["sylphx-private"]\n',
             "crates/keel/Cargo.toml": '[package]\nname = "sylphx-keel"\nversion = "0.1.0"\npublish.workspace = true\n[dependencies]\ncraton-space = { version = "=0.3.0", registry = "sylphx-private" }\n',
-            ".github/workflows/private-release.yml": (
+            ".github/workflows/release.yml": (
                 "name: Private Release\n"
                 "on: [workflow_dispatch]\n"
                 "jobs:\n"
@@ -1405,7 +1405,7 @@ class PlatformGitTest(unittest.TestCase):
             "Cargo.toml": '[workspace]\nmembers = ["crates/keel", "crates/keel-new"]\n[workspace.package]\nlicense-file = "LICENSE"\npublish = ["crates-io"]\n',
             "crates/keel-new/Cargo.toml": '[package]\nname = "sylphx-keel-new"\nversion = "0.1.0"\nlicense = "MIT"\n',
             "LICENSE-APACHE": "Apache License 2.0\n",
-            ".github/workflows/private-release.yml": (
+            ".github/workflows/release.yml": (
                 "name: Private Release\n"
                 "on: [workflow_dispatch]\n"
                 "jobs:\n"
@@ -1419,7 +1419,7 @@ class PlatformGitTest(unittest.TestCase):
         self.assertEqual(status, 1, output)
         keel_rows = sorted((p, l) for p, l, r in rows if r == hq.KEEL_PROPRIETARY_RULE)
         self.assertEqual(keel_rows, [
-            (".github/workflows/private-release.yml", 7),
+            (".github/workflows/release.yml", 7),
             ("Cargo.toml", 5),
             ("LICENSE-APACHE", 1),
             ("crates/keel-new/Cargo.toml", 1),

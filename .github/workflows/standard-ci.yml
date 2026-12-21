@@ -302,7 +302,7 @@ jobs:
   real-contracts:
     name: real-contracts
     needs: [static-and-policy]
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || (inputs.heavy-pool == 'sylphx-linux-standard' && 'sylphx-linux-standard') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'sylphx-linux-large-main') || 'sylphx-linux-large' }}
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || (inputs.heavy-pool == 'sylphx-linux-standard') && 'sylphx-linux-standard' || ((github.event_name == 'push' && github.ref == 'refs/heads/main') && 'sylphx-linux-large-main' || ('sylphx-linux-large')) }}
     timeout-minutes: 8
     steps:
       - name: Checkout repository
@@ -346,7 +346,7 @@ jobs:
   scale-and-chaos:
     name: scale-and-chaos
     needs: [static-and-policy]
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || (inputs.heavy-pool == 'sylphx-linux-standard' && 'sylphx-linux-standard') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'sylphx-linux-large-main') || 'sylphx-linux-large' }}
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || (inputs.heavy-pool == 'sylphx-linux-standard') && 'sylphx-linux-standard' || ((github.event_name == 'push' && github.ref == 'refs/heads/main') && 'sylphx-linux-large-main' || ('sylphx-linux-large')) }}
     timeout-minutes: 6
     steps:
       - name: Checkout repository
@@ -365,7 +365,7 @@ jobs:
   e2e-and-live-truth:
     name: e2e-and-live-truth
     needs: [static-and-policy, real-contracts]
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || (inputs.e2e-pool == 'sylphx-linux-large' && 'sylphx-linux-large') || 'sylphx-linux-standard' }}
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || (inputs.e2e-pool == 'sylphx-linux-large') && 'sylphx-linux-large' || ('sylphx-linux-standard') }}
     timeout-minutes: 8
     steps:
       - name: Checkout repository
