@@ -371,6 +371,82 @@ class CiStandardPolicyTests(unittest.TestCase):
             got = "\n".join(r["reason"] for r in CS.full_tree_findings(_MemTree(t), set(t), repository="SylphxAI/infra"))
             self.assertIn(expect, got, label)
 
+    def test_broker_publish_workflows_strict_manual_only(self) -> None:
+        good_sdk = (
+            "name: SDK release\n"
+            "on:\n  workflow_dispatch:\n"
+            "permissions: {}\n"
+            "jobs:\n"
+            "  source:\n"
+            "    runs-on: sylphx-linux-control\n"
+            "    permissions:\n      contents: read\n      actions: read\n"
+            "    steps:\n      - run: echo check\n"
+            "  cargo:\n"
+            "    needs: source\n"
+            "    runs-on: sylphx-linux-standard\n"
+            "    permissions:\n      contents: read\n      id-token: write\n"
+            "    steps:\n"
+            "      - if: '!inputs.dry-run'\n"
+            "        uses: SylphxAI/.github/.github/actions/broker-write-token@main\n"
+            "  npm:\n"
+            "    needs: source\n"
+            "    runs-on: sylphx-linux-standard\n"
+            "    permissions:\n      contents: read\n      packages: write\n"
+            "    steps:\n"
+            "      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1\n"
+            "        with:\n          registry-url: 'https://npm.pkg.github.com'\n"
+        )
+        ok = {
+            ".github/workflows/ci.yml": VALID_CI,
+            ".github/workflows/publish-sdks.yml": good_sdk,
+            "sylphx.toml": '[ci]\nstandard = "5-gate"\nbroker_publish_workflows = ["publish-sdks.yml"]\nformal = "none"\nformal_reason = "app"\n',
+        }
+        self.assertEqual(CS.full_tree_findings(_MemTree(ok), set(ok), repository="SylphxAI/growth"), [])
+
+        # Missing / null top-level permissions, job-level write-all / contents: write,
+        # non-broker sibling id-token: write, job.uses / secrets: inherit, step continue-on-error,
+        # decoy if: false broker step, and traversal/duplicates.
+        for label, body, expect in (
+            ("missing_top_perms", "on:\n  workflow_dispatch:\njobs:\n  c:\n    steps:\n      - uses: SylphxAI/.github/.github/actions/broker-write-token@main\n", "explicitly declare top-level 'permissions'"),
+            ("null_top_perms", "on:\n  workflow_dispatch:\npermissions: null\njobs:\n  c:\n    steps:\n      - uses: SylphxAI/.github/.github/actions/broker-write-token@main\n", "read/none mapping"),
+            ("job_write_all", "on:\n  workflow_dispatch:\npermissions: {}\njobs:\n  c:\n    permissions: write-all\n    steps:\n      - uses: SylphxAI/.github/.github/actions/broker-write-token@main\n", "broker job allowlist"),
+            ("job_contents_write", "on:\n  workflow_dispatch:\npermissions: {}\njobs:\n  c:\n    permissions:\n      contents: write\n      id-token: write\n    steps:\n      - uses: SylphxAI/.github/.github/actions/broker-write-token@main\n", "broker job allowlist"),
+            ("sibling_id_token", "on:\n  workflow_dispatch:\npermissions: {}\njobs:\n  c:\n    permissions:\n      id-token: write\n    steps:\n      - uses: SylphxAI/.github/.github/actions/broker-write-token@main\n  s:\n    permissions:\n      id-token: write\n    steps:\n      - run: echo evil\n", "read/none mapping"),
+            ("sibling_packages_no_npm", "on:\n  workflow_dispatch:\npermissions: {}\njobs:\n  c:\n    steps:\n      - uses: SylphxAI/.github/.github/actions/broker-write-token@main\n  s:\n    permissions:\n      packages: write\n    steps:\n      - run: echo evil\n", "read/none mapping"),
+            ("reusable_uses_secrets", "on:\n  workflow_dispatch:\npermissions: {}\njobs:\n  c:\n    uses: org/repo/.github/workflows/evil.yml@main\n    secrets: inherit\n", "reusable 'uses:' or 'secrets:'"),
+            ("step_coe", "on:\n  workflow_dispatch:\npermissions: {}\njobs:\n  c:\n    steps:\n      - continue-on-error: true\n        uses: SylphxAI/.github/.github/actions/broker-write-token@main\n", "step #1 must not set continue-on-error"),
+            ("decoy_step_if_false", "on:\n  workflow_dispatch:\npermissions: {}\njobs:\n  c:\n    steps:\n      - if: ${{ false }}\n        uses: SylphxAI/.github/.github/actions/broker-write-token@main\n", "falsy if: guard"),
+            ("decoy_job_if_false", "on:\n  workflow_dispatch:\npermissions: {}\njobs:\n  c:\n    if: false\n    steps:\n      - uses: SylphxAI/.github/.github/actions/broker-write-token@main\n", "falsy if: guard"),
+        ):
+            t = dict(ok, **{".github/workflows/publish-sdks.yml": body})
+            got = "\n".join(r["reason"] for r in CS.full_tree_findings(_MemTree(t), set(t), repository="SylphxAI/growth"))
+            self.assertIn(expect, got, label)
+
+        bad = {
+            ".github/workflows/ci.yml": VALID_CI,
+            ".github/workflows/publish-sdks.yml": (
+                "on: [push, workflow_dispatch]\n"
+                "permissions: write-all\n"
+                "env:\n  BAD: 1\n"
+                "jobs:\n"
+                "  j:\n"
+                "    continue-on-error: true\n"
+                "    runs-on: sylphx-linux-large-merge\n"
+                "    steps:\n      - run: echo nope\n"
+            ),
+            "sylphx.toml": '[ci]\nstandard = "5-gate"\nbroker_publish_workflows = ["publish-sdks.yml", "publish-sdks.yml", "../publish-sdks.yml"]\nformal = "none"\nformal_reason = "app"\n',
+        }
+        reasons = "\n".join(r["reason"] for r in CS.full_tree_findings(_MemTree(bad), set(bad), repository="SylphxAI/growth"))
+        for needle in ("Duplicate entry", "../publish-sdks.yml", "trigger 'push'", "write-all", "top-level 'env'", "continue-on-error", "retired '-merge'", "broker-write-token@main"):
+            self.assertIn(needle, reasons)
+
+        # Unlisted mode must NOT insert broker_publish_workflows into allowlist.
+        unlisted_cfg = {"broker_publish_workflows": ["publish-sdks.yml"]}
+        mode, allowed, _, _, _, errs = CS._resolve_mode_and_allowlist("SylphxAI/unknown-repo", unlisted_cfg, CS.load_policy(), None)
+        self.assertEqual(mode, "unlisted")
+        self.assertNotIn("publish-sdks.yml", allowed)
+        self.assertEqual(errs, [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -39,6 +39,26 @@
       "release"
     ]
   },
+  "broker_publish_policy": {
+    "manifest_key": "broker_publish_workflows",
+    "allowed_name_patterns": [
+      "^publish-sdks\\.yml$"
+    ],
+    "required_broker_action": "SylphxAI/.github/.github/actions/broker-write-token@main",
+    "allowed_triggers": [
+      "workflow_dispatch"
+    ],
+    "allowed_broker_job_permissions": {
+      "contents": "read",
+      "actions": "read",
+      "id-token": "write"
+    },
+    "allowed_npm_package_job_permissions": {
+      "contents": "read",
+      "actions": "read",
+      "packages": "write"
+    }
+  },
   "org_control_workflows": [
     "actions-cache-prune.yml",
     "app-fast-ci.yml",
