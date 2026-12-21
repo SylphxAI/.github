@@ -17,6 +17,7 @@ _ALLOWED_TOP_PERM_VALS = frozenset({"read", "none"})
 _ALLOWED_LANE_JOB_KEYS = frozenset({"name", "if", "needs", "uses", "permissions", "with", "secrets", "timeout-minutes"})
 _ALLOWED_LANE_PERMS = {"contents": "read", "actions": "read", "packages": "read", "id-token": "write"}
 _ALLOWED_ATTEST_JOB_KEYS = frozenset({"name", "needs", "runs-on", "permissions", "steps", "timeout-minutes"})
+_ALLOWED_ATTEST_LANE_JOB_KEYS = frozenset({"name", "if", "needs", "uses", "permissions", "with", "timeout-minutes"})
 _ALLOWED_ATTEST_PERMS = {"attestations": "write", "id-token": "write", "contents": "read"}
 _ALLOWED_ATTEST_STEP_KEYS = frozenset({"name", "id", "uses", "with", "timeout-minutes"})
 _GUARD_CLAUSE_RE = re.compile(
@@ -164,6 +165,7 @@ def validate_image_publish_names(ci_cfg: dict, policy: dict) -> tuple[list[str],
 def check_image_publish_workflow(path: str, text: str, policy: dict) -> list[dict]:
     img_pol = policy.get("image_publish_policy", {})
     lane_re = re.compile(img_pol.get("lane_ref_pattern", r"SylphxAI/\.github/\.github/workflows/image-lane\.yml@(?:main|[0-9a-f]{40})"))
+    attest_lane_re = re.compile(img_pol.get("attest_lane_ref_pattern", r"SylphxAI/\.github/\.github/workflows/image-attest-lane\.yml@(?:main|[0-9a-f]{40})"))
     allowed_trigs = set(img_pol.get("allowed_triggers", ["push", "workflow_dispatch", "release"]))
     try:
         doc = yaml.load(text, Loader=_StrictSafeLoader)
@@ -214,19 +216,30 @@ def check_image_publish_workflow(path: str, text: str, policy: dict) -> list[dic
     if not lane_jobs:
         hits.append(_row(path, f"{path} must invoke SylphxAI/.github/.github/workflows/image-lane.yml@main (or pinned 40-hex SHA)."))
     for jid, job in other_jobs.items():
-        extra_keys = sorted(set(job) - _ALLOWED_ATTEST_JOB_KEYS)
-        if extra_keys:
-            hits.append(_row(path, f"Attestation job '{jid}' has disallowed key(s): {', '.join(extra_keys)}."))
+        uses = job.get("uses")
         perms = job.get("permissions")
-        if (not isinstance(perms, dict) or perms.get("attestations") != "write"
-                or any(_ALLOWED_ATTEST_PERMS.get(k) != v for k, v in perms.items())):
-            hits.append(_row(path, f"Attestation job '{jid}' permissions must be a subset of {_ALLOWED_ATTEST_PERMS} containing attestations: write."))
-        steps = job.get("steps")
-        if (not isinstance(steps, list) or not steps
-                or not all(isinstance(s, dict) and set(s) <= _ALLOWED_ATTEST_STEP_KEYS
-                           and isinstance(s.get("uses"), str) and _ATTEST_USES_RE.fullmatch(s["uses"])
-                           for s in steps)):
-            hits.append(_row(path, f"Attestation job '{jid}' steps must consist exclusively of actions/attest@<40-hex> steps (no run: or arbitrary actions)."))
+        if isinstance(uses, str) and attest_lane_re.fullmatch(uses):
+            extra_keys = sorted(set(job) - _ALLOWED_ATTEST_LANE_JOB_KEYS)
+            if extra_keys:
+                hits.append(_row(path, f"Attestation lane job '{jid}' has disallowed key(s): {', '.join(extra_keys)}."))
+            if "if" in job and not _valid_protected_ref_guard(job["if"]):
+                hits.append(_row(path, f"Attestation lane job '{jid}' has disallowed if: expression; only strict protected-main guard predicates are allowed."))
+            if (not isinstance(perms, dict) or perms.get("attestations") != "write"
+                    or any(_ALLOWED_ATTEST_PERMS.get(k) != v for k, v in perms.items())):
+                hits.append(_row(path, f"Attestation lane job '{jid}' permissions must be a subset of {_ALLOWED_ATTEST_PERMS} containing attestations: write."))
+        else:
+            extra_keys = sorted(set(job) - _ALLOWED_ATTEST_JOB_KEYS)
+            if extra_keys:
+                hits.append(_row(path, f"Attestation job '{jid}' has disallowed key(s): {', '.join(extra_keys)}."))
+            if (not isinstance(perms, dict) or perms.get("attestations") != "write"
+                    or any(_ALLOWED_ATTEST_PERMS.get(k) != v for k, v in perms.items())):
+                hits.append(_row(path, f"Attestation job '{jid}' permissions must be a subset of {_ALLOWED_ATTEST_PERMS} containing attestations: write."))
+            steps = job.get("steps")
+            if (not isinstance(steps, list) or not steps
+                    or not all(isinstance(s, dict) and set(s) <= _ALLOWED_ATTEST_STEP_KEYS
+                               and isinstance(s.get("uses"), str) and _ATTEST_USES_RE.fullmatch(s["uses"])
+                               for s in steps)):
+                hits.append(_row(path, f"Attestation job '{jid}' steps must consist exclusively of actions/attest@<40-hex> steps (no run: or arbitrary actions)."))
         if not any(_depends_on(jobs, jid, lj) for lj in lane_jobs):
             hits.append(_row(path, f"Attestation job '{jid}' must depend on an image-lane.yml caller job."))
     return hits

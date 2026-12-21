@@ -33,6 +33,7 @@
       "^docker-publish\\.yml$"
     ],
     "lane_ref_pattern": "SylphxAI/\\.github/\\.github/workflows/image-lane\\.yml@(?:main|[0-9a-f]{40})",
+    "attest_lane_ref_pattern": "SylphxAI/\\.github/\\.github/workflows/image-attest-lane\\.yml@(?:main|[0-9a-f]{40})",
     "allowed_triggers": [
       "push",
       "workflow_dispatch",
@@ -81,6 +82,7 @@
     "changes.yml",
     "circuit-breaker-audit.yml",
     "expected-checks.yml",
+    "image-attest-lane.yml",
     "image-lane.yml",
     "live-surface-oracle.yml",
     "pr-metadata.yml",
