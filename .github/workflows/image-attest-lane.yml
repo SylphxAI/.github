@@ -47,7 +47,7 @@ on:
     outputs:
       attestation_url:
         description: "GitHub URL of the stored private Sigstore attestation."
-        value: ${{ steps.attest.outputs.attestation-url }}
+        value: ${{ jobs.attest.outputs.attestation_url }}
 
 permissions: {}
 
@@ -59,6 +59,8 @@ jobs:
       contents: read
       attestations: write
       id-token: write
+    outputs:
+      attestation_url: ${{ steps.attest.outputs.attestation-url }}
     steps:
       - name: Bind exact registry-read manifest to the build source
         id: bind
@@ -72,17 +74,22 @@ jobs:
           EXPECTED_SOURCE_REF: ${{ inputs.expected-source-ref }}
           RECEIPT_MEMBER: ${{ inputs.receipt-member }}
           RUNNER_CLASS: ${{ inputs.runner-class }}
+          REF_PROTECTED: ${{ github.ref_protected }}
         run: |
           set -euo pipefail
+          [[ $REF_PROTECTED == "true" ]] || {
+            echo "::error::image-attest-lane requires a protected branch ref"
+            exit 1
+          }
           case "$RUNNER_CLASS" in
             sylphx-linux-control|sylphx-linux-standard|sylphx-linux-large) ;;
             *)
-              echo "::error::Invalid runner-class '$RUNNER_CLASS'"
+              echo "::error::Invalid runner-class input"
               exit 1
               ;;
           esac
           [[ $IMAGE =~ ^[a-z0-9][a-z0-9._/-]*$ && $IMAGE != *".."* ]] || {
-            echo "::error::Invalid image repository '$IMAGE'"
+            echo "::error::Invalid image repository input"
             exit 1
           }
           [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || {
@@ -90,21 +97,21 @@ jobs:
             exit 1
           }
           [[ $PREDICATE_TYPE =~ ^https://sylphx\.com/attestations/[a-z0-9._/-]+$ && $PREDICATE_TYPE != *".."* ]] || {
-            echo "::error::Invalid predicate-type '$PREDICATE_TYPE'"
+            echo "::error::Invalid predicate-type input"
             exit 1
           }
           [[ $EXPECTED_SOURCE_REF =~ ^refs/heads/[A-Za-z0-9._/-]+$ && $EXPECTED_SOURCE_REF != *".."* ]] || {
-            echo "::error::Invalid expected-source-ref '$EXPECTED_SOURCE_REF'"
+            echo "::error::Invalid expected-source-ref input"
             exit 1
           }
           [[ $GITHUB_REF == "$EXPECTED_SOURCE_REF" ]] || {
-            echo "::error::Caller ref '$GITHUB_REF' does not match expected-source-ref '$EXPECTED_SOURCE_REF'"
+            echo "::error::Caller ref does not match expected-source-ref"
             exit 1
           }
           case "$RECEIPT_MEMBER" in
             ./manifest.json|manifest.json) ;;
             *)
-              echo "::error::Invalid receipt-member '$RECEIPT_MEMBER'"
+              echo "::error::Invalid receipt-member input"
               exit 1
               ;;
           esac
@@ -112,7 +119,13 @@ jobs:
           manifest_path="$workdir/manifest.json"
           predicate_path="$workdir/predicate.json"
           verified_path="$workdir/verified.json"
-          printf '%s' "$RECEIPT" | base64 -d | tar -xzO "$RECEIPT_MEMBER" > "$manifest_path"
+          # Cap extracted manifest bytes at 1 MiB to avoid gzip bombs.
+          printf '%s' "$RECEIPT" | base64 -d | tar -xzO "$RECEIPT_MEMBER" | head -c 1048577 > "$manifest_path"
+          manifest_size="$(wc -c < "$manifest_path")"
+          if [[ ! -s "$manifest_path" || "$manifest_size" -gt 1048576 ]]; then
+            echo "::error::Extracted manifest must be non-empty and at most 1 MiB"
+            exit 1
+          fi
           printf '%s  %s\n' "${DIGEST#sha256:}" "$manifest_path" | sha256sum --strict -c
           jq -en --arg revision "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --argjson extra "$PREDICATE_EXTRA_JSON" \
             'if ($extra | type) == "object" and (($extra | has("revision")) | not) and (($extra | has("run_id")) | not)
@@ -144,14 +157,19 @@ jobs:
           DIGEST: ${{ inputs.digest }}
           PREDICATE_TYPE: ${{ inputs.predicate-type }}
           EXPECTED_SOURCE_REF: ${{ inputs.expected-source-ref }}
+          JOB_WORKFLOW_REF: ${{ job.workflow_ref }}
           MANIFEST_PATH: ${{ steps.bind.outputs.manifest_path }}
           PREDICATE_PATH: ${{ steps.bind.outputs.predicate_path }}
           VERIFIED_PATH: ${{ steps.bind.outputs.verified_path }}
           ATTESTATION_URL: ${{ steps.attest.outputs.attestation-url }}
         run: |
           set -euo pipefail
+          [[ -n "$JOB_WORKFLOW_REF" ]] || {
+            echo "::error::Missing job.workflow_ref for Sigstore cert-identity check"
+            exit 1
+          }
           gh attestation verify "$MANIFEST_PATH" --repo "$GITHUB_REPOSITORY" \
-            --cert-identity "$GITHUB_SERVER_URL/$GITHUB_WORKFLOW_REF" \
+            --cert-identity "$GITHUB_SERVER_URL/$JOB_WORKFLOW_REF" \
             --cert-oidc-issuer https://token.actions.githubusercontent.com \
             --source-ref "$EXPECTED_SOURCE_REF" --source-digest "$GITHUB_SHA" \
             --no-public-good --predicate-type "$PREDICATE_TYPE" --format json > "$VERIFIED_PATH"
