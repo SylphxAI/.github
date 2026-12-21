@@ -230,3 +230,131 @@ def check_image_publish_workflow(path: str, text: str, policy: dict) -> list[dic
         if not any(_depends_on(jobs, jid, lj) for lj in lane_jobs):
             hits.append(_row(path, f"Attestation job '{jid}' must depend on an image-lane.yml caller job."))
     return hits
+
+
+def validate_broker_publish_names(ci_cfg: dict, policy: dict) -> tuple[list[str], list[dict]]:
+    pol = policy.get("broker_publish_policy", {})
+    key = pol.get("manifest_key", "broker_publish_workflows")
+    raw = ci_cfg.get(key)
+    if raw is None:
+        return [], []
+    if not isinstance(raw, list):
+        return [], [_row("sylphx.toml", f"[ci] {key} must be a list of workflow filenames.")]
+    pats = [re.compile(p) for p in pol.get("allowed_name_patterns", [])]
+    valid: list[str] = []
+    seen: set[str] = set()
+    errors: list[dict] = []
+    for item in raw:
+        if not isinstance(item, str) or not item.strip() or item != item.strip():
+            errors.append(_row("sylphx.toml", f"[ci] {key} entry {item!r} must be a non-empty trimmed filename."))
+            continue
+        if "/" in item or "\\" in item or ".." in item or not any(p.fullmatch(item) for p in pats):
+            errors.append(_row("sylphx.toml", f"Broker publish workflow {item!r} violates allowed filename patterns (publish-sdks.yml)."))
+            continue
+        if item in seen:
+            errors.append(_row("sylphx.toml", f"Duplicate entry '{item}' in [ci] {key}."))
+            continue
+        seen.add(item)
+        valid.append(item)
+    return valid, errors
+
+
+_SETUP_NODE_RE = re.compile(r"actions/setup-node@[0-9a-f]{40}")
+_LITERAL_FALSY = frozenset({"", "false", "0", "''", '""', "null", "!true", "! true"})
+
+
+def _is_literal_falsy(val: object) -> bool:
+    if val is None or val is False or val == 0:
+        return True
+    if not isinstance(val, str):
+        return False
+    norm = " ".join(val.strip().split())
+    if norm.startswith("${{") and norm.endswith("}}"):
+        norm = norm[3:-2].strip()
+    return norm.lower() in _LITERAL_FALSY
+
+
+def _is_allowed_perm_map(perms: object, allow: dict[str, str]) -> bool:
+    return isinstance(perms, dict) and all(isinstance(k, str) and allow.get(k) == v for k, v in perms.items())
+
+
+def check_broker_publish_workflow(path: str, text: str, policy: dict) -> list[dict]:
+    pol = policy.get("broker_publish_policy", {})
+    broker_ref = pol.get("required_broker_action", "SylphxAI/.github/.github/actions/broker-write-token@main")
+    allowed_trigs = set(pol.get("allowed_triggers", ["workflow_dispatch"]))
+    broker_perms = pol.get("allowed_broker_job_permissions", {"contents": "read", "actions": "read", "id-token": "write"})
+    npm_perms = pol.get("allowed_npm_package_job_permissions", {"contents": "read", "actions": "read", "packages": "write"})
+    try:
+        doc = yaml.load(text, Loader=_StrictSafeLoader)
+    except yaml.YAMLError as exc:
+        return [_row(path, f"Invalid or disallowed YAML in {path}: {exc}")]
+    if not isinstance(doc, dict):
+        return [_row(path, f"{path} must be a YAML mapping.")]
+    hits: list[dict] = []
+    for bad_top in sorted(_ALLOWED_TOP_KEYS_NO_WRITE & set(doc)):
+        hits.append(_row(path, f"{path} top-level '{bad_top}' is forbidden in broker_publish_workflows."))
+    if "permissions" not in doc:
+        hits.append(_row(path, f"{path} must explicitly declare top-level 'permissions' (read/none mapping or {{}})."))
+    else:
+        top_perms = doc["permissions"]
+        if not isinstance(top_perms, dict) or any(not isinstance(k, str) or v not in _ALLOWED_TOP_PERM_VALS for k, v in top_perms.items()):
+            hits.append(_row(path, f"{path} top-level permissions must be a read/none mapping (no write-all, null, or write scopes)."))
+    on_map, trig_errs = _extract_triggers(doc, path)
+    hits.extend(trig_errs)
+    for ev in sorted(on_map):
+        if ev not in allowed_trigs:
+            hits.append(_row(path, f"{path} trigger '{ev}' is forbidden in broker_publish_workflows (allowed: {', '.join(sorted(allowed_trigs))})."))
+    raw_jobs = doc.get("jobs")
+    if not isinstance(raw_jobs, dict) or not raw_jobs:
+        return hits + [_row(path, f"{path} must declare a non-empty top-level 'jobs' mapping.")]
+    saw_broker = False
+    for jid, job in raw_jobs.items():
+        if not isinstance(jid, str) or not isinstance(job, dict):
+            hits.append(_row(path, f"Job {jid!r} must be a YAML mapping."))
+            continue
+        if "uses" in job or "secrets" in job:
+            hits.append(_row(path, f"Job '{jid}' must not use reusable 'uses:' or 'secrets:' in broker_publish_workflows."))
+        if (coe := job.get("continue-on-error")) is not None and str(coe).strip().lower() != "false":
+            hits.append(_row(path, f"Job '{jid}' must not set continue-on-error ({coe!r})."))
+        if "-merge" in json.dumps(job.get("runs-on", "")).lower():
+            hits.append(_row(path, f"Job '{jid}' uses retired '-merge' alias; use canonical sylphx-linux-large."))
+        steps = job.get("steps")
+        if not isinstance(steps, list) or not steps or not all(isinstance(s, dict) for s in steps):
+            hits.append(_row(path, f"Job '{jid}' must declare a non-empty list of step mappings."))
+            continue
+        has_broker_step = False
+        has_active_broker = False
+        for idx, step in enumerate(steps, 1):
+            if (scoe := step.get("continue-on-error")) is not None and str(scoe).strip().lower() != "false":
+                hits.append(_row(path, f"Job '{jid}' step #{idx} must not set continue-on-error ({scoe!r})."))
+            if step.get("uses") == broker_ref:
+                has_broker_step = True
+                if "if" in step and _is_literal_falsy(step["if"]):
+                    hits.append(_row(path, f"Job '{jid}' broker step #{idx} has falsy if: guard ({step['if']!r})."))
+                else:
+                    has_active_broker = True
+        if has_broker_step and "if" in job and _is_literal_falsy(job["if"]):
+            hits.append(_row(path, f"Broker job '{jid}' has falsy if: guard ({job['if']!r})."))
+        elif has_active_broker:
+            saw_broker = True
+        has_gh_npm = any(
+            isinstance(s.get("uses"), str) and _SETUP_NODE_RE.fullmatch(s["uses"])
+            and isinstance(s.get("with"), dict) and s["with"].get("registry-url") == "https://npm.pkg.github.com"
+            for s in steps
+        )
+        if "permissions" in job:
+            jperms = job["permissions"]
+            if has_broker_step:
+                ok_perms = _is_allowed_perm_map(jperms, broker_perms)
+                desc = f"broker job allowlist {broker_perms}"
+            elif has_gh_npm:
+                ok_perms = _is_allowed_perm_map(jperms, npm_perms)
+                desc = f"GitHub Packages npm allowlist {npm_perms}"
+            else:
+                ok_perms = isinstance(jperms, dict) and all(isinstance(k, str) and v in _ALLOWED_TOP_PERM_VALS for k, v in jperms.items())
+                desc = "read/none mapping"
+            if not ok_perms:
+                hits.append(_row(path, f"Job '{jid}' permissions must be a strict {desc} (got {jperms!r})."))
+    if not saw_broker:
+        hits.append(_row(path, f"{path} must invoke {broker_ref} in at least one active job step."))
+    return hits
