@@ -20,7 +20,13 @@ finishes late is a no-op.
 | the run's commit is `ahead` of the served one | `true` |
 | nothing served: the URL is 404/410, or the body holds no sha | `true` |
 | verified `identical` or `behind` | `false` (successful skip) |
-| `diverged`, served read failure or comparison failure | `false` (job fails) |
+| `diverged`, same Git tree at both commits | `false` (successful skip) |
+| `diverged`, different trees and a strict run ancestor has the served tree | `true` |
+| other divergence, read failure or comparison failure | `false` (job fails) |
+
+Only on divergence, the gate checks full Git tree IDs to recognize a snapshot across a history
+rewrite. It searches up to five pages of 100 commits reachable from the run SHA, including the
+run itself. A match proves snapshot equality, not the identity of the original commit.
 
 GitHub compare is attempted up to three times on a transport error, HTTP 5xx or an unusable JSON
 response, with delays of one and two seconds before the retries. Other HTTP errors fail immediately.

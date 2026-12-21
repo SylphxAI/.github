@@ -179,9 +179,75 @@ class Main(unittest.TestCase):
                 self.assertIn("after 3 attempts", log)
                 self.assertIn("publish=false\n", out)
 
+    TREE = "c" * 40
+    OTHER = "d" * 40
+    ANCESTOR = "e" * 40
+
+    @staticmethod
+    def commit(sha, tree):
+        return {"sha": sha, "commit": {"tree": {"sha": tree}}}
+
+    def divergence(self, *records):
+        responses = [(200, '{"status":"diverged"}')]
+        for record in records:
+            responses.append(record if isinstance(record, (tuple, Exception)) else (200, json.dumps(record)))
+        http = Mock(side_effect=responses)
+        result = self.run_main(self.argv(served_sha=SERVED[:8]), http)
+        base = f"{ppg.API}/repos/o/r/commits"
+        paths = [f"/{SERVED[:8]}", f"/{RUN}"]
+        paths.extend(f"?sha={RUN}&per_page=100&page={page}" for page in range(1, 6))
+        self.assertEqual([c.args[0] for c in http.call_args_list[1:]],
+                         [base + path for path in paths[:len(records)]])
+        return result
+
+    def test_diverged_unrelated_trees_fail_closed(self):
+        head = self.commit(RUN, self.OTHER)
+        code, log, out = self.divergence(self.commit(SERVED, self.TREE), head,
+                                         [head, self.commit(self.ANCESTOR, self.OTHER)])
+        self.assertEqual(code, 1)
+        self.assertIn("::error::", log)
+        self.assertIn("publish=false", out)
+
+    def test_diverged_failed_or_invalid_lookup_fails_closed(self):
+        served = self.commit(SERVED, self.TREE)
+        head = self.commit(RUN, self.OTHER)
+        for records in [((404, ""),), (ppg.ReadError("timeout"),), ({},),
+                        (self.commit(SERVED, "abc1234"),), (self.commit(RUN, self.TREE),),
+                        (served, (500, "")), (served, self.commit(RUN, None)),
+                        (served, head, (403, "")), (served, head, (200, "not JSON")),
+                        (served, head, {}), (served, head, [head, {}])]:
+            with self.subTest(records=records):
+                code, log, out = self.divergence(*records)
+                self.assertEqual(code, 1)
+                self.assertIn("::error::", log)
+                self.assertIn("publish=false", out)
+
+    def test_diverged_same_tree_skips_without_history(self):
+        code, log, out = self.divergence(self.commit(SERVED, self.TREE), self.commit(RUN, self.TREE))
+        self.assertEqual(code, 0)
+        self.assertNotIn("::error::", log)
+        self.assertIn("publish=false", out)
+
+    def test_diverged_matching_ancestor_on_second_page_publishes(self):
+        head = self.commit(RUN, self.OTHER)
+        page = [head] + [self.commit(f"{i:040x}", self.OTHER) for i in range(1, 100)]
+        code, log, out = self.divergence(self.commit(SERVED, self.TREE), head, page,
+                                         [self.commit(self.ANCESTOR, self.TREE)])
+        self.assertEqual(code, 0)
+        self.assertIn(self.ANCESTOR, log)
+        self.assertIn(self.TREE, log)
+        self.assertIn("publish=true", out)
+
+    def test_diverged_head_is_not_an_ancestor_and_search_is_bounded(self):
+        head = self.commit(RUN, self.OTHER)
+        page = [self.commit(RUN, self.TREE)] * 100
+        code, _, out = self.divergence(self.commit(SERVED, self.TREE), head, *([page] * 5))
+        self.assertEqual(code, 1)
+        self.assertIn("publish=false", out)
+
     def test_verified_json_ancestry_decisions(self):
         for status, exit_code, publish in (("behind", 0, False), ("identical", 0, False),
-                                           ("ahead", 0, True), ("diverged", 1, False)):
+                                           ("ahead", 0, True)):
             with self.subTest(status=status):
                 code, log, out, attempts, delays = self.run_compare((200, '{"status":"%s"}' % status))
                 self.assertEqual((code, attempts, delays), (exit_code, 1, []))
