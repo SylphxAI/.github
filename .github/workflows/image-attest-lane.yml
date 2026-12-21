@@ -1,0 +1,192 @@
+name: Image attest lane
+
+# Reusable receipt-bound private Sigstore attestation + readback verification
+# lane for callers of image-lane.yml. Keeps verify_receipt manifest binding,
+# predicate construction, actions/attest, and gh attestation verify inside
+# SylphxAI/.github so caller workflows need zero env: or run: steps.
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: "Immutable registry repository name (no tag or digest), e.g. registry.sylphx.com/sylphx/vcs-bench-tools."
+        required: true
+        type: string
+      digest:
+        description: "Published image digest matching ^sha256:[0-9a-f]{64}$."
+        required: true
+        type: string
+      verify-receipt:
+        description: "Base64 gzip tar verify_receipt output emitted by image-lane.yml."
+        required: true
+        type: string
+      predicate-type:
+        description: "Sylphx attestation predicate URI under https://sylphx.com/attestations/."
+        required: true
+        type: string
+      predicate-extra-json:
+        description: "Optional JSON object merged into {revision, run_id} (cannot override revision or run_id)."
+        required: false
+        type: string
+        default: "{}"
+      expected-source-ref:
+        description: "Protected branch ref expected for both GITHUB_REF and attestation verification."
+        required: false
+        type: string
+        default: "refs/heads/main"
+      receipt-member:
+        description: "Manifest member inside verify_receipt tarball (./manifest.json or manifest.json)."
+        required: false
+        type: string
+        default: "./manifest.json"
+      runner-class:
+        description: "Self-hosted sylphx-linux-* class (control, standard, or large)."
+        required: false
+        type: string
+        default: "sylphx-linux-standard"
+    outputs:
+      attestation_url:
+        description: "GitHub URL of the stored private Sigstore attestation."
+        value: ${{ jobs.attest.outputs.attestation_url }}
+
+permissions: {}
+
+jobs:
+  attest:
+    runs-on: ${{ inputs.runner-class == 'sylphx-linux-control' && 'sylphx-linux-control' || (inputs.runner-class == 'sylphx-linux-large' && 'sylphx-linux-large' || 'sylphx-linux-standard') }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    outputs:
+      attestation_url: ${{ steps.attest.outputs.attestation-url }}
+    steps:
+      - name: Bind exact registry-read manifest to the build source
+        id: bind
+        shell: bash
+        env:
+          IMAGE: ${{ inputs.image }}
+          DIGEST: ${{ inputs.digest }}
+          RECEIPT: ${{ inputs.verify-receipt }}
+          PREDICATE_TYPE: ${{ inputs.predicate-type }}
+          PREDICATE_EXTRA_JSON: ${{ inputs.predicate-extra-json }}
+          EXPECTED_SOURCE_REF: ${{ inputs.expected-source-ref }}
+          RECEIPT_MEMBER: ${{ inputs.receipt-member }}
+          RUNNER_CLASS: ${{ inputs.runner-class }}
+          REF_PROTECTED: ${{ github.ref_protected }}
+        run: |
+          set -euo pipefail
+          [[ $REF_PROTECTED == "true" ]] || {
+            echo "::error::image-attest-lane requires a protected branch ref"
+            exit 1
+          }
+          case "$RUNNER_CLASS" in
+            sylphx-linux-control|sylphx-linux-standard|sylphx-linux-large) ;;
+            *)
+              echo "::error::Invalid runner-class input"
+              exit 1
+              ;;
+          esac
+          [[ $IMAGE =~ ^[a-z0-9][a-z0-9._/-]*$ && $IMAGE != *".."* ]] || {
+            echo "::error::Invalid image repository input"
+            exit 1
+          }
+          [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || {
+            echo "::error::Invalid digest format"
+            exit 1
+          }
+          [[ $PREDICATE_TYPE =~ ^https://sylphx\.com/attestations/[a-z0-9._/-]+$ && $PREDICATE_TYPE != *".."* ]] || {
+            echo "::error::Invalid predicate-type input"
+            exit 1
+          }
+          [[ $EXPECTED_SOURCE_REF =~ ^refs/heads/[A-Za-z0-9._/-]+$ && $EXPECTED_SOURCE_REF != *".."* ]] || {
+            echo "::error::Invalid expected-source-ref input"
+            exit 1
+          }
+          [[ $GITHUB_REF == "$EXPECTED_SOURCE_REF" ]] || {
+            echo "::error::Caller ref does not match expected-source-ref"
+            exit 1
+          }
+          case "$RECEIPT_MEMBER" in
+            ./manifest.json|manifest.json) ;;
+            *)
+              echo "::error::Invalid receipt-member input"
+              exit 1
+              ;;
+          esac
+          workdir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/image-attest-XXXXXX")"
+          manifest_path="$workdir/manifest.json"
+          predicate_path="$workdir/predicate.json"
+          verified_path="$workdir/verified.json"
+          # Cap extracted manifest bytes at 1 MiB to avoid gzip bombs.
+          printf '%s' "$RECEIPT" | base64 -d | tar -xzO "$RECEIPT_MEMBER" | head -c 1048577 > "$manifest_path"
+          manifest_size="$(wc -c < "$manifest_path")"
+          if [[ ! -s "$manifest_path" || "$manifest_size" -gt 1048576 ]]; then
+            echo "::error::Extracted manifest must be non-empty and at most 1 MiB"
+            exit 1
+          fi
+          printf '%s  %s\n' "${DIGEST#sha256:}" "$manifest_path" | sha256sum --strict -c
+          jq -en --arg revision "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --argjson extra "$PREDICATE_EXTRA_JSON" \
+            'if ($extra | type) == "object" and (($extra | has("revision")) | not) and (($extra | has("run_id")) | not)
+             then {revision:$revision,run_id:$run} + $extra
+             else error("predicate-extra-json must be an object without revision or run_id")
+             end' > "$predicate_path"
+          {
+            printf 'workdir=%s\n' "$workdir"
+            printf 'manifest_path=%s\n' "$manifest_path"
+            printf 'predicate_path=%s\n' "$predicate_path"
+            printf 'verified_path=%s\n' "$verified_path"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Attest the digest in GitHub private Sigstore
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ inputs.image }}
+          subject-digest: ${{ inputs.digest }}
+          predicate-type: ${{ inputs.predicate-type }}
+          predicate-path: ${{ steps.bind.outputs.predicate_path }}
+          push-to-registry: false
+
+      - name: Verify the stored signature against registry-read bytes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ inputs.image }}
+          DIGEST: ${{ inputs.digest }}
+          PREDICATE_TYPE: ${{ inputs.predicate-type }}
+          EXPECTED_SOURCE_REF: ${{ inputs.expected-source-ref }}
+          JOB_WORKFLOW_REF: ${{ job.workflow_ref }}
+          MANIFEST_PATH: ${{ steps.bind.outputs.manifest_path }}
+          PREDICATE_PATH: ${{ steps.bind.outputs.predicate_path }}
+          VERIFIED_PATH: ${{ steps.bind.outputs.verified_path }}
+          ATTESTATION_URL: ${{ steps.attest.outputs.attestation-url }}
+        run: |
+          set -euo pipefail
+          [[ -n "$JOB_WORKFLOW_REF" ]] || {
+            echo "::error::Missing job.workflow_ref for Sigstore cert-identity check"
+            exit 1
+          }
+          gh attestation verify "$MANIFEST_PATH" --repo "$GITHUB_REPOSITORY" \
+            --cert-identity "$GITHUB_SERVER_URL/$JOB_WORKFLOW_REF" \
+            --cert-oidc-issuer https://token.actions.githubusercontent.com \
+            --source-ref "$EXPECTED_SOURCE_REF" --source-digest "$GITHUB_SHA" \
+            --no-public-good --predicate-type "$PREDICATE_TYPE" --format json > "$VERIFIED_PATH"
+          jq -e --slurpfile predicate "$PREDICATE_PATH" --arg image "$IMAGE" --arg hash "${DIGEST#sha256:}" \
+            'any(.[].verificationResult;
+              (.verifiedTimestamps | length) > 0 and
+              .statement.predicate == $predicate[0] and
+              .statement.subject == [{name:$image,digest:{sha256:$hash}}])' "$VERIFIED_PATH" >/dev/null
+          printf 'Verified private Sigstore: %s@%s (%s)\n' "$IMAGE" "$DIGEST" "${ATTESTATION_URL:?}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up attestation temp files
+        if: always()
+        shell: bash
+        env:
+          WORKDIR: ${{ steps.bind.outputs.workdir }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$WORKDIR" && "$WORKDIR" == "${RUNNER_TEMP:-/tmp}/image-attest-"* ]]; then
+            rm -rf -- "$WORKDIR"
+          fi

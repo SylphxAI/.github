@@ -93,7 +93,7 @@ Standard consumer repositories may only contain:
   - Allowed filename patterns: `*-image.yml`, `vcs-bench-tools.yml`, `docker-publish.yml`
   - Must trigger only on `push`, `workflow_dispatch`, or `release` (no `pull_request` / `merge_group` / `schedule`)
   - Must invoke `SylphxAI/.github/.github/workflows/image-lane.yml@main` (or an exact 40-hex commit SHA); optional `if:` guards may contain only conjunctions of protected-main predicates (`github.ref == 'refs/heads/main'`, `github.ref_protected`, `github.event.repository.private`, `github.event_name == 'push'|'workflow_dispatch'|'release'`, `github.repository_id == '<digits>'`).
-  - Only dependent Sigstore attestation jobs (strictly `permissions` subset of `{attestations: write, id-token: write, contents: read}` containing `attestations: write`, no `env`/`container`/`services`/`if`/`continue-on-error`, and **every** step strictly `actions/attest@<40-hex>` with zero `run:` steps) are permitted alongside image-lane jobs. Duplicate YAML keys, anchors, aliases, merge keys, and top-level `env`/`defaults`/write permissions fail closed.
+  - Only dependent Sigstore attestation jobs (strictly `permissions` subset of `{attestations: write, id-token: write, contents: read}` containing `attestations: write`, no `env`/`container`/`services`/`continue-on-error`) are permitted alongside image-lane jobs — either inline steps consisting **exclusively** of `actions/attest@<40-hex>` (no `if:` or `run:`) or a caller of `SylphxAI/.github/.github/workflows/image-attest-lane.yml@main` (or pinned 40-hex SHA; no `steps:`/`secrets:`/`runs-on:`, optional protected-main `if:`). Duplicate YAML keys, anchors, aliases, merge keys, and top-level `env`/`defaults`/write permissions fail closed.
 - Distinct broker-pinned SDK publisher workflows (declared explicitly in `sylphx.toml` `[ci] broker_publish_workflows = ["publish-sdks.yml"]` to preserve Access/Spiron trust-policy workflow pins):
   - Strictly manual `workflow_dispatch`-only triggers (no `push`, `pull_request`, `merge_group`, or `schedule`)
   - Explicit top-level `permissions` (`{}` or read/none mapping; never omitted, `null`, or `write-all`), zero top-level `env`/`defaults`, strict YAML loader, no reusable `uses:`/`secrets:` jobs, zero job/step `continue-on-error`, zero retired `-merge` aliases
@@ -103,7 +103,7 @@ Standard consumer repositories may only contain:
   - Allowed triggers: `push` (strictly `branches: [main]` and/or `tags: [v*]`, no bare/wildcard push) and `workflow_dispatch`
   - Explicit top-level `permissions` (`{}` or read/none mapping; never omitted, `null`, or `write-all`), zero top-level `env`/`defaults`, strict YAML loader, no reusable `uses:`/`secrets:` jobs, zero job/step `continue-on-error`, zero retired `-merge` aliases
   - Job-level `permissions` strictly scoped: `id-token: write` and optional `contents: write` (or `contents: read`) are allowed **only** on jobs bound to `environment: crates-io` invoking an active pinned `rust-lang/crates-io-auth-action@<40-hex>` step with non-falsy `if:`; all other jobs strictly `read`/`none`.
-- `SylphxAI/.github` (`org_control_workflows`, top-level immutable policy key — cannot be requested via `[ci] classes`): exact 18 org-control workflows listed in `policy/ci-5-gate-standard.json`.
+- `SylphxAI/.github` (`org_control_workflows`, top-level immutable policy key — cannot be requested via `[ci] classes`): exact 19 org-control workflows listed in `policy/ci-5-gate-standard.json`.
 
 Any workflow file or stray script (`.py`, `README.md`, etc.) outside the approved allowlist fails closed under `enforce` mode, and any **newly added** non-standard file fails closed immediately even under `staged` mode.
 
@@ -182,7 +182,7 @@ Never add ad-hoc per-repo CI. When a real verification gap is discovered, upgrad
 | `SylphxAI/craton` | `release` | Yes | 7 | 6 (`arena-verify.yml`, `arena.yml`, `package-crates.yml`, `scorecard.yml`, `verify-registry.yml`, `verify.yml` -> `ci.yml`) | Add `ci.yml` + `formal/` Lean 4 specs. |
 | `SylphxAI/sylphx-forge` | `release` | No | 2 | 1 (`publish-oci.yml` -> `release.yml`) | Declare `[ci] formal = "none"` + reason (or add Lean 4). |
 
-*Note*: `SylphxAI/.github` is governed as `org_control` (18 approved control workflows incl. `standard-ci.yml`). Wave-2 follow-up repos: `SylphxAI/growth` (5), `SylphxAI/partners` (3), `SylphxAI/suite` (7), `SylphxAI/solid-web` (2).
+*Note*: `SylphxAI/.github` is governed as `org_control` (19 approved control workflows incl. `standard-ci.yml` and `image-attest-lane.yml`). Wave-2 follow-up repos: `SylphxAI/growth` (5), `SylphxAI/partners` (3), `SylphxAI/suite` (7), `SylphxAI/solid-web` (2).
 
 ## Consumer App Pure-Rust Stage A+B Targets (Audit `2026-12-21`)
 
