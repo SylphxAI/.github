@@ -275,7 +275,10 @@ def _is_literal_falsy(val: object) -> bool:
 
 
 def _is_allowed_perm_map(perms: object, allow: dict[str, str]) -> bool:
-    return isinstance(perms, dict) and all(isinstance(k, str) and allow.get(k) == v for k, v in perms.items())
+    return isinstance(perms, dict) and all(
+        isinstance(k, str) and isinstance(v, str) and allow.get(k) == v
+        for k, v in perms.items()
+    )
 
 
 def check_broker_publish_workflow(path: str, text: str, policy: dict) -> list[dict]:
@@ -357,4 +360,138 @@ def check_broker_publish_workflow(path: str, text: str, policy: dict) -> list[di
                 hits.append(_row(path, f"Job '{jid}' permissions must be a strict {desc} (got {jperms!r})."))
     if not saw_broker:
         hits.append(_row(path, f"{path} must invoke {broker_ref} in at least one active job step."))
+    return hits
+
+
+def validate_crates_publish_names(ci_cfg: dict, policy: dict) -> tuple[list[str], list[dict]]:
+    pol = policy.get("crates_publish_policy", {})
+    key = pol.get("manifest_key", "crates_publish_workflows")
+    raw = ci_cfg.get(key)
+    if raw is None:
+        return [], []
+    if not isinstance(raw, list):
+        return [], [_row("sylphx.toml", f"[ci] {key} must be a list of workflow filenames.")]
+    pats = [re.compile(p) for p in pol.get("allowed_name_patterns", [])]
+    valid: list[str] = []
+    seen: set[str] = set()
+    errors: list[dict] = []
+    for item in raw:
+        if not isinstance(item, str) or not item.strip() or item != item.strip():
+            errors.append(_row("sylphx.toml", f"[ci] {key} entry {item!r} must be a non-empty trimmed filename."))
+            continue
+        if "/" in item or "\\" in item or ".." in item or not any(p.fullmatch(item) for p in pats):
+            errors.append(_row("sylphx.toml", f"Crates publish workflow {item!r} violates allowed filename patterns (publish.yml)."))
+            continue
+        if item in seen:
+            errors.append(_row("sylphx.toml", f"Duplicate entry '{item}' in [ci] {key}."))
+            continue
+        seen.add(item)
+        valid.append(item)
+    return valid, errors
+
+
+def _has_exact_environment(job: dict, req_env: str) -> bool:
+    env = job.get("environment")
+    if isinstance(env, str):
+        return env == req_env
+    return isinstance(env, dict) and set(env) == {"name"} and env.get("name") == req_env
+
+
+def _valid_crates_push(push_cfg: object) -> bool:
+    if not isinstance(push_cfg, dict) or not (set(push_cfg) <= {"branches", "tags", "paths", "paths-ignore"}):
+        return False
+    branches, tags = push_cfg.get("branches"), push_cfg.get("tags")
+    if branches is None and tags is None:
+        return False
+    ok_b = branches is None or (isinstance(branches, list) and bool(branches) and all(isinstance(b, str) and b == "main" for b in branches))
+    ok_t = tags is None or (
+        isinstance(tags, list) and bool(tags)
+        and all(isinstance(t, str) and re.fullmatch(r"v[A-Za-z0-9._*-]+", t) is not None and "**" not in t for t in tags)
+    )
+    return ok_b and ok_t
+
+
+def check_crates_publish_workflow(path: str, text: str, policy: dict) -> list[dict]:
+    pol = policy.get("crates_publish_policy", {})
+    auth_re = re.compile(pol.get("auth_action_pattern", r"rust-lang/crates-io-auth-action@[0-9a-f]{40}"))
+    req_env = str(pol.get("required_environment", "crates-io"))
+    allowed_trigs = set(pol.get("allowed_triggers", ["push", "workflow_dispatch"]))
+    crates_perms = pol.get("allowed_crates_job_permissions", {"contents": "read", "id-token": "write"})
+    try:
+        doc = yaml.load(text, Loader=_StrictSafeLoader)
+    except yaml.YAMLError as exc:
+        return [_row(path, f"Invalid or disallowed YAML in {path}: {exc}")]
+    if not isinstance(doc, dict):
+        return [_row(path, f"{path} must be a YAML mapping.")]
+    hits: list[dict] = []
+    for bad_top in sorted(_ALLOWED_TOP_KEYS_NO_WRITE & set(doc)):
+        hits.append(_row(path, f"{path} top-level '{bad_top}' is forbidden in crates_publish_workflows."))
+    if "permissions" not in doc:
+        hits.append(_row(path, f"{path} must explicitly declare top-level 'permissions' (read/none mapping or {{}})."))
+    else:
+        top_perms = doc["permissions"]
+        if not isinstance(top_perms, dict) or any(not isinstance(k, str) or not isinstance(v, str) or v not in _ALLOWED_TOP_PERM_VALS for k, v in top_perms.items()):
+            hits.append(_row(path, f"{path} top-level permissions must be a read/none mapping (no write-all, null, or write scopes)."))
+    on_map, trig_errs = _extract_triggers(doc, path)
+    hits.extend(trig_errs)
+    for ev in sorted(on_map):
+        if ev not in allowed_trigs:
+            hits.append(_row(path, f"{path} trigger '{ev}' is forbidden in crates_publish_workflows (allowed: {', '.join(sorted(allowed_trigs))})."))
+    if "push" in on_map and not _valid_crates_push(on_map["push"]):
+        hits.append(_row(path, f"{path} 'push' trigger must restrict branches to [main] and/or tags to v* (no wildcard/bare push)."))
+    raw_jobs = doc.get("jobs")
+    if not isinstance(raw_jobs, dict) or not raw_jobs:
+        return hits + [_row(path, f"{path} must declare a non-empty top-level 'jobs' mapping.")]
+    saw_auth = False
+    for jid, job in raw_jobs.items():
+        if not isinstance(jid, str) or not isinstance(job, dict):
+            hits.append(_row(path, f"Job {jid!r} must be a YAML mapping."))
+            continue
+        if "uses" in job or "secrets" in job:
+            hits.append(_row(path, f"Job '{jid}' must not use reusable 'uses:' or 'secrets:' in crates_publish_workflows."))
+        if (coe := job.get("continue-on-error")) is not None and str(coe).strip().lower() != "false":
+            hits.append(_row(path, f"Job '{jid}' must not set continue-on-error ({coe!r})."))
+        if "-merge" in json.dumps(job.get("runs-on", ""), default=str).lower():
+            hits.append(_row(path, f"Job '{jid}' uses retired '-merge' alias; use canonical sylphx-linux-large."))
+        steps = job.get("steps")
+        if not isinstance(steps, list) or not steps or not all(isinstance(s, dict) for s in steps):
+            hits.append(_row(path, f"Job '{jid}' must declare a non-empty list of step mappings."))
+            continue
+        has_auth_step = has_active_auth = False
+        for idx, step in enumerate(steps, 1):
+            if (scoe := step.get("continue-on-error")) is not None and str(scoe).strip().lower() != "false":
+                hits.append(_row(path, f"Job '{jid}' step #{idx} must not set continue-on-error ({scoe!r})."))
+            uses = step.get("uses")
+            if isinstance(uses, str) and auth_re.fullmatch(uses):
+                has_auth_step = True
+                if "if" in step and _is_literal_falsy(step["if"]):
+                    hits.append(_row(path, f"Job '{jid}' crates auth step #{idx} has falsy if: guard ({step['if']!r})."))
+                else:
+                    has_active_auth = True
+        env_ok = _has_exact_environment(job, req_env)
+        if has_auth_step and not env_ok:
+            hits.append(_row(path, f"Crates publish job '{jid}' must bind environment: '{req_env}'."))
+        if has_auth_step and "if" in job and _is_literal_falsy(job["if"]):
+            hits.append(_row(path, f"Crates publish job '{jid}' has falsy if: guard ({job['if']!r})."))
+        elif has_active_auth and env_ok:
+            saw_auth = True
+        if "permissions" in job:
+            jperms = job["permissions"]
+            if has_active_auth and env_ok and not ("if" in job and _is_literal_falsy(job["if"])):
+                ok_perms = (
+                    isinstance(jperms, dict)
+                    and all(isinstance(k, str) and isinstance(v, str) and (crates_perms.get(k) == v or (k == "contents" and v == "read")) for k, v in jperms.items())
+                    and (jperms.get("contents") != "write" or jperms.get("id-token") == "write")
+                )
+                desc = f"crates publish job allowlist {crates_perms} (or contents: read; contents: write requires id-token: write)"
+            else:
+                ok_perms = isinstance(jperms, dict) and all(
+                    isinstance(k, str) and isinstance(v, str) and v in _ALLOWED_TOP_PERM_VALS
+                    for k, v in jperms.items()
+                )
+                desc = "read/none mapping"
+            if not ok_perms:
+                hits.append(_row(path, f"Job '{jid}' permissions must be a strict {desc} (got {jperms!r})."))
+    if not saw_auth:
+        hits.append(_row(path, f"{path} must invoke pinned rust-lang/crates-io-auth-action@<40-hex> in an active environment: '{req_env}' job."))
     return hits

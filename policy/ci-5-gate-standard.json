@@ -59,6 +59,22 @@
       "packages": "write"
     }
   },
+  "crates_publish_policy": {
+    "manifest_key": "crates_publish_workflows",
+    "allowed_name_patterns": [
+      "^publish\\.yml$"
+    ],
+    "auth_action_pattern": "rust-lang/crates-io-auth-action@[0-9a-f]{40}",
+    "required_environment": "crates-io",
+    "allowed_triggers": [
+      "push",
+      "workflow_dispatch"
+    ],
+    "allowed_crates_job_permissions": {
+      "contents": "write",
+      "id-token": "write"
+    }
+  },
   "org_control_workflows": [
     "actions-cache-prune.yml",
     "app-fast-ci.yml",
