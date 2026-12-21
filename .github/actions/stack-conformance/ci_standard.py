@@ -30,6 +30,7 @@ _HERE = Path(__file__).parent
 _SC = _load_mod("ci_standard_scanners", _HERE / "ci_standard_scanners.py")
 _IP = _load_mod("ci_standard_image_publish", _HERE / "ci_standard_image_publish.py")
 _MC = _load_mod("ci_standard_money_catalogue", _HERE / "ci_standard_money_catalogue.py")
+_RC = _load_mod("ci_standard_rust_check", _HERE / "ci_standard_rust_check.py")
 _CC = _load_mod("ci_std_concurrency", _HERE.parent / "workflow-lint/concurrency_group.py")
 
 POLICY_PATH = Path(__file__).resolve().parents[3] / "policy/ci-5-gate-standard.json"
@@ -170,14 +171,18 @@ def _resolve_mode_and_allowlist(repository: str, ci_cfg: dict, policy: dict, mod
     v_brk, e2 = _IP.validate_broker_publish_names(ci_cfg, policy)
     v_crt, e3 = _IP.validate_crates_publish_names(ci_cfg, policy)
     v_mc, e4 = _MC.validate_money_catalogue_names(ci_cfg, policy)
-    if mc_set := set(v_mc):
-        for ok in ("image_publish_workflows", "broker_publish_workflows", "crates_publish_workflows"):
+    v_rc, e5 = _RC.validate_rust_check_names(ci_cfg, policy)
+    for lbl, cur_set, others in (
+        ("money_catalogue_workflows", set(v_mc), ("image_publish_workflows", "broker_publish_workflows", "crates_publish_workflows", "rust_check_workflows")),
+        ("rust_check_workflows", set(v_rc), ("image_publish_workflows", "broker_publish_workflows", "crates_publish_workflows", "money_catalogue_workflows")),
+    ):
+        for ok in (others if cur_set else ()):
             if isinstance(other := ci_cfg.get(ok), list):
-                for dup in sorted(mc_set & {x.strip() for x in other if isinstance(x, str)}):
-                    e4.append(_row("sylphx.toml", RULE_WORKFLOW, f"Workflow '{dup}' cannot be cross-declared in money_catalogue_workflows and {ok}."))
-    errors.extend([*e1, *e2, *e3, *e4])
+                for dup in sorted(cur_set & {x.strip() for x in other if isinstance(x, str)}, key=str):
+                    e4.append(_row("sylphx.toml", RULE_WORKFLOW, f"Workflow '{dup}' cannot be cross-declared in {lbl} and {ok}."))
+    errors.extend([*e1, *e2, *e3, *e4, *e5])
     if mode in {"enforce", "staged"}:
-        allowed.update([*v_imgs, *v_brk, *v_crt, *v_mc])
+        allowed.update([*v_imgs, *v_brk, *v_crt, *v_mc, *v_rc])
     return mode, allowed, formal_required, v_imgs, v_brk, v_crt, errors
 
 
@@ -373,6 +378,7 @@ def _evaluate(head, base, current, previous, changed, *, repository: str = "", m
     ci_cfg, cfg_errors = _read_sylphx_ci_config(head, current)
     mode, allowed, formal_required, v_imgs, v_brk, v_crt, mode_errors = _resolve_mode_and_allowlist(repository, ci_cfg, policy, mode_override)
     v_mc = _MC.validate_money_catalogue_names(ci_cfg, policy)[0] if mode in {"enforce", "staged"} else []
+    v_rc = _RC.validate_rust_check_names(ci_cfg, policy)[0] if mode in {"enforce", "staged"} else []
     ignore_reg, reg_errors = _parse_ignore_registry(head, current, policy, now)
     hits: list[dict] = [*cfg_errors, *mode_errors, *reg_errors]
 
@@ -393,6 +399,7 @@ def _evaluate(head, base, current, previous, changed, *, repository: str = "", m
             ("broker publish", v_brk, _IP.check_broker_publish_workflow),
             ("crates publish", v_crt, _IP.check_crates_publish_workflow),
             ("money catalogue", v_mc, _MC.check_money_catalogue_workflow),
+            ("rust check", v_rc, _RC.check_rust_check_workflow),
         ):
             if not names:
                 continue

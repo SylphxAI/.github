@@ -125,6 +125,49 @@
     "verify_script_pattern": "^python3[ \\t]+(?:\\./)?scripts/money-access-verify\\.py$",
     "access_name_pattern": "^[a-z0-9][a-z0-9-]*-money-catalogue-(?:staging|preview|production)$"
   },
+  "rust_check_policy": {
+    "manifest_key": "rust_check_workflows",
+    "allowed_name_patterns": [
+      "^sylphx-check\\.yml$"
+    ],
+    "uses_pattern": "^SylphxAI/\\.github/\\.github/workflows/rust-check\\.yml@(?:main|[0-9a-f]{40})$",
+    "allowed_triggers": [
+      "workflow_dispatch"
+    ],
+    "allowed_top_keys": [
+      "name",
+      "run-name",
+      "on",
+      "permissions",
+      "jobs"
+    ],
+    "allowed_top_permissions": {
+      "contents": "read"
+    },
+    "allowed_job_keys": [
+      "name",
+      "permissions",
+      "uses",
+      "with"
+    ],
+    "allowed_job_permissions": {
+      "contents": "read",
+      "id-token": "write"
+    },
+    "allowed_dispatch_inputs": [
+      "ref",
+      "packages",
+      "tests",
+      "workspace",
+      "request"
+    ],
+    "allowed_with_keys": [
+      "ref",
+      "packages",
+      "tests",
+      "workspace"
+    ]
+  },
   "org_control_workflows": [
     "actions-cache-prune.yml",
     "app-fast-ci.yml",
