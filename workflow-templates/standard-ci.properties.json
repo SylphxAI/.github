@@ -1,0 +1,7 @@
+{
+  "name": "Standard 5-Gate CI",
+  "description": "Universal company-wide 5-gate proof-grade CI caller with single ci-ok verdict and coalesced push concurrency.",
+  "iconName": "octicon shield-check",
+  "categories": ["Continuous Integration"],
+  "filePatterns": ["sylphx.toml", "Cargo.toml", "package.json"]
+}
