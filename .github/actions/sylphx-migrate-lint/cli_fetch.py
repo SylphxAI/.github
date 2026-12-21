@@ -6,8 +6,8 @@ import base64
 import errno
 import hashlib
 import hmac
+import importlib.util
 import io
-import ipaddress
 import json
 import os
 from pathlib import Path
@@ -17,10 +17,43 @@ import stat
 import sys
 import tarfile
 import tempfile
-import time
-import urllib.error
-import urllib.parse
-import urllib.request
+
+
+def _load_http_guard():
+    mod_name = "sylphx_migrate_lint_http_guard"
+    existing = sys.modules.get(mod_name)
+    if existing is not None:
+        return existing
+    spec = importlib.util.spec_from_file_location(
+        mod_name,
+        Path(__file__).resolve().parent / "http_guard.py",
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Unable to load sibling http_guard.py module.")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[mod_name] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(mod_name, None)
+        raise
+    return module
+
+
+_http_guard = _load_http_guard()
+
+CGNAT_NETWORK = _http_guard.CGNAT_NETWORK
+GITHUB_RELEASE_ALLOWED_REDIRECT_HOSTS = _http_guard.GITHUB_RELEASE_ALLOWED_REDIRECT_HOSTS
+INTERNAL_HOST_SUFFIXES = _http_guard.INTERNAL_HOST_SUFFIXES
+LOOPBACK_HOSTS = _http_guard.LOOPBACK_HOSTS
+MAX_ARTIFACT_BYTES = _http_guard.MAX_ARTIFACT_BYTES
+_HTTP_OPENERS = _http_guard._HTTP_OPENERS
+_SCOPED_HTTP_OPENERS = _http_guard._SCOPED_HTTP_OPENERS
+_SafeRedirectHandler = _http_guard._SafeRedirectHandler
+_get_http_opener = _http_guard._get_http_opener
+_http_get_bytes = _http_guard._http_get_bytes
+_sanitize_url = _http_guard._sanitize_url
+_validate_url = _http_guard._validate_url
 
 SEMVER_PATTERN = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)?"
 SEMVER_RE = re.compile(rf"\A{SEMVER_PATTERN}\Z")
@@ -29,8 +62,6 @@ SHA256_SUM_LINE_RE = re.compile(r"^\s*([0-9a-fA-F]{64})\s+\*?(\S+)\s*$")
 DEFAULT_REGISTRY = "https://registry.npmjs.org"
 DEFAULT_GITHUB_RELEASES = "https://github.com/SylphxAI/sylphx-clients/releases/download"
 GITHUB_RELEASES_ALLOWED_PATH_PREFIX = "/SylphxAI/sylphx-clients/releases/download"
-LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
-MAX_ARTIFACT_BYTES = 256 * 1024 * 1024
 PLATFORM_PACKAGES: dict[tuple[str, str], str] = {
     ("linux", "x86_64"): "cli-linux-x64",
     ("linux", "amd64"): "cli-linux-x64",
@@ -52,115 +83,6 @@ def detect_platform_package(
     if not pkg:
         raise RuntimeError(f"Unsupported runner platform for native sylphx CLI binary: {sys_key}/{arch_key}")
     return pkg
-
-
-def _sanitize_url(url: str) -> str:
-    s = urllib.parse.urlsplit(url)
-    host = s.hostname or ""
-    if ":" in host and not host.startswith("["):
-        host = f"[{host}]"
-    netloc = f"{host}:{s.port}" if s.port is not None else host
-    return urllib.parse.urlunsplit((s.scheme, netloc, s.path, "", ""))
-
-
-def _validate_url(
-    url: str,
-    *,
-    label: str,
-    allow_loopback: bool,
-    forbid_query: bool = False,
-    allowed_remote_hosts: tuple[str, ...] | None = None,
-    required_remote_path: str | None = None,
-) -> tuple[str, bool]:
-    raw = url.strip()
-    if "#" in raw or (forbid_query and "?" in raw):
-        raise ValueError(f"{label} must not contain query or fragment components.")
-    s = urllib.parse.urlsplit(raw)
-    port = s.port
-    if s.username is not None or s.password is not None:
-        raise ValueError(f"{label} must not contain credentials/userinfo.")
-    if s.fragment or (forbid_query and s.query):
-        raise ValueError(f"{label} must not contain query or fragment components.")
-    if not s.hostname:
-        raise ValueError(f"{label} is missing a hostname.")
-    host = s.hostname.lower()
-    if "%" in host:
-        raise ValueError(f"{label} refused scoped IP literal {host!r}.")
-    parsed_ip: ipaddress.IPv4Address | ipaddress.IPv6Address | None = None
-    try:
-        parsed_ip = ipaddress.ip_address(host)
-    except ValueError:
-        parsed_ip = None
-    if isinstance(parsed_ip, ipaddress.IPv6Address) and parsed_ip.ipv4_mapped is not None:
-        parsed_ip = parsed_ip.ipv4_mapped
-    is_loopback = host.rstrip(".") in LOOPBACK_HOSTS or (parsed_ip is not None and parsed_ip.is_loopback)
-    if is_loopback:
-        if not allow_loopback or s.scheme not in ("http", "https"):
-            raise ValueError(f"{label} refused loopback URL ({s.scheme!r}) for {host!r}.")
-        return raw.rstrip("/") if forbid_query else raw, True
-    if parsed_ip is not None and (parsed_ip.is_link_local or parsed_ip.is_unspecified):
-        raise ValueError(f"{label} refused non-routable IP host {host!r}.")
-    if s.scheme != "https":
-        raise ValueError(f"{label} must use https for non-loopback hosts, got {s.scheme!r}.")
-    if allowed_remote_hosts is not None:
-        if host not in allowed_remote_hosts:
-            raise ValueError(
-                f"{label} host {host!r} is not allowlisted (expected {', '.join(allowed_remote_hosts)})."
-            )
-        if port not in (None, 443):
-            raise ValueError(f"{label} port {port!r} is not allowed on {host!r}.")
-    if required_remote_path is not None and s.path.rstrip("/") != required_remote_path:
-        raise ValueError(f"{label} path {s.path!r} must match {required_remote_path!r}.")
-    return raw.rstrip("/") if forbid_query else raw, False
-
-
-class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def __init__(self, *, allow_loopback: bool = False):
-        super().__init__()
-        self._allow_loopback = allow_loopback
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        target = urllib.parse.urljoin(req.full_url, newurl)
-        validated, _ = _validate_url(target, label="redirect URL", allow_loopback=self._allow_loopback)
-        return super().redirect_request(req, fp, code, msg, headers, validated)
-
-
-_HTTP_OPENERS = {
-    False: urllib.request.build_opener(_SafeRedirectHandler(allow_loopback=False)),
-    True: urllib.request.build_opener(_SafeRedirectHandler(allow_loopback=True)),
-}
-
-
-def _http_get_bytes(
-    url: str,
-    *,
-    allow_loopback: bool,
-    timeout: float = 60.0,
-    attempts: int = 3,
-) -> bytes:
-    validated, _ = _validate_url(url, label="fetch URL", allow_loopback=allow_loopback)
-    safe_url = _sanitize_url(validated)
-    opener = _HTTP_OPENERS[allow_loopback]
-    last_err: Exception | None = None
-    for attempt in range(1, attempts + 1):
-        req = urllib.request.Request(validated, headers={"User-Agent": "sylphx-migrate-lint/1.0"})
-        try:
-            with opener.open(req, timeout=timeout) as resp:
-                data = resp.read(MAX_ARTIFACT_BYTES + 1)
-            if len(data) > MAX_ARTIFACT_BYTES:
-                raise RuntimeError(f"Artifact from {safe_url} exceeded {MAX_ARTIFACT_BYTES} byte limit.")
-            return data
-        except ValueError:
-            raise
-        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError) as exc:
-            last_err = exc
-            if isinstance(exc, urllib.error.HTTPError):
-                exc.close()
-                if 400 <= exc.code < 500 and exc.code != 429:
-                    break
-            if attempt < attempts:
-                time.sleep(attempt * 2)
-    raise RuntimeError(f"Failed to fetch {safe_url}: {last_err}")
 
 
 def _verify_sha512_integrity(
@@ -386,18 +308,28 @@ def ensure_sylphx_bin(
             if cached is not None:
                 _verify_sha512_integrity(cached, expected_sha512_hex=use_pinned_sha)
                 return str(dest_path)
-            binary_bytes = _http_get_bytes(f"{rel_base}/{asset_name}", allow_loopback=gh_is_loopback)
+            binary_bytes = _http_get_bytes(
+                f"{rel_base}/{asset_name}",
+                allow_loopback=gh_is_loopback,
+                allowed_remote_hosts=GITHUB_RELEASE_ALLOWED_REDIRECT_HOSTS,
+            )
             _verify_sha512_integrity(binary_bytes, expected_sha512_hex=use_pinned_sha)
         else:
             sums_text = _http_get_bytes(
-                f"{rel_base}/SHA256SUMS", allow_loopback=gh_is_loopback
+                f"{rel_base}/SHA256SUMS",
+                allow_loopback=gh_is_loopback,
+                allowed_remote_hosts=GITHUB_RELEASE_ALLOWED_REDIRECT_HOSTS,
             ).decode("utf-8", errors="replace")
             expected_sha256 = _lookup_sha256sum(sums_text, asset_name)
             cached = _read_verified_cached_file(dest_path, require_exec=True)
             if cached is not None:
                 _verify_sha256(cached, expected_sha256)
                 return str(dest_path)
-            binary_bytes = _http_get_bytes(f"{rel_base}/{asset_name}", allow_loopback=gh_is_loopback)
+            binary_bytes = _http_get_bytes(
+                f"{rel_base}/{asset_name}",
+                allow_loopback=gh_is_loopback,
+                allowed_remote_hosts=GITHUB_RELEASE_ALLOWED_REDIRECT_HOSTS,
+            )
             _verify_sha256(binary_bytes, expected_sha256)
         _write_atomic_file(binary_bytes, dest_path, mode=0o700)
         return str(dest_path)
