@@ -112,6 +112,11 @@ Standard consumer repositories may only contain:
   - Allowed triggers: `push` (strictly `branches: [main]` and/or `tags: [v*]`, no bare/wildcard push) and `workflow_dispatch`
   - Explicit top-level `permissions` (`{}` or read/none mapping; never omitted, `null`, or `write-all`), zero top-level `env`/`defaults`, strict YAML loader, no reusable `uses:`/`secrets:` jobs, zero job/step `continue-on-error`, zero retired `-merge` aliases
   - Job-level `permissions` strictly scoped: `id-token: write` and optional `contents: write` (or `contents: read`) are allowed **only** on jobs bound to `environment: crates-io` invoking an active pinned `rust-lang/crates-io-auth-action@<40-hex>` step with non-falsy `if:`; all other jobs strictly `read`/`none`.
+- Distinct Money catalogue OIDC workflows (declared explicitly in `sylphx.toml` `[ci] money_catalogue_workflows = ["money-catalogue.yml"]` to preserve `kernel/access/tenant-manifest.toml` workflow-path federation bindings):
+  - Exact filename `money-catalogue.yml` (no wildcards or duplicates)
+  - Allowed triggers: `push` (strictly `branches: [main]` or `[master]`, no bare/wildcard push), `pull_request` (only when every OIDC job explicitly guards `github.event_name != 'pull_request'`), and `workflow_dispatch`
+  - Explicit top-level `permissions` strictly subset of `{contents: read, id-token: write}` (or read/none); zero top-level `env`/`defaults`, strict YAML 1.2 loader (unquoted lowercase `true`/`false` only, incl. explicit `!!bool` tags; no anchors/aliases/merge keys/duplicate keys), no reusable `uses:`/`secrets:` jobs, zero job/step `continue-on-error` (strictly `false`), zero retired `-merge` aliases, and required top-level `concurrency` (plus any job-level `concurrency`) with static literal `group` (`^[A-Za-z0-9._:/-]+$`) and `cancel-in-progress: false`
+  - Every OIDC job (`id-token: write`) uses pure allowlists: job keys limited to `{name,if,needs,permissions,runs-on,timeout-minutes,concurrency,env,steps}`; `job.env` limited to policy `allowed_job_env_keys` (`ACCESS_NAME` validated on every OIDC job that sets it); step keys limited to `{name,id,uses,with,run,timeout-minutes,continue-on-error}` (no `step.env`/`step.if`/`working-directory`/`shell`); `step.uses` limited to 40-hex SHA-pinned `allowed_oidc_actions` with per-action `with:` allowlists (`actions/checkout` requires explicit `with.persist-credentials: false`); `step.run` limited strictly to `apply_script_pattern` or `verify_script_pattern` (never mixed in one job); `if:` guarded at top-level `&&` (no top-level `||`, no mixed `${{ ... }}`, never literal `false`) with `github.ref == 'refs/heads/main'|'master'`; cross-declaring `money-catalogue.yml` in other publish allowlists is forbidden.
 - `SylphxAI/.github` (`org_control_workflows`, top-level immutable policy key — cannot be requested via `[ci] classes`): exact 19 org-control workflows listed in `policy/ci-5-gate-standard.json`.
 
 Any workflow file or stray script (`.py`, `README.md`, etc.) outside the approved allowlist fails closed under `enforce` mode, and any **newly added** non-standard file fails closed immediately even under `staged` mode.
@@ -125,6 +130,7 @@ classes = ["release"]        # optional: release, pages, npm, keel_consumer
 image_publish_workflows = ["vcs-bench-tools.yml"] # optional: distinct OIDC image-lane publishers
 broker_publish_workflows = ["publish-sdks.yml"]   # optional: distinct broker-pinned SDK publishers
 crates_publish_workflows = ["publish.yml"]        # optional: crates.io OIDC trusted publishers
+money_catalogue_workflows = ["money-catalogue.yml"] # optional: OIDC-pinned Money catalogue apply
 formal = "lean4"             # or "none" (non-core repos only)
 formal_reason = "..."        # required when formal = "none"
 # Optional Stage-B differential bridge (declare both together; omit if not yet bridged):

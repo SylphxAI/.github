@@ -76,6 +76,55 @@
       "id-token": "write"
     }
   },
+  "money_catalogue_policy": {
+    "manifest_key": "money_catalogue_workflows",
+    "allowed_name_patterns": [
+      "^money-catalogue\\.yml$"
+    ],
+    "allowed_triggers": [
+      "push",
+      "pull_request",
+      "workflow_dispatch"
+    ],
+    "allowed_branches": [
+      "main",
+      "master"
+    ],
+    "allowed_top_permissions": {
+      "contents": "read",
+      "id-token": "write"
+    },
+    "allowed_oidc_actions": {
+      "actions/checkout": [
+        "persist-credentials",
+        "fetch-depth",
+        "sparse-checkout",
+        "sparse-checkout-cone-mode",
+        "clean"
+      ],
+      "oven-sh/setup-bun": [
+        "bun-version",
+        "bun-version-file",
+        "no-cache"
+      ]
+    },
+    "allowed_job_env_keys": [
+      "ACCESS_NAME",
+      "ACCESS_ORG",
+      "MONEY_MODE",
+      "SYNC_FAILURE_NONFATAL",
+      "LICENCE_KEYS_PREPROVISIONED",
+      "STRIPE_TEST_RESTRICTED_KEY",
+      "EXPECTED_ENVIRONMENT",
+      "OTHER_ENVIRONMENT",
+      "EXPECTED_SCOPES",
+      "EXPECTED_REF",
+      "OTHER_REPOSITORY_DECLARATION"
+    ],
+    "apply_script_pattern": "^(?:(?:bash|sh)[ \\t]+)?(?:\\./)?scripts/money-catalogue-apply\\.sh$",
+    "verify_script_pattern": "^python3[ \\t]+(?:\\./)?scripts/money-access-verify\\.py$",
+    "access_name_pattern": "^[a-z0-9][a-z0-9-]*-money-catalogue-(?:staging|preview|production)$"
+  },
   "org_control_workflows": [
     "actions-cache-prune.yml",
     "app-fast-ci.yml",
