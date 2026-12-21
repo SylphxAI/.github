@@ -66,7 +66,7 @@ on:
         type: boolean
         default: false
       live-probe-post-merge-only:
-        description: Restrict live-probe-cmd strictly to main pushes and manual dispatch.
+        description: Restrict live-probe-cmd strictly to refs/heads/main pushes and dispatch.
         required: false
         type: boolean
         default: true
@@ -221,66 +221,88 @@ jobs:
           mv .sylphx-ci-tmp "$RUNNER_TEMP/sylphx-ci-standard"
           if [ -n "$FORMAL_CMD" ]; then
             bash -euo pipefail -c "$FORMAL_CMD"
-          elif [ -f formal/lean-toolchain ]; then
-            mapfile -t lean_files < <(find formal -name '*.lean' -type f | sort)
-            if [ "${#lean_files[@]}" -eq 0 ]; then
-              echo "::error::formal/lean-toolchain exists without any .lean proof files"
-              exit 1
-            fi
-            lake --dir formal build
-            if [ -x formal/verify.sh ]; then
-              bash formal/verify.sh
-            fi
-            python3 - <<'PY'
-            import os, pathlib, re, subprocess, sys, tempfile
-            lean_files = sorted(
-                p for p in pathlib.Path("formal").rglob("*.lean")
-                if ".lake" not in p.parts and p.name != "lakefile.lean"
-            )
-            theorems, imports = [], []
-            for p in lean_files:
-                rel = p.relative_to("formal").with_suffix("")
-                imports.append("import " + ".".join(rel.parts))
-                ns = []
-                for raw in p.read_text(encoding="utf-8").splitlines():
-                    line = raw.split("--", 1)[0].strip()
-                    if m := re.match(r"^namespace\s+([A-Za-z_][A-Za-z0-9_.']*)", line):
-                        ns.extend(m.group(1).split("."))
-                    elif m := re.match(r"^end(?:\s+([A-Za-z_][A-Za-z0-9_.']*))?$", line):
-                        drop = len(m.group(1).split(".")) if m.group(1) else 1
-                        ns = ns[:-drop] if drop <= len(ns) else []
-                    elif m := re.match(r"^(?:@\[[^\]]*\]\s*)*(?:noncomputable\s+)?(?:theorem|lemma)\s+([A-Za-z_][A-Za-z0-9_']*)", line):
-                        theorems.append(".".join([*ns, m.group(1)]))
-            theorems = sorted(set(theorems))
-            if not theorems:
-                sys.exit("::error::no public Lean theorems/lemmas found under formal/")
-            probe_body = "\n".join(sorted(set(imports)) + [f"#print axioms {t}" for t in theorems]) + "\n"
-            with tempfile.NamedTemporaryFile("w", suffix=".lean", dir=os.environ["RUNNER_TEMP"], delete=False) as tf:
-                tf.write(probe_body)
-                probe_path = tf.name
-            try:
-                res = subprocess.run(["lake", "--dir", "formal", "env", "lean", probe_path], capture_output=True, text=True)
-                if res.returncode != 0:
-                    sys.stderr.write(res.stdout + res.stderr)
-                    sys.exit(res.returncode)
-                audit = subprocess.run(
-                    [sys.executable, os.environ["RUNNER_TEMP"] + "/sylphx-ci-standard/.github/actions/stack-conformance/ci_standard.py",
-                     "check-lean-axioms", "--theorems", *theorems],
-                    input=res.stdout, text=True,
-                )
-                sys.exit(audit.returncode)
-            finally:
-                pathlib.Path(probe_path).unlink(missing_ok=True)
-            PY
           else
-            echo "No formal/lean-toolchain present; Gate 1 conformance verified manifest opt-out."
+            mapfile -t toolchains < <(
+              if [ -d formal ]; then
+                find formal -maxdepth 2 \( -name .lake -prune \) -o \( -name lean-toolchain -type f -print \) | sort
+              fi
+            )
+            if [ "${#toolchains[@]}" -eq 0 ]; then
+              echo "No formal/ or formal/<suite>/lean-toolchain present; Gate 1 conformance verified manifest opt-out."
+            else
+              for tc in "${toolchains[@]}"; do
+                suite="$(dirname "$tc")"
+                echo "::group::Lean 4 suite $suite"
+                mapfile -t lean_files < <(find "$suite" -path "$suite/.lake" -prune -o -name '*.lean' ! -name 'lakefile.lean' -type f -print | sort)
+                if [ "${#lean_files[@]}" -eq 0 ]; then
+                  echo "::error::$tc exists without any .lean proof files"
+                  exit 1
+                fi
+                lake --dir "$suite" build
+                if [ -x "$suite/verify.sh" ]; then
+                  bash "$suite/verify.sh"
+                fi
+                SUITE_DIR="$suite" python3 - <<'PY'
+          import os, pathlib, re, subprocess, sys, tempfile
+          suite = pathlib.Path(os.environ["SUITE_DIR"])
+          lean_files = sorted(
+              p for p in suite.rglob("*.lean")
+              if ".lake" not in p.parts and p.name != "lakefile.lean"
+          )
+          theorems, imports = [], []
+          for p in lean_files:
+              rel = p.relative_to(suite).with_suffix("")
+              imports.append("import " + ".".join(rel.parts))
+              stack = []
+              for raw in p.read_text(encoding="utf-8").splitlines():
+                  line = raw.split("--", 1)[0].strip()
+                  if m := re.match(r"^namespace\s+([A-Za-z_][A-Za-z0-9_.']*)$", line):
+                      for part in m.group(1).split("."):
+                          stack.append(("namespace", part))
+                  elif m := re.match(r"^section(?:\s+([A-Za-z_][A-Za-z0-9_.']*))?$", line):
+                      if m.group(1):
+                          for part in m.group(1).split("."):
+                              stack.append(("section", part))
+                      else:
+                          stack.append(("section", ""))
+                  elif m := re.match(r"^end(?:\s+([A-Za-z_][A-Za-z0-9_.']*))?$", line):
+                      drop = len(m.group(1).split(".")) if m.group(1) else 1
+                      for _ in range(min(drop, len(stack))):
+                          stack.pop()
+                  elif m := re.match(r"^(?:@\[[^\]]*\]\s*)*(?:noncomputable\s+)?(?:theorem|lemma)\s+([A-Za-z_][A-Za-z0-9_']*)", line):
+                      ns = [name for kind, name in stack if kind == "namespace"]
+                      theorems.append(".".join([*ns, m.group(1)]))
+          theorems = sorted(set(theorems))
+          if not theorems:
+              sys.exit(f"::error::no public Lean theorems/lemmas found under {suite}")
+          probe_body = "\n".join(sorted(set(imports)) + [f"#print axioms {t}" for t in theorems]) + "\n"
+          with tempfile.NamedTemporaryFile("w", suffix=".lean", dir=os.environ["RUNNER_TEMP"], delete=False) as tf:
+              tf.write(probe_body)
+              probe_path = tf.name
+          try:
+              res = subprocess.run(["lake", "--dir", str(suite), "env", "lean", probe_path], capture_output=True, text=True)
+              if res.returncode != 0:
+                  sys.stderr.write(res.stdout + res.stderr)
+                  sys.exit(res.returncode)
+              audit = subprocess.run(
+                  [sys.executable, os.environ["RUNNER_TEMP"] + "/sylphx-ci-standard/.github/actions/stack-conformance/ci_standard.py",
+                   "check-lean-axioms", "--theorems", *theorems],
+                  input=res.stdout, text=True,
+              )
+              sys.exit(audit.returncode)
+          finally:
+              pathlib.Path(probe_path).unlink(missing_ok=True)
+          PY
+                echo "::endgroup::"
+              done
+            fi
           fi
 
   # Gate 3: real-contracts (<=5m target, real PG 18 3-role split, zero mocks).
   real-contracts:
     name: real-contracts
     needs: [static-and-policy]
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'sylphx-linux-large-main' || 'sylphx-linux-large') }}
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || (inputs.heavy-pool == 'sylphx-linux-standard' && 'sylphx-linux-standard') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'sylphx-linux-large-main') || 'sylphx-linux-large' }}
     timeout-minutes: 8
     steps:
       - name: Checkout repository
@@ -324,7 +346,7 @@ jobs:
   scale-and-chaos:
     name: scale-and-chaos
     needs: [static-and-policy]
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'sylphx-linux-large-main' || 'sylphx-linux-large') }}
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || (inputs.heavy-pool == 'sylphx-linux-standard' && 'sylphx-linux-standard') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'sylphx-linux-large-main') || 'sylphx-linux-large' }}
     timeout-minutes: 6
     steps:
       - name: Checkout repository
@@ -343,7 +365,7 @@ jobs:
   e2e-and-live-truth:
     name: e2e-and-live-truth
     needs: [static-and-policy, real-contracts]
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-standard' }}
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || (inputs.e2e-pool == 'sylphx-linux-large' && 'sylphx-linux-large') || 'sylphx-linux-standard' }}
     timeout-minutes: 8
     steps:
       - name: Checkout repository
@@ -362,7 +384,7 @@ jobs:
         if: >-
           needs.static-and-policy.outputs.short-circuit != 'true'
           && inputs.live-probe-cmd != ''
-          && (!inputs.live-probe-post-merge-only || (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')
+          && (!inputs.live-probe-post-merge-only || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'))
         env:
           CMD: ${{ inputs.live-probe-cmd }}
         run: bash -euo pipefail -c "$CMD"
