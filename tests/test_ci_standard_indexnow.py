@@ -50,7 +50,13 @@ class IndexNowWorkflowTests(unittest.TestCase):
         job = doc["jobs"]["submit"]
         self.assertEqual(job["permissions"], {"contents": "read", "checks": "read"})
         self.assertIn("1299545", job["if"])
-        self.assertIn("^[0-9a-f]{40}$", job["steps"][1]["run"])
+        self.assertIn("inputs.sha == github.event.check_run.head_sha", job["if"])
+        self.assertRegex(job["steps"][0]["uses"], r"^actions/checkout@[0-9a-f]{40}$")
+        self.assertIs(job["steps"][0]["with"]["persist-credentials"], False)
+        run_cmd = job["steps"][1]["run"]
+        self.assertIn("^[0-9a-f]{40}$", run_cmd)
+        self.assertIn("LC_ALL=C", run_cmd)
+        self.assertIn("compare/${GITHUB_REF_NAME}...${DEPLOYED_SHA}", run_cmd)
 
     def test_valid_and_staged(self) -> None:
         ok = {

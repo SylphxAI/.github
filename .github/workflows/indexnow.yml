@@ -23,6 +23,7 @@ jobs:
       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') &&
       (github.event_name == 'workflow_dispatch' ||
         (github.event_name == 'check_run' &&
+         inputs.sha == github.event.check_run.head_sha &&
          github.event.check_run.app.id == 1299545 &&
          github.event.check_run.conclusion == 'success' &&
          startsWith(github.event.check_run.name, 'sylphx/deploy (') &&
@@ -42,8 +43,18 @@ jobs:
           DEPLOYED_SHA: ${{ inputs.sha }}
         run: |
           set -euo pipefail
+          export LC_ALL=C
           if [[ ! "$DEPLOYED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::sha must be a 40-hex commit SHA"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_NAME" != "main" && "$GITHUB_REF_NAME" != "master" ]]; then
+            echo "::error::indexnow must run from main or master (got ${GITHUB_REF_NAME})"
+            exit 1
+          fi
+          STATUS="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${GITHUB_REF_NAME}...${DEPLOYED_SHA}" --jq .status)"
+          if [[ "$STATUS" != "identical" && "$STATUS" != "behind" ]]; then
+            echo "::error::sha ${DEPLOYED_SHA} is not on ${GITHUB_REF_NAME} (status=${STATUS})"
             exit 1
           fi
           python3 -B scripts/indexnow.py --sha "$DEPLOYED_SHA"
