@@ -42,8 +42,9 @@ def _make_cli_tarball(script_body: bytes) -> tuple[bytes, str, str]:
 
 
 class _RegistryServer:
-    def __init__(self, routes: dict[str, tuple[int, bytes]]):
+    def __init__(self, routes: dict[str, tuple[int, bytes, dict[str, str]] | tuple[int, bytes]]):
         self.routes = routes
+        self.requests: list[str] = []
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -51,8 +52,16 @@ class _RegistryServer:
                 pass
 
             def do_GET(self):
-                status, body = owner.routes.get(self.path, (404, b"not found"))
+                owner.requests.append(self.path)
+                entry = owner.routes.get(self.path, (404, b"not found"))
+                if len(entry) == 3:
+                    status, body, extra_headers = entry
+                else:
+                    status, body = entry
+                    extra_headers = {}
                 self.send_response(status)
+                for k, v in extra_headers.items():
+                    self.send_header(k, v)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -162,13 +171,26 @@ class SylphxMigrateLintTest(unittest.TestCase):
         )
         self.assertTrue(Path(bin_pinned).is_file())
 
-        # 2. Tampered cli.sha512 MUST fail closed
+        # 1b. Warm cache hit requires zero additional HTTP fetches
+        hits_before = len(reg.requests)
+        bin_warm = runner.ensure_sylphx_bin(
+            "0.29.95",
+            pinned_linux_x64_sha512=sha_hex,
+            registry_url=reg.url,
+            cache_root=cache_dir,
+            system_name="Linux",
+            machine_name="x86_64",
+        )
+        self.assertEqual(bin_warm, bin_pinned)
+        self.assertEqual(len(reg.requests), hits_before)
+
+        # 2. Tampered cli.sha512 MUST fail closed even on the same cache_root
         with self.assertRaisesRegex(RuntimeError, "SHA-512 mismatch"):
             runner.ensure_sylphx_bin(
                 "0.29.95",
                 pinned_linux_x64_sha512="0" * 128,
                 registry_url=reg.url,
-                cache_root=self.root / "cache-bad",
+                cache_root=cache_dir,
                 system_name="Linux",
                 machine_name="x86_64",
             )
@@ -203,6 +225,88 @@ class SylphxMigrateLintTest(unittest.TestCase):
         fake_fail.chmod(fake_fail.stat().st_mode | stat.S_IXUSR)
         rc_fail = runner.main(["--workdir", str(self.root), "--sylphx-bin", str(fake_fail)])
         self.assertEqual(rc_fail, 1)
+
+    def test_github_release_dockerfile_pin_verifies_sha512_and_sha256sums_and_runs(self):
+        fake_bin = b"#!/bin/sh\necho '{\"diagnostics\":[]}'\nexit 0\n"
+        sha512_hex = hashlib.sha512(fake_bin).hexdigest()
+        sha256_hex = hashlib.sha256(fake_bin).hexdigest()
+        self.write(
+            "sylphx.toml",
+            '[database.migrations]\n'
+            'engine = "sylphx"\n'
+            'dir = "migrations"\n'
+            'legacy_lint_baseline = "migrator/legacy-lint.json"\n'
+            '[database.migrations.build]\n'
+            'dockerfile = "migrator/Dockerfile"\n',
+        )
+        self.write("migrations/20261206180000_clean.sql", "SELECT 1;\n")
+        self.write("migrator/legacy-lint.json", "[]\n")
+        self.write(
+            "migrator/Dockerfile",
+            "RUN curl -fsSL https://github.com/SylphxAI/sylphx-clients/releases/download/v0.29.131/sylphx-cli-linux-x64 -o sylphx\n",
+        )
+        self.write("migrator/cli.sha512", f"{sha512_hex}  sylphx\n")
+
+        plan = runner.resolve_plan(workdir=self.root)
+        self.assertEqual(plan.cli_version, "0.29.131")
+        self.assertEqual(plan.cli_source, "github-release")
+        self.assertEqual(plan.pinned_linux_x64_sha512, sha512_hex)
+
+        all_assets = (
+            "sylphx-cli-linux-x64",
+            "sylphx-cli-linux-arm64",
+            "sylphx-cli-darwin-x64",
+            "sylphx-cli-darwin-arm64",
+        )
+        routes: dict[str, tuple[int, bytes]] = {
+            f"/v0.29.131/{asset}": (200, fake_bin) for asset in all_assets
+        }
+        routes["/v0.29.131/SHA256SUMS"] = (
+            200,
+            "".join(
+                f"{sha256_hex}  {'./' if i == 1 else ''}{asset}\n"
+                for i, asset in enumerate(all_assets)
+            ).encode("utf-8"),
+        )
+        gh_srv = _RegistryServer(routes)
+        self.addCleanup(gh_srv.close)
+
+        poisoned_npm = _RegistryServer({})
+        self.addCleanup(poisoned_npm.close)
+
+        shared_cache = self.root / "gh-cache"
+        bin_x64 = runner.ensure_sylphx_bin(
+            "0.29.131",
+            pinned_linux_x64_sha512=sha512_hex,
+            cli_source="github-release",
+            github_releases_url=gh_srv.url,
+            cache_root=shared_cache,
+            system_name="Linux",
+            machine_name="x86_64",
+        )
+        self.assertTrue(Path(bin_x64).is_file())
+
+        # Non-x64 verifies fail-closed against release SHA256SUMS (including `./` prefix)
+        bin_arm64 = runner.ensure_sylphx_bin(
+            "0.29.131",
+            pinned_linux_x64_sha512=sha512_hex,
+            cli_source="github-release",
+            github_releases_url=gh_srv.url,
+            cache_root=shared_cache,
+            system_name="Linux",
+            machine_name="aarch64",
+        )
+        self.assertTrue(Path(bin_arm64).is_file())
+
+        # End-to-end main() selects github-release across any host OS/arch and NEVER hits npm
+        with mock.patch.dict(os.environ, {"RUNNER_TEMP": str(self.root / "gh-runner-tmp")}):
+            rc = runner.main([
+                "--workdir", str(self.root),
+                "--github-releases-url", gh_srv.url,
+                "--registry-url", poisoned_npm.url,
+            ])
+        self.assertEqual(rc, 0)
+        self.assertEqual(poisoned_npm.requests, [])
 
 
 if __name__ == "__main__":
