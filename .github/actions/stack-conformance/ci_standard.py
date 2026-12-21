@@ -19,20 +19,18 @@ import subprocess
 import sys
 import tomllib
 
-_SCANNERS_PATH = Path(__file__).with_name("ci_standard_scanners.py")
-_sc_spec = importlib.util.spec_from_file_location("ci_standard_scanners", _SCANNERS_PATH)
-_SC = importlib.util.module_from_spec(_sc_spec)
-_sc_spec.loader.exec_module(_SC)
+def _load_mod(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
-_IMG_PUB_PATH = Path(__file__).with_name("ci_standard_image_publish.py")
-_ip_spec = importlib.util.spec_from_file_location("ci_standard_image_publish", _IMG_PUB_PATH)
-_IP = importlib.util.module_from_spec(_ip_spec)
-_ip_spec.loader.exec_module(_IP)
 
-_CONC_PATH = Path(__file__).resolve().parents[1] / "workflow-lint/concurrency_group.py"
-_cc_spec = importlib.util.spec_from_file_location("ci_std_concurrency", _CONC_PATH)
-_CC = importlib.util.module_from_spec(_cc_spec)
-_cc_spec.loader.exec_module(_CC)
+_HERE = Path(__file__).parent
+_SC = _load_mod("ci_standard_scanners", _HERE / "ci_standard_scanners.py")
+_IP = _load_mod("ci_standard_image_publish", _HERE / "ci_standard_image_publish.py")
+_MC = _load_mod("ci_standard_money_catalogue", _HERE / "ci_standard_money_catalogue.py")
+_CC = _load_mod("ci_std_concurrency", _HERE.parent / "workflow-lint/concurrency_group.py")
 
 POLICY_PATH = Path(__file__).resolve().parents[3] / "policy/ci-5-gate-standard.json"
 WORKFLOW_DIR = ".github/workflows/"
@@ -168,17 +166,14 @@ def _resolve_mode_and_allowlist(repository: str, ci_cfg: dict, policy: dict, mod
     else:
         mode = "unlisted"
 
-    valid_imgs, img_errors = _IP.validate_image_publish_names(ci_cfg, policy)
-    valid_brokers, broker_errors = _IP.validate_broker_publish_names(ci_cfg, policy)
-    valid_crates, crates_errors = _IP.validate_crates_publish_names(ci_cfg, policy)
-    errors.extend(img_errors)
-    errors.extend(broker_errors)
-    errors.extend(crates_errors)
+    v_imgs, e1 = _IP.validate_image_publish_names(ci_cfg, policy)
+    v_brk, e2 = _IP.validate_broker_publish_names(ci_cfg, policy)
+    v_crt, e3 = _IP.validate_crates_publish_names(ci_cfg, policy)
+    v_mc, e4 = _MC.validate_money_catalogue_names(ci_cfg, policy)
+    errors.extend([*e1, *e2, *e3, *e4])
     if mode in {"enforce", "staged"}:
-        allowed.update(valid_imgs)
-        allowed.update(valid_brokers)
-        allowed.update(valid_crates)
-    return mode, allowed, formal_required, valid_imgs, valid_brokers, valid_crates, errors
+        allowed.update([*v_imgs, *v_brk, *v_crt, *v_mc])
+    return mode, allowed, formal_required, v_imgs, v_brk, v_crt, errors
 
 
 def _workflow_entries(paths) -> list[str]:
@@ -371,7 +366,8 @@ def _evaluate(head, base, current, previous, changed, *, repository: str = "", m
     now = today or datetime.now(timezone.utc).date()
     reg_path = policy["ignore_registry"]["path"]
     ci_cfg, cfg_errors = _read_sylphx_ci_config(head, current)
-    mode, allowed, formal_required, valid_imgs, valid_brokers, valid_crates, mode_errors = _resolve_mode_and_allowlist(repository, ci_cfg, policy, mode_override)
+    mode, allowed, formal_required, v_imgs, v_brk, v_crt, mode_errors = _resolve_mode_and_allowlist(repository, ci_cfg, policy, mode_override)
+    v_mc = _MC.validate_money_catalogue_names(ci_cfg, policy)[0] if mode in {"enforce", "staged"} else []
     ignore_reg, reg_errors = _parse_ignore_registry(head, current, policy, now)
     hits: list[dict] = [*cfg_errors, *mode_errors, *reg_errors]
 
@@ -386,32 +382,22 @@ def _evaluate(head, base, current, previous, changed, *, repository: str = "", m
             if (name := wf[len(WORKFLOW_DIR):]) not in allowed and wf not in base_wfs:
                 hits.append(_row(wf, RULE_WORKFLOW, f"New ad-hoc workflow '{name}' outside approved allowlist; upgrade {policy['standard_id']} in SylphxAI/.github instead."))
 
-    if mode in {"enforce", "staged"} and valid_imgs:
-        img_paths = [f"{WORKFLOW_DIR}{item}" for item in valid_imgs]
-        head._prefetch([p for p in img_paths if p in current])
-        for wp in img_paths:
-            if wp not in current:
-                hits.append(_row(wp, RULE_WORKFLOW, f"Declared image publish workflow '{wp}' does not exist."))
-            else:
-                hits.extend(_IP.check_image_publish_workflow(wp, head.read(wp, encoding_errors="replace") or "", policy))
-
-    if mode in {"enforce", "staged"} and valid_brokers:
-        broker_paths = [f"{WORKFLOW_DIR}{item}" for item in valid_brokers]
-        head._prefetch([p for p in broker_paths if p in current])
-        for wp in broker_paths:
-            if wp not in current:
-                hits.append(_row(wp, RULE_WORKFLOW, f"Declared broker publish workflow '{wp}' does not exist."))
-            else:
-                hits.extend(_IP.check_broker_publish_workflow(wp, head.read(wp, encoding_errors="replace") or "", policy))
-
-    if mode in {"enforce", "staged"} and valid_crates:
-        crates_paths = [f"{WORKFLOW_DIR}{item}" for item in valid_crates]
-        head._prefetch([p for p in crates_paths if p in current])
-        for wp in crates_paths:
-            if wp not in current:
-                hits.append(_row(wp, RULE_WORKFLOW, f"Declared crates publish workflow '{wp}' does not exist."))
-            else:
-                hits.extend(_IP.check_crates_publish_workflow(wp, head.read(wp, encoding_errors="replace") or "", policy))
+    if mode in {"enforce", "staged"}:
+        for label, names, checker in (
+            ("image publish", v_imgs, _IP.check_image_publish_workflow),
+            ("broker publish", v_brk, _IP.check_broker_publish_workflow),
+            ("crates publish", v_crt, _IP.check_crates_publish_workflow),
+            ("money catalogue", v_mc, _MC.check_money_catalogue_workflow),
+        ):
+            if not names:
+                continue
+            wf_paths = [f"{WORKFLOW_DIR}{item}" for item in names]
+            head._prefetch([p for p in wf_paths if p in current])
+            for wp in wf_paths:
+                if wp not in current:
+                    hits.append(_row(wp, RULE_WORKFLOW, f"Declared {label} workflow '{wp}' does not exist."))
+                else:
+                    hits.extend(checker(wp, head.read(wp, encoding_errors="replace") or "", policy))
 
     if mode == "enforce":
         if ".github/workflows/ci.yml" not in current:
