@@ -13,6 +13,7 @@ def _lean_tree(toml_extra: str = "", extra_files: dict[str, str] | None = None) 
         "formal/kernel/lean-toolchain": "leanprover/lean4:v4.37.1\n",
         "formal/kernel/Spec.lean": "theorem ok : True := trivial\n",
         "formal/kernel/Main.lean": "def main : IO Unit := pure ()\n",
+        "formal/other/Main.lean": "def main : IO Unit := pure ()\n",
         "crates/engine/tests/diff_oracle.rs": "#[test]\nfn oracle_matches() {}\n",
     }
     if extra_files:
@@ -29,10 +30,13 @@ class FormalDifferentialStandardTests(unittest.TestCase):
         self.assertEqual(fp["max_sorry"], 0)
 
         stage_a = fp["stages"]["stage_a_proof"]
-        self.assertEqual(stage_a["verify_script"], "formal/*/verify.sh")
+        self.assertEqual(stage_a["verify_scripts"], ["formal/verify.sh", "formal/*/verify.sh"])
         self.assertEqual(stage_a["allowed_axioms"], fp["allowed_axioms"])
         self.assertIn("reject_formal_and_dot_lake_symlinks_before_skip", stage_a["verify_sh_hardening"])
-        self.assertIn("ban_string_interpolation_in_spec_modules", stage_a["verify_sh_hardening"])
+        for item in ("reject_string_interpolation_during_lexing_before_string_stripping",
+                     "ban_init_io_dbg_trace_opaque_and_meta_keywords_in_spec_modules",
+                     "io_allowed_only_in_stage_b_oracle_main_entrypoint"):
+            self.assertIn(item, stage_a["verify_sh_hardening"])
         self.assertIn("exact_1_to_1_unique_print_axioms_match", stage_a["verify_sh_hardening"])
 
         stage_b = fp["stages"]["stage_b_differential_oracle"]
@@ -42,6 +46,7 @@ class FormalDifferentialStandardTests(unittest.TestCase):
         self.assertTrue(stage_b["fail_closed_if_oracle_missing"])
         self.assertFalse(stage_b["allow_silent_skip_when_oracle_missing"])
         self.assertTrue(stage_b["invoked_from_verify_sh"])
+        self.assertTrue(stage_b["verify_sh_builds_oracle_before_harness"])
         self.assertEqual(stage_b["manifest_fields"], ["formal_oracle", "formal_differential_test"])
 
         pruning = fp["test_pruning_rule"]
@@ -85,6 +90,10 @@ class FormalDifferentialStandardTests(unittest.TestCase):
             ("oracle_double_slash", 'formal_oracle = "formal//kernel/Main.lean"\nformal_differential_test = "crates/engine/tests/diff_oracle.rs"\n', "normalized without '.' or '..'"),
             ("oracle_outside_formal", 'formal_oracle = "crates/engine/tests/diff_oracle.rs"\nformal_differential_test = "crates/engine/tests/diff_oracle.rs"\n', "must live under formal/"),
             ("oracle_inside_lake", 'formal_oracle = "formal/kernel/.lake/Main.lean"\nformal_differential_test = "crates/engine/tests/diff_oracle.rs"\n', "excluding .lake/"),
+            ("oracle_dot", 'formal_oracle = "."\nformal_differential_test = "crates/engine/tests/diff_oracle.rs"\n', "normalized without '.' or '..'"),
+            ("diff_dot", 'formal_oracle = "formal/kernel/Main.lean"\nformal_differential_test = "."\n', "normalized without '.' or '..'"),
+            ("oracle_leading_dot_slash", 'formal_oracle = "./formal/kernel/Main.lean"\nformal_differential_test = "crates/engine/tests/diff_oracle.rs"\n', "normalized without '.' or '..'"),
+            ("oracle_outside_suite", 'formal_oracle = "formal/other/Main.lean"\nformal_differential_test = "crates/engine/tests/diff_oracle.rs"\n', "inside a formal suite with its own lean-toolchain"),
             ("diff_inside_formal", 'formal_oracle = "formal/kernel/Main.lean"\nformal_differential_test = "formal/kernel/Spec.lean"\n', "outside formal/"),
             ("missing_oracle_file", 'formal_oracle = "formal/kernel/Missing.lean"\nformal_differential_test = "crates/engine/tests/diff_oracle.rs"\n', "does not exist"),
             ("missing_diff_file", 'formal_oracle = "formal/kernel/Main.lean"\nformal_differential_test = "crates/engine/tests/missing.rs"\n', "does not exist"),
@@ -101,8 +110,7 @@ class FormalDifferentialStandardTests(unittest.TestCase):
                 repo = "SylphxAI/anyagents"
             rows = CS.full_tree_findings(_MemTree(files), set(files), repository=repo)
             reasons = "\n".join(r["reason"] for r in rows)
-            self.assertTrue(any(r["rule"] == CS.RULE_FORMAL for r in rows), label)
-            self.assertIn(needle, reasons, label)
+            self.assertTrue(any(r["rule"] == CS.RULE_FORMAL and needle in r["reason"] for r in rows), (label, reasons))
 
         # Staged repo opting into broken bridge must also fail closed.
         bad_staged = _lean_tree('formal_oracle = "formal/kernel/Main.lean"\n')

@@ -37,14 +37,14 @@ A static script cannot tell whether a test asserts meaningful behavior or whethe
 
 Standalone shadow-model Lean 4 proofs suffer from **Model-Code Drift**: a bug or refactor in production Rust or TypeScript will not fail a disconnected proof. To eliminate drift without replacing old test bloat with proof theater, `formal = "lean4"` is standardized into two stages:
 
-### Stage A — Mathematical Proof (`formal/*/verify.sh`)
+### Stage A — Mathematical Proof (`formal/verify.sh` or `formal/*/verify.sh`)
 
 - Toolchain: `leanprover/lean4:v4.37.1`, `Init`/`Std` only, `0 sorry`, and standard axioms only (`{propext, Classical.choice, Quot.sound}`).
 - Install toolchains via atomic pinned downloads (`curl` to temp file + `sha256sum -c` + atomic `mv` / backup swap); avoid large (`~661 MB`) `actions/cache` uploads of Lean toolchains.
-- Every `formal/*/verify.sh` must enforce hardened integrity checks:
+- Every `formal/verify.sh` / `formal/*/verify.sh` must enforce hardened integrity checks:
   1. Reject `formal` and `.lake` symlinks *before* skipping `.lake` during file discovery.
   2. Enforce an exact `lakefile.toml` allowlist and strict JSON parsing (reject symlinks and duplicate keys).
-  3. Strip comments/strings with a lexer-aware pass and ban meta/IO escapes (`{Lean, IO, Lake}` imports, string interpolation in spec/proof modules, `sorry`, `admit`, `axiom`, `unsafe`, `implemented_by`, `extern`, `partial`, `native_decide`, `sorryAx`, `#eval`).
+  3. Reject `s!"` / `m!"` / `f!"` string interpolation in spec/proof modules **during** lexing (before strings are stripped, so `{...}` can never smuggle code), emit a space when a block comment closes (no `unsafe/-x-/def` token gluing), then ban meta/IO escapes in spec/proof modules: `{Lean, IO, Lake}` imports, `Init`-exported `IO.*`, `dbg_trace`, `opaque`, `sorry`, `admit`, `axiom`, `unsafe`, `implemented_by`, `extern`, `partial`, `native_decide`, `sorryAx`, `#eval`, and metaprogramming keywords. The only `IO` exception is the Stage B oracle entrypoint (`Main.lean`, `def main : IO Unit`), which must not be imported by any spec/proof module.
   4. Require an exact 1-to-1 unique `#print axioms` match across all declared theorems/lemmas.
 
 ### Stage B — Code-Linked Differential Oracle (`lake build <oracle>`)
@@ -54,10 +54,10 @@ Standalone shadow-model Lean 4 proofs suffer from **Model-Code Drift**: a bug or
 - **Fail-closed execution contract (never silent-skip green)**:
   - For Rust crates, gate the differential test target via `required-features = ["lean-oracle"]` (defining `lean-oracle = []` under `[features]` — zero breakage on default `cargo test`, zero hidden `#[ignore]`).
   - Inside the differential test harness, **always fail closed (`panic!` / `.expect(...)`)** if the compiled Lean 4 oracle binary is missing (never silently `return;` green with `0` verified transitions).
-  - Invoke the differential test harness directly from `formal/*/verify.sh` (e.g., `cargo test -p <crate> --features lean-oracle --test <harness>`) so every `verify.sh` run proves **both** Stage A theorems and Stage B production-code conformance atomically.
+  - Inside `verify.sh`, run `lake build <oracle>` first, then invoke the differential test harness directly (e.g., `cargo test --locked -p <crate> --features lean-oracle --test <harness>`) so every `verify.sh` run proves **both** Stage A theorems and Stage B production-code conformance atomically. Only an explicit `--lean-only` flag may skip the harness; unknown arguments exit non-zero.
 - **Mutation-kill discipline**: verify uncheatability by mutating one guard or operator (`<` -> `<=` or dropping a boundary check) in the **real production code** and confirming the differential test fails immediately.
 - **Optional manifest opt-in (`sylphx.toml`)**: repositories that wire a Stage-B bridge declare both keys together (`[ci] formal_oracle` under `formal/` excluding `/.lake/`, and `[ci] formal_differential_test` outside `formal/`); omitting both keys preserves full backward compatibility for existing `formal = "lean4"` and `formal = "none"` repositories.
-- Plane 1 (`ci_standard.py`) validates manifest pairing, safe repo-relative paths, non-`none` formal mode, `formal/**/lean-toolchain` presence, and file existence in the committed Git tree; Plane 2 (independent zero-context red-team review) checks that the oracle and harness are non-vacuous and kill real mutations.
+- Plane 1 (`ci_standard.py`) validates manifest pairing, safe normalized repo-relative paths, non-`none` formal mode, that `formal_oracle` sits inside a suite with its own `lean-toolchain`, and file existence in the committed Git tree (it reads Git blobs and never follows symlinks; runtime symlink rejection is Stage A `verify.sh`'s job); Plane 2 (independent zero-context red-team review) checks that the oracle and harness are non-vacuous and kill real mutations.
 
 ### Test Pruning Rule (Zero Duplication)
 

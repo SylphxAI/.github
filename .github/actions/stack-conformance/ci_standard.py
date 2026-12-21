@@ -302,10 +302,12 @@ def _check_formal_bridge_manifest(ci_cfg: dict, paths, suites: list[str]) -> lis
         if not isinstance(raw, str) or not raw or raw != raw.strip() or "\x00" in raw or "\\" in raw or raw.startswith("/"):
             errs.append(_row("sylphx.toml", RULE_FORMAL, f"[ci] {key} must be a non-empty repo-relative path.")); continue
         pp = PurePosixPath(raw)
-        if pp.as_posix() != raw or ".." in pp.parts or "." in pp.parts:
+        if not pp.parts or pp.as_posix() != raw or ".." in pp.parts:
             errs.append(_row("sylphx.toml", RULE_FORMAL, f"[ci] {key} '{raw}' must be normalized without '.' or '..' segments.")); continue
         if key == "formal_oracle" and (pp.parts[0] != "formal" or ".lake" in pp.parts):
             errs.append(_row("sylphx.toml", RULE_FORMAL, f"[ci] formal_oracle '{raw}' must live under formal/ (excluding .lake/)."))
+        elif key == "formal_oracle" and suites and not any(raw.startswith(PurePosixPath(tc).parent.as_posix() + "/") for tc in suites):
+            errs.append(_row("sylphx.toml", RULE_FORMAL, f"[ci] formal_oracle '{raw}' must live inside a formal suite with its own lean-toolchain."))
         elif key == "formal_differential_test" and pp.parts[0] == "formal":
             errs.append(_row("sylphx.toml", RULE_FORMAL, f"[ci] formal_differential_test '{raw}' must target production code outside formal/."))
         if raw not in paths:
