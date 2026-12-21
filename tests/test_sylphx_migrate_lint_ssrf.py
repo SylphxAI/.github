@@ -1,14 +1,18 @@
-"""SSRF and redirect-host allowlist unit tests for sylphx-migrate-lint."""
+"""SSRF, DNS-pinning, and redirect-host allowlist unit tests for sylphx-migrate-lint."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
+import socket
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import urllib.request
+from urllib.parse import urlunsplit
 
 _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
@@ -17,13 +21,19 @@ if _TESTS_DIR not in sys.path:
 from test_sylphx_migrate_lint import _RegistryServer, _make_cli_tarball, runner
 
 
+def _fake_addrinfo(ip: str, port: int = 443) -> tuple:
+    if ":" in ip:
+        return (socket.AF_INET6, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (ip, port, 0, 0))
+    return (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (ip, port))
+
+
 class SylphxMigrateLintSsrfTest(unittest.TestCase):
     def setUp(self):
         td = tempfile.TemporaryDirectory()
         self.addCleanup(td.cleanup)
         self.root = Path(td.name)
 
-    def test_blocks_private_cgnat_ula_reserved_multicast_and_internal_dns(self):
+    def test_blocks_private_cgnat_ula_sitelocal_unicode_and_internal_dns(self):
         fetch_mod = runner._cli_fetch
         blocked_targets = (
             # RFC 1918 private IPv4 & IPv4-mapped IPv6
@@ -42,9 +52,10 @@ class SylphxMigrateLintSsrfTest(unittest.TestCase):
             "https://100.100.100.200/secret",
             "https://100.127.255.254/secret",
             "https://[::ffff:100.64.0.1]/secret",
-            # IPv6 ULA (fc00::/7), link-local, multicast, NAT64, 6to4, Teredo, unspecified
+            # IPv6 ULA, deprecated site-local (fec0::/10), link-local, multicast, NAT64, 6to4, Teredo, unspecified
             "https://[fc00::1]/secret",
             "https://[fd12:3456:789a::1]/secret",
+            "https://[fec0::1]/secret",
             "https://[fe80::1]/secret",
             "https://[fe80::1%25eth0]/secret",
             "https://[ff02::1]/secret",
@@ -52,7 +63,7 @@ class SylphxMigrateLintSsrfTest(unittest.TestCase):
             "https://[64:ff9b::10.0.0.1]/secret",
             "https://[2002:0a00:0001::1]/secret",
             "https://[2001:0::1]/secret",
-            # Multicast, reserved, documentation, trailing dot, non-canonical IPv4 literals
+            # Multicast, reserved, documentation, benchmarking, trailing dot, non-canonical IPv4
             "https://224.0.0.1/secret",
             "https://240.0.0.1/secret",
             "https://255.255.255.255/secret",
@@ -65,6 +76,11 @@ class SylphxMigrateLintSsrfTest(unittest.TestCase):
             "https://10.1/secret",
             "https://127.1/secret",
             "https://169.254.43518/secret",
+            # Non-ASCII / fullwidth / IDNA Unicode dot smuggling
+            "https://10.0.0.\uff11/secret",
+            "https://127.0.0.\uff11/secret",
+            "https://api.default.svc\u3002/secret",
+            "https://metadata.google.internal\uff0e/secret",
             # Internal cluster / local DNS suffixes & single-label hosts
             "https://api.default.svc/secret",
             "https://api.default.svc./secret",
@@ -90,8 +106,10 @@ class SylphxMigrateLintSsrfTest(unittest.TestCase):
             with self.subTest(target=target):
                 with self.assertRaises(ValueError):
                     fetch_mod._validate_url(target, label="fetch URL", allow_loopback=False)
+                fake_fp = mock.MagicMock()
                 with self.assertRaises(ValueError):
-                    handler.redirect_request(req, None, 302, "Found", {}, target)
+                    handler.redirect_request(req, fake_fp, 302, "Found", {}, target)
+                fake_fp.close.assert_called_once()
 
         # Public domains containing internal tokens as non-suffix labels remain allowed
         for allowed in (
@@ -105,6 +123,65 @@ class SylphxMigrateLintSsrfTest(unittest.TestCase):
                 validated, is_loop = fetch_mod._validate_url(allowed, label="fetch URL", allow_loopback=False)
                 self.assertEqual(validated, allowed)
                 self.assertFalse(is_loop)
+
+    def test_connect_time_dns_validation_blocks_rebinding_mixed_and_ambient_proxy(self):
+        guard = runner._cli_fetch._http_guard
+        forbidden_dns_cases = (
+            ("rfc1918", [_fake_addrinfo("10.0.0.1")]),
+            ("cgnat", [_fake_addrinfo("100.64.0.1")]),
+            ("benchmark", [_fake_addrinfo("198.18.0.1")]),
+            ("link-local", [_fake_addrinfo("169.254.169.254")]),
+            ("loopback", [_fake_addrinfo("127.0.0.1")]),
+            ("ula", [_fake_addrinfo("fc00::1")]),
+            ("site-local", [_fake_addrinfo("fec0::1")]),
+            ("ipv4-mapped-private", [_fake_addrinfo("::ffff:10.0.0.1")]),
+            ("ipv4-mapped-loopback", [_fake_addrinfo("::ffff:127.0.0.1")]),
+            ("scoped-ipv6", [_fake_addrinfo("fe80::1%eth0")]),
+            ("mixed-public-and-private", [_fake_addrinfo("1.1.1.1"), _fake_addrinfo("10.0.0.1")]),
+            ("mixed-public-and-loopback", [_fake_addrinfo("1.1.1.1"), _fake_addrinfo("127.0.0.1")]),
+        )
+        for label, infos in forbidden_dns_cases:
+            with self.subTest(label=label):
+                with (
+                    mock.patch.object(socket, "getaddrinfo", return_value=infos) as mock_gai,
+                    mock.patch.object(socket, "socket") as mock_sock,
+                    mock.patch.dict(os.environ, {"HTTPS_PROXY": "http://127.0.0.1:9999", "HTTP_PROXY": "http://127.0.0.1:9999"}),
+                ):
+                    with self.assertRaisesRegex(ValueError, "resolved IP refused"):
+                        guard._http_get_bytes(
+                            "https://10.0.0.1.nip.io/pkg.tgz",
+                            allow_loopback=False,
+                            attempts=3,
+                        )
+                    # Resolves once, fails closed with 0 retries and 0 socket dials
+                    self.assertEqual(mock_gai.call_count, 1)
+                    mock_sock.assert_not_called()
+
+        # Cleartext HTTP handler refuses non-loopback resolved IP even when allow_loopback=True
+        with (
+            mock.patch.object(socket, "getaddrinfo", return_value=[_fake_addrinfo("1.1.1.1", 80)]),
+            mock.patch.object(socket, "socket") as mock_sock,
+        ):
+            with self.assertRaisesRegex(ValueError, "non-loopback HTTP"):
+                guard._http_get_bytes("http://localhost/pkg.tgz", allow_loopback=True, attempts=2)
+            mock_sock.assert_not_called()
+
+        # Direct HTTPHandler refuses cleartext HTTP completely when allow_loopback=False
+        with self.assertRaisesRegex(ValueError, "HTTP connections are refused"):
+            guard._SafeHTTPHandler(allow_loopback=False).http_open(
+                urllib.request.Request("http://127.0.0.1:8080/pkg.tgz")
+            )
+
+        # Valid public DNS answer resolves once and connects directly to the pinned sockaddr
+        fake_sock = mock.MagicMock()
+        with (
+            mock.patch.object(socket, "getaddrinfo", return_value=[_fake_addrinfo("140.82.121.4")]) as mock_gai,
+            mock.patch.object(socket, "socket", return_value=fake_sock),
+        ):
+            sock = guard._create_validated_connection(("github.com", 443), 10.0, None, allow_loopback=False)
+            self.assertIs(sock, fake_sock)
+            self.assertEqual(mock_gai.call_count, 1)
+            fake_sock.connect.assert_called_once_with(("140.82.121.4", 443))
 
     def test_npm_registry_url_and_dist_tarball_reject_private_and_internal_targets(self):
         _, _, sri = _make_cli_tarball(b"#!/bin/sh\nexit 0\n")
@@ -170,9 +247,14 @@ class SylphxMigrateLintSsrfTest(unittest.TestCase):
                 redirected = pinned_handler.redirect_request(origin_req, None, 302, "Found", {}, ok_target)
                 self.assertEqual(redirected.full_url.lower(), ok_target.lower())
 
+        userinfo_host = "@".join((":".join(("acct", "tok")), "release-assets.githubusercontent.com"))
         for bad_target in (
             "https://raw.githubusercontent.com/attacker/repo/main/bin",
             "https://user-images.githubusercontent.com/attacker/bin",
+            "https://evilgithub.com/SylphxAI/sylphx-clients/releases/download/v0.29.131/sylphx-cli-linux-x64",
+            "https://github.com.evil.com/SylphxAI/sylphx-clients/releases/download/v0.29.131/sylphx-cli-linux-x64",
+            "https://evil-release-assets.githubusercontent.com/asset",
+            urlunsplit(("https", userinfo_host, "/asset", "", "")),
             "https://evil.example.com/sylphx-cli-linux-x64",
             "//evil.example.com/sylphx-cli-linux-x64",
             "https://github.com./SylphxAI/sylphx-clients/releases/download/v0.29.131/sylphx-cli-linux-x64",

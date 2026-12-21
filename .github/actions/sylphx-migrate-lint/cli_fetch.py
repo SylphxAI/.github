@@ -48,7 +48,6 @@ INTERNAL_HOST_SUFFIXES = _http_guard.INTERNAL_HOST_SUFFIXES
 LOOPBACK_HOSTS = _http_guard.LOOPBACK_HOSTS
 MAX_ARTIFACT_BYTES = _http_guard.MAX_ARTIFACT_BYTES
 _HTTP_OPENERS = _http_guard._HTTP_OPENERS
-_SCOPED_HTTP_OPENERS = _http_guard._SCOPED_HTTP_OPENERS
 _SafeRedirectHandler = _http_guard._SafeRedirectHandler
 _get_http_opener = _http_guard._get_http_opener
 _http_get_bytes = _http_guard._http_get_bytes

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import errno
+import functools
+import http.client
 import ipaddress
 import socket
 import time
@@ -16,6 +19,7 @@ GITHUB_RELEASE_ALLOWED_REDIRECT_HOSTS: tuple[str, ...] = (
 )
 LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
 CGNAT_NETWORK = ipaddress.IPv4Network("100.64.0.0/10")
+BENCHMARK_NETWORK = ipaddress.IPv4Network("198.18.0.0/15")
 INTERNAL_HOST_SUFFIXES: tuple[str, ...] = (
     ".svc",
     ".cluster.local",
@@ -37,6 +41,13 @@ def _sanitize_url(url: str) -> str:
 
 
 def _is_non_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return _is_non_public_ip(ip.ipv4_mapped)
+        if ip.is_site_local or ip.sixtofour is not None or ip.teredo is not None:
+            return True
+    elif ip in CGNAT_NETWORK or ip in BENCHMARK_NETWORK:
+        return True
     return (
         not ip.is_global
         or ip.is_private
@@ -45,7 +56,6 @@ def _is_non_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool
         or ip.is_reserved
         or ip.is_multicast
         or ip.is_loopback
-        or (isinstance(ip, ipaddress.IPv4Address) and ip in CGNAT_NETWORK)
     )
 
 
@@ -54,6 +64,139 @@ def _is_internal_hostname(host_norm: str) -> bool:
         host_norm == suffix.lstrip(".") or host_norm.endswith(suffix)
         for suffix in INTERNAL_HOST_SUFFIXES
     )
+
+
+def _validate_resolved_ip(
+    ip_str: str,
+    *,
+    allow_loopback: bool,
+    require_loopback_only: bool = False,
+) -> None:
+    if not ip_str or "%" in ip_str:
+        raise ValueError(f"resolved IP refused scoped or empty address {ip_str!r}.")
+    parsed_ip = ipaddress.ip_address(ip_str)
+    if isinstance(parsed_ip, ipaddress.IPv6Address) and parsed_ip.ipv4_mapped is not None:
+        parsed_ip = parsed_ip.ipv4_mapped
+    if parsed_ip.is_loopback:
+        if not allow_loopback:
+            raise ValueError(f"resolved IP refused loopback address {ip_str!r}.")
+        return
+    if require_loopback_only:
+        raise ValueError(f"resolved IP refused non-loopback HTTP address {ip_str!r}.")
+    if _is_non_public_ip(parsed_ip):
+        raise ValueError(f"resolved IP refused non-public address {ip_str!r}.")
+
+
+def _create_validated_connection(
+    address: tuple[str, int],
+    timeout: float | None = socket._GLOBAL_DEFAULT_TIMEOUT,
+    source_address: tuple[str, int] | None = None,
+    *,
+    allow_loopback: bool,
+    require_loopback_only: bool = False,
+) -> socket.socket:
+    host, port = address
+    infos = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+    if not infos:
+        raise OSError(f"getaddrinfo returned an empty list for {host!r}")
+    for _, _, _, _, sockaddr in infos:
+        _validate_resolved_ip(
+            str(sockaddr[0]),
+            allow_loopback=allow_loopback,
+            require_loopback_only=require_loopback_only,
+        )
+    last_err: OSError | None = None
+    for af, socktype, proto, _, sockaddr in infos:
+        sock: socket.socket | None = None
+        try:
+            sock = socket.socket(af, socktype, proto)
+            if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+                sock.settimeout(timeout)
+            if source_address:
+                sock.bind(source_address)
+            sock.connect(sockaddr)
+            return sock
+        except OSError as exc:
+            last_err = exc
+            if sock is not None:
+                sock.close()
+    assert last_err is not None
+    raise last_err
+
+
+class _SafeHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, *args, require_loopback_only: bool = True, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._require_loopback_only = require_loopback_only
+
+    def connect(self):
+        raw_sock = _create_validated_connection(
+            (self.host, self.port),
+            self.timeout,
+            self.source_address,
+            allow_loopback=True,
+            require_loopback_only=self._require_loopback_only,
+        )
+        try:
+            try:
+                raw_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError as exc:
+                if exc.errno != errno.ENOPROTOOPT:
+                    raise
+            self.sock = raw_sock
+        except BaseException:
+            raw_sock.close()
+            raise
+
+
+class _SafeHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, *args, allow_loopback: bool = False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._allow_loopback = allow_loopback
+
+    def connect(self):
+        raw_sock = _create_validated_connection(
+            (self.host, self.port),
+            self.timeout,
+            self.source_address,
+            allow_loopback=self._allow_loopback,
+            require_loopback_only=False,
+        )
+        try:
+            try:
+                raw_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError as exc:
+                if exc.errno != errno.ENOPROTOOPT:
+                    raise
+            self.sock = self._context.wrap_socket(raw_sock, server_hostname=self.host)
+        except BaseException:
+            raw_sock.close()
+            raise
+
+
+class _SafeHTTPHandler(urllib.request.HTTPHandler):
+    def __init__(self, *, allow_loopback: bool = False):
+        super().__init__()
+        self._allow_loopback = allow_loopback
+
+    def http_open(self, req):
+        if not self._allow_loopback:
+            raise ValueError("HTTP connections are refused when loopback is disabled.")
+        return self.do_open(_SafeHTTPConnection, req, require_loopback_only=True)
+
+
+class _SafeHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, *, allow_loopback: bool = False, context=None):
+        super().__init__(context=context)
+        self._allow_loopback = allow_loopback
+
+    def https_open(self, req):
+        return self.do_open(
+            _SafeHTTPSConnection,
+            req,
+            context=self._context,
+            allow_loopback=self._allow_loopback,
+        )
 
 
 def _validate_url(
@@ -79,8 +222,8 @@ def _validate_url(
     if not s.hostname:
         raise ValueError(f"{label} is missing a hostname.")
     host = s.hostname.lower()
-    if "%" in host or any(c.isspace() for c in host):
-        raise ValueError(f"{label} refused invalid host {host!r}.")
+    if not host.isascii() or "%" in host or any(c.isspace() for c in host):
+        raise ValueError(f"{label} refused invalid or non-ASCII host {host!r}.")
     host_norm = host.rstrip(".")
     if not host_norm:
         raise ValueError(f"{label} is missing a hostname.")
@@ -132,23 +275,54 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         self._allowed_remote_hosts = allowed_remote_hosts
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if any(ord(c) < 0x20 or ord(c) == 0x7F for c in newurl):
-            raise ValueError("redirect URL must not contain control characters.")
-        target = urllib.parse.urljoin(req.full_url, newurl)
-        validated, _ = _validate_url(
-            target,
-            label="redirect URL",
-            allow_loopback=self._allow_loopback,
-            allowed_remote_hosts=self._allowed_remote_hosts,
-        )
-        return super().redirect_request(req, fp, code, msg, headers, validated)
+        try:
+            if any(ord(c) < 0x20 or ord(c) == 0x7F for c in newurl):
+                raise ValueError("redirect URL must not contain control characters.")
+            target = urllib.parse.urljoin(req.full_url, newurl)
+            validated, _ = _validate_url(
+                target,
+                label="redirect URL",
+                allow_loopback=self._allow_loopback,
+                allowed_remote_hosts=self._allowed_remote_hosts,
+            )
+            return super().redirect_request(req, fp, code, msg, headers, validated)
+        except BaseException:
+            if fp is not None:
+                fp.close()
+            raise
+
+
+def _build_safe_opener(
+    *,
+    allow_loopback: bool,
+    allowed_remote_hosts: tuple[str, ...] | None = None,
+) -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        _SafeHTTPHandler(allow_loopback=allow_loopback),
+        _SafeHTTPSHandler(allow_loopback=allow_loopback),
+        _SafeRedirectHandler(
+            allow_loopback=allow_loopback,
+            allowed_remote_hosts=allowed_remote_hosts,
+        ),
+    )
 
 
 _HTTP_OPENERS: dict[bool, urllib.request.OpenerDirector] = {
-    False: urllib.request.build_opener(_SafeRedirectHandler(allow_loopback=False)),
-    True: urllib.request.build_opener(_SafeRedirectHandler(allow_loopback=True)),
+    False: _build_safe_opener(allow_loopback=False),
+    True: _build_safe_opener(allow_loopback=True),
 }
-_SCOPED_HTTP_OPENERS: dict[tuple[bool, tuple[str, ...]], urllib.request.OpenerDirector] = {}
+
+
+@functools.lru_cache(maxsize=16)
+def _get_scoped_http_opener(
+    allow_loopback: bool,
+    allowed_remote_hosts: tuple[str, ...],
+) -> urllib.request.OpenerDirector:
+    return _build_safe_opener(
+        allow_loopback=allow_loopback,
+        allowed_remote_hosts=allowed_remote_hosts,
+    )
 
 
 def _get_http_opener(
@@ -158,15 +332,7 @@ def _get_http_opener(
 ) -> urllib.request.OpenerDirector:
     if allowed_remote_hosts is None:
         return _HTTP_OPENERS[allow_loopback]
-    hosts_key = tuple(allowed_remote_hosts)
-    key = (allow_loopback, hosts_key)
-    opener = _SCOPED_HTTP_OPENERS.get(key)
-    if opener is None:
-        opener = urllib.request.build_opener(
-            _SafeRedirectHandler(allow_loopback=allow_loopback, allowed_remote_hosts=hosts_key)
-        )
-        _SCOPED_HTTP_OPENERS[key] = opener
-    return opener
+    return _get_scoped_http_opener(allow_loopback, tuple(allowed_remote_hosts))
 
 
 def _http_get_bytes(
