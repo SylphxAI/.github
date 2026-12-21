@@ -1,7 +1,8 @@
-"""Strict YAML 1.2 validator for [ci] money_catalogue_workflows.
+"""Strict allowlist YAML 1.2 validator for [ci] money_catalogue_workflows.
 
 Preserves OIDC workflow-path pins registered in kernel/access/tenant-manifest.toml
-(`money-catalogue.yml`) without permitting arbitrary unguarded write workflows.
+(`money-catalogue.yml`) using pure positive allowlists on OIDC jobs, steps, env,
+actions/with, run commands, static concurrency groups, and YAML 1.2 booleans.
 """
 from __future__ import annotations
 
@@ -24,30 +25,32 @@ _REQUIRED_POLICY_KEYS = (
     "allowed_branches",
     "allowed_top_permissions",
     "allowed_oidc_actions",
+    "allowed_job_env_keys",
     "apply_script_pattern",
+    "verify_script_pattern",
     "access_name_pattern",
 )
-_FORBIDDEN_OIDC_JOB_KEYS = ("defaults", "container", "services", "strategy")
-_FORBIDDEN_OIDC_STEP_KEYS = ("working-directory", "shell")
-_FORBIDDEN_ENV_KEYS = frozenset({
-    "PATH", "BASH_ENV", "ENV", "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT",
-    "PYTHONPATH", "PYTHONSTARTUP", "NODE_OPTIONS", "BUN_OPTIONS", "IFS",
-    "SHELL", "CDPATH", "GIT_EXEC_PATH", "GIT_SSH_COMMAND", "PERL5OPT",
-    "RUBYOPT", "GITHUB_ENV", "GITHUB_PATH",
+_ALLOWED_OIDC_JOB_KEYS = frozenset({
+    "name", "if", "needs", "permissions", "runs-on", "timeout-minutes", "concurrency", "env", "steps",
 })
-_BAD_RUN_MUTATION_RE = re.compile(
-    r"(?:\bACCESS_NAME\s*=|\b(?:export|declare|typeset|local|readonly|env)\b[^\n]*\bACCESS_NAME\b"
-    r"|\bGITHUB_ENV\b|\bGITHUB_PATH\b|\bBASH_ENV\b|\beval\b)"
-)
-_APPLY_TOKEN_RE = re.compile(r"(?:^|[/\s'\"])scripts/money-catalogue-apply\.sh(?=$|[\s'\"])|money-catalogue-apply\.sh")
-_SHELL_META_RE = re.compile(r"[;&|`<>]|\$\(")
-_BAD_CONCURRENCY_GROUP_RE = re.compile(r"\bgithub\.(?:run_id|run_attempt|job)\b")
-_PRINT_ONLY_CMDS = frozenset({"echo", "printf", ":"})
-_ALLOWED_CHECKOUT_WITH = frozenset({"persist-credentials", "fetch-depth", "sparse-checkout", "sparse-checkout-cone-mode", "submodules", "clean"})
+_ALLOWED_OIDC_STEP_KEYS = frozenset({
+    "name", "id", "uses", "with", "run", "timeout-minutes", "continue-on-error",
+})
+_STATIC_GROUP_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
 
 
 class _StrictYaml12Loader(_IP._StrictSafeLoader):
-    """Strict SafeLoader restricted to YAML 1.2 core booleans (true/false only)."""
+    """Strict SafeLoader restricted to YAML 1.2 lowercase true/false booleans only."""
+
+    def construct_yaml_bool(self, node):
+        if node.value not in ("true", "false"):
+            raise yaml.constructor.ConstructorError(
+                None,
+                None,
+                f"YAML 1.2 booleans must be lowercase 'true' or 'false' (got {node.value!r}).",
+                node.start_mark,
+            )
+        return node.value == "true"
 
 
 _StrictYaml12Loader.yaml_implicit_resolvers = {
@@ -57,6 +60,7 @@ _StrictYaml12Loader.yaml_implicit_resolvers = {
 _StrictYaml12Loader.add_implicit_resolver(
     "tag:yaml.org,2002:bool", re.compile(r"^(?:true|false)$"), list("tf")
 )
+_StrictYaml12Loader.add_constructor("tag:yaml.org,2002:bool", _StrictYaml12Loader.construct_yaml_bool)
 
 
 def _split_top_and(expr: object) -> list[str]:
@@ -112,11 +116,10 @@ def _norm_term(term: str) -> str:
 
 
 def _is_ref_guard(terms: list[str], allowed_refs: set[str]) -> bool:
-    for t in terms:
-        m = re.fullmatch(r"github\.ref\s*==\s*'([^']+)'", _norm_term(t))
-        if m and m.group(1) in allowed_refs:
-            return True
-    return False
+    return any(
+        (m := re.fullmatch(r"github\.ref\s*==\s*'([^']+)'", _norm_term(t))) and m.group(1) in allowed_refs
+        for t in terms
+    )
 
 
 def _is_dispatch_guard(terms: list[str]) -> bool:
@@ -128,72 +131,29 @@ def _excludes_pr(terms: list[str]) -> bool:
 
 
 def _is_allowed_perm_subset(perms: object, allowed_exact: dict[str, str]) -> bool:
-    if not isinstance(perms, dict):
-        return False
-    for k, v in perms.items():
-        if not isinstance(k, str) or not isinstance(v, str):
-            return False
-        if v in _IP._ALLOWED_TOP_PERM_VALS:
-            continue
-        if allowed_exact.get(k) != v:
-            return False
-    return True
+    return isinstance(perms, dict) and all(
+        isinstance(k, str) and isinstance(v, str) and (v in _IP._ALLOWED_TOP_PERM_VALS or allowed_exact.get(k) == v)
+        for k, v in perms.items()
+    )
 
 
 def _valid_push(push_cfg: object, allowed_branches: set[str]) -> bool:
     if not isinstance(push_cfg, dict) or not (set(push_cfg) <= {"branches", "paths", "paths-ignore"}):
         return False
     branches = push_cfg.get("branches")
-    return (
-        isinstance(branches, list)
-        and bool(branches)
-        and all(isinstance(b, str) and b in allowed_branches for b in branches)
-    )
+    return isinstance(branches, list) and bool(branches) and all(isinstance(b, str) and b in allowed_branches for b in branches)
 
 
 def _check_concurrency(conc: object, label: str, path: str) -> list[dict]:
-    if not isinstance(conc, dict):
-        return [_row(path, f"{label} concurrency must be a mapping with non-empty group and cancel-in-progress: false.")]
+    if not isinstance(conc, dict) or set(conc) != {"group", "cancel-in-progress"}:
+        return [_row(path, f"{label} concurrency must be a mapping with strictly 'group' and 'cancel-in-progress: false'.")]
     hits: list[dict] = []
-    grp = conc.get("group")
-    if not isinstance(grp, str) or not grp.strip():
-        hits.append(_row(path, f"{label} concurrency must declare a non-empty string 'group'."))
-    elif _BAD_CONCURRENCY_GROUP_RE.search(grp):
-        hits.append(_row(path, f"{label} concurrency.group must not include github.run_id/run_attempt/job ({grp!r})."))
-    if "cancel-in-progress" in conc and conc["cancel-in-progress"] is not False:
-        hits.append(_row(path, f"{label} concurrency must set cancel-in-progress: false (or omit it), got {conc['cancel-in-progress']!r}."))
+    grp = conc["group"]
+    if not isinstance(grp, str) or not _STATIC_GROUP_RE.fullmatch(grp):
+        hits.append(_row(path, f"{label} concurrency.group must be a static literal matching {_STATIC_GROUP_RE.pattern!r} (got {grp!r})."))
+    if conc["cancel-in-progress"] is not False:
+        hits.append(_row(path, f"{label} concurrency must set cancel-in-progress: false (got {conc['cancel-in-progress']!r})."))
     return hits
-
-
-def _check_env_map(env: object, label: str, path: str, *, forbid_access_name: bool) -> list[dict]:
-    if env is None:
-        return []
-    if not isinstance(env, dict):
-        return [_row(path, f"{label} env must be a mapping.")]
-    hits: list[dict] = []
-    for k in env:
-        if not isinstance(k, str):
-            hits.append(_row(path, f"{label} env key {k!r} must be a string."))
-            continue
-        ku = k.upper()
-        if ku in _FORBIDDEN_ENV_KEYS:
-            hits.append(_row(path, f"{label} env key '{k}' is forbidden in money_catalogue_workflows OIDC jobs."))
-        elif ku == "ACCESS_NAME" and (forbid_access_name or k != "ACCESS_NAME"):
-            hits.append(_row(path, f"{label} must not override env.{k} in money_catalogue_workflows OIDC jobs."))
-    return hits
-
-
-def _contains_apply_ref(run_cmd: str) -> bool:
-    for raw_line in run_cmd.splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or not _APPLY_TOKEN_RE.search(line):
-            continue
-        if _SHELL_META_RE.search(line):
-            return True
-        first = line.split(None, 1)[0].strip("'\"")
-        if first not in _PRINT_ONLY_CMDS:
-            return True
-    return False
 
 
 def _policy_or_error(policy: dict, path: str) -> tuple[dict | None, list[dict]]:
@@ -203,6 +163,8 @@ def _policy_or_error(policy: dict, path: str) -> tuple[dict | None, list[dict]]:
     for key in _REQUIRED_POLICY_KEYS:
         if not pol.get(key):
             return None, [_row(path, f"Policy money_catalogue_policy is missing required '{key}' (fail closed).")]
+    if not isinstance(pol["allowed_oidc_actions"], dict) or not isinstance(pol["allowed_job_env_keys"], list):
+        return None, [_row(path, "Policy money_catalogue_policy must define allowed_oidc_actions map and allowed_job_env_keys list.")]
     return pol, []
 
 
@@ -222,22 +184,37 @@ def validate_money_catalogue_names(ci_cfg: dict, policy: dict) -> tuple[list[str
     if not isinstance(raw_pats, list) or not raw_pats:
         return [], [_row("sylphx.toml", "Policy money_catalogue_policy is missing 'allowed_name_patterns' (fail closed).")]
     pats = [re.compile(p) for p in raw_pats]
-    valid: list[str] = []
-    seen: set[str] = set()
-    errors: list[dict] = []
+    valid, seen, errors = [], set(), []
     for item in raw:
         if not isinstance(item, str) or not item.strip() or item != item.strip():
             errors.append(_row("sylphx.toml", f"[ci] {key} entry {item!r} must be a non-empty trimmed filename."))
-            continue
-        if "/" in item or "\\" in item or ".." in item or not any(p.fullmatch(item) for p in pats):
+        elif "/" in item or "\\" in item or ".." in item or not any(p.fullmatch(item) for p in pats):
             errors.append(_row("sylphx.toml", f"Money catalogue workflow {item!r} violates allowed filename pattern (money-catalogue.yml)."))
-            continue
-        if item in seen:
+        elif item in seen:
             errors.append(_row("sylphx.toml", f"Duplicate entry '{item}' in [ci] {key}."))
-            continue
-        seen.add(item)
-        valid.append(item)
+        else:
+            seen.add(item)
+            valid.append(item)
     return valid, errors
+
+
+def _check_oidc_action_step(step: dict, jid: str, idx: int, path: str, actions: dict[str, list[str]]) -> list[dict]:
+    uses = step.get("uses")
+    m = re.fullmatch(r"([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)@[0-9a-f]{40}", uses) if isinstance(uses, str) else None
+    if not m or m.group(1) not in actions:
+        return [_row(path, f"OIDC job '{jid}' step #{idx} uses disallowed or unpinned action {uses!r}.")]
+    allowed_with = set(actions[m.group(1)])
+    if "with" not in step:
+        return []
+    w = step["with"]
+    if not isinstance(w, dict):
+        return [_row(path, f"OIDC job '{jid}' step #{idx} 'with' must be a mapping.")]
+    hits = []
+    if bad_w := sorted(set(w) - allowed_with):
+        hits.append(_row(path, f"OIDC job '{jid}' step #{idx} action '{m.group(1)}' forbids with key(s): {', '.join(bad_w)}."))
+    if m.group(1) == "actions/checkout" and "persist-credentials" in w and w["persist-credentials"] is not False:
+        hits.append(_row(path, f"OIDC job '{jid}' step #{idx} actions/checkout requires persist-credentials: false."))
+    return hits
 
 
 def check_money_catalogue_workflow(path: str, text: str, policy: dict) -> list[dict]:
@@ -248,9 +225,10 @@ def check_money_catalogue_workflow(path: str, text: str, policy: dict) -> list[d
     allowed_branches = set(pol["allowed_branches"])
     allowed_refs = {f"refs/heads/{b}" for b in allowed_branches}
     allowed_perms = dict(pol["allowed_top_permissions"])
-    allowed_actions = "|".join(re.escape(a) for a in pol["allowed_oidc_actions"])
-    action_re = re.compile(rf"^(?:{allowed_actions})@[0-9a-f]{{40}}$")
-    apply_exec_re = re.compile(pol["apply_script_pattern"])
+    allowed_actions = {k: list(v) for k, v in pol["allowed_oidc_actions"].items()}
+    allowed_env = set(pol["allowed_job_env_keys"])
+    apply_re = re.compile(pol["apply_script_pattern"])
+    verify_re = re.compile(pol["verify_script_pattern"])
     access_re = re.compile(pol["access_name_pattern"])
 
     try:
@@ -280,7 +258,9 @@ def check_money_catalogue_workflow(path: str, text: str, policy: dict) -> list[d
     if "push" in on_map and not _valid_push(on_map["push"], allowed_branches):
         hits.append(_row(path, f"{path} 'push' trigger must restrict branches to {sorted(allowed_branches)} (no bare/wildcard push)."))
     has_pr = "pull_request" in on_map
-    if "concurrency" in doc:
+    if "concurrency" not in doc:
+        hits.append(_row(path, f"{path} must declare top-level 'concurrency' with static group and cancel-in-progress: false."))
+    else:
         hits.extend(_check_concurrency(doc["concurrency"], path, path))
 
     raw_jobs = doc.get("jobs")
@@ -308,70 +288,59 @@ def check_money_catalogue_workflow(path: str, text: str, policy: dict) -> list[d
             eff_perms = {}
         else:
             eff_perms = job["permissions"]
+
         has_oidc = eff_perms.get("id-token") == "write"
-        terms = _split_top_and(job.get("if"))
-        job_falsy = "if" in job and _IP._is_literal_falsy(job["if"])
+        job_if = job.get("if")
+        terms = _split_top_and(job_if)
         if has_oidc:
-            for bad_jk in _FORBIDDEN_OIDC_JOB_KEYS:
-                if bad_jk in job:
-                    hits.append(_row(path, f"OIDC job '{jid}' must not declare '{bad_jk}' in money_catalogue_workflows."))
-            hits.extend(_check_env_map(job.get("env"), f"OIDC job '{jid}'", path, forbid_access_name=False))
-            if not job_falsy:
-                if not _is_ref_guard(terms, allowed_refs):
-                    hits.append(_row(path, f"OIDC job '{jid}' must guard if: with github.ref == 'refs/heads/main'|'master' at top-level && (no mixed ${{{{ }}}} or top-level ||)."))
-                if has_pr and not (_excludes_pr(terms) or _is_dispatch_guard(terms)):
-                    hits.append(_row(path, f"OIDC job '{jid}' must include github.event_name != 'pull_request' or == 'workflow_dispatch' when pull_request trigger is enabled."))
+            if extra_jk := sorted(set(job) - _ALLOWED_OIDC_JOB_KEYS):
+                hits.append(_row(path, f"OIDC job '{jid}' has disallowed key(s): {', '.join(extra_jk)}."))
+            env = job.get("env")
+            if env is not None:
+                if not isinstance(env, dict):
+                    hits.append(_row(path, f"OIDC job '{jid}' env must be a mapping."))
+                else:
+                    if bad_ek := sorted(k for k in env if not isinstance(k, str) or k not in allowed_env):
+                        hits.append(_row(path, f"OIDC job '{jid}' env key(s) outside allowlist: {bad_ek!r}."))
+                    if "ACCESS_NAME" in env and (not isinstance(env["ACCESS_NAME"], str) or not access_re.fullmatch(env["ACCESS_NAME"])):
+                        hits.append(_row(path, f"OIDC job '{jid}' env.ACCESS_NAME must match '*-money-catalogue-(staging|preview|production)'."))
+            if job_if is False or not _is_ref_guard(terms, allowed_refs):
+                hits.append(_row(path, f"OIDC job '{jid}' must guard if: with github.ref == 'refs/heads/main'|'master' at top-level && (no mixed ${{{{ }}}} or top-level ||)."))
+            if has_pr and not (_excludes_pr(terms) or _is_dispatch_guard(terms)):
+                hits.append(_row(path, f"OIDC job '{jid}' must include github.event_name != 'pull_request' or == 'workflow_dispatch' when pull_request trigger is enabled."))
 
         steps = job.get("steps")
         if not isinstance(steps, list) or not steps or not all(isinstance(s, dict) for s in steps):
             hits.append(_row(path, f"Job '{jid}' must declare a non-empty list of step mappings."))
             continue
-        has_apply_step = has_active_apply = False
-        run_step_idxs: list[int] = []
-        apply_step_idxs: set[int] = set()
+        has_apply = has_verify = False
         for idx, step in enumerate(steps, 1):
             if (scoe := step.get("continue-on-error")) is not None and scoe is not False:
                 hits.append(_row(path, f"Job '{jid}' step #{idx} must not set continue-on-error ({scoe!r})."))
             if has_oidc:
-                for bad_sk in _FORBIDDEN_OIDC_STEP_KEYS:
-                    if bad_sk in step:
-                        hits.append(_row(path, f"OIDC job '{jid}' step #{idx} must not declare '{bad_sk}'."))
-                hits.extend(_check_env_map(step.get("env"), f"OIDC job '{jid}' step #{idx}", path, forbid_access_name=True))
+                if extra_sk := sorted(set(step) - _ALLOWED_OIDC_STEP_KEYS):
+                    hits.append(_row(path, f"OIDC job '{jid}' step #{idx} has disallowed key(s): {', '.join(extra_sk)}."))
                 if "uses" in step and "run" in step:
                     hits.append(_row(path, f"OIDC job '{jid}' step #{idx} must not mix 'uses' and 'run'."))
-                if "uses" in step and (not isinstance(step["uses"], str) or not action_re.fullmatch(step["uses"])):
-                    hits.append(_row(path, f"OIDC job '{jid}' step #{idx} uses disallowed or unpinned action {step['uses']!r}."))
-                elif isinstance(step.get("uses"), str) and step["uses"].startswith("actions/checkout@") and isinstance(step.get("with"), dict):
-                    if bad_w := sorted(set(step["with"]) - _ALLOWED_CHECKOUT_WITH):
-                        hits.append(_row(path, f"OIDC job '{jid}' step #{idx} actions/checkout forbids with key(s): {', '.join(bad_w)}."))
-            run_cmd = step.get("run")
-            if isinstance(run_cmd, str):
-                run_step_idxs.append(idx)
-                if has_oidc and _BAD_RUN_MUTATION_RE.search(run_cmd):
-                    hits.append(_row(path, f"OIDC job '{jid}' step #{idx} must not mutate ACCESS_NAME, GITHUB_ENV, GITHUB_PATH, BASH_ENV, or call eval."))
-                if _contains_apply_ref(run_cmd):
-                    has_apply_step = True
-                    apply_step_idxs.add(idx)
-                    if not apply_exec_re.fullmatch(run_cmd.strip()):
-                        hits.append(_row(path, f"Job '{jid}' apply step #{idx} must invoke scripts/money-catalogue-apply.sh directly with no shell chaining or wrappers."))
-                    elif "if" in step and (_IP._is_literal_falsy(step["if"]) or ("${{" in str(step["if"]) and not _split_top_and(step["if"]))):
-                        hits.append(_row(path, f"Job '{jid}' apply step #{idx} has falsy or invalid if: guard ({step['if']!r})."))
+                elif "uses" in step:
+                    hits.extend(_check_oidc_action_step(step, jid, idx, path, allowed_actions))
+                elif "run" in step:
+                    cmd = step["run"].strip() if isinstance(step["run"], str) else ""
+                    if apply_re.fullmatch(cmd):
+                        has_apply = True
+                    elif verify_re.fullmatch(cmd):
+                        has_verify = True
                     else:
-                        has_active_apply = True
-        if has_apply_step:
-            if has_oidc and (extra_runs := [i for i in run_step_idxs if i not in apply_step_idxs]):
-                hits.append(_row(path, f"Money catalogue apply job '{jid}' must not include extra run: step(s) {extra_runs}."))
-            if job_falsy:
-                hits.append(_row(path, f"Money catalogue apply job '{jid}' has falsy if: guard ({job['if']!r})."))
-            if not has_oidc:
+                        hits.append(_row(path, f"OIDC job '{jid}' step #{idx} run command is outside allowlist ({cmd!r})."))
+            elif isinstance(step.get("run"), str) and apply_re.fullmatch(step["run"].strip()):
                 hits.append(_row(path, f"Money catalogue apply job '{jid}' must hold id-token: write permissions."))
-            if not _is_ref_guard(terms, allowed_refs):
-                hits.append(_row(path, f"Money catalogue apply job '{jid}' must guard if: with github.ref == 'refs/heads/main'|'master' at top-level &&."))
+        if has_oidc and has_apply:
+            if has_verify:
+                hits.append(_row(path, f"Money catalogue apply job '{jid}' must not mix apply and verify run commands."))
             env = job.get("env")
-            access_name = env.get("ACCESS_NAME") if isinstance(env, dict) else None
-            if not isinstance(access_name, str) or not access_re.fullmatch(access_name):
+            if not isinstance(env, dict) or not isinstance(env.get("ACCESS_NAME"), str) or not access_re.fullmatch(env["ACCESS_NAME"]):
                 hits.append(_row(path, f"Money catalogue apply job '{jid}' must set env.ACCESS_NAME matching '*-money-catalogue-(staging|preview|production)'."))
-            elif has_active_apply and has_oidc and not job_falsy:
+            elif job_if is not False and _is_ref_guard(terms, allowed_refs):
                 saw_apply = True
 
     if not saw_apply:
