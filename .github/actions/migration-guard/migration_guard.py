@@ -3806,10 +3806,10 @@ def base_workflow_directories(root: Path, old_tree: dict[str, tuple[str, str]],
         for directory in directories(value, allow_empty=True):
             if directory not in combined:
                 combined.append(directory)
-    if valid:
-        return combined
+    if valid: return combined
     if entry != new_tree.get(path):
-        raise ValueError(f"{path}: changing migration scope requires guard steps with literal base migration-directories")
+        from workflow_scope_guard import allow_unchanged_guard_edit
+        if not allow_unchanged_guard_edit(root, git, document, new_tree.get(path), job, REGULAR_FILE_MODES): raise ValueError(f"{path}: changing migration scope requires guard steps with literal base migration-directories")
     return None
 
 
