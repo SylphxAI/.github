@@ -28,9 +28,8 @@ def _load_mod(name: str, path: Path):
 
 _HERE = Path(__file__).parent
 _SC = _load_mod("ci_standard_scanners", _HERE / "ci_standard_scanners.py")
-_IP = _load_mod("ci_standard_image_publish", _HERE / "ci_standard_image_publish.py")
-_MC = _load_mod("ci_standard_money_catalogue", _HERE / "ci_standard_money_catalogue.py")
-_RC = _load_mod("ci_standard_rust_check", _HERE / "ci_standard_rust_check.py")
+_AL = _load_mod("ci_standard_allowlists", _HERE / "ci_standard_allowlists.py")
+_IP, _MC, _RC, _IX = _AL._IP, _AL._MC, _AL._RC, _AL._IX
 _CC = _load_mod("ci_std_concurrency", _HERE.parent / "workflow-lint/concurrency_group.py")
 
 POLICY_PATH = Path(__file__).resolve().parents[3] / "policy/ci-5-gate-standard.json"
@@ -38,13 +37,10 @@ WORKFLOW_DIR = ".github/workflows/"
 RULE_WORKFLOW = "ci-standard-no-adhoc-workflow"
 RULE_STRUCTURE = "ci-standard-5-gate-structure"
 RULE_FORMAL = "ci-standard-formal-proofs"
-RULE_LEAN = _SC.RULE_LEAN
-RULE_RLS_ROLE = _SC.RULE_RLS_ROLE
-RULE_IGNORE = _SC.RULE_IGNORE
+RULE_LEAN, RULE_RLS_ROLE, RULE_IGNORE = _SC.RULE_LEAN, _SC.RULE_RLS_ROLE, _SC.RULE_IGNORE
 _SKIP_PARTS = frozenset({"docs", "doc", "fixtures", "__fixtures__", "__tests__", "testdata", "vendor", "third_party"})
 _SELF_PATHS = (".github/actions/stack-conformance/", "tests/test_ci_standard.py", "tests/test_rust_ci_postgres.py", "policy/ci-5-gate-standard.json")
 _ROLE_CODE_EXTS = frozenset({".sh", ".sql", ".rs", ".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".toml", ".yml", ".yaml"})
-
 strip_lean_comments_and_strings = _SC.strip_lean_comments_and_strings
 
 
@@ -131,59 +127,7 @@ def _added_line_numbers(old_text: str, new_text: str) -> set[int]:
 
 
 def _resolve_mode_and_allowlist(repository: str, ci_cfg: dict, policy: dict, mode_override: str | None) -> tuple[str, set[str], bool, list[str], list[str], list[str], list[dict]]:
-    rollout = policy.get("rollout", {})
-    repo_low = repository.strip().lower()
-    org_control = {r.lower() for r in rollout.get("org_control_repos", [])}
-    enforced = {r.lower() for r in rollout.get("enforced_repos", [])}
-    staged = {k.lower(): v for k, v in rollout.get("staged_repos", {}).items()}
-    core_formal = {r.lower() for r in rollout.get("core_formal_required_repos", [])}
-    classes_map = policy.get("optional_class_workflows", {})
-    errors: list[dict] = []
-
-    if repo_low in org_control:
-        mode = "org_control" if not mode_override or mode_override == "auto" else mode_override
-        return mode, set(policy.get("org_control_workflows", [])), False, [], [], [], errors
-
-    declared_classes = set(staged.get(repo_low, {}).get("classes", []))
-    cfg_classes = ci_cfg.get("classes")
-    if isinstance(cfg_classes, list):
-        for raw_cls in cfg_classes:
-            cls = str(raw_cls).strip()
-            if cls == "org_control" or cls not in classes_map:
-                errors.append(_row("sylphx.toml", RULE_WORKFLOW, f"Workflow class '{cls}' is forbidden for non-org-control repositories."))
-            else:
-                declared_classes.add(cls)
-    allowed = set(policy.get("approved_workflows", []))
-    for cls in declared_classes:
-        allowed.update(classes_map.get(cls, []))
-
-    formal_required = repo_low in core_formal or bool(staged.get(repo_low, {}).get("formal_required"))
-    if mode_override and mode_override != "auto":
-        mode = mode_override
-    elif repo_low in enforced or str(ci_cfg.get("standard", "")).strip() == "5-gate":
-        mode = "enforce"
-    elif repo_low in staged:
-        mode = "staged"
-    else:
-        mode = "unlisted"
-
-    v_imgs, e1 = _IP.validate_image_publish_names(ci_cfg, policy)
-    v_brk, e2 = _IP.validate_broker_publish_names(ci_cfg, policy)
-    v_crt, e3 = _IP.validate_crates_publish_names(ci_cfg, policy)
-    v_mc, e4 = _MC.validate_money_catalogue_names(ci_cfg, policy)
-    v_rc, e5 = _RC.validate_rust_check_names(ci_cfg, policy)
-    for lbl, cur_set, others in (
-        ("money_catalogue_workflows", set(v_mc), ("image_publish_workflows", "broker_publish_workflows", "crates_publish_workflows", "rust_check_workflows")),
-        ("rust_check_workflows", set(v_rc), ("image_publish_workflows", "broker_publish_workflows", "crates_publish_workflows", "money_catalogue_workflows")),
-    ):
-        for ok in (others if cur_set else ()):
-            if isinstance(other := ci_cfg.get(ok), list):
-                for dup in sorted(cur_set & {x.strip() for x in other if isinstance(x, str)}, key=str):
-                    e4.append(_row("sylphx.toml", RULE_WORKFLOW, f"Workflow '{dup}' cannot be cross-declared in {lbl} and {ok}."))
-    errors.extend([*e1, *e2, *e3, *e4, *e5])
-    if mode in {"enforce", "staged"}:
-        allowed.update([*v_imgs, *v_brk, *v_crt, *v_mc, *v_rc])
-    return mode, allowed, formal_required, v_imgs, v_brk, v_crt, errors
+    return _AL.resolve_mode_and_allowlist(repository, ci_cfg, policy, mode_override)
 
 
 def _workflow_entries(paths) -> list[str]:
@@ -376,9 +320,7 @@ def _evaluate(head, base, current, previous, changed, *, repository: str = "", m
     now = today or datetime.now(timezone.utc).date()
     reg_path = policy["ignore_registry"]["path"]
     ci_cfg, cfg_errors = _read_sylphx_ci_config(head, current)
-    mode, allowed, formal_required, v_imgs, v_brk, v_crt, mode_errors = _resolve_mode_and_allowlist(repository, ci_cfg, policy, mode_override)
-    v_mc = _MC.validate_money_catalogue_names(ci_cfg, policy)[0] if mode in {"enforce", "staged"} else []
-    v_rc = _RC.validate_rust_check_names(ci_cfg, policy)[0] if mode in {"enforce", "staged"} else []
+    mode, allowed, formal_required, _, _, _, mode_errors = _resolve_mode_and_allowlist(repository, ci_cfg, policy, mode_override)
     ignore_reg, reg_errors = _parse_ignore_registry(head, current, policy, now)
     hits: list[dict] = [*cfg_errors, *mode_errors, *reg_errors]
 
@@ -393,23 +335,7 @@ def _evaluate(head, base, current, previous, changed, *, repository: str = "", m
             if (name := wf[len(WORKFLOW_DIR):]) not in allowed and wf not in base_wfs:
                 hits.append(_row(wf, RULE_WORKFLOW, f"New ad-hoc workflow '{name}' outside approved allowlist; upgrade {policy['standard_id']} in SylphxAI/.github instead."))
 
-    if mode in {"enforce", "staged"}:
-        for label, names, checker in (
-            ("image publish", v_imgs, _IP.check_image_publish_workflow),
-            ("broker publish", v_brk, _IP.check_broker_publish_workflow),
-            ("crates publish", v_crt, _IP.check_crates_publish_workflow),
-            ("money catalogue", v_mc, _MC.check_money_catalogue_workflow),
-            ("rust check", v_rc, _RC.check_rust_check_workflow),
-        ):
-            if not names:
-                continue
-            wf_paths = [f"{WORKFLOW_DIR}{item}" for item in names]
-            head._prefetch([p for p in wf_paths if p in current])
-            for wp in wf_paths:
-                if wp not in current:
-                    hits.append(_row(wp, RULE_WORKFLOW, f"Declared {label} workflow '{wp}' does not exist."))
-                else:
-                    hits.extend(checker(wp, head.read(wp, encoding_errors="replace") or "", policy))
+    hits.extend(_AL.check_declared_workflows(head, current, ci_cfg, policy, mode))
 
     if mode == "enforce":
         if ".github/workflows/ci.yml" not in current:

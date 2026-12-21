@@ -1,0 +1,49 @@
+name: IndexNow Production
+
+# Reusable post-deploy IndexNow submission workflow for consumer apps.
+# Callers keep a thin `.github/workflows/indexnow.yml` delegating here and
+# retain their own `scripts/indexnow.py --sha <40-hex>` verifier.
+#
+# Trust boundary: caller inputs never reach a shell body. `sha` travels via
+# `env:` and is strictly matched against `^[0-9a-f]{40}$` before execution.
+on:
+  workflow_call:
+    inputs:
+      sha:
+        description: Full 40-hex commit SHA with a successful Sylphx Production deployment
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  submit:
+    name: Verify live revision and submit public sitemap
+    if: >-
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') &&
+      (github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'check_run' &&
+         github.event.check_run.app.id == 1299545 &&
+         github.event.check_run.conclusion == 'success' &&
+         startsWith(github.event.check_run.name, 'sylphx/deploy (') &&
+         contains(github.event.check_run.name, '/Production · ')))
+    runs-on: sylphx-linux-control
+    timeout-minutes: 6
+    permissions:
+      contents: read
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify live revision and submit public sitemap
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOYED_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$DEPLOYED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::sha must be a 40-hex commit SHA"
+            exit 1
+          fi
+          python3 -B scripts/indexnow.py --sha "$DEPLOYED_SHA"
