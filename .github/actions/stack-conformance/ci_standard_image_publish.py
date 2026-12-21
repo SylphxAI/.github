@@ -404,7 +404,10 @@ def _valid_crates_push(push_cfg: object) -> bool:
     if branches is None and tags is None:
         return False
     ok_b = branches is None or (isinstance(branches, list) and bool(branches) and all(isinstance(b, str) and b == "main" for b in branches))
-    ok_t = tags is None or (isinstance(tags, list) and bool(tags) and all(isinstance(t, str) and t.startswith("v") and len(t) > 1 for t in tags))
+    ok_t = tags is None or (
+        isinstance(tags, list) and bool(tags)
+        and all(isinstance(t, str) and re.fullmatch(r"v[A-Za-z0-9._*-]+", t) is not None and "**" not in t for t in tags)
+    )
     return ok_b and ok_t
 
 
@@ -413,7 +416,7 @@ def check_crates_publish_workflow(path: str, text: str, policy: dict) -> list[di
     auth_re = re.compile(pol.get("auth_action_pattern", r"rust-lang/crates-io-auth-action@[0-9a-f]{40}"))
     req_env = str(pol.get("required_environment", "crates-io"))
     allowed_trigs = set(pol.get("allowed_triggers", ["push", "workflow_dispatch"]))
-    crates_perms = pol.get("allowed_crates_job_permissions", {"contents": "write", "id-token": "write"})
+    crates_perms = pol.get("allowed_crates_job_permissions", {"contents": "read", "id-token": "write"})
     try:
         doc = yaml.load(text, Loader=_StrictSafeLoader)
     except yaml.YAMLError as exc:
@@ -448,7 +451,7 @@ def check_crates_publish_workflow(path: str, text: str, policy: dict) -> list[di
             hits.append(_row(path, f"Job '{jid}' must not use reusable 'uses:' or 'secrets:' in crates_publish_workflows."))
         if (coe := job.get("continue-on-error")) is not None and str(coe).strip().lower() != "false":
             hits.append(_row(path, f"Job '{jid}' must not set continue-on-error ({coe!r})."))
-        if "-merge" in json.dumps(job.get("runs-on", "")).lower():
+        if "-merge" in json.dumps(job.get("runs-on", ""), default=str).lower():
             hits.append(_row(path, f"Job '{jid}' uses retired '-merge' alias; use canonical sylphx-linux-large."))
         steps = job.get("steps")
         if not isinstance(steps, list) or not steps or not all(isinstance(s, dict) for s in steps):
@@ -475,12 +478,12 @@ def check_crates_publish_workflow(path: str, text: str, policy: dict) -> list[di
         if "permissions" in job:
             jperms = job["permissions"]
             if has_active_auth and env_ok and not ("if" in job and _is_literal_falsy(job["if"])):
-                ok_perms = isinstance(jperms, dict) and all(
-                    isinstance(k, str) and isinstance(v, str)
-                    and (crates_perms.get(k) == v or (k == "contents" and v == "read"))
-                    for k, v in jperms.items()
+                ok_perms = (
+                    isinstance(jperms, dict)
+                    and all(isinstance(k, str) and isinstance(v, str) and (crates_perms.get(k) == v or (k == "contents" and v == "read")) for k, v in jperms.items())
+                    and (jperms.get("contents") != "write" or jperms.get("id-token") == "write")
                 )
-                desc = f"crates publish job allowlist {crates_perms} (or contents: read)"
+                desc = f"crates publish job allowlist {crates_perms} (or contents: read; contents: write requires id-token: write)"
             else:
                 ok_perms = isinstance(jperms, dict) and all(
                     isinstance(k, str) and isinstance(v, str) and v in _ALLOWED_TOP_PERM_VALS

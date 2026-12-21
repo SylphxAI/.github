@@ -38,6 +38,10 @@ class CratesPublishWorkflowTests(unittest.TestCase):
             ("top_env", f"on:\n  workflow_dispatch:\npermissions: {{}}\nenv:\n  X: 1\njobs:\n  p:\n    environment: crates-io\n    steps:\n      - uses: rust-lang/crates-io-auth-action@{pin}\n", "top-level 'env'"),
             ("bare_push", f"on: [push]\npermissions: {{}}\njobs:\n  p:\n    environment: crates-io\n    steps:\n      - uses: rust-lang/crates-io-auth-action@{pin}\n", "restrict branches to [main]"),
             ("wildcard_branch", f"on:\n  push:\n    branches: ['*']\npermissions: {{}}\njobs:\n  p:\n    environment: crates-io\n    steps:\n      - uses: rust-lang/crates-io-auth-action@{pin}\n", "restrict branches to [main]"),
+            ("double_star_tag", f"on:\n  push:\n    tags: ['v**']\npermissions: {{}}\njobs:\n  p:\n    environment: crates-io\n    steps:\n      - uses: rust-lang/crates-io-auth-action@{pin}\n", "restrict branches to [main]"),
+            ("slash_tag", f"on:\n  push:\n    tags: ['v/*']\npermissions: {{}}\njobs:\n  p:\n    environment: crates-io\n    steps:\n      - uses: rust-lang/crates-io-auth-action@{pin}\n", "restrict branches to [main]"),
+            ("contents_write_no_id_token", f"on:\n  workflow_dispatch:\npermissions: {{}}\njobs:\n  p:\n    environment: crates-io\n    permissions:\n      contents: write\n    steps:\n      - uses: rust-lang/crates-io-auth-action@{pin}\n", "contents: write requires id-token: write"),
+            ("packages_null_crates", f"on:\n  workflow_dispatch:\npermissions: {{}}\njobs:\n  p:\n    environment: crates-io\n    permissions:\n      packages: null\n      id-token: write\n    steps:\n      - uses: rust-lang/crates-io-auth-action@{pin}\n", "crates publish job allowlist"),
             ("pull_request_trigger", f"on:\n  pull_request:\npermissions: {{}}\njobs:\n  p:\n    environment: crates-io\n    steps:\n      - uses: rust-lang/crates-io-auth-action@{pin}\n", "trigger 'pull_request'"),
             ("wrong_env", f"on:\n  workflow_dispatch:\npermissions: {{}}\njobs:\n  p:\n    environment: prod\n    permissions:\n      id-token: write\n    steps:\n      - uses: rust-lang/crates-io-auth-action@{pin}\n", "environment: 'crates-io'"),
             ("missing_env", f"on:\n  workflow_dispatch:\npermissions: {{}}\njobs:\n  p:\n    permissions:\n      id-token: write\n    steps:\n      - uses: rust-lang/crates-io-auth-action@{pin}\n", "environment: 'crates-io'"),
@@ -59,6 +63,23 @@ class CratesPublishWorkflowTests(unittest.TestCase):
         reasons = "\n".join(r["reason"] for r in CS.full_tree_findings(_MemTree(bad_names), set(bad_names), repository="SylphxAI/mcp-kit"))
         for needle in ("Duplicate entry", "../publish.yml", "'evil.yml' violates"):
             self.assertIn(needle, reasons)
+
+        # YAML date in runs-on must not raise TypeError.
+        date_run = dict(ok, **{".github/workflows/publish.yml": good_pub.replace("runs-on: ubuntu-latest", "runs-on: 2026-12-21")})
+        self.assertEqual(CS.full_tree_findings(_MemTree(date_run), set(date_run), repository="SylphxAI/mcp-kit"), [])
+
+        # packages: null rejected on broker validator too.
+        broker = {
+            ".github/workflows/ci.yml": VALID_CI,
+            ".github/workflows/publish-sdks.yml": (
+                "on:\n  workflow_dispatch:\npermissions: {}\njobs:\n  c:\n"
+                "    permissions:\n      packages: null\n      id-token: write\n"
+                "    steps:\n      - uses: SylphxAI/.github/.github/actions/broker-write-token@main\n"
+            ),
+            "sylphx.toml": '[ci]\nstandard = "5-gate"\nbroker_publish_workflows = ["publish-sdks.yml"]\nformal = "none"\nformal_reason = "app"\n',
+        }
+        got_broker = "\n".join(r["reason"] for r in CS.full_tree_findings(_MemTree(broker), set(broker), repository="SylphxAI/growth"))
+        self.assertIn("broker job allowlist", got_broker)
 
 
 if __name__ == "__main__":
