@@ -10,7 +10,6 @@ import unittest
 MG_DIR = pathlib.Path(__file__).resolve().parents[1] / ".github" / "actions" / "migration-guard"
 sys.path.insert(0, str(MG_DIR))
 import workflow_scope_guard as WSG  # noqa: E402
-import yaml  # noqa: E402
 
 BASE_WF = """name: CI
 on:
@@ -18,7 +17,17 @@ on:
     types: [opened, synchronize]
 permissions: {}
 jobs:
+  plan:
+    runs-on: sylphx-linux-control
+    steps:
+      - run: echo plan
+  prep:
+    needs: plan
+    runs-on: sylphx-linux-control
+    steps:
+      - run: echo prep
   static-and-policy:
+    needs: [prep]
     runs-on: sylphx-linux-control
     steps:
       - uses: actions/checkout@abc
@@ -35,32 +44,68 @@ jobs:
 
 
 class WorkflowScopeGuardTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.old_doc = yaml.load(BASE_WF, Loader=yaml.BaseLoader)
-
     def test_allows_unrelated_sibling_job_edit(self) -> None:
         new_wf = BASE_WF.replace("echo old", "echo new")
-        self.assertTrue(WSG.guard_job_unchanged(self.old_doc, new_wf, "static-and-policy"))
+        self.assertTrue(WSG.guard_job_unchanged(BASE_WF, new_wf, "static-and-policy"))
+        # Case-insensitive job lookup matches GitHub Actions OrdinalIgnoreCase.
+        self.assertTrue(WSG.guard_job_unchanged(BASE_WF, new_wf, "Static-And-Policy"))
 
-    def test_rejects_guard_job_if_removal_or_dir_change(self) -> None:
+    def test_rejects_guard_job_and_needs_closure_edits(self) -> None:
         no_if = BASE_WF.replace("      - if: github.event_name == 'pull_request'\n        uses:", "      - uses:")
-        self.assertFalse(WSG.guard_job_unchanged(self.old_doc, no_if, "static-and-policy"))
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, no_if, "static-and-policy"))
         diff_dir = BASE_WF.replace("migration-directories: migrations", "migration-directories: other")
-        self.assertFalse(WSG.guard_job_unchanged(self.old_doc, diff_dir, "static-and-policy"))
-        diff_job_if = BASE_WF.replace("runs-on: sylphx-linux-control", "if: false\n    runs-on: sylphx-linux-control")
-        self.assertFalse(WSG.guard_job_unchanged(self.old_doc, diff_job_if, "static-and-policy"))
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, diff_dir, "static-and-policy"))
+        diff_dialect = BASE_WF.replace("dialect: postgres", "dialect: mysql")
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, diff_dialect, "static-and-policy"))
+        diff_job_if = BASE_WF.replace("    needs: [prep]\n", "    needs: [prep]\n    if: false\n")
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, diff_job_if, "static-and-policy"))
+        # Direct `needs:` sibling edit fails closed.
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, BASE_WF.replace("echo prep", "echo tampered"), "static-and-policy"))
+        # Transitive `needs:` sibling edit fails closed.
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, BASE_WF.replace("echo plan", "echo tampered"), "static-and-policy"))
+        # Missing target in `needs:` or cycle fails closed.
+        missing_need = BASE_WF.replace("needs: [prep]", "needs: [missing]")
+        self.assertFalse(WSG.guard_job_unchanged(missing_need, missing_need.replace("echo old", "echo new"), "static-and-policy"))
+        cycle = BASE_WF.replace("echo plan", "echo plan").replace("  plan:\n", "  plan:\n    needs: prep\n")
+        self.assertFalse(WSG.guard_job_unchanged(cycle, cycle.replace("echo old", "echo new"), "static-and-policy"))
 
-    def test_rejects_top_level_trigger_env_permissions_and_yaml_smuggling(self) -> None:
-        self.assertFalse(WSG.guard_job_unchanged(self.old_doc, BASE_WF.replace("[opened, synchronize]", "[opened]"), "static-and-policy"))
-        self.assertFalse(WSG.guard_job_unchanged(self.old_doc, BASE_WF.replace("permissions: {}", "permissions:\n  contents: read"), "static-and-policy"))
-        self.assertFalse(WSG.guard_job_unchanged(self.old_doc, BASE_WF + "\nenv:\n  X: 1\n", "static-and-policy"))
-        dup = BASE_WF + "\n  static-and-policy:\n    runs-on: x\n"
-        self.assertFalse(WSG.guard_job_unchanged(self.old_doc, dup, "static-and-policy"))
-        alias = BASE_WF.replace("echo old", "&a echo old")
-        self.assertFalse(WSG.guard_job_unchanged(self.old_doc, alias, "static-and-policy"))
-        self.assertFalse(WSG.guard_job_unchanged(self.old_doc, None, "static-and-policy"))
+    def test_rejects_all_top_level_and_case_variant_edits(self) -> None:
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, BASE_WF.replace("[opened, synchronize]", "[opened]"), "static-and-policy"))
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, BASE_WF.replace("permissions: {}", "permissions:\n  contents: read"), "static-and-policy"))
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, BASE_WF + "\nenv:\n  X: 1\n", "static-and-policy"))
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, BASE_WF + "\nconcurrency: grp\n", "static-and-policy"))
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, BASE_WF + "\ndefaults:\n  run:\n    shell: sh\n", "static-and-policy"))
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, BASE_WF.replace("name: CI", "name: Other"), "static-and-policy"))
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, BASE_WF + "\nDefaults:\n  run:\n    shell: sh\n", "static-and-policy"))
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, BASE_WF + "\nEnv:\n  X: 1\n", "static-and-policy"))
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, BASE_WF + "\nConcurrency: grp\n", "static-and-policy"))
+        # Case-collision duplicate keys fail closed.
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, BASE_WF + "\n  Static-And-Policy:\n    runs-on: x\n", "static-and-policy"))
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, BASE_WF.replace("permissions: {}", "permissions: {}\nPermissions: {}"), "static-and-policy"))
 
-    def test_end_to_end_migration_guard_allows_sibling_job_edit(self) -> None:
+    def test_rejects_yaml_smuggling_scalar_style_flips_and_bad_blobs(self) -> None:
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, BASE_WF.replace("echo old", "&a echo old"), "static-and-policy"))
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, BASE_WF.replace("echo old", "&a echo old").replace("echo prep", "*a"), "static-and-policy"))
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, BASE_WF + "\n  extra:\n    <<: {a: b}\n", "static-and-policy"))
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, BASE_WF + "\n  123:\n    runs-on: x\n", "static-and-policy"))
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, BASE_WF + "\n---\nother: 1\n", "static-and-policy"))
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, None, "static-and-policy"))
+        self.assertFalse(WSG.guard_job_unchanged(None, BASE_WF, "static-and-policy"))
+        self.assertFalse(WSG.guard_job_unchanged(b"bytes", BASE_WF, "static-and-policy"))
+        # Plain vs quoted scalar flips fail closed.
+        wf_null = BASE_WF.replace("permissions: {}", "permissions: null")
+        self.assertFalse(WSG.guard_job_unchanged(wf_null, BASE_WF.replace("permissions: {}", 'permissions: "null"'), "static-and-policy"))
+        wf_false = BASE_WF.replace("echo prep", "false")
+        self.assertFalse(WSG.guard_job_unchanged(wf_false, BASE_WF.replace("echo prep", '"false"'), "static-and-policy"))
+        wf_empty = BASE_WF.replace("permissions: {}", "permissions:")
+        self.assertFalse(WSG.guard_job_unchanged(wf_empty, BASE_WF.replace("permissions: {}", 'permissions: ""'), "static-and-policy"))
+        # Non-regular or deleted entries fail closed in allow_unchanged_guard_edit.
+        fake_git = lambda _r, *_a: BASE_WF
+        self.assertFalse(WSG.allow_unchanged_guard_edit(".", fake_git, ("100644", "a"), ("120000", "b"), "static-and-policy", {"100644", "100755"}))
+        self.assertFalse(WSG.allow_unchanged_guard_edit(".", fake_git, ("100644", "a"), None, "static-and-policy", {"100644", "100755"}))
+        self.assertFalse(WSG.allow_unchanged_guard_edit(".", fake_git, ("120000", "a"), ("100644", "b"), "static-and-policy", {"100644", "100755"}))
+
+    def test_end_to_end_migration_guard_isolated_python(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)
             def git(*args: str) -> str:
@@ -82,6 +127,7 @@ class WorkflowScopeGuardTests(unittest.TestCase):
             head = git("rev-parse", "HEAD")
             env = {
                 "PATH": "/usr/local/bin:/usr/bin:/bin",
+                "PYTHONSAFEPATH": "1",
                 "GITHUB_WORKSPACE": td,
                 "GITHUB_WORKFLOW_REF": "SylphxAI/kalkas/.github/workflows/ci.yml@refs/pull/1/merge",
                 "GITHUB_JOB": "static-and-policy",
@@ -90,13 +136,21 @@ class WorkflowScopeGuardTests(unittest.TestCase):
                 "MIGRATION_BASE": base,
                 "MIGRATION_HEAD": head,
             }
-            r = subprocess.run([sys.executable, str(MG_DIR / "migration_guard.py")], env=env, capture_output=True, text=True)
+            r = subprocess.run([sys.executable, "-P", str(MG_DIR / "migration_guard.py")], env=env, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            # Editing the guard step itself must still fail closed.
+            # Editing a transitive `needs:` sibling job fails closed.
+            wf.write_text(BASE_WF.replace("echo plan", "echo tampered"))
+            git("add", ".")
+            git("commit", "-m", "bad-dep")
+            env["MIGRATION_HEAD"] = git("rev-parse", "HEAD")
+            r_dep = subprocess.run([sys.executable, "-P", str(MG_DIR / "migration_guard.py")], env=env, capture_output=True, text=True)
+            self.assertEqual(r_dep.returncode, 1, r_dep.stdout + r_dep.stderr)
+            self.assertIn("literal base migration-directories", r_dep.stdout + r_dep.stderr)
+            # Editing the guard step itself fails closed.
             wf.write_text(BASE_WF.replace("      - if: github.event_name == 'pull_request'\n        uses:", "      - uses:"))
             git("add", ".")
             git("commit", "-m", "bad")
             env["MIGRATION_HEAD"] = git("rev-parse", "HEAD")
-            r2 = subprocess.run([sys.executable, str(MG_DIR / "migration_guard.py")], env=env, capture_output=True, text=True)
+            r2 = subprocess.run([sys.executable, "-P", str(MG_DIR / "migration_guard.py")], env=env, capture_output=True, text=True)
             self.assertEqual(r2.returncode, 1, r2.stdout + r2.stderr)
             self.assertIn("literal base migration-directories", r2.stdout + r2.stderr)
