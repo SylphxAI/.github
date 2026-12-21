@@ -3806,10 +3806,10 @@ def base_workflow_directories(root: Path, old_tree: dict[str, tuple[str, str]],
         for directory in directories(value, allow_empty=True):
             if directory not in combined:
                 combined.append(directory)
-    if valid:
-        return combined
+    if valid: return combined
     if entry != new_tree.get(path):
-        raise ValueError(f"{path}: changing migration scope requires guard steps with literal base migration-directories")
+        import importlib.util as _iu; _sp = _iu.spec_from_file_location("workflow_scope_guard", Path(__file__).with_name("workflow_scope_guard.py")); _wsg = _iu.module_from_spec(_sp) if _sp and _sp.loader else None; _sp.loader.exec_module(_wsg) if _wsg else None
+        if not _wsg or not _wsg.allow_unchanged_guard_edit(root, git, entry, new_tree.get(path), job, REGULAR_FILE_MODES): raise ValueError(f"{path}: changing migration scope requires guard steps with literal base migration-directories")
     return None
 
 
