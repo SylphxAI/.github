@@ -105,6 +105,37 @@ class WorkflowScopeGuardTests(unittest.TestCase):
         self.assertFalse(WSG.allow_unchanged_guard_edit(".", fake_git, ("100644", "a"), None, "static-and-policy", {"100644", "100755"}))
         self.assertFalse(WSG.allow_unchanged_guard_edit(".", fake_git, ("120000", "a"), ("100644", "b"), "static-and-policy", {"100644", "100755"}))
 
+    def test_rejects_explicit_tags_jobs_case_name_spoof_and_sibling_perms(self) -> None:
+        # 1. Explicit YAML tags rejected (scalar, mapping, sequence).
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, BASE_WF.replace("echo old", "!!str echo old"), "static-and-policy"))
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, BASE_WF.replace("permissions: {}", "permissions: !!map {}"), "static-and-policy"))
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, BASE_WF.replace("needs: [prep]", "needs: !!seq [prep]"), "static-and-policy"))
+        # 2. jobs: -> Jobs: key casing change fails closed.
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, BASE_WF.replace("\njobs:\n", "\nJobs:\n", 1), "static-and-policy"))
+        # 3. Sibling display name spoofing & dynamic ${{}} name rejected.
+        spoof_id = BASE_WF.replace("    runs-on: sylphx-linux-standard\n", "    name: static-and-policy\n    runs-on: sylphx-linux-standard\n")
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, spoof_id, "static-and-policy"))
+        spoof_ci = BASE_WF.replace("    runs-on: sylphx-linux-standard\n", "    Name: STATIC-AND-POLICY\n    runs-on: sylphx-linux-standard\n")
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, spoof_ci, "static-and-policy"))
+        dyn_sib = BASE_WF.replace("    runs-on: sylphx-linux-standard\n", "    name: ${{ github.job }}\n    runs-on: sylphx-linux-standard\n")
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, dyn_sib, "static-and-policy"))
+        named_guard = BASE_WF.replace("    needs: [prep]\n", "    name: Policy Gate\n    needs: [prep]\n")
+        spoof_disp = named_guard.replace("    runs-on: sylphx-linux-standard\n", "    name: policy gate\n    runs-on: sylphx-linux-standard\n")
+        self.assertFalse(WSG.guard_job_unchanged(named_guard, spoof_disp, "static-and-policy"))
+        added_id_spoof = named_guard + "\n  policy gate:\n    runs-on: x\n"
+        self.assertFalse(WSG.guard_job_unchanged(named_guard, added_id_spoof, "static-and-policy"))
+        dyn_guard = BASE_WF.replace("    needs: [prep]\n", "    name: ${{ matrix.os }}\n    needs: [prep]\n")
+        self.assertFalse(WSG.guard_job_unchanged(dyn_guard, dyn_guard.replace("    runs-on: sylphx-linux-standard\n", "    name: other\n    runs-on: sylphx-linux-standard\n"), "static-and-policy"))
+        # 4. Sibling permissions addition, modification, and removal fail closed.
+        add_perm = BASE_WF.replace("    runs-on: sylphx-linux-standard\n", "    permissions:\n      contents: write\n    runs-on: sylphx-linux-standard\n")
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, add_perm, "static-and-policy"))
+        base_perm = BASE_WF.replace("    runs-on: sylphx-linux-standard\n", "    permissions:\n      contents: read\n    runs-on: sylphx-linux-standard\n")
+        mod_perm = base_perm.replace("contents: read", "contents: write")
+        self.assertFalse(WSG.guard_job_unchanged(base_perm, mod_perm, "static-and-policy"))
+        self.assertFalse(WSG.guard_job_unchanged(base_perm, BASE_WF.replace("echo old", "echo new"), "static-and-policy"))
+        new_job_perm = BASE_WF + "\n  extra:\n    permissions:\n      id-token: write\n    runs-on: x\n"
+        self.assertFalse(WSG.guard_job_unchanged(BASE_WF, new_job_perm, "static-and-policy"))
+
     def test_end_to_end_migration_guard_isolated_python(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)

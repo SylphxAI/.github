@@ -1,7 +1,9 @@
 """Fail-closed check allowing unrelated edits in a workflow whose base
 migration-guard step uses `if:` or non-literal inputs, only when ALL
-non-`jobs` top-level keys, the guard job itself, and every job in its
-direct/transitive `needs:` closure are strictly unchanged."""
+non-`jobs` top-level keys, the exact `jobs` key, the guard job itself, and
+every job in its direct/transitive `needs:` closure are strictly unchanged,
+and no added/modified sibling job spoofs check names or alters `permissions:`."""
+
 from dataclasses import dataclass
 import yaml
 
@@ -19,7 +21,12 @@ class _Scalar:
 
 class _StrictBaseLoader(yaml.BaseLoader):
     """BaseLoader rejecting dupes (case-insensitive), anchors, aliases, merge,
-    and non-string keys, while preserving scalar plain-vs-quoted style/tag."""
+    explicit tags, and non-string keys, while preserving scalar style/tag."""
+
+    def _reject_tag(self) -> None:
+        ev = self.peek_event()
+        if getattr(ev, "tag", None) is not None:
+            raise yaml.YAMLError(f"Explicit YAML tag forbidden: {ev.tag!r}")
 
     def compose_node(self, parent, index):
         if isinstance(self.peek_event(), yaml.AliasEvent):
@@ -29,16 +36,19 @@ class _StrictBaseLoader(yaml.BaseLoader):
     def compose_mapping_node(self, anchor):
         if anchor is not None:
             raise yaml.YAMLError("YAML anchors are forbidden")
+        self._reject_tag()
         return super().compose_mapping_node(anchor)
 
     def compose_sequence_node(self, anchor):
         if anchor is not None:
             raise yaml.YAMLError("YAML anchors are forbidden")
+        self._reject_tag()
         return super().compose_sequence_node(anchor)
 
     def compose_scalar_node(self, anchor):
         if anchor is not None:
             raise yaml.YAMLError("YAML anchors are forbidden")
+        self._reject_tag()
         return super().compose_scalar_node(anchor)
 
     def construct_scalar(self, node):
@@ -83,22 +93,30 @@ def _parse_doc(blob: object) -> dict | None:
     return doc if isinstance(doc, dict) else None
 
 
+def _ci_lookup(mapping: dict, target: str) -> tuple[bool, object]:
+    folded = target.casefold()
+    for k, v in mapping.items():
+        if k.casefold() == folded:
+            return (True, v)
+    return (False, None)
+
+
 def _non_jobs_scope(doc: dict) -> dict[str, object]:
     return {k: v for k, v in doc.items() if k.casefold() != "jobs"}
 
 
-def _index_jobs(doc: dict) -> dict[str, tuple[str, object]] | None:
-    matches = [v for k, v in doc.items() if k.casefold() == "jobs"]
-    if len(matches) != 1 or not isinstance(matches[0], dict):
+def _index_jobs(doc: dict) -> tuple[str, dict[str, tuple[str, object]]] | None:
+    matches = [(k, v) for k, v in doc.items() if k.casefold() == "jobs"]
+    if len(matches) != 1 or not isinstance(matches[0][1], dict):
         return None
-    return {k.casefold(): (k, v) for k, v in matches[0].items()}
+    jobs_key, jobs_val = matches[0]
+    return (jobs_key, {k.casefold(): (k, v) for k, v in jobs_val.items()})
 
 
 def _parse_needs(job_def: dict) -> list[str] | None:
-    needs_items = [v for k, v in job_def.items() if k.casefold() == "needs"]
-    if not needs_items:
+    present, raw = _ci_lookup(job_def, "needs")
+    if not present:
         return []
-    raw = needs_items[0]
     if isinstance(raw, _Scalar):
         return [raw.value.casefold()] if raw.value and not (raw.plain and raw.value.casefold() in {"null", "~"}) else None
     if isinstance(raw, list):
@@ -119,12 +137,12 @@ def _needs_closure(jobs_ci: dict[str, tuple[str, object]], start_fold: str) -> s
 
     def dfs(jid: str) -> bool:
         if jid in visiting:
-            return False  # Cycle in needs graph fails closed.
+            return False
         if jid in visited:
             return True
         entry = jobs_ci.get(jid)
         if entry is None or not isinstance(entry[1], dict):
-            return False  # Missing or non-mapping job fails closed.
+            return False
         visiting.add(jid)
         deps = _parse_needs(entry[1])
         if deps is None:
@@ -139,6 +157,65 @@ def _needs_closure(jobs_ci: dict[str, tuple[str, object]], start_fold: str) -> s
     return visited if dfs(start_fold) else None
 
 
+def _guard_name_spec(guard_key: str, guard_def: dict) -> tuple[set[str], bool]:
+    names = {guard_key.casefold()}
+    dynamic = False
+    has_name, name_val = _ci_lookup(guard_def, "name")
+    if has_name:
+        if not isinstance(name_val, _Scalar) or "${{" in name_val.value:
+            dynamic = True
+        else:
+            names.add(name_val.value.casefold())
+    has_strategy, strat_val = _ci_lookup(guard_def, "strategy")
+    if has_strategy:
+        if not isinstance(strat_val, dict):
+            dynamic = True
+        else:
+            has_matrix, _ = _ci_lookup(strat_val, "matrix")
+            if has_matrix:
+                dynamic = True
+    return names, dynamic
+
+
+def _siblings_safe(
+    old_jobs: dict[str, tuple[str, object]],
+    new_jobs: dict[str, tuple[str, object]],
+    closure: set[str],
+    guard_names: set[str],
+    guard_dynamic_name: bool,
+) -> bool:
+    for jid, new_item in new_jobs.items():
+        if jid in closure:
+            continue
+        old_item = old_jobs.get(jid)
+        if old_item == new_item:
+            continue
+        new_key, new_def = new_item
+        if not isinstance(new_def, dict):
+            return False
+        # Block permissions addition, modification, or removal on changed siblings.
+        new_has_perm, new_perm = _ci_lookup(new_def, "permissions")
+        if old_item is None or not isinstance(old_item[1], dict):
+            if new_has_perm:
+                return False
+        else:
+            old_has_perm, old_perm = _ci_lookup(old_item[1], "permissions")
+            if (new_has_perm, new_perm) != (old_has_perm, old_perm):
+                return False
+        # Block check-name spoofing or dynamic names on changed siblings.
+        if new_key.casefold() in guard_names:
+            return False
+        has_sib_name, sib_name = _ci_lookup(new_def, "name")
+        if has_sib_name:
+            if guard_dynamic_name:
+                return False
+            if not isinstance(sib_name, _Scalar) or "${{" in sib_name.value:
+                return False
+            if sib_name.value.casefold() in guard_names:
+                return False
+    return True
+
+
 def guard_job_unchanged(old_blob: object, new_blob: object, job: str) -> bool:
     if not isinstance(job, str) or not job:
         return False
@@ -148,21 +225,28 @@ def guard_job_unchanged(old_blob: object, new_blob: object, job: str) -> bool:
         return False
     if _non_jobs_scope(old_doc) != _non_jobs_scope(new_doc):
         return False
-    old_jobs = _index_jobs(old_doc)
-    new_jobs = _index_jobs(new_doc)
-    if old_jobs is None or new_jobs is None:
+    old_indexed = _index_jobs(old_doc)
+    new_indexed = _index_jobs(new_doc)
+    if old_indexed is None or new_indexed is None:
         return False
-    closure = _needs_closure(old_jobs, job.casefold())
+    old_jobs_key, old_jobs = old_indexed
+    new_jobs_key, new_jobs = new_indexed
+    if old_jobs_key != new_jobs_key:
+        return False
+    start_fold = job.casefold()
+    closure = _needs_closure(old_jobs, start_fold)
     if closure is None:
         return False
     for jid in closure:
         old_item = old_jobs.get(jid)
         new_item = new_jobs.get(jid)
-        if old_item is None or new_item is None:
+        if old_item is None or new_item is None or old_item != new_item:
             return False
-        if old_item != new_item:
-            return False
-    return True
+    guard_key, guard_def = old_jobs[start_fold]
+    if not isinstance(guard_def, dict):
+        return False
+    guard_names, guard_dynamic_name = _guard_name_spec(guard_key, guard_def)
+    return _siblings_safe(old_jobs, new_jobs, closure, guard_names, guard_dynamic_name)
 
 
 def allow_unchanged_guard_edit(root, git_fn, old_entry, new_entry, job: str, regular_modes) -> bool:
