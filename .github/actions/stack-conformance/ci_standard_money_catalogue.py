@@ -43,11 +43,11 @@ class _StrictYaml12Loader(_IP._StrictSafeLoader):
     """Strict SafeLoader restricted to YAML 1.2 lowercase true/false booleans only."""
 
     def construct_yaml_bool(self, node):
-        if node.style is not None or node.value not in ("true", "false"):
+        if not isinstance(node, yaml.ScalarNode) or node.style is not None or node.value not in ("true", "false"):
             raise yaml.constructor.ConstructorError(
                 None,
                 None,
-                f"YAML 1.2 booleans must be unquoted lowercase 'true' or 'false' (got {node.value!r}).",
+                f"YAML 1.2 booleans must be unquoted lowercase 'true' or 'false' (got {getattr(node, 'value', node.tag)!r}).",
                 node.start_mark,
             )
         return node.value == "true"
@@ -64,16 +64,20 @@ _StrictYaml12Loader.add_constructor("tag:yaml.org,2002:bool", _StrictYaml12Loade
 
 
 def _split_top_and(expr: object) -> list[str]:
-    """Split a GHA expression on top-level `&&`; fail closed on `||` or nested `${{`/`}}`."""
-    if not isinstance(expr, str):
+    """Split a GHA expression on top-level `&&`; fail closed on `||`, bad nesting, or outer/nested `${{`/`}}`."""
+    if not isinstance(expr, str) or not expr:
         return []
-    s = expr.strip()
-    if s.startswith("${{") and s.endswith("}}"):
-        s = s[3:-2].strip()
+    if "${{" in expr or "}}" in expr:
+        if not (expr.startswith("${{") and expr.endswith("}}")):
+            return []
+        s = expr[3:-2].strip()
+    else:
+        s = expr.strip()
     if not s or "${{" in s or "}}" in s:
         return []
     terms: list[str] = []
-    start = depth = 0
+    stack: list[str] = []
+    start = 0
     in_sq = False
     i, n = 0, len(s)
     while i < n:
@@ -89,14 +93,15 @@ def _split_top_and(expr: object) -> list[str]:
         if ch == "'":
             in_sq = True
         elif ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-            if depth < 0:
+            stack.append(")")
+        elif ch == "[":
+            stack.append("]")
+        elif ch in (")", "]"):
+            if not stack or stack.pop() != ch:
                 return []
-        elif depth == 0 and s[i:i + 2] == "||":
+        elif not stack and s[i:i + 2] == "||":
             return []
-        elif depth == 0 and s[i:i + 2] == "&&":
+        elif not stack and s[i:i + 2] == "&&":
             part = s[start:i].strip()
             if not part:
                 return []
@@ -105,7 +110,7 @@ def _split_top_and(expr: object) -> list[str]:
             start = i
             continue
         i += 1
-    if in_sq or depth != 0:
+    if in_sq or stack:
         return []
     tail = s[start:].strip()
     return [*terms, tail] if tail else []
