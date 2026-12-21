@@ -28,14 +28,14 @@ A static script cannot tell whether a test asserts meaningful behavior or whethe
 | Gate | Job ID | Target Budget | Runner | Required Contract |
 | --- | --- | --- | --- | --- |
 | 1 | `static-and-policy` | `<=60s` (1 job) | `sylphx-linux-control` | Compile/typecheck, `fmt`, strict lint (`clippy -D warnings` / `biome`), module/hexagonal dependency boundaries, expand-contract SQL safety, zero secrets, **and CI Standard Conformance Check** (strict workflow allowlist + 5-Gate structure). Gates all heavy builds. |
-| 2 | `formal-proofs` | `<=60s` | `sylphx-linux-standard` | Two-stage `formal = "lean4"`: **Stage A** machine-checked Lean 4 proofs (`formal/*/verify.sh`, `0 sorry`, standard axioms only `{propext, Classical.choice, Quot.sound}`) + **Stage B** AWS Cedar-style compiled Lean 4 differential oracle against the real production Rust/TS engine (`10,000+` seeded transitions + mutation-kill). Core repos are mandatory; non-core repos opt out explicitly via `sylphx.toml` `[ci] formal = "none"` + non-empty `formal_reason`. |
+| 2 | `formal-proofs` | `<=60s` | `sylphx-linux-standard` | Three-stage `formal = "lean4"`: **Stage A** machine-checked Lean 4 proofs (`formal/*/verify.sh`, `0 sorry`, standard axioms only `{propext, Classical.choice, Quot.sound}`) + **Stage B** AWS Cedar-style compiled Lean 4 differential oracle against real production Rust/TS (`10,000+` seeded transitions + mutation-kill) + **Stage C** white-box real-Rust symbolic verification (**AWS Kani** `#[kani::proof]` for money/auth/custody/core state-machine crates + **Charon + Aeneas** Rust-to-Lean-4 extraction track). Core repos mandatory; non-core repos opt out via `[ci] formal = "none"` + non-empty `formal_reason`. |
 | 3 | `real-contracts` | `<=5m` | `sylphx-linux-large-main` (`main`) / `sylphx-linux-large` (PR/MQ) | Real PostgreSQL 18 with strictly separate `NOSUPERUSER NOBYPASSRLS` roles (`*_app`, `*_xt`, `*_migrator`). **Hard ban on `IN ROLE *_app, *_xt` combined roles and superuser RLS tests.** Zero unregistered `#[ignore]` tests. Mandatory adversarial negative matrix: cross-tenant, expired/forged future tokens, revoked grants, replay. |
 | 4 | `scale-and-chaos` | `<=4m` | `sylphx-linux-large-main` (`main`) / `sylphx-linux-large` (PR/MQ) | Deterministic Simulation / Fault-Injection Testing (random kills, dropped events, clock skew, 409 lock contention -> `0` invariant violations) + production-scale CPU/latency/lock budgets (zero heavy CPU inside open PG `write_tx`, zero multi-table `ACCESS EXCLUSIVE` locks). |
 | 5 | `e2e-and-live-truth` | `<=5m` / post-deploy | `sylphx-linux-standard` | Real built-artifact black-box E2E + post-deploy 1-SQL Live Production Invariant Probe (`violating_rows == 0`). |
 
-## Gate 2: Two-Stage `formal = "lean4"` Standard (AWS Cedar Differential Bridge)
+## Gate 2: Three-Stage `formal = "lean4"` Standard (Lean 4 + Cedar Oracle + Kani White-Box)
 
-Standalone shadow-model Lean 4 proofs suffer from **Model-Code Drift**: a bug or refactor in production Rust or TypeScript will not fail a disconnected proof. To eliminate drift without replacing old test bloat with proof theater, `formal = "lean4"` is standardized into two stages:
+Standalone shadow-model Lean 4 proofs suffer from **Model-Code Drift**: a bug or refactor in production Rust or TypeScript will not fail a disconnected proof. Randomized differential fuzzing alone can also miss needle-in-a-haystack branches (such as `if a == 7777777`). To close both gaps without proof theater, `formal = "lean4"` is standardized into three stages:
 
 ### Stage A — Mathematical Proof (`formal/verify.sh` or `formal/*/verify.sh`)
 
@@ -58,6 +58,15 @@ Standalone shadow-model Lean 4 proofs suffer from **Model-Code Drift**: a bug or
 - **Mutation-kill discipline**: verify uncheatability by mutating one guard or operator (`<` -> `<=` or dropping a boundary check) in the **real production code** and confirming the differential test fails immediately.
 - **Optional manifest opt-in (`sylphx.toml`)**: repositories that wire a Stage-B bridge declare both keys together (`[ci] formal_oracle` under `formal/` excluding `/.lake/`, and `[ci] formal_differential_test` outside `formal/`); omitting both keys preserves full backward compatibility for existing `formal = "lean4"` and `formal = "none"` repositories.
 - Plane 1 (`ci_standard.py`) validates manifest pairing, safe normalized repo-relative paths, non-`none` formal mode, that `formal_oracle` sits inside a suite with its own `lean-toolchain`, and file existence in the committed Git tree (it reads Git blobs and never follows symlinks; runtime symlink rejection is Stage A `verify.sh`'s job); Plane 2 (independent zero-context red-team review) checks that the oracle and harness are non-vacuous and kill real mutations.
+
+### Stage C — White-Box Real-Rust Symbolic Verification (AWS Kani + Charon/Aeneas)
+
+- **Why Stage C is required**: Stage-B random differential testing catches broad semantic drift, but cannot exhaustively trigger sparse point branches (e.g., `if amount == 7777777`). **AWS Kani** (`#[kani::proof]`) model-checks the **actual compiled Rust MIR** via SMT/CBMC over **all** reachable inputs within unwind bounds.
+- **Required crate domains**: `money`, `auth`, `custody`, and core state-machine Rust crates.
+- **What Kani must prove**: absence of hidden/divergent branches, panic-freedom (`unwrap`/`expect`/indexing), integer overflow/underflow freedom, and bounds safety on real production Rust entrypoints.
+- **Fail-closed & mutation-kill discipline**: never silently skip Kani harnesses when `cargo-kani` is absent; verify uncheatability by injecting a hidden branch (e.g., `if a == 7777777`) or boundary flip and confirming Kani produces a counterexample and fails immediately.
+- **Zero-duplication extraction track (`Charon + Aeneas`)**: for pure, zero-I/O Rust modules, prefer evaluating **Charon + Aeneas** extraction to translate real Rust directly into Lean 4 — eliminating manual spec translation and keeping one single source of truth.
+- **Optional manifest opt-in (`sylphx.toml`)**: repositories declaring a Stage-C Kani harness set `[ci] formal_kani = "<path-to-harness.rs>"` (normalized repo-relative `.rs` path outside `formal/`, committed in the Git tree, forbidden when `[ci] formal = "none"`). Omitting `formal_kani` keeps full backward compatibility for existing repos.
 
 ### Test Pruning Rule (Zero Duplication)
 
@@ -121,6 +130,8 @@ formal_reason = "..."        # required when formal = "none"
 # Optional Stage-B differential bridge (declare both together; omit if not yet bridged):
 # formal_oracle = "formal/example-oracle/Main.lean"
 # formal_differential_test = "crates/example/tests/differential_oracle.rs"
+# Optional Stage-C white-box AWS Kani harness (outside formal/, .rs file):
+# formal_kani = "crates/example/src/kani_proofs.rs"
 ```
 
 Temporary `#[ignore]` tests are prohibited unless registered in `.github/ignored-tests.json` with a non-empty `reason`, ISO `reviewed_at`, and ISO `expires_at` (`1..=90` days):
