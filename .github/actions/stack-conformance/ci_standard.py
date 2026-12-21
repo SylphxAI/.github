@@ -170,6 +170,11 @@ def _resolve_mode_and_allowlist(repository: str, ci_cfg: dict, policy: dict, mod
     v_brk, e2 = _IP.validate_broker_publish_names(ci_cfg, policy)
     v_crt, e3 = _IP.validate_crates_publish_names(ci_cfg, policy)
     v_mc, e4 = _MC.validate_money_catalogue_names(ci_cfg, policy)
+    if mc_set := set(v_mc):
+        for ok in ("image_publish_workflows", "broker_publish_workflows", "crates_publish_workflows"):
+            if isinstance(other := ci_cfg.get(ok), list):
+                for dup in sorted(mc_set & {x.strip() for x in other if isinstance(x, str)}):
+                    e4.append(_row("sylphx.toml", RULE_WORKFLOW, f"Workflow '{dup}' cannot be cross-declared in money_catalogue_workflows and {ok}."))
     errors.extend([*e1, *e2, *e3, *e4])
     if mode in {"enforce", "staged"}:
         allowed.update([*v_imgs, *v_brk, *v_crt, *v_mc])

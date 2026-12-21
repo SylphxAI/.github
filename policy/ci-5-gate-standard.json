@@ -94,7 +94,11 @@
       "contents": "read",
       "id-token": "write"
     },
-    "apply_script_pattern": "(?:^|\\s)(?:bash\\s+)?scripts/money-catalogue-apply\\.sh(?:\\s|$)",
+    "allowed_oidc_actions": [
+      "actions/checkout",
+      "oven-sh/setup-bun"
+    ],
+    "apply_script_pattern": "^(?:(?:bash|sh)[ \\t]+)?(?:\\./)?scripts/money-catalogue-apply\\.sh$",
     "access_name_pattern": "^[a-z0-9][a-z0-9-]*-money-catalogue-(?:staging|preview|production)$"
   },
   "org_control_workflows": [
