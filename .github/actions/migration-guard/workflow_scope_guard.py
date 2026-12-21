@@ -177,13 +177,34 @@ def _guard_name_spec(guard_key: str, guard_def: dict) -> tuple[set[str], bool]:
     return names, dynamic
 
 
+def _top_perm_empty_or_contents_read(doc: dict) -> bool:
+    has_perm, perm = _ci_lookup(doc, "permissions")
+    if not has_perm or not isinstance(perm, dict):
+        return False
+    if len(perm) == 0:
+        return True
+    if len(perm) == 1:
+        k, v = next(iter(perm.items()))
+        return k.casefold() == "contents" and isinstance(v, _Scalar) and v.value.casefold() == "read"
+    return False
+
+
 def _siblings_safe(
     old_jobs: dict[str, tuple[str, object]],
     new_jobs: dict[str, tuple[str, object]],
     closure: set[str],
     guard_names: set[str],
     guard_dynamic_name: bool,
+    top_perm_safe: bool,
 ) -> bool:
+    # Block deleting any non-closure sibling that pinned permissions:.
+    for jid, old_item in old_jobs.items():
+        if jid in closure or jid in new_jobs:
+            continue
+        if isinstance(old_item[1], dict):
+            old_has_perm, _ = _ci_lookup(old_item[1], "permissions")
+            if old_has_perm and not top_perm_safe:
+                return False
     for jid, new_item in new_jobs.items():
         if jid in closure:
             continue
@@ -193,10 +214,11 @@ def _siblings_safe(
         new_key, new_def = new_item
         if not isinstance(new_def, dict):
             return False
-        # Block permissions addition, modification, or removal on changed siblings.
+        # Block permissions addition, modification, or removal on changed siblings,
+        # and require top-level permissions: {} or contents: read for added siblings.
         new_has_perm, new_perm = _ci_lookup(new_def, "permissions")
         if old_item is None or not isinstance(old_item[1], dict):
-            if new_has_perm:
+            if new_has_perm or not top_perm_safe:
                 return False
         else:
             old_has_perm, old_perm = _ci_lookup(old_item[1], "permissions")
@@ -205,17 +227,17 @@ def _siblings_safe(
         # Dynamic guard names cannot safely permit any changed/added sibling.
         if guard_dynamic_name:
             return False
-        # Block strategy: or job-level uses: addition/modification on changed siblings
-        # (prevents matrix `"lint (postgres)"` and reusable `"ci / policy"` spoofing).
+        # Block editing/adding any sibling with strategy: or job-level uses: in either old or new
+        # (prevents matrix name spoofing, reusable check-name spoofing, and secrets: inherit escalation).
         for risk_key in ("strategy", "uses"):
-            new_has_k, new_k_val = _ci_lookup(new_def, risk_key)
-            if old_item is None or not isinstance(old_item[1], dict):
-                if new_has_k:
-                    return False
-            else:
-                old_has_k, old_k_val = _ci_lookup(old_item[1], risk_key)
-                if new_has_k and (not old_has_k or new_k_val != old_k_val):
-                    return False
+            new_has_k, _ = _ci_lookup(new_def, risk_key)
+            old_has_k = (
+                _ci_lookup(old_item[1], risk_key)[0]
+                if old_item is not None and isinstance(old_item[1], dict)
+                else False
+            )
+            if old_has_k or new_has_k:
+                return False
         # Block check-name spoofing or dynamic names on changed siblings.
         if new_key.strip().casefold() in guard_names:
             return False
@@ -258,7 +280,14 @@ def guard_job_unchanged(old_blob: object, new_blob: object, job: str) -> bool:
     if not isinstance(guard_def, dict):
         return False
     guard_names, guard_dynamic_name = _guard_name_spec(guard_key, guard_def)
-    return _siblings_safe(old_jobs, new_jobs, closure, guard_names, guard_dynamic_name)
+    return _siblings_safe(
+        old_jobs,
+        new_jobs,
+        closure,
+        guard_names,
+        guard_dynamic_name,
+        _top_perm_empty_or_contents_read(old_doc),
+    )
 
 
 def allow_unchanged_guard_edit(root, git_fn, old_entry, new_entry, job: str, regular_modes) -> bool:

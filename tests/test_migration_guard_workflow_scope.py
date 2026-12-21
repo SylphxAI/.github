@@ -140,6 +140,29 @@ class WorkflowScopeGuardTests(unittest.TestCase):
         # Trimmed display-name matching catches padded sibling names.
         padded_spoof = BASE_WF.replace("    runs-on: sylphx-linux-standard\n", '    name: " static-and-policy "\n    runs-on: sylphx-linux-standard\n')
         self.assertFalse(WSG.guard_job_unchanged(BASE_WF, padded_spoof, "static-and-policy"))
+        # (a) Existing strategy.matrix sibling changing/removing name: against "lint (postgres)".
+        mat_base = lint_guard.replace(
+            "    runs-on: sylphx-linux-standard\n",
+            "    name: other\n    strategy:\n      matrix:\n        x: [postgres]\n    runs-on: sylphx-linux-standard\n",
+        )
+        self.assertFalse(WSG.guard_job_unchanged(mat_base, mat_base.replace("    name: other\n", ""), "static-and-policy"))
+        self.assertFalse(WSG.guard_job_unchanged(mat_base, mat_base.replace("echo old", "echo new"), "static-and-policy"))
+        # (b) Existing job-level uses: sibling changing name:/with:/secrets:.
+        uses_base = reusable_guard + "\n  ci:\n    name: other\n    uses: ./.github/workflows/sub.yml\n    with:\n      a: 1\n"
+        self.assertFalse(WSG.guard_job_unchanged(uses_base, uses_base.replace("    name: other\n", ""), "static-and-policy"))
+        self.assertFalse(WSG.guard_job_unchanged(uses_base, uses_base.replace("a: 1", "a: 2"), "static-and-policy"))
+        self.assertFalse(WSG.guard_job_unchanged(uses_base, uses_base + "    secrets: inherit\n", "static-and-policy"))
+        # (c) Deleting permissions-pinned sibling + adding renamed unpinned sibling when top-level permissions omitted.
+        no_top_perm = BASE_WF.replace("permissions: {}\n", "")
+        pinned_sib = no_top_perm.replace(
+            "    runs-on: sylphx-linux-standard\n",
+            "    permissions:\n      contents: read\n    runs-on: sylphx-linux-standard\n",
+        )
+        renamed_unpinned = no_top_perm.split("  formal-proofs:")[0] + "  formal-proofs-2:\n    runs-on: sylphx-linux-standard\n    steps:\n      - run: echo x\n"
+        self.assertFalse(WSG.guard_job_unchanged(pinned_sib, renamed_unpinned, "static-and-policy"))
+        # Adding an unpinned sibling when top-level permissions: contents: read is explicitly allowed.
+        ro_top = BASE_WF.replace("permissions: {}", "permissions:\n  contents: read")
+        self.assertTrue(WSG.guard_job_unchanged(ro_top, ro_top + "\n  extra:\n    runs-on: x\n", "static-and-policy"))
         # 4. Sibling permissions addition, modification, and removal fail closed.
         add_perm = BASE_WF.replace("    runs-on: sylphx-linux-standard\n", "    permissions:\n      contents: write\n    runs-on: sylphx-linux-standard\n")
         self.assertFalse(WSG.guard_job_unchanged(BASE_WF, add_perm, "static-and-policy"))
@@ -199,3 +222,15 @@ class WorkflowScopeGuardTests(unittest.TestCase):
             r2 = subprocess.run([sys.executable, "-P", str(MG_DIR / "migration_guard.py")], env=env, capture_output=True, text=True)
             self.assertEqual(r2.returncode, 1, r2.stdout + r2.stderr)
             self.assertIn("literal base migration-directories", r2.stdout + r2.stderr)
+            # (d) Isolated -P e2e rejection for sibling name spoof and permissions escalation.
+            for bad_wf in (
+                BASE_WF.replace("    runs-on: sylphx-linux-standard\n", "    name: static-and-policy\n    runs-on: sylphx-linux-standard\n"),
+                BASE_WF.replace("    runs-on: sylphx-linux-standard\n", "    permissions:\n      contents: write\n    runs-on: sylphx-linux-standard\n"),
+            ):
+                wf.write_text(bad_wf)
+                git("add", ".")
+                git("commit", "-m", "bad-sib")
+                env["MIGRATION_HEAD"] = git("rev-parse", "HEAD")
+                rb = subprocess.run([sys.executable, "-P", str(MG_DIR / "migration_guard.py")], env=env, capture_output=True, text=True)
+                self.assertEqual(rb.returncode, 1, rb.stdout + rb.stderr)
+                self.assertIn("literal base migration-directories", rb.stdout + rb.stderr)
