@@ -49,20 +49,11 @@ class _StrictSafeLoader(yaml.SafeLoader):
         self.anchors = {}
         return super().compose_document()
 
-    def compose_mapping_node(self, anchor):
-        if anchor is not None:
-            raise yaml.YAMLError("YAML anchors are forbidden.")
-        return super().compose_mapping_node(anchor)
-
-    def compose_sequence_node(self, anchor):
-        if anchor is not None:
-            raise yaml.YAMLError("YAML anchors are forbidden.")
-        return super().compose_sequence_node(anchor)
-
-    def compose_scalar_node(self, anchor):
-        if anchor is not None:
-            raise yaml.YAMLError("YAML anchors are forbidden.")
-        return super().compose_scalar_node(anchor)
+    def _no_anchor(self, anchor):
+        if anchor is not None: raise yaml.YAMLError("YAML anchors are forbidden.")
+    def compose_mapping_node(self, anchor): self._no_anchor(anchor); return super().compose_mapping_node(anchor)
+    def compose_sequence_node(self, anchor): self._no_anchor(anchor); return super().compose_sequence_node(anchor)
+    def compose_scalar_node(self, anchor): self._no_anchor(anchor); return super().compose_scalar_node(anchor)
 
     def construct_mapping(self, node, deep=False):
         mapping: dict = {}
@@ -209,31 +200,23 @@ def check_image_publish_workflow(path: str, text: str, policy: dict) -> list[dic
             if "if" in job and not _valid_protected_ref_guard(job["if"]):
                 hits.append(_row(path, f"Image-lane job '{jid}' has disallowed if: expression; only strict protected-main guard predicates are allowed."))
             perms = job.get("permissions")
-            if perms is not None and (not isinstance(perms, dict) or any(_ALLOWED_LANE_PERMS.get(k) != v for k, v in perms.items())):
+            if perms is not None and not _is_allowed_perm_map(perms, _ALLOWED_LANE_PERMS):
                 hits.append(_row(path, f"Image-lane job '{jid}' permissions exceed the image-lane allowlist."))
         else:
             other_jobs[jid] = job
     if not lane_jobs:
         hits.append(_row(path, f"{path} must invoke SylphxAI/.github/.github/workflows/image-lane.yml@main (or pinned 40-hex SHA)."))
     for jid, job in other_jobs.items():
-        uses = job.get("uses")
-        perms = job.get("permissions")
-        if isinstance(uses, str) and attest_lane_re.fullmatch(uses):
-            extra_keys = sorted(set(job) - _ALLOWED_ATTEST_LANE_JOB_KEYS)
-            if extra_keys:
-                hits.append(_row(path, f"Attestation lane job '{jid}' has disallowed key(s): {', '.join(extra_keys)}."))
-            if "if" in job and not _valid_protected_ref_guard(job["if"]):
-                hits.append(_row(path, f"Attestation lane job '{jid}' has disallowed if: expression; only strict protected-main guard predicates are allowed."))
-            if (not isinstance(perms, dict) or perms.get("attestations") != "write"
-                    or any(_ALLOWED_ATTEST_PERMS.get(k) != v for k, v in perms.items())):
-                hits.append(_row(path, f"Attestation lane job '{jid}' permissions must be a subset of {_ALLOWED_ATTEST_PERMS} containing attestations: write."))
-        else:
-            extra_keys = sorted(set(job) - _ALLOWED_ATTEST_JOB_KEYS)
-            if extra_keys:
-                hits.append(_row(path, f"Attestation job '{jid}' has disallowed key(s): {', '.join(extra_keys)}."))
-            if (not isinstance(perms, dict) or perms.get("attestations") != "write"
-                    or any(_ALLOWED_ATTEST_PERMS.get(k) != v for k, v in perms.items())):
-                hits.append(_row(path, f"Attestation job '{jid}' permissions must be a subset of {_ALLOWED_ATTEST_PERMS} containing attestations: write."))
+        uses, perms = job.get("uses"), job.get("permissions")
+        is_lane = isinstance(uses, str) and bool(attest_lane_re.fullmatch(uses))
+        label, allowed = ("Attestation lane job", _ALLOWED_ATTEST_LANE_JOB_KEYS) if is_lane else ("Attestation job", _ALLOWED_ATTEST_JOB_KEYS)
+        if extra_keys := sorted(set(job) - allowed):
+            hits.append(_row(path, f"{label} '{jid}' has disallowed key(s): {', '.join(extra_keys)}."))
+        if is_lane and "if" in job and not _valid_protected_ref_guard(job["if"]):
+            hits.append(_row(path, f"{label} '{jid}' has disallowed if: expression; only strict protected-main guard predicates are allowed."))
+        if not isinstance(perms, dict) or perms.get("attestations") != "write" or not _is_allowed_perm_map(perms, _ALLOWED_ATTEST_PERMS):
+            hits.append(_row(path, f"{label} '{jid}' permissions must be a subset of {_ALLOWED_ATTEST_PERMS} containing attestations: write."))
+        if not is_lane:
             steps = job.get("steps")
             if (not isinstance(steps, list) or not steps
                     or not all(isinstance(s, dict) and set(s) <= _ALLOWED_ATTEST_STEP_KEYS
