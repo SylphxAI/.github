@@ -1,0 +1,115 @@
+"""Tests for the two-stage formal = lean4 Cedar differential bridge standard."""
+from __future__ import annotations
+
+import unittest
+
+from tests.test_ci_standard import CS, VALID_CI, _MemTree
+
+
+def _lean_tree(toml_extra: str = "", extra_files: dict[str, str] | None = None) -> dict[str, str]:
+    files = {
+        ".github/workflows/ci.yml": VALID_CI,
+        "sylphx.toml": f'[ci]\nstandard = "5-gate"\nformal = "lean4"\n{toml_extra}',
+        "formal/kernel/lean-toolchain": "leanprover/lean4:v4.37.1\n",
+        "formal/kernel/Spec.lean": "theorem ok : True := trivial\n",
+        "formal/kernel/Main.lean": "def main : IO Unit := pure ()\n",
+        "crates/engine/tests/diff_oracle.rs": "#[test]\nfn oracle_matches() {}\n",
+    }
+    if extra_files:
+        files.update(extra_files)
+    return files
+
+
+class FormalDifferentialStandardTests(unittest.TestCase):
+    def test_policy_encodes_two_stage_lean4_and_test_pruning_rule(self) -> None:
+        policy = CS.load_policy()
+        self.assertEqual(policy["schema_version"], 1)
+        fp = policy["gates"]["formal-proofs"]
+        self.assertEqual(fp["allowed_axioms"], ["propext", "Classical.choice", "Quot.sound"])
+        self.assertEqual(fp["max_sorry"], 0)
+
+        stage_a = fp["stages"]["stage_a_proof"]
+        self.assertEqual(stage_a["verify_script"], "formal/*/verify.sh")
+        self.assertEqual(stage_a["allowed_axioms"], fp["allowed_axioms"])
+        self.assertIn("reject_formal_and_dot_lake_symlinks_before_skip", stage_a["verify_sh_hardening"])
+        self.assertIn("exact_1_to_1_unique_print_axioms_match", stage_a["verify_sh_hardening"])
+
+        stage_b = fp["stages"]["stage_b_differential_oracle"]
+        self.assertGreaterEqual(stage_b["min_seeded_cases"], 10000)
+        self.assertTrue(stage_b["mutation_kill_required"])
+        self.assertEqual(stage_b["manifest_fields"], ["formal_oracle", "formal_differential_test"])
+
+        pruning = fp["test_pruning_rule"]
+        self.assertTrue(pruning["prune_redundant_combinatorial_unit_tests_when_oracle_covered"])
+        self.assertEqual(pruning["keep_readable_examples_range"], [3, 5])
+        for kind in ("real_postgres", "k8s_or_cluster", "dst_chaos", "black_box_e2e"):
+            self.assertIn(kind, pruning["keep_all_boundary_tests"])
+
+    def test_backward_compatible_without_bridge_fields(self) -> None:
+        lean_only = _lean_tree()
+        self.assertEqual(CS.full_tree_findings(_MemTree(lean_only), set(lean_only), repository="SylphxAI/anyagents"), [])
+        none_ok = {
+            ".github/workflows/ci.yml": VALID_CI,
+            "sylphx.toml": '[ci]\nstandard = "5-gate"\nformal = "none"\nformal_reason = "docs only"\n',
+        }
+        self.assertEqual(CS.full_tree_findings(_MemTree(none_ok), set(none_ok), repository="SylphxAI/infra"), [])
+
+    def test_valid_stage_b_bridge_passes_enforce_and_staged(self) -> None:
+        bridge = (
+            'formal_oracle = "formal/kernel/Main.lean"\n'
+            'formal_differential_test = "crates/engine/tests/diff_oracle.rs"\n'
+        )
+        tree = _lean_tree(bridge)
+        self.assertEqual(CS.full_tree_findings(_MemTree(tree), set(tree), repository="SylphxAI/anyagents"), [])
+        staged_rows = CS._evaluate(
+            _MemTree(tree), None, set(tree), set(), set(),
+            repository="SylphxAI/anyagents", mode_override="staged",
+        )
+        self.assertEqual(staged_rows, [])
+
+    def test_stage_b_bridge_negative_matrix_fails_closed(self) -> None:
+        cases = [
+            ("only_oracle", 'formal_oracle = "formal/kernel/Main.lean"\n', "both [ci] formal_oracle and formal_differential_test"),
+            ("only_diff", 'formal_differential_test = "crates/engine/tests/diff_oracle.rs"\n', "both [ci] formal_oracle and formal_differential_test"),
+            ("formal_none_with_bridge", 'formal_oracle = "formal/kernel/Main.lean"\nformal_differential_test = "crates/engine/tests/diff_oracle.rs"\n', "when [ci] formal = \"none\""),
+            ("oracle_non_str", 'formal_oracle = true\nformal_differential_test = "crates/engine/tests/diff_oracle.rs"\n', "non-empty repo-relative path"),
+            ("oracle_leading_slash", 'formal_oracle = "/formal/kernel/Main.lean"\nformal_differential_test = "crates/engine/tests/diff_oracle.rs"\n', "non-empty repo-relative path"),
+            ("oracle_padded", 'formal_oracle = " formal/kernel/Main.lean "\nformal_differential_test = "crates/engine/tests/diff_oracle.rs"\n', "non-empty repo-relative path"),
+            ("oracle_backslash", 'formal_oracle = "formal\\\\kernel\\\\Main.lean"\nformal_differential_test = "crates/engine/tests/diff_oracle.rs"\n', "non-empty repo-relative path"),
+            ("oracle_traversal", 'formal_oracle = "formal/../formal/kernel/Main.lean"\nformal_differential_test = "crates/engine/tests/diff_oracle.rs"\n', "normalized without '.' or '..'"),
+            ("oracle_double_slash", 'formal_oracle = "formal//kernel/Main.lean"\nformal_differential_test = "crates/engine/tests/diff_oracle.rs"\n', "normalized without '.' or '..'"),
+            ("oracle_outside_formal", 'formal_oracle = "crates/engine/tests/diff_oracle.rs"\nformal_differential_test = "crates/engine/tests/diff_oracle.rs"\n', "must live under formal/"),
+            ("oracle_inside_lake", 'formal_oracle = "formal/kernel/.lake/Main.lean"\nformal_differential_test = "crates/engine/tests/diff_oracle.rs"\n', "excluding .lake/"),
+            ("diff_inside_formal", 'formal_oracle = "formal/kernel/Main.lean"\nformal_differential_test = "formal/kernel/Spec.lean"\n', "outside formal/"),
+            ("missing_oracle_file", 'formal_oracle = "formal/kernel/Missing.lean"\nformal_differential_test = "crates/engine/tests/diff_oracle.rs"\n', "does not exist"),
+            ("missing_diff_file", 'formal_oracle = "formal/kernel/Main.lean"\nformal_differential_test = "crates/engine/tests/missing.rs"\n', "does not exist"),
+        ]
+        for label, extra, needle in cases:
+            if label == "formal_none_with_bridge":
+                files = {
+                    ".github/workflows/ci.yml": VALID_CI,
+                    "sylphx.toml": f'[ci]\nstandard = "5-gate"\nformal = "none"\nformal_reason = "x"\n{extra}',
+                }
+                repo = "SylphxAI/infra"
+            else:
+                files = _lean_tree(extra)
+                repo = "SylphxAI/anyagents"
+            rows = CS.full_tree_findings(_MemTree(files), set(files), repository=repo)
+            reasons = "\n".join(r["reason"] for r in rows)
+            self.assertTrue(any(r["rule"] == CS.RULE_FORMAL for r in rows), label)
+            self.assertIn(needle, reasons, label)
+
+        # Staged repo opting into broken bridge must also fail closed.
+        bad_staged = _lean_tree('formal_oracle = "formal/kernel/Main.lean"\n')
+        bad_staged.pop("formal/kernel/lean-toolchain")
+        rows = CS._evaluate(
+            _MemTree(bad_staged), None, set(bad_staged), set(), set(),
+            repository="SylphxAI/anyagents", mode_override="staged",
+        )
+        joined = "\n".join(r["reason"] for r in rows)
+        self.assertIn("both [ci] formal_oracle and formal_differential_test", joined)
+        self.assertIn("lean-toolchain", joined)
+
+
+if __name__ == "__main__":
+    unittest.main()
