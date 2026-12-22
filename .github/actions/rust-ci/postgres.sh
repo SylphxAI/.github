@@ -37,7 +37,7 @@ echo "::add-mask::$migrator_password"
 PGPASSWORD="$password" "$bin/psql" -Xw -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$port" -U fixture -d postgres <<SQL
 CREATE ROLE fixture_app LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS PASSWORD '$app_password';
 CREATE ROLE fixture_xt LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS PASSWORD '$xt_password';
-CREATE ROLE fixture_migrator LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS PASSWORD '$migrator_password';
+CREATE ROLE fixture_migrator LOGIN CREATEDB NOINHERIT NOSUPERUSER NOBYPASSRLS PASSWORD '$migrator_password';
 GRANT CONNECT, CREATE ON DATABASE postgres TO fixture_migrator;
 GRANT USAGE, CREATE ON SCHEMA public TO fixture_migrator;
 GRANT USAGE ON SCHEMA public TO fixture_app, fixture_xt;
