@@ -672,8 +672,12 @@ class DistributionTests(unittest.TestCase):
             for name in ('action_pin_drift_check.py', 'audit_optimistic_merge.py', 'source_provenance.py', 'workflow_ref_policy.py'):
                 shutil.copy(ROOT / 'scripts' / name, source / 'scripts' / name)
             (source / 'policy').mkdir()
-            for name in ('architecture-repositories.json', 'source-relocations.json'):
+            for name in ('architecture-repositories.json', 'source-relocations.json', 'ci-5-gate-standard.json'):
                 shutil.copy(ROOT / 'policy' / name, source / 'policy' / name)
+            # ci_standard (loaded by delivery_ratchets) reuses sibling actions' lexers.
+            for rel in ('migration-guard/migration_guard.py', 'workflow-lint/concurrency_group.py'):
+                (source / '.github/actions' / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(ROOT / '.github/actions' / rel, source / '.github/actions' / rel)
             (root / 'consumer').mkdir()
             f = GitFixture(root / 'consumer')
             report = root / 'report.json'

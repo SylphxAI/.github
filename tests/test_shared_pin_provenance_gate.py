@@ -13,10 +13,10 @@ ACTION = ROOT / '.github/actions/stack-conformance'
 
 
 class CallerGate(unittest.TestCase):
-    def check(self, ref, *, repository='example/private', token=''):
+    def check(self, ref, *, repository='example/private', token='', workflow_name='ci.yml'):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            workflow = root / '.github/workflows/ci.yml'
+            workflow = root / '.github/workflows' / workflow_name
             workflow.parent.mkdir(parents=True)
             workflow.write_text('jobs:\n  gate:\n    steps:\n'
                                 f'      - uses: {ref}\n')
@@ -78,7 +78,8 @@ class CallerGate(unittest.TestCase):
 
     def test_action_property_lookup_failure_does_not_block_self_reference(self):
         result, report, calls = self.check('SylphxAI/.github/.github/workflows/release.yml@main',
-                                           repository='SylphxAI/.github', token='fixture')
+                                           repository='SylphxAI/.github', token='fixture',
+                                           workflow_name='project-control.yml')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue(report['passed'])
         self.assertEqual(len(calls), 1)

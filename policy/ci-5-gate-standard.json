@@ -1,0 +1,570 @@
+{
+  "schema_version": 1,
+  "standard_id": "sylphx-ci-5-gate-v1",
+  "doc_path": "docs/standards/ci-5-gate-standard.md",
+  "reusable_workflow": "SylphxAI/.github/.github/workflows/standard-ci.yml@main",
+  "required_gate": "ci-ok",
+  "inner_verdict_job": "gates-ok",
+  "caller_job_id": "gates",
+  "approved_workflows": [
+    "ci.yml",
+    "red-main.yml"
+  ],
+  "optional_class_workflows": {
+    "release": ["release.yml"],
+    "pages": ["pages-publish.yml"],
+    "npm": [
+      "publish-npm.yml"
+    ],
+    "keel_consumer": [
+      "keel-pin-check.yml",
+      "keel-repin.yml"
+    ]
+  },
+  "image_publish_policy": {
+    "manifest_key": "image_publish_workflows",
+    "allowed_name_patterns": [
+      "^[a-z0-9][a-z0-9-]*-image\\.yml$",
+      "^vcs-bench-tools\\.yml$",
+      "^docker-publish\\.yml$"
+    ],
+    "lane_ref_pattern": "SylphxAI/\\.github/\\.github/workflows/image-lane\\.yml@(?:main|[0-9a-f]{40})",
+    "attest_lane_ref_pattern": "SylphxAI/\\.github/\\.github/workflows/image-attest-lane\\.yml@(?:main|[0-9a-f]{40})",
+    "allowed_triggers": [
+      "push",
+      "workflow_dispatch",
+      "release"
+    ]
+  },
+  "broker_publish_policy": {
+    "manifest_key": "broker_publish_workflows",
+    "allowed_name_patterns": [
+      "^publish-sdks\\.yml$"
+    ],
+    "required_broker_action": "SylphxAI/.github/.github/actions/broker-write-token@main",
+    "allowed_triggers": [
+      "workflow_dispatch"
+    ],
+    "allowed_broker_job_permissions": {
+      "contents": "read",
+      "actions": "read",
+      "id-token": "write"
+    },
+    "allowed_npm_package_job_permissions": {
+      "contents": "read",
+      "actions": "read",
+      "packages": "write"
+    }
+  },
+  "crates_publish_policy": {
+    "manifest_key": "crates_publish_workflows",
+    "allowed_name_patterns": [
+      "^publish\\.yml$"
+    ],
+    "auth_action_pattern": "rust-lang/crates-io-auth-action@[0-9a-f]{40}",
+    "required_environment": "crates-io",
+    "allowed_triggers": [
+      "push",
+      "workflow_dispatch"
+    ],
+    "allowed_crates_job_permissions": {
+      "contents": "write",
+      "id-token": "write"
+    }
+  },
+  "amo_metadata_policy": {
+    "manifest_key": "amo_metadata_workflows",
+    "filename": "amo-metadata.yml"
+  },
+  "money_access_refusal_policy": {
+    "manifest_key": "money_access_refusal_workflows",
+    "allowed_name_patterns": ["^money-access-refusal\\.yml$"]
+  },
+  "money_catalogue_policy": {
+    "manifest_key": "money_catalogue_workflows",
+    "allowed_name_patterns": [
+      "^money-catalogue\\.yml$"
+    ],
+    "allowed_triggers": [
+      "push",
+      "pull_request",
+      "workflow_dispatch"
+    ],
+    "allowed_branches": [
+      "main",
+      "master"
+    ],
+    "allowed_top_permissions": {
+      "contents": "read",
+      "id-token": "write"
+    },
+    "allowed_oidc_actions": {
+      "actions/checkout": [
+        "persist-credentials",
+        "fetch-depth",
+        "sparse-checkout",
+        "sparse-checkout-cone-mode",
+        "clean"
+      ],
+      "oven-sh/setup-bun": [
+        "bun-version",
+        "bun-version-file",
+        "no-cache"
+      ]
+    },
+    "allowed_job_env_keys": [
+      "ACCESS_NAME",
+      "ACCESS_ORG",
+      "MONEY_MODE",
+      "SYNC_FAILURE_NONFATAL",
+      "LICENCE_KEYS_PREPROVISIONED",
+      "STRIPE_TEST_RESTRICTED_KEY",
+      "EXPECTED_ENVIRONMENT",
+      "OTHER_ENVIRONMENT",
+      "EXPECTED_SCOPES",
+      "EXPECTED_REF",
+      "OTHER_REPOSITORY_DECLARATION"
+    ],
+    "apply_script_pattern": "^(?:(?:bash|sh)[ \\t]+)?(?:\\./)?scripts/money-catalogue-apply\\.sh$",
+    "verify_script_pattern": "^python3[ \\t]+(?:\\./)?scripts/money-access-verify\\.py$",
+    "access_name_pattern": "^[a-z0-9][a-z0-9-]*-money-catalogue-(?:staging|preview|production)$"
+  },
+  "rust_check_policy": {
+    "manifest_key": "rust_check_workflows",
+    "allowed_name_patterns": [
+      "^sylphx-check\\.yml$"
+    ],
+    "uses_pattern": "^SylphxAI/\\.github/\\.github/workflows/rust-check\\.yml@(?:main|[0-9a-f]{40})$",
+    "allowed_triggers": [
+      "workflow_dispatch"
+    ],
+    "allowed_top_keys": [
+      "name",
+      "run-name",
+      "on",
+      "permissions",
+      "jobs"
+    ],
+    "allowed_top_permissions": {
+      "contents": "read"
+    },
+    "allowed_job_keys": [
+      "name",
+      "permissions",
+      "uses",
+      "with"
+    ],
+    "allowed_job_permissions": {
+      "contents": "read",
+      "id-token": "write"
+    },
+    "allowed_dispatch_inputs": [
+      "ref",
+      "packages",
+      "tests",
+      "workspace",
+      "request"
+    ],
+    "allowed_with_keys": [
+      "ref",
+      "packages",
+      "tests",
+      "workspace"
+    ]
+  },
+  "indexnow_policy": {
+    "manifest_key": "indexnow_workflows",
+    "allowed_name_patterns": [
+      "^indexnow\\.yml$"
+    ],
+    "uses_pattern": "^SylphxAI/\\.github/\\.github/workflows/indexnow\\.yml@(?:main|[0-9a-f]{40})$",
+    "allowed_triggers": [
+      "check_run",
+      "workflow_dispatch"
+    ],
+    "allowed_branches": [
+      "main",
+      "master"
+    ],
+    "allowed_top_keys": [
+      "name",
+      "on",
+      "permissions",
+      "concurrency",
+      "jobs"
+    ],
+    "allowed_top_permissions": {
+      "contents": "read"
+    },
+    "allowed_job_keys": [
+      "name",
+      "if",
+      "permissions",
+      "uses",
+      "with"
+    ],
+    "allowed_job_permissions": {
+      "contents": "read",
+      "checks": "read"
+    }
+  },
+  "org_control_workflows": [
+    "actions-cache-prune.yml",
+    "app-fast-ci.yml",
+    "changes.yml",
+    "circuit-breaker-audit.yml",
+    "expected-checks.yml",
+    "image-attest-lane.yml",
+    "image-lane.yml",
+    "indexnow.yml",
+    "live-surface-oracle.yml",
+    "pr-metadata.yml",
+    "project-control.yml",
+    "public-repo-consumers.yml",
+    "publish-npm.yml",
+    "red-main.yml",
+    "release.yml",
+    "repository-baseline.yml",
+    "rust-check.yml",
+    "rust-ci.yml",
+    "shared-baseline-check.yml",
+    "standard-ci.yml"
+  ],
+  "required_gate_jobs": [
+    "static-and-policy",
+    "formal-proofs",
+    "real-contracts",
+    "scale-and-chaos",
+    "e2e-and-live-truth"
+  ],
+  "heavy_gate_jobs": [
+    "real-contracts",
+    "scale-and-chaos",
+    "e2e-and-live-truth"
+  ],
+  "gates": {
+    "static-and-policy": {
+      "order": 1,
+      "budget_seconds": 60,
+      "job_count": 1,
+      "runner": "sylphx-linux-control",
+      "enforcement_plane": "mechanical",
+      "checks": [
+        "compile_or_typecheck",
+        "fmt",
+        "strict_lint",
+        "module_hexagonal_boundaries",
+        "expand_contract_sql_safety",
+        "zero_secrets",
+        "ci_standard_conformance"
+      ]
+    },
+    "formal-proofs": {
+      "order": 2,
+      "budget_seconds": 60,
+      "runner": "sylphx-linux-standard",
+      "enforcement_plane": "mechanical_plus_semantic_red_team",
+      "tool": "lean4",
+      "command": "lake build",
+      "max_sorry": 0,
+      "allowed_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "opt_out_field": "[ci] formal = \"none\" + non-empty formal_reason",
+      "core_repos_mandatory": true,
+      "stages": {
+        "stage_a_proof": {
+          "description": "Machine-checked Lean 4 mathematical proof under formal/ or formal/<suite>/ with zero sorry and standard axioms only.",
+          "verify_scripts": [
+            "formal/verify.sh",
+            "formal/*/verify.sh"
+          ],
+          "toolchain_preference": "leanprover/lean4:v4.37.1",
+          "dependencies": "Init/Std only",
+          "max_sorry": 0,
+          "allowed_axioms": [
+            "propext",
+            "Classical.choice",
+            "Quot.sound"
+          ],
+          "verify_sh_hardening": [
+            "reject_formal_and_dot_lake_symlinks_before_skip",
+            "exact_lakefile_toml_allowlist",
+            "strict_json_no_symlinks_or_duplicate_keys",
+            "reject_string_interpolation_during_lexing_before_string_stripping",
+            "lexer_aware_strip_and_ban_lean_io_lake_imports",
+            "ban_init_io_dbg_trace_opaque_and_meta_keywords_in_spec_modules",
+            "io_allowed_only_in_stage_b_oracle_main_entrypoint",
+            "exact_1_to_1_unique_print_axioms_match"
+          ],
+          "toolchain_install_preference": "atomic_pinned_download_without_large_cache_upload"
+        },
+        "stage_b_differential_oracle": {
+          "description": "AWS Cedar-style compiled Lean 4 executable oracle invoked against the real production Rust or TypeScript engine to eliminate Model-Code Drift.",
+          "oracle_build_cmd": "lake build <oracle>",
+          "min_seeded_cases": 10000,
+          "compare_mode": "bit_for_bit_next_state_and_decision",
+          "mutation_kill_required": true,
+          "cargo_feature_gate": "required-features = [\"lean-oracle\"]",
+          "fail_closed_if_oracle_missing": true,
+          "allow_silent_skip_when_oracle_missing": false,
+          "invoked_from_verify_sh": true,
+          "verify_sh_builds_oracle_before_harness": true,
+          "manifest_fields": [
+            "formal_oracle",
+            "formal_differential_test"
+          ]
+        },
+        "stage_c_whitebox_rust": {
+          "description": "White-box real-Rust symbolic verification (AWS Kani) proving all execution paths, hidden branches, panic-freedom, and overflow-freedom directly over compiled Rust, plus the Charon + Aeneas Rust-to-Lean-4 zero-duplication extraction track.",
+          "primary_tool": "kani",
+          "proof_attribute": "#[kani::proof]",
+          "required_crate_domains": [
+            "money",
+            "auth",
+            "custody",
+            "core_state_machines"
+          ],
+          "targets": [
+            "hidden_branch_bugs",
+            "panic_freedom",
+            "integer_overflow_freedom",
+            "bounds_safety"
+          ],
+          "fail_closed_if_tool_missing": true,
+          "allow_silent_skip": false,
+          "mutation_kill_required": true,
+          "extraction_track": {
+            "tools": [
+              "charon",
+              "aeneas"
+            ],
+            "purpose": "Rust-to-Lean-4 zero-duplication extraction for pure zero-I/O modules",
+            "status": "recommended_track"
+          },
+          "manifest_fields": [
+            "formal_kani"
+          ]
+        }
+      },
+      "test_pruning_rule": {
+        "prune_redundant_combinatorial_unit_tests_when_oracle_covered": true,
+        "keep_readable_examples_range": [
+          3,
+          5
+        ],
+        "keep_all_boundary_tests": [
+          "real_postgres",
+          "k8s_or_cluster",
+          "dst_chaos",
+          "black_box_e2e"
+        ]
+      }
+    },
+    "real-contracts": {
+      "order": 3,
+      "budget_seconds": 300,
+      "enforcement_plane": "mechanical_plus_semantic_red_team",
+      "postgres_major": 18,
+      "required_roles": [
+        "*_app",
+        "*_xt",
+        "*_migrator"
+      ],
+      "required_role_attributes": [
+        "NOSUPERUSER",
+        "NOBYPASSRLS"
+      ],
+      "forbidden_patterns": [
+        "IN ROLE *_app, *_xt",
+        "superuser_rls_test",
+        "unregistered_ignore_test",
+        "zero_assertion_empty_test_target"
+      ],
+      "negative_matrix": [
+        "cross_tenant",
+        "expired_or_forged_future_token",
+        "revoked_grant",
+        "replay"
+      ]
+    },
+    "scale-and-chaos": {
+      "order": 4,
+      "budget_seconds": 240,
+      "enforcement_plane": "mechanical",
+      "dst_scenarios": [
+        "random_kills",
+        "dropped_events",
+        "clock_skew",
+        "lock_contention_409"
+      ],
+      "max_invariant_violations": 0,
+      "physical_budgets": [
+        "no_heavy_cpu_in_open_pg_write_tx",
+        "no_multi_table_access_exclusive_lock"
+      ]
+    },
+    "e2e-and-live-truth": {
+      "order": 5,
+      "budget_seconds": 300,
+      "enforcement_plane": "physical_live_truth",
+      "built_artifact_black_box_e2e": true,
+      "post_deploy_sql_probe": "violating_rows == 0"
+    }
+  },
+  "enforcement_planes": {
+    "mechanical": {
+      "zero_llm": true,
+      "scope": [
+        "single_reusable_entrypoint_and_workflow_allowlist",
+        "shared_harness_pg18_3_role_split_without_superuser_exposure",
+        "no_unregistered_ignore_or_zero_assertion_test_targets",
+        "lean4_compiler_and_exact_theorem_set_axiom_audit",
+        "opt_in_stage_b_formal_bridge_manifest_validation",
+        "opt_in_stage_c_kani_whitebox_manifest_validation",
+        "physical_runtime_latency_and_lock_budgets"
+      ]
+    },
+    "semantic": {
+      "builder_ne_judge": true,
+      "zero_context_frontier_llm_red_team": true,
+      "draft_until_pass": true,
+      "why": "Deterministic scripts cannot detect hollow mocks, circular Lean proofs (e.g., Theorem 3D caught on anyagents#1825), or business-logic flaws."
+    },
+    "live_truth": {
+      "post_deploy_sql_probe": "violating_rows == 0",
+      "artifact_black_box_e2e": true
+    }
+  },
+  "speed_budgets": {
+    "pr_p95_seconds": 480,
+    "merge_queue_p95_seconds": 600,
+    "gate_1_static_and_policy_seconds": 60,
+    "gate_2_formal_proofs_seconds": 60,
+    "gate_3_real_contracts_seconds": 300,
+    "gate_4_scale_and_chaos_seconds": 240,
+    "gate_5_e2e_and_live_truth_seconds": 300
+  },
+  "runner_routing": {
+    "control": "sylphx-linux-control",
+    "main_push": "sylphx-linux-large-main",
+    "merge_group": "sylphx-linux-large",
+    "non_rust_or_playwright": "sylphx-linux-standard",
+    "allowed_heavy_pools": [
+      "sylphx-linux-standard",
+      "sylphx-linux-large",
+      "sylphx-linux-large-main"
+    ],
+    "allowed_e2e_pools": [
+      "sylphx-linux-standard",
+      "sylphx-linux-large"
+    ],
+    "policy_gates_heavy_builds": true,
+    "affected_only_diffs": true,
+    "push_concurrency_coalesced": true
+  },
+  "ignore_registry": {
+    "path": ".github/ignored-tests.json",
+    "max_ttl_days": 90
+  },
+  "standard_evolution_law": "Never add ad-hoc per-repo CI. When a real verification gap is discovered, upgrade the shared standard, reusable workflow, and conformance checker in SylphxAI/.github so every repository inherits the improvement automatically.",
+  "rollout": {
+    "default_mode": "staged",
+    "org_control_repos": [
+      "SylphxAI/.github"
+    ],
+    "enforced_repos": [],
+    "core_formal_required_repos": [
+      "SylphxAI/sylphx",
+      "SylphxAI/anyagents",
+      "SylphxAI/sylphx-cell",
+      "SylphxAI/sylphx-data",
+      "SylphxAI/sylphx-fabric",
+      "SylphxAI/sylphx-os",
+      "SylphxAI/sylphx-vcs",
+      "SylphxAI/keel",
+      "SylphxAI/craton"
+    ],
+    "staged_repos": {
+      "SylphxAI/sylphx": {
+        "wave": 1,
+        "classes": ["release"],
+        "formal_required": true,
+        "observed_workflow_count": 39,
+        "non_standard_entries_to_retire": 37
+      },
+      "SylphxAI/anyagents": {
+        "wave": 1,
+        "classes": ["release"],
+        "formal_required": true,
+        "observed_workflow_count": 6,
+        "non_standard_entries_to_retire": 4
+      },
+      "SylphxAI/infra": {
+        "wave": 1,
+        "classes": [],
+        "formal_required": false,
+        "observed_workflow_count": 26,
+        "non_standard_entries_to_retire": 24
+      },
+      "SylphxAI/keel": {
+        "wave": 1,
+        "classes": ["release"],
+        "formal_required": true,
+        "observed_workflow_count": 9,
+        "non_standard_entries_to_retire": 8
+      },
+      "SylphxAI/sylphx-cell": {
+        "wave": 1,
+        "classes": ["release"],
+        "formal_required": true,
+        "observed_workflow_count": 4,
+        "non_standard_entries_to_retire": 2
+      },
+      "SylphxAI/sylphx-data": {
+        "wave": 1,
+        "classes": ["release"],
+        "formal_required": true,
+        "observed_workflow_count": 11,
+        "non_standard_entries_to_retire": 9
+      },
+      "SylphxAI/sylphx-fabric": {
+        "wave": 1,
+        "classes": ["release"],
+        "formal_required": true,
+        "observed_workflow_count": 4,
+        "non_standard_entries_to_retire": 2
+      },
+      "SylphxAI/sylphx-os": {
+        "wave": 1,
+        "classes": ["release"],
+        "formal_required": true,
+        "observed_workflow_count": 3,
+        "non_standard_entries_to_retire": 1
+      },
+      "SylphxAI/sylphx-vcs": {
+        "wave": 1,
+        "classes": ["release"],
+        "formal_required": true,
+        "observed_workflow_count": 8,
+        "non_standard_entries_to_retire": 6
+      },
+      "SylphxAI/craton": {
+        "wave": 1,
+        "classes": ["release"],
+        "formal_required": true,
+        "observed_workflow_count": 7,
+        "non_standard_entries_to_retire": 6
+      },
+      "SylphxAI/sylphx-forge": {
+        "wave": 1,
+        "classes": ["release"],
+        "formal_required": false,
+        "observed_workflow_count": 2,
+        "non_standard_entries_to_retire": 1
+      }
+    }
+  }
+}

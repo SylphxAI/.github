@@ -221,12 +221,12 @@ jobs:
         self.base = self.commit()
         self.write('README.md', 'unrelated change\n')
         self.assertEqual(self.findings(), {(R.PR_LABEL_RUNNER_ROUTING, WORKFLOW)})
-        # Base-less full-tree audit also hard-fails Rule #45 with zero exemptions (even on SylphxAI/.github).
+        # Base-less full-tree audit also hard-fails Rule #45 and enforces the org-control workflow allowlist.
         head_tree = sc.Tree(str(self.repo), 'HEAD')
         self.addCleanup(head_tree.close)
         self.assertEqual(
             {(f['rule'], f['path']) for f in R.full_tree_findings(head_tree, sc.regular_paths, repository='SylphxAI/.github')},
-            {(R.PR_LABEL_RUNNER_ROUTING, WORKFLOW)},
+            {(R.PR_LABEL_RUNNER_ROUTING, WORKFLOW), ('ci-standard-no-adhoc-workflow', WORKFLOW)},
         )
         # Migrating to centralized runner-select@main passes cleanly (non-runner PR label flags allowed)
         centralized = (

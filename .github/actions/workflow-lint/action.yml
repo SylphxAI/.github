@@ -15,7 +15,7 @@ description: >
   maintenance-window booking gates, forbids failure masking on required needs
   paths, and enforces explicit 1–7 day artifact retention in all workflows
   and local composite actions, plus nonblocking always() diagnostics in CI.
-  New enterprise .github action and reusable-workflow uses must track @main.
+  New enterprise .github action and reusable-workflow uses must track @main, except the two SHA-only shared Money actions.
   Needs a checkout and
   python3 with pip (the scalar scanner supplies pinned PyYAML). Linux x86_64.
 
@@ -106,6 +106,15 @@ runs:
         # Every argument is one line of an input: nothing is word-split or
         # glob-expanded, so a pattern with spaces or quotes stays one argument.
         argv=(-shellcheck= -pyflakes=)
+        has_config=0
+        while IFS= read -r line; do
+          case "$line" in
+            -config-file|-config-file=*|--config-file|--config-file=*) has_config=1 ;;
+          esac
+        done <<<"$ARGS"
+        if [ "$has_config" -eq 0 ] && [ ! -e .github/actionlint.yaml ] && [ ! -e .github/actionlint.yml ] && [ -f "$GITHUB_ACTION_PATH/../../actionlint.yaml" ]; then
+          argv+=(-config-file "$GITHUB_ACTION_PATH/../../actionlint.yaml")
+        fi
         while IFS= read -r line; do
           [ -n "$line" ] && argv+=(-ignore "$line")
         done <<<"$IGNORE"

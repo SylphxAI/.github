@@ -6,6 +6,7 @@ if [[ "$1" == stop ]]; then
   if [[ -s "$state/data/postmaster.pid" ]]; then
     "$(cat "$state/bin")/pg_ctl" -D "$state/data" -m immediate -w stop
   fi
+  rm -rf "$state"
   exit 0
 fi
 bin=$(pg_config --bindir || true)
@@ -23,15 +24,29 @@ echo "::add-mask::$password"
 "$bin/pg_ctl" -D "$state/data" -l "$state/log" -w start \
   -o "-h 127.0.0.1 -p $port -c unix_socket_directories= -c max_connections=1000 -c max_locks_per_transaction=256 -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=none -c pg_stat_statements.max=100000 -c jit=off"
 
-# Keep DATABASE_URL for migrations and existing callers. RLS tests opt in by
-# granting fixture_app the needed privileges and using TEST_APP_DATABASE_URL
-# for application queries. Keep table ownership with the migration role.
+# Strictly separate NOSUPERUSER NOBYPASSRLS roles (zero cross-membership) so
+# RLS/tenant contracts cannot cheat via combined app+xt or superuser logins.
+# Keep DATABASE_URL for legacy callers unless RLS_STRICT_ROLES=1, which
+# withholds superuser credentials from $GITHUB_ENV completely.
 app_password=$(openssl rand -hex 24)
+xt_password=$(openssl rand -hex 24)
+migrator_password=$(openssl rand -hex 24)
 echo "::add-mask::$app_password"
+echo "::add-mask::$xt_password"
+echo "::add-mask::$migrator_password"
 PGPASSWORD="$password" "$bin/psql" -Xw -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$port" -U fixture -d postgres <<SQL
-CREATE ROLE fixture_app LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '$app_password';
+CREATE ROLE fixture_app LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS PASSWORD '$app_password';
+CREATE ROLE fixture_xt LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS PASSWORD '$xt_password';
+CREATE ROLE fixture_migrator LOGIN CREATEDB NOINHERIT NOSUPERUSER NOBYPASSRLS PASSWORD '$migrator_password';
+GRANT CONNECT, CREATE ON DATABASE postgres TO fixture_migrator;
+GRANT USAGE, CREATE ON SCHEMA public TO fixture_migrator;
+GRANT USAGE ON SCHEMA public TO fixture_app, fixture_xt;
 SQL
 {
-  printf 'DATABASE_URL=postgresql://fixture:%s@127.0.0.1:%s/postgres\n' "$password" "$port"
+  if [[ "${RLS_STRICT_ROLES:-0}" != "1" ]]; then
+    printf 'DATABASE_URL=postgresql://fixture:%s@127.0.0.1:%s/postgres\n' "$password" "$port"
+  fi
   printf 'TEST_APP_DATABASE_URL=postgresql://fixture_app:%s@127.0.0.1:%s/postgres\n' "$app_password" "$port"
+  printf 'TEST_XT_DATABASE_URL=postgresql://fixture_xt:%s@127.0.0.1:%s/postgres\n' "$xt_password" "$port"
+  printf 'TEST_MIGRATOR_DATABASE_URL=postgresql://fixture_migrator:%s@127.0.0.1:%s/postgres\n' "$migrator_password" "$port"
 } >> "$GITHUB_ENV"

@@ -1,0 +1,52 @@
+name: CI
+
+# Universal Company-Wide 5-Gate Proof-Grade CI caller template.
+# Copy to `.github/workflows/ci.yml` and declare `[ci] standard = "5-gate"` in
+# `sylphx.toml`. Never add ad-hoc workflows outside policy/ci-5-gate-standard.json.
+# Note: keep PRs `--draft` until an independent zero-context adversarial review
+# (Builder != Judge) returns PASS.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+  actions: read
+
+jobs:
+  gates:
+    uses: SylphxAI/.github/.github/workflows/standard-ci.yml@main
+    with:
+      conformance-mode: enforce
+      static-cmd: ""
+      formal-cmd: ""
+      contracts-cmd: ""
+      chaos-cmd: ""
+      e2e-cmd: ""
+      live-probe-cmd: ""
+
+  # Top-level verdict publishes exact check name `ci-ok` required by rulesets
+  # and tree-verified-check (never nested `gates / ci-ok`).
+  ci-ok:
+    name: ci-ok
+    if: always()
+    needs: [gates]
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
+    timeout-minutes: 5
+    steps:
+      - uses: SylphxAI/.github/.github/actions/ci-ok@main
+        with:
+          needs: ${{ toJSON(needs) }}
+          required: gates

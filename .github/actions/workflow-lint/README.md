@@ -46,12 +46,16 @@ With full lint selected, the contract scans `.github/workflows/*.yml` and `*.yam
 - Without an explicit aggregate graph, the legacy failure-masking check still
   treats every job as required.
 - New remote `uses:` references to enterprise `.github` actions and reusable
-  workflows must use `@main`, including in local composite actions under
+  workflows (except the two Money actions below) must use `@main`, including in local composite actions under
   `.github/actions`. Full lint rejects new, changed or duplicated SHA pins
   even in report-only mode. An existing SHA pin can remain only if the same
   reference already occurs in the same file and job at the event base; without
   a readable base, no SHA pins are grandfathered. This does not change checkout
   provenance or the requirement to SHA-pin third-party actions.
+
+- `SylphxAI/.github/.github/actions/money-catalogue-apply` and its sibling
+  `money-access-verify` require a lowercase 40-hex SHA, including in composites.
+  Neither `@main` nor a grandfathered mutable ref satisfies the Money contract.
 
 Standalone workflows need no special comments or links to a local ci-ok.
 GitHub rulesets determine which checks are required for a merge.
@@ -261,7 +265,7 @@ skip the artifact rule.
 
 ### Consumer rollout
 
-Callers using `@main` receive shared updates as they land. Replace existing
+Callers using `@main` receive shared updates as they land. Except for those two Money actions, replace existing
 enterprise SHA pins with `@main` instead of rotating them to another SHA.
 
 1. Inventory workflows and local composite actions offline with
