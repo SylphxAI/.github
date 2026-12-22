@@ -370,7 +370,8 @@ def check_money_catalogue_workflow(path: str, text: str, policy: dict, *, bindin
             if (scoe := step.get("continue-on-error")) is not None and scoe is not False:
                 hits.append(_row(path, f"Job '{jid}' step #{idx} must not set continue-on-error ({scoe!r})."))
             shared = _ACCESS.action(step)
-            if not has_oidc and (shared or "money-catalogue-apply@" in str(step.get("uses")) or "money-access-verify@" in str(step.get("uses"))):
+            target = str(step.get("uses", "")) + "@"
+            if not has_oidc and any(name + "@" in target for name in (_ACCESS.APPLY, _ACCESS.VERIFY)):
                 if not shared or set(step) - {"name", "uses", "with"} or step.get("with") != {"test-only": "true"}:
                     hits.append(_row(path, f"Job '{jid}' requires pinned offline Money calls with test-only: 'true'."))
             if has_oidc:

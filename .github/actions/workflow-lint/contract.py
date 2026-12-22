@@ -9,7 +9,6 @@ the executable jobs in the called workflow are checked instead.
 
 from __future__ import annotations
 
-import base64
 import datetime
 import fnmatch
 import json
@@ -18,7 +17,6 @@ import pathlib
 import posixpath
 import re
 import shlex
-import subprocess
 import sys
 import tomllib
 from collections import Counter
@@ -26,6 +24,7 @@ from typing import NamedTuple
 
 import yaml
 
+from workflow_baseline import available_base, git_output
 from concurrency_group import scan_concurrency_group
 from perf_gate import delivered, excludes_pre_merge, _strip_comment
 from expected_checks import DECLARATION, check_declaration
@@ -611,44 +610,23 @@ def event_base(name, event):
     return base if isinstance(base, str) and FULL_SHA.fullmatch(base) and base != "0" * 40 else ""
 
 
-def git_output(root, *args, env=None):
-    try:
-        result = subprocess.run(["git", "-C", str(root), *args], env=env,
-                                capture_output=True, timeout=60, check=False)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return result.stdout if result.returncode == 0 else None
-
-
-def available_base(root, base):
-    if not base:
-        return ""
-    if git_output(root, "cat-file", "-e", f"{base}^{{commit}}") is None:
-        # A shallow caller may not have fetched the exact event base. Use the
-        # token only for the configured GitHub server, never for a PR URL.
-        server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
-        token = os.environ.get("GITHUB_TOKEN", "")
-        args = []
-        env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
-        if token:
-            # Reset any persisted checkout header before adding the job token.
-            args.extend(("-c", f"http.{server}/.extraheader=",
-                         f"--config-env=http.{server}/.extraheader=WORKFLOW_LINT_AUTH"))
-            credential = base64.b64encode(f"x-access-token:{token}".encode()).decode("ascii")
-            env["WORKFLOW_LINT_AUTH"] = "AUTHORIZATION: basic " + credential
-        git_output(root, *args, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
-                   "--depth=1", "origin", base, env=env)
-    return base if git_output(root, "cat-file", "-e", f"{base}^{{commit}}") is not None else ""
-
-
 def enterprise_pin_findings(root, workflows, actions, base):
     """Grandfather only existing occurrences in the same file and job."""
     base_checked = False
     for composite, files in ((False, workflows), (True, actions)):
         for file, text in files.items():
             path = file if composite else ".github/workflows/" + file
-            invalid = [(scope, node, ref) for scope, node, ref in enterprise_refs(text, composite=composite)
-                       if ref["ref"] != "main"]
+            invalid = []
+            for scope, node, ref in enterprise_refs(text, composite=composite):
+                # Money has its own closed OIDC contract (#732), never a legacy exemption.
+                if ref["repo"].lower() == "sylphxai/.github" and ref["path"] in {
+                    ".github/actions/money-access-verify", ".github/actions/money-catalogue-apply",
+                }:
+                    if ref["repo"] != "SylphxAI/.github" or not re.fullmatch(r"[0-9a-f]{40}", ref["ref"] or ""):
+                        yield Finding(path, node.start_mark.line + 1,
+                                      "shared Money actions require SylphxAI/.github and a lowercase 40-hex SHA", True)
+                elif ref["ref"] != "main":
+                    invalid.append((scope, node, ref))
             if not invalid:
                 continue
             legacy = Counter()
