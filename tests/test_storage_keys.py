@@ -86,3 +86,14 @@ class GitTest(unittest.TestCase):
             self.assertEqual(1, rc)
             self.assertIn("new static-storage-key", output)
             self.assertFalse(sc.missing_git_objects(clone, base))
+
+    def test_profile_requires_storage_module(self):
+        path = sc.adoption.PREFIX + "storage_keys.py"
+        with sc.Tree(str(ROOT), "HEAD") as tree:
+            profile = sc.adoption.source_profile(tree)
+            self.assertIn(path, profile["sources"])
+            read = tree.read
+            from unittest.mock import patch
+            with patch.object(tree, "read", lambda p: None if p == path else read(p)):
+                with self.assertRaisesRegex(ValueError, "storage_keys checker dependency missing"):
+                    sc.adoption.source_profile(tree)
