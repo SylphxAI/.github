@@ -222,3 +222,30 @@ Top zero-I/O pure-Rust module in each consumer app with a real Rust engine, read
 | `SylphxAI/pixzy` | `vault/crates/pixzy-vault-core/src/dedup/candidates.rs` | 131 | `link_perceptual`, 256-bit `pdq::Hash` (`[u32; 8]`) pigeonhole banding, burst-window two-pointer union-find (`root`/`unite`) | Zero-I/O, zero-float integer banding & union-find core. Stage A proves the pigeonhole recall theorem (Hamming distance `<= strict` guarantees band collision across `count = max(strict + 1, 8)` bands); Stage B fuzzes `link_perceptual` across 10,000+ hash/timestamp batches. Prune repetitive clustering matrix cases in `dedup/tests.rs` (6 tests) + inline test (1) -> keep 3–5 examples + E2E/recovery boundary tests. |
 | `SylphxAI/tryit` | `crates/puzzled-core/src/capabilities/puzzle_play/domain/wordle_eval.rs` | 370 | `LetterStatus`, `evaluate_guess`, `is_winning_guess`, `is_perfect_game`, `format_score_display`, `compare_for_percentile`, `validate_and_score` | Zero-I/O, zero-float anti-cheat evaluator with duplicate-letter multiset conservation, claim validation, and percentile total-order invariants. Prune redundant combinatorial cases among 13 inline tests -> keep 3–5 examples + server/DB/E2E tests. *(Runner-up: `scoring.rs`, 314 LOC, 9 inline tests.)* |
 | `SylphxAI/luzzy` | `crates/luzzy-core/src/coach/stream_gate.rs` | 339 | `Gated`, `StreamGate::new`, `push`, `finish` | Safety-critical, zero-I/O, zero-float streaming prefix automaton guaranteeing `crisis::SAFETY_SENTINEL` never leaks across arbitrary chunk splits and clean text passes through unchanged (`<=9` byte tail holdback). Prune chunk-split matrix tests among 11 inline tests -> keep 3–5 examples + `*_postgres.rs` boundary tests. *(Runner-up: `streak.rs`, 343 LOC, 15 inline tests.)* |
+
+### Manual art and store delivery (opt-in)
+
+Declare the exact class in `[ci].classes`. The repository, filename and SHA-256 of
+reviewed workflow text must match central policy. Even script, input, action or
+comment changes need a new review. No push, PR, workflow calls, permission
+expansion or continue-on-error. Existing workflows are **not** approved as-is.
+
+- **art-generation** — Cubeage/brand: concept-frames.yml and store-art.yml
+  (source a80acc554917757418b606d301a512ab5a54a90d, remove the soft-fail
+  upload line from each). Manual generation with contents read only.
+- **store-delivery** — Cubeage/fun-mahjong-keel: play-track.yml (Google Play,
+  google-play environment, job OIDC for receipt storage) and release-ios.yml
+  (ASC, app-store-connect environment). Dispatch only; require protected main
+  and configure environment branch restrictions and reviewers before adoption.
+  Starting with blobs a6851c5567ee70b7f5de67d6467583469ef9c690 and
+  c5ccffcdd0ea5eef110fc0a0e339e7623835fbb6 respectively, remove the soft-fail
+  upload line, pin run-store to 8a12a51cba9de9703f9b328256d6dbd94dcc1217,
+  and insert these job keys immediately before runs-on (substitute the environment):
+
+  ~~~yaml
+      if: github.ref == 'refs/heads/main' && github.ref_protected
+      environment: google-play
+  ~~~
+
+These classes do not authorize mixed-trigger builds, device capture or private
+registry publishing. Core formal registration does not enable enforcement.
