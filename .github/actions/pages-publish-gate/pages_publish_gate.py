@@ -6,7 +6,8 @@ Publish a commit only when it is ahead of the commit the preview serves.
   served sha missing, 404/410, or not a sha   publish  (nothing to protect)
   ahead                                       publish
   identical, behind                          skip
-  diverged, served read or compare failed    fail closed (exit 1)
+  diverged                                   check for equivalent Git trees
+  no tree match, read or compare failed      fail closed (exit 1)
 
 The token is read from GATE_TOKEN, never from an argument. Invalid invocation exits 2.
 """
@@ -74,7 +75,7 @@ def served_from_body(body: str, key: str) -> str:
     return value if SHA.match(value) else ""
 
 
-def decide(run_sha: str, served: str, compare) -> tuple[bool, str]:
+def decide(run_sha: str, served: str, compare, resolve_divergence=None) -> tuple[bool, str]:
     """(publish, reason). `compare(served, run_sha)` returns the compare API status or raises ReadError."""
     if not served:
         return True, "nothing served"
@@ -84,8 +85,63 @@ def decide(run_sha: str, served: str, compare) -> tuple[bool, str]:
     if status in ("identical", "behind"):
         return False, f"{status}: the preview serves {served}"
     if status == "diverged":
+        if resolve_divergence is not None:
+            return resolve_divergence(served, run_sha)
         raise ReadError("the commits diverged; the run is not ahead of the served commit")
     raise ReadError("compare did not establish ancestry")
+
+
+def commit_tree(record: dict) -> tuple[str, str]:
+    """Only complete object IDs can establish tree equivalence."""
+    try:
+        sha = record["sha"]
+        tree = record["commit"]["tree"]["sha"]
+        if FULL_SHA.fullmatch(sha) and FULL_SHA.fullmatch(tree):
+            return sha, tree
+    except (KeyError, TypeError) as err:
+        raise ReadError("missing or invalid commit or tree SHA") from err
+    raise ReadError("missing or invalid commit or tree SHA")
+
+
+def github_divergence(repository: str, token: str):
+    def fetch(path: str):
+        code, body = http_get(
+            f"{API}/repos/{repository}/commits{path}",
+            {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+            max_bytes=COMPARE_MAX_BYTES,
+        )
+        if code != 200:
+            raise ReadError(f"commit lookup answered HTTP {code}")
+        try:
+            return json.loads(body)
+        except ValueError as err:
+            raise ReadError("commit lookup returned invalid JSON") from err
+
+    def tree_at(ref: str) -> str:
+        sha, tree = commit_tree(fetch(f"/{ref}"))
+        if not sha.startswith(ref):  # Served metadata may abbreviate a commit.
+            raise ReadError("commit lookup returned a different SHA")
+        return tree
+
+    def resolve(served: str, run_sha: str) -> tuple[bool, str]:
+        served_tree = tree_at(served)
+        if tree_at(run_sha) == served_tree:
+            return False, f"diverged: already serving tree {served_tree}"
+
+        # GitHub lists commits reachable from this immutable SHA, including the head.
+        for page in range(1, 6):
+            history = fetch(f"?sha={run_sha}&per_page=100&page={page}")
+            if not isinstance(history, list) or len(history) > 100:
+                raise ReadError("invalid commit history page")
+            for record in history:
+                sha, tree = commit_tree(record)
+                if sha != run_sha and tree == served_tree:
+                    return True, f"diverged: ancestor {sha} matches served tree {tree}"
+            if len(history) < 100:
+                break
+        raise ReadError("the commits diverged; no matching ancestor tree found")
+
+    return resolve
 
 
 def github_compare(repository: str, token: str):
@@ -179,13 +235,16 @@ def main(argv: list[str] | None = None, compare=None) -> int:
     if problem:
         return refuse(problem, "")
 
+    resolve_divergence = None
     if compare is None:
         if not args.repository:
             print("::error::repository is required", file=sys.stderr)
             return 2
-        compare = github_compare(args.repository, os.environ.get("GATE_TOKEN", ""))
+        token = os.environ.get("GATE_TOKEN", "")
+        compare = github_compare(args.repository, token)
+        resolve_divergence = github_divergence(args.repository, token)
     try:
-        publish, reason = decide(run_sha, served, compare)
+        publish, reason = decide(run_sha, served, compare, resolve_divergence)
     except ReadError as err:
         return refuse(f"could not compare {run_sha} with {served} ({err})", served)
     emit(publish, reason, served)
