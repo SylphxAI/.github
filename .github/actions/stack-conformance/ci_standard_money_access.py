@@ -3,7 +3,7 @@ import re
 
 APPLY = 'money-catalogue-apply'
 VERIFY = 'money-access-verify'
-_ACTION = re.compile(r'SylphxAI/.github/.github/actions/(money-catalogue-apply|money-access-verify)@[0-9a-f]{40}')
+_ACTION = re.compile(r'SylphxAI/\.github/\.github/actions/(money-catalogue-apply|money-access-verify)@[0-9a-f]{40}')
 _CHECKOUT = re.compile(r'actions/checkout@[0-9a-f]{40}')
 _PREFIX = r'[a-z0-9][a-z0-9-]{0,62}'
 _ENV = re.compile(r'(orgs/org_[a-z0-9]+/projects/prj_[a-z0-9]+)/envs/env_[a-z0-9]+')
