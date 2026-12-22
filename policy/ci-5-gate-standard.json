@@ -76,6 +76,10 @@
       "id-token": "write"
     }
   },
+  "money_access_refusal_policy": {
+    "manifest_key": "money_access_refusal_workflows",
+    "allowed_name_patterns": ["^money-access-refusal\\.yml$"]
+  },
   "money_catalogue_policy": {
     "manifest_key": "money_catalogue_workflows",
     "allowed_name_patterns": [

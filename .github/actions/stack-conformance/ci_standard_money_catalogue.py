@@ -17,6 +17,10 @@ _ip_spec = importlib.util.spec_from_file_location("ci_std_ip_for_mc", _IP_PATH)
 _IP = importlib.util.module_from_spec(_ip_spec)
 _ip_spec.loader.exec_module(_IP)
 
+_access_spec = importlib.util.spec_from_file_location("ci_std_access", _IP_PATH.with_name("ci_standard_money_access.py"))
+_ACCESS = importlib.util.module_from_spec(_access_spec)
+_access_spec.loader.exec_module(_ACCESS)
+
 RULE_WORKFLOW = _IP.RULE_WORKFLOW
 _row = _IP._row
 
@@ -174,12 +178,20 @@ def _policy_or_error(policy: dict, path: str) -> tuple[dict | None, list[dict]]:
 
 
 def validate_money_catalogue_names(ci_cfg: dict, policy: dict) -> tuple[list[str], list[dict]]:
-    pol = policy.get("money_catalogue_policy")
-    if not isinstance(pol, dict) or not pol:
-        if "money_catalogue_workflows" in ci_cfg:
-            return [], [_row("sylphx.toml", "Policy is missing required 'money_catalogue_policy' configuration (fail closed).")]
+    return _validate_names(ci_cfg, policy, "money_catalogue", "money-catalogue.yml")
+
+
+def validate_refusal_names(ci_cfg, policy):
+    return _validate_names(ci_cfg, policy, "money_access_refusal", "money-access-refusal.yml")
+
+
+def _validate_names(ci_cfg, policy, kind, filename):
+    key = kind + "_workflows"
+    if key not in ci_cfg:
         return [], []
-    key = pol.get("manifest_key", "money_catalogue_workflows")
+    pol = policy.get(kind + "_policy")
+    if not isinstance(pol, dict) or pol.get("manifest_key") != key:
+        return [], [_row("sylphx.toml", f"Policy is missing required '{kind}_policy' configuration (fail closed).")]
     raw = ci_cfg.get(key)
     if raw is None:
         return [], []
@@ -187,14 +199,14 @@ def validate_money_catalogue_names(ci_cfg: dict, policy: dict) -> tuple[list[str
         return [], [_row("sylphx.toml", f"[ci] {key} must be a list of workflow filenames.")]
     raw_pats = pol.get("allowed_name_patterns")
     if not isinstance(raw_pats, list) or not raw_pats:
-        return [], [_row("sylphx.toml", "Policy money_catalogue_policy is missing 'allowed_name_patterns' (fail closed).")]
+        return [], [_row("sylphx.toml", f"Policy {kind}_policy is missing 'allowed_name_patterns' (fail closed).")]
     pats = [re.compile(p) for p in raw_pats]
     valid, seen, errors = [], set(), []
     for item in raw:
         if not isinstance(item, str) or not item.strip() or item != item.strip():
             errors.append(_row("sylphx.toml", f"[ci] {key} entry {item!r} must be a non-empty trimmed filename."))
         elif "/" in item or "\\" in item or ".." in item or not any(p.fullmatch(item) for p in pats):
-            errors.append(_row("sylphx.toml", f"Money catalogue workflow {item!r} violates allowed filename pattern (money-catalogue.yml)."))
+            errors.append(_row("sylphx.toml", f"Money workflow {item!r} violates allowed filename pattern ({filename})."))
         elif item in seen:
             errors.append(_row("sylphx.toml", f"Duplicate entry '{item}' in [ci] {key}."))
         else:
@@ -220,7 +232,36 @@ def _check_oidc_action_step(step: dict, jid: str, idx: int, path: str, actions: 
     return hits
 
 
-def check_money_catalogue_workflow(path: str, text: str, policy: dict) -> list[dict]:
+def check_refusal_workflow(path, text, policy, *, bindings=None):
+    try:
+        doc = yaml.load(text, Loader=_StrictYaml12Loader)
+    except yaml.YAMLError as exc:
+        return [_row(path, f"Invalid or disallowed YAML: {exc}")]
+    if (not isinstance(doc, dict) or set(doc) - {"name", "on", "permissions", "jobs"}
+            or doc.get("on") not in ("workflow_dispatch", {"workflow_dispatch": None}, {"workflow_dispatch": {}})):
+        return [_row(path, "Money Access refusals require workflow_dispatch only and no workflow overrides.")]
+    jobs = doc.get("jobs")
+    if not isinstance(jobs, dict) or set(jobs) != {"verify"} or not isinstance(jobs["verify"], dict):
+        return [_row(path, "Expected only a verify job.")]
+    job = jobs["verify"]
+    top = doc.get("permissions")
+    perms = job.get("permissions", top)
+    allowed = {"contents": "read", "id-token": "write"}
+    if top not in ({}, {"contents": "read"}, {"id-token": "write"}, allowed) or perms not in ({"id-token": "write"}, allowed):
+        return [_row(path, "Verify requires only id-token: write and optional contents: read.")]
+    terms = {_norm_term(t) for t in _split_top_and(job.get("if"))}
+    guard = "github.ref == 'refs/heads/main'"
+    if guard not in terms or terms - {guard, "github.event_name == 'workflow_dispatch'", "github.event.repository.visibility == 'public'"}:
+        return [_row(path, "Verify must guard github.ref == 'refs/heads/main'.")]
+    pair = _ACCESS.bindings(job, refusal=True)
+    if not pair:
+        return [_row(path, "Expected pinned verify only, EXPECT_REFUSAL=true and reciprocal preview/production bindings.")]
+    if bindings is not None:
+        bindings.add(pair)
+    return []
+
+
+def check_money_catalogue_workflow(path: str, text: str, policy: dict, *, bindings=None) -> list[dict]:
     pol, pol_errs = _policy_or_error(policy, path)
     if pol is None:
         return pol_errs
@@ -270,6 +311,7 @@ def check_money_catalogue_workflow(path: str, text: str, policy: dict) -> list[d
     if not isinstance(raw_jobs, dict) or not raw_jobs:
         return hits + [_row(path, f"{path} must declare a non-empty top-level 'jobs' mapping.")]
 
+    pairs, applies = set(), {}
     saw_apply = False
     for jid, job in raw_jobs.items():
         if not isinstance(jid, str) or not isinstance(job, dict):
@@ -296,6 +338,13 @@ def check_money_catalogue_workflow(path: str, text: str, policy: dict) -> list[d
         job_if = job.get("if")
         terms = _split_top_and(job_if)
         if has_oidc:
+            if "strategy" in job:
+                pair = _ACCESS.bindings(job, refusal=False)
+                if not pair or not _is_dispatch_guard(terms) or not _is_ref_guard(terms, {"refs/heads/main"}):
+                    hits.append(_row(path, f"disallowed key(s): strategy outside Money verify matrix, bindings or dispatch/main guard in '{jid}'."))
+                else:
+                    pairs.add(pair)
+                continue
             if extra_jk := sorted(set(job) - _ALLOWED_OIDC_JOB_KEYS):
                 hits.append(_row(path, f"OIDC job '{jid}' has disallowed key(s): {', '.join(extra_jk)}."))
             env = job.get("env")
@@ -320,13 +369,23 @@ def check_money_catalogue_workflow(path: str, text: str, policy: dict) -> list[d
         for idx, step in enumerate(steps, 1):
             if (scoe := step.get("continue-on-error")) is not None and scoe is not False:
                 hits.append(_row(path, f"Job '{jid}' step #{idx} must not set continue-on-error ({scoe!r})."))
+            shared = _ACCESS.action(step)
+            if not has_oidc and (shared or "money-catalogue-apply@" in str(step.get("uses")) or "money-access-verify@" in str(step.get("uses"))):
+                if not shared or set(step) - {"name", "uses", "with"} or step.get("with") != {"test-only": "true"}:
+                    hits.append(_row(path, f"Job '{jid}' requires pinned offline Money calls with test-only: 'true'."))
             if has_oidc:
                 if extra_sk := sorted(set(step) - _ALLOWED_OIDC_STEP_KEYS):
                     hits.append(_row(path, f"OIDC job '{jid}' step #{idx} has disallowed key(s): {', '.join(extra_sk)}."))
                 if "uses" in step and "run" in step:
                     hits.append(_row(path, f"OIDC job '{jid}' step #{idx} must not mix 'uses' and 'run'."))
                 elif "uses" in step:
-                    hits.extend(_check_oidc_action_step(step, jid, idx, path, allowed_actions))
+                    if shared:
+                        if "with" in step:
+                            hits.append(_row(path, f"Protected Money action in '{jid}' must not override inputs."))
+                        has_apply |= shared == _ACCESS.APPLY
+                        has_verify |= shared == _ACCESS.VERIFY
+                    else:
+                        hits.extend(_check_oidc_action_step(step, jid, idx, path, allowed_actions))
                 elif "run" in step:
                     cmd = step["run"].strip() if isinstance(step["run"], str) else ""
                     if apply_re.fullmatch(cmd):
@@ -345,6 +404,15 @@ def check_money_catalogue_workflow(path: str, text: str, policy: dict) -> list[d
                 hits.append(_row(path, f"Money catalogue apply job '{jid}' must set env.ACCESS_NAME matching '*-money-catalogue-(staging|preview|production)'."))
             elif job_if is not False and _is_ref_guard(terms, allowed_refs):
                 saw_apply = True
+                applies[jid] = env["ACCESS_NAME"]
+
+    if pairs:
+        prefix = next(iter(pairs))[0]
+        expected = {stage: f"{prefix}-money-catalogue-{stage}" for stage in ("preview", "production")}
+        if len(pairs) != 1 or applies != expected:
+            hits.append(_row(path, "Money apply jobs must match preview/production verification bindings."))
+        if bindings is not None:
+            bindings.update(pairs)
 
     if not saw_apply:
         hits.append(_row(path, f"{path} must invoke scripts/money-catalogue-apply.sh in at least one active protected OIDC job."))
