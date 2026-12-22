@@ -218,7 +218,9 @@ they never become proof that a failed test passed.
   untouched for missing or corrupt parts. Partial immutable part collisions
   fail before a manifest is committed. A put treats a write the gateway accepted
   but dropped (`x-build-cache: dropped`, its store was down) as a failure and
-  reads the entry back with `HEAD` before it succeeds.
+  checks cache entries with `HEAD`. For explicit retention it fetches each
+  accepted piece and the root with `GET`, verifies the SHA256 header and
+  compares the body to the submitted bytes before accepting the receipt.
 - Only HTTP 404 indicates a missing entry or part. A transport failure (even
   after HTTP 200 headers arrive) or an HTTP 503 sets `unavailable=true` rather
   than reporting a miss. `required: "false"` warns instead of failing the step.

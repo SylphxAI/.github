@@ -476,7 +476,15 @@ if [ "$MODE" = put ]; then
     [ -n "$stored" ] || fail "could not store the bundle ($reason)"
     # The PUT has already been accepted. Recheck its receipt with the same
     # bounded read policy as GET; never send the accepted upload again.
-    request_entry HEAD /dev/null "reading back the accepted bundle" -I
+    if [ -n "$retention_days" ]; then
+      request_entry GET "$work/readback" "reading back the retained bundle" --max-filesize "$(file_bytes "$payload")"
+      if [ "$code" = 200 ]; then
+        verify_download "$work/readback" || fail "retained readback failed SHA256 verification"
+        cmp -s "$payload" "$work/readback" || fail "retained readback differs from the submitted bytes"
+      fi
+    else
+      request_entry HEAD /dev/null "reading back the accepted bundle" -I
+    fi
     [ "$code" = 200 ] || fail "the stored bundle does not read back (HTTP $code)"
     local receipt until
     receipt="$(retention_receipt)" || fail "the gateway did not confirm retention-days=$retention_days"
@@ -487,7 +495,10 @@ if [ "$MODE" = put ]; then
       elif [ -n "${earliest_part_until:-}" ] && [ "$until" -gt "$earliest_part_until" ]; then
         fail "the bundle would outlive a part; retention was not established"
       fi
-      if [ "${is_part:-false}" != true ]; then echo "$receipt" >> "$out"; fi
+      if [ "${is_part:-false}" != true ]; then
+        echo "$receipt" >> "$out"
+        echo "run-store put $NAME: SHA256 and bytes verified ($parts parts, $receipt)"
+      fi
     fi
   }
   if [ "$parts" -gt 0 ]; then

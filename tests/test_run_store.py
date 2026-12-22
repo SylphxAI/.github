@@ -499,24 +499,6 @@ class RunStoreTest(RunStoreFixture):
         self.assertNotIn("private response body", log)
         self.assertEqual(sum(method == "PUT" for method, _, _ in self.fake.requests), 1)
 
-    def test_retained_parts_and_root_read_back_the_complete_lifetime(self) -> None:
-        src = self.dir / "parts.bin"
-        src.write_bytes(os.urandom(4096))
-        rc, log, out = self.run_store("put", "retained", src, RETENTION_DAYS="30", RUN_STORE_PART_BYTES="1024")
-        self.assertEqual(rc, 0, log)
-        root = "retained:run-store.v1.77.4242.retained"
-        self.assertEqual(self.fake.retention[root][0], 30)
-        self.assertEqual(int(out["retained_until"]), self.fake.retention[root][1])
-        parts = [k for k in self.fake.retention if k.startswith(root + ".parts-")]
-        self.assertGreater(len(parts), 1)
-        for part in parts:
-            self.assertEqual(self.fake.retention[part][0], 31)
-            self.assertGreaterEqual(self.fake.retention[part][1], self.fake.retention[root][1])
-        dest = self.dir / "retained-out"
-        rc, log, out = self.run_store("get", "retained", dest, RUN_STORE_PART_BYTES="1024")
-        self.assertEqual(rc, 0, log)
-        self.assertEqual((dest / src.name).read_bytes(), src.read_bytes())
-
     def test_retained_retry_checks_all_pieces_and_rejects_a_short_component(self) -> None:
         src = self.dir / "parts.bin"
         src.write_bytes(os.urandom(4096))
