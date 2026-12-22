@@ -21,6 +21,7 @@ def _load(name: str, filename: str):
 _IP = _load("ci_std_ip_reg", "ci_standard_image_publish.py")
 _MC = _load("ci_std_mc_reg", "ci_standard_money_catalogue.py")
 _RC = _load("ci_std_rc_reg", "ci_standard_rust_check.py")
+_AMO = _load("ci_std_amo_reg", "ci_standard_amo_metadata.py")
 _IX = _load("ci_std_ix_reg", "ci_standard_indexnow.py")
 
 RULE_WORKFLOW = "ci-standard-no-adhoc-workflow"
@@ -34,6 +35,7 @@ ALLOWLIST_SPECS = (
     ("money_catalogue_policy", "money_catalogue_workflows", "money catalogue", _MC.validate_money_catalogue_names, _MC.check_money_catalogue_workflow),
     ("money_access_refusal_policy", "money_access_refusal_workflows", "Money Access refusal", _MC.validate_refusal_names, _MC.check_refusal_workflow),
     ("rust_check_policy", "rust_check_workflows", "rust check", _RC.validate_rust_check_names, _RC.check_rust_check_workflow),
+    ("amo_metadata_policy", "amo_metadata_workflows", "AMO metadata", _AMO.validate_amo_metadata_names, _AMO.check_amo_metadata_workflow),
     ("indexnow_policy", "indexnow_workflows", "indexnow", _IX.validate_indexnow_names, _IX.check_indexnow_workflow),
 )
 
