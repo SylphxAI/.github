@@ -234,6 +234,7 @@ _architecture_spec.loader.exec_module(architecture)
 
 ssr_flash = architecture.source_scope.load_sibling("ssr_flash")
 web_ratchets = architecture.source_scope.load_sibling("web_ratchets")
+storage_keys = architecture.source_scope.load_sibling("storage_keys")
 platform_ratchets = architecture.source_scope.load_sibling("platform_ratchets")
 
 model_pins = architecture.source_scope.load_sibling("model_pins")
@@ -1531,24 +1532,20 @@ def cmd_check(args) -> int:
         head_force_adopted = no_force_push.BASELINE_MARKER in head_lines
         head_force_baseline = {line for line in head_baseline or () if line.startswith("force-push ")}
         head_baseline = None if head_baseline is None else head_baseline - head_architecture_baseline - head_model_baseline - head_force_baseline
-        errors = []
-        notices = []
-        pin_errors = adoption.sha_pin_errors(head, args.repository)
-        errors.extend(pin_errors)
+        errors, notices = [], []
+        errors.extend(pin_errors := adoption.sha_pin_errors(head, args.repository))
 
         def legacy_decide(found, current, old, *, previous=None):
             return decide(found, current, old, previous=previous, notice=notices.append,
                           allow_convergence_seed=adoption.STACK_CONVERGENCE_RULE in introduced,
                           repository=args.repository)
 
-        base_baseline = None
+        base_baseline = base_text = None
         base_architecture_baseline = set()
-        base_architecture_adopted = False
+        base_architecture_adopted = base_model_adopted = False
         base_model_baseline = set()
-        base_model_adopted = False
         base_force_baseline = set()
         base_force_adopted = False
-        base_text = None
         if args.base:
             progress("reading the base Git tree")
             if not has_rev(args.repo, args.base):
@@ -1556,10 +1553,13 @@ def cmd_check(args) -> int:
                               refs=(args.base,), failure="base commit is unavailable: fetch failed for " + args.base)
             if not has_rev(args.repo, args.base):
                 raise SystemExit("base commit is unavailable; check did not review the change")
-            _, diff_paths = changed_diff_paths(args.repo, args.base, args.head, args.repository)
+            paths, diff_paths = changed_diff_paths(args.repo, args.base, args.head, args.repository)
+            if args.repository.lower() in storage_keys.STORAGE_REPOS:
+                diff_paths.update(paths)
             if diff_paths:
                 head._prefetch(diff_paths, link_oids=head._link_oids(diff_paths))
             base_tree = Tree(args.repo, args.base, progress=reads, blob_cache=blob_cache, extra_paths=diff_paths)
+            errors.extend(storage_keys.storage_errors(base_tree, head, args.repository))
             base_text = read_baseline(base_tree, args.baseline)
             base_lines = (base_text or "").splitlines()
             base_baseline = parse_baseline(base_text)

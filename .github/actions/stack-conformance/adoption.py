@@ -134,7 +134,7 @@ def source_profile(tree):
     for name in ("deployment_ratchets", "ssr_flash"):
         if name in architecture or name in stack:
             line_sources[name] = bind(PREFIX + name + ".py", ast.parse, required="line ratchet checker dependency missing")
-    for name in ("web_ratchets", "platform_ratchets"):
+    for name in ("web_ratchets", "platform_ratchets", "storage_keys"):
         if name in stack:
             missing = name + " checker dependency missing"
             bind(PREFIX + "source_scope.py", ast.parse, required=missing)
