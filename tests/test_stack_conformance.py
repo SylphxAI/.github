@@ -580,6 +580,30 @@ class GitTest(unittest.TestCase):
                           "--repository", repository, "--shared-source", str(ROOT), "--report", str(pathlib.Path(self.repo) / ".git" / "report.json")])
         return rc, out.getvalue()
 
+    def test_storage_key_ratchet(self):
+        path = "deploy/Config"
+        base = self.commit({path: "CELLD_S3_ACCESS_KEY_ID\n"})
+        clean = self.commit({path: "AWS_WEB_IDENTITY_TOKEN_FILE\n"})
+        head = self.commit({
+            path: "\x00CELLD_S3_ACCESS_KEY_ID\n",
+            "deploy/block.env": "FABRIC_S3_SECRET_ACCESS_KEY\n",
+            "deploy/lfs.yaml": "VCS_LFS_S3_ACCESS_KEY_ID\n",
+            "deploy/backend.rs": "VCS_S3_SECRET_KEY\n",
+            "deploy/job": "AWS_SECRET_ACCESS_KEY=redaction_marker\n",
+            "deploy/registry": "registry.storage.s3.accesskey\n",
+        })
+        for name in ("infra", "sylphx-os", "sylphx-cell", "sylphx-fabric", "sylphx-vcs", "sylphx-data"):
+            repo = "SylphxAI/" + name
+            self.assertEqual([], sc.storage_errors(self.repo, base, clean, repo))
+            errors = sc.storage_errors(self.repo, clean, head, repo)
+            self.assertEqual(6, len(errors))
+            self.assertNotIn("redaction_marker", str(errors))
+        self.assertEqual([], sc.storage_errors(self.repo, clean, head, "other/infra"))
+        rc, output = self.check(clean, head, "SylphxAI/infra")
+        self.assertEqual(1, rc)
+        self.assertIn("new static-storage-key", output)
+        self.assertNotIn("redaction_marker", output)
+
     def test_shadow_instruction_file_allows_lean_root_agents_md_and_rejects_bloated_nested_or_claude(self):
         base = self.commit({"README.md": "Project overview\n"})
         rc, out = self.check(base, self.commit({"AGENTS.md": "# Repo Guide\n" + "- rule\n" * 30}))

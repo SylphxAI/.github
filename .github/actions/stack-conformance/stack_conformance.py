@@ -1442,6 +1442,41 @@ def new_line_findings(head, base, changed, repository=""):
                     yield {"path": path, "line": line, "rule": rule, "reason": reason}
 
 
+STORAGE_REPOS = {"sylphxai/infra", *("sylphxai/sylphx-" + name for name in
+                                      ("cell", "os", "fabric", "data", "vcs"))}
+STORAGE_KEY = re.compile(
+    r"(?:s3|aws|object(?:s|storage)?|storage|r2|b2)[_.-]*"
+    r"(?:access[_.-]*key|secret[_.-]*(?:access[_.-]*)?key|shared[_.-]*credentials[_.-]*file)", re.I)
+
+
+def storage_errors(repo, base, head, repository):
+    """Reject new storage key bindings, including in extensionless deployment files."""
+    if repository.lower() not in STORAGE_REPOS:
+        return []
+    # Ignore neither renames nor binary-classified configuration. Restrict output
+    # to the file header: a matching line may contain credential material.
+    cmd = ["git", "-C", repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+           "--text", "--color=never", "--unified=0", "--dst-prefix=b/", base, head, "--"]
+    errors = []
+    in_hunk = False
+    path = None
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE) as diff:
+        for line in diff.stdout:
+            if line.startswith(b"diff --git "):
+                in_hunk = False
+                path = None
+            elif not in_hunk and line.startswith(b"+++ "):
+                path = line[4:].rstrip().decode(errors="replace")
+            elif line.startswith(b"@@ "):
+                in_hunk = True
+            elif in_hunk and path and line.startswith(b"+") and STORAGE_KEY.search(line.decode(errors="replace")):
+                errors.append(f"new static-storage-key in {path!r}: use workload identity")
+                path = None
+        if diff.wait():
+            raise SystemExit("storage key comparison failed")
+    return errors
+
+
 def changed_diff_paths(repo, base, head, repository=""):
     """Classify changed paths via blob-free tree diff into (all_paths, diff_paths)."""
     paths = [p for p in git(repo, "diff", "--name-only", "--no-renames", "-z", base, head, "--").split("\0") if p]
@@ -1556,6 +1591,7 @@ def cmd_check(args) -> int:
                               refs=(args.base,), failure="base commit is unavailable: fetch failed for " + args.base)
             if not has_rev(args.repo, args.base):
                 raise SystemExit("base commit is unavailable; check did not review the change")
+            errors.extend(storage_errors(args.repo, args.base, args.head, args.repository))
             _, diff_paths = changed_diff_paths(args.repo, args.base, args.head, args.repository)
             if diff_paths:
                 head._prefetch(diff_paths, link_oids=head._link_oids(diff_paths))
