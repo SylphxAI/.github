@@ -167,3 +167,27 @@ class FormalDifferentialStandardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProductionProofFloor(unittest.TestCase):
+    def test_no_manifest_downgrade(self):
+        fields = ['formal_oracle = "formal/kernel/Main.lean"',
+                  'formal_differential_test = "crates/engine/tests/diff_oracle.rs"',
+                  'formal_kani = "src/kani.rs"']
+        tree = _lean_tree("\n".join(fields), {"src/kani.rs": ""})
+        repos = CS.load_policy()["rollout"]["production_proof_repos"]
+        self.assertEqual(len(set(repos)), 10)
+        for repo in repos:
+            for mode in ("enforce", "staged"):
+                def check(files):
+                    return CS._evaluate(_MemTree(files), None, set(files), set(), set(),
+                                        repository=repo.lower(), mode_override=mode)
+                with self.subTest(repository=repo, mode=mode):
+                    self.assertEqual(check(tree), [])
+                    for field in fields + ['formal = "lean4"']:
+                        bad = dict(tree)
+                        bad["sylphx.toml"] = bad["sylphx.toml"].replace(field, "")
+                        self.assertTrue(check(bad))
+                    for path in ("sylphx.toml", "src/kani.rs", "formal/kernel/Main.lean",
+                                 "crates/engine/tests/diff_oracle.rs"):
+                        self.assertTrue(check({k: v for k, v in tree.items() if k != path}))

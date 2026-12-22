@@ -324,6 +324,16 @@ def _evaluate(head, base, current, previous, changed, *, repository: str = "", m
     ignore_reg, reg_errors = _parse_ignore_registry(head, current, policy, now)
     hits: list[dict] = [*cfg_errors, *mode_errors, *reg_errors]
 
+    # Stage workflow migration independently from the production proof floor.
+    production = repository.casefold() in {r.casefold() for r in policy["rollout"]["production_proof_repos"]}
+    if production:
+        if ci_cfg.get("formal") != "lean4":
+            hits.append(_row("sylphx.toml", RULE_FORMAL, 'Production proofs require [ci] formal = "lean4".'))
+        for key in ("formal_oracle", "formal_differential_test", "formal_kani"):
+            if key not in ci_cfg:
+                hits.append(_row("sylphx.toml", RULE_FORMAL, f"Missing mandatory production proof [ci] {key}."))
+        hits.extend(_scan_formal_manifest(ci_cfg, current, True))
+
     head_wfs = _workflow_entries(current)
     base_wfs = set(_workflow_entries(previous)) if base is not None else set()
     if mode in {"enforce", "org_control"}:
@@ -345,8 +355,9 @@ def _evaluate(head, base, current, previous, changed, *, repository: str = "", m
         else:
             head._prefetch([".github/workflows/ci.yml"])
             hits.extend(_check_ci_yml_structure(head.read(".github/workflows/ci.yml", encoding_errors="replace") or "", policy))
-        hits.extend(_scan_formal_manifest(ci_cfg, current, formal_required))
-    elif mode == "staged" and any(k in ci_cfg for k in ("formal_oracle", "formal_differential_test", "formal_kani")):
+        if not production:
+            hits.extend(_scan_formal_manifest(ci_cfg, current, formal_required))
+    elif not production and mode == "staged" and any(k in ci_cfg for k in ("formal_oracle", "formal_differential_test", "formal_kani")):
         hits.extend(_check_formal_bridge_manifest(ci_cfg, current, _formal_suites(current)))
 
     scan_all = mode == "enforce" and base is None
