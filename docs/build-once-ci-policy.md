@@ -5,13 +5,21 @@
 
 Do not invent alternate ADR filenames (e.g. `ADR-01KYTNAGENTFASTTRUNK01`).
 
-## Internal development
+## GitHub admission (DEC-0019)
 
-Internal agents submit small changes directly to trunk. Verify affected inputs
-against the current base before submission. If another writer advanced trunk,
-reapply the change to the new base and recheck affected inputs. Preserve branch
-protections. Use deterministic evidence for routine internal admission without waiting
-for a PR, human approval or a model review. External contributions keep their PR checks.
+Internal and external changes use pull requests. Where GitHub supports a merge
+queue, require it on the default branch: squash only, zero required approvals,
+no bypass actors. Never push directly to the default branch.
+
+1. Open a small PR. Routine changes need no additional review ceremony. For
+   hard-to-reverse changes, resolve an independent review of the exact diff
+   before marking the draft ready.
+2. Wait for green `ci-ok` on the current PR head and satisfy any other required
+   checks. Enqueue with GraphQL `enqueuePullRequest`, binding `expectedHeadOid`
+   to the checked SHA. If the head changes, check the new revision first.
+3. Require `ci-ok` on the merge group. The queue tests the combined tree
+   against the current base and performs the squash. Verify the resulting
+   commit on the default branch; enqueue success alone is not a merge.
 
 Use one authoritative writer per repository. During a forge migration, confirm
 the last accepted revision and fence the previous writer before admitting writes
@@ -34,7 +42,8 @@ on the new one. Mirror delivery must never start a second build.
 
 **Do not:** disposable production packaging (`next`/`bun` production app build, `cargo build --release` for ship binaries, validation `docker build` thrown away).
 
-Aggregate source verdict: `source-ci/pass`.
+GitHub admission requires the `ci-ok` aggregate. A post-merge source verdict
+such as `source-ci/pass` does not replace it.
 
 ## When CI runs
 
@@ -42,14 +51,14 @@ Aggregate source verdict: `source-ci/pass`.
 | --- | --- |
 | Local / pre-commit | fast affected checks only (p95 &lt; 2 min) |
 | Selected `main` revision | One source CI run and one Platform build in parallel |
-| External PR | presubmit source feedback only |
+| `pull_request` | Presubmit `ci-ok` for the PR head |
+| `merge_group` | Required `ci-ok` for the queue candidate |
 | Scheduled / postsubmit | full matrix, fuzz, deep security, perf, broad E2E — non-blocking |
 
 ## Concurrency
 
 On GitHub, use one stable group per workflow and branch for push events.
-Keep PR feedback separate. This example applies to a source workflow with
-push and pull request triggers.
+Keep PRs and merge groups separate so only a superseded PR run is cancelled.
 
 ```yaml
 on:
@@ -57,6 +66,7 @@ on:
     branches: [main]
   pull_request:
     types: [opened, synchronize, reopened]
+  merge_group:
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -80,10 +90,10 @@ that revision's push, job and linked check. A marker alone proves nothing.
 An empty base means coverage is unknown. Run a full check or leave coverage
 unconfirmed. Advance a cumulative checkpoint only after its own checks pass.
 
-Repositories calling [red-main](../.github/workflows/red-main.yml) inherit
-`merge = "direct"` and `on_red = "revert"`. The handler checks that a confirmed
-failure still applies before attempting a direct revert within its 120-second
-default deadline. An unavailable write path leaves recovery outstanding.
+On a queued branch, submit a revert or repair through the same PR and queue
+checks. The [red-main handler](../.github/workflows/red-main.yml) can attempt
+a direct revert by default, but cannot override branch rules. If the write is
+blocked, recovery remains outstanding until a repair lands and is verified.
 
 ## Platform
 
@@ -103,8 +113,8 @@ acceptance criteria. Other task types supply their own criteria.
 
 ## Template
 
-The [PR starter](../workflow-templates/ci-fast-path.yml) covers presubmit
-feedback. Internal direct pushes need a trunk producer, for example the
+The [CI starter](../workflow-templates/ci-fast-path.yml) covers PRs and merge
+groups. For post-merge verification, see the
 [push trigger in the Rust starter](../workflow-templates/rust-ci.yml).
 Keep a single producer when adapting the [CI template](ci-template.md).
 

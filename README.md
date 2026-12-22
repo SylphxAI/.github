@@ -103,6 +103,8 @@ Current scope, source payloads and the migration constraint are in
 [Enterprise repository rules](docs/enterprise-rulesets.md). Merge queues remain
 repository-level policy.
 
-Use the [fleet delivery policy](docs/build-once-ci-policy.md) for internal changes.
-This repository runs Project control on trunk pushes and keeps a separate
-`pr-metadata` workflow for PRs. Check active branch rules for enforced gates.
+Under the [fleet delivery policy](docs/build-once-ci-policy.md), every change
+here goes through a PR and the squash merge queue. Project control reports
+`ci-ok` on both `pull_request` and `merge_group`, then verifies the landed
+revision on `push` to `main`. PR metadata runs separately.
+Check active branch rules for enforced gates.

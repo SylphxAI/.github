@@ -38,15 +38,15 @@ for deploy and release workflows so bursts cannot starve production.
 
 ## Triggers
 
-Internal changes follow the [direct-trunk policy](build-once-ci-policy.md).
-Keep one formal push workflow for the trunk revision. The PR starter covers
-external contributions and does not provide that push workflow.
-
-PR code CI uses `pull_request: types: [opened, synchronize, reopened]`,
-`merge_group` where the queue is enabled, and explicit `workflow_dispatch`.
+The [fleet delivery policy](build-once-ci-policy.md) uses the same PR checks
+for internal and external changes. On queued branches, wait for green `ci-ok`
+on the PR head before enqueueing. The queue requires another `ci-ok` on the
+combined tree before squash merge. The starter handles `pull_request` (opened,
+synchronize, reopened), `merge_group` and explicit `workflow_dispatch`.
+Keep one separate post-merge producer for the landed revision.
 Do not add a duplicate `push: main` suite. Install the companion
-[`pr-metadata.yml`](../workflow-templates/pr-metadata.yml) and require its
-`pr-metadata` check separately. Its own concurrency group handles PR title/body
+[`pr-metadata.yml`](../workflow-templates/pr-metadata.yml). Keep `pr-metadata` separate from
+`ci-ok` and preserve any existing metadata requirement. Its own concurrency group handles PR title/body
 edits and `ready_for_review` without starting or cancelling code CI. It never
 publishes `ci-ok`; the code workflow retains its exact-head dependencies.
 Base-branch edits dispatch code explicitly after a head/ref check. The dispatch
@@ -67,8 +67,8 @@ workflow never reports, which blocks the merge; a skipped job does report.
 2. Cheap gate - format, lint, typecheck, unit tests - `needs: changes`.
 3. Heavy jobs - release build, e2e, iOS, Android, matrices - `needs: [changes, gate]`, so a lint failure never pays for a build.
 4. `ci-ok`: `if: always() && !cancelled()`, `needs:` every job above, then
-   `needs-pass`. Require it for code alongside the separate `pr-metadata`
-   check. Dependency failures still
+   `needs-pass`. Require `ci-ok` on both PRs and merge groups.
+   Dependency failures still
    produce a red verdict; cancellation of the workflow suppresses its stale
    verdict so the replacement run alone decides the current head. Skipped jobs
    (a docs-only change) count as success; failed/cancelled dependencies fail
