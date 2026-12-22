@@ -40,11 +40,11 @@ class RustCiPostgres(unittest.TestCase):
                                  PGPORT=str(url.port), PGUSER=url.username, PGPASSWORD=url.password),
                     ).strip()
 
-                flags = 'SELECT current_user, rolsuper, rolbypassrls, rolinherit FROM pg_roles WHERE rolname = current_user;'
-                self.assertEqual(query('DATABASE_URL', flags), 'fixture|t|t|t')
-                self.assertEqual(query('TEST_APP_DATABASE_URL', flags), 'fixture_app|f|f|f')
-                self.assertEqual(query('TEST_XT_DATABASE_URL', flags), 'fixture_xt|f|f|f')
-                self.assertEqual(query('TEST_MIGRATOR_DATABASE_URL', flags), 'fixture_migrator|f|f|f')
+                flags = 'SELECT current_user, rolsuper, rolbypassrls, rolinherit, rolcreatedb FROM pg_roles WHERE rolname = current_user;'
+                self.assertEqual(query('DATABASE_URL', flags), 'fixture|t|t|t|t')
+                self.assertEqual(query('TEST_APP_DATABASE_URL', flags), 'fixture_app|f|f|f|f')
+                self.assertEqual(query('TEST_XT_DATABASE_URL', flags), 'fixture_xt|f|f|f|f')
+                self.assertEqual(query('TEST_MIGRATOR_DATABASE_URL', flags), 'fixture_migrator|f|f|f|t')
                 overlap = (
                     "SELECT pg_has_role('fixture_app', 'fixture_xt', 'MEMBER'), "
                     "pg_has_role('fixture_xt', 'fixture_app', 'MEMBER'), "
