@@ -449,5 +449,23 @@ class CiStandardPolicyTests(unittest.TestCase):
         self.assertEqual(errs, [])
 
 
+    def test_profile_opt_in_and_checked_dispatch(self):
+        policy = CS.load_policy()
+        for name, profiles in policy['operational_profiles'].items():
+            repo = next(iter(profiles))
+            declaration = 'broker_publish_workflows = ["mobile-release.yml"]'
+            if name != 'mobile-release.yml':
+                cls = next(k for k, v in policy['optional_class_workflows'].items() if name in v)
+                declaration = f'classes = ["{cls}"]'
+            path = '.github/workflows/' + name
+            files = {path: "permissions: read-all", '.github/workflows/ci.yml': VALID_CI, 'sylphx.toml': '[ci]\nstandard="5-gate"\n'}
+            def reasons():
+                rows = CS.full_tree_findings(_MemTree(files), set(files), repository=repo)
+                return [r['reason'] for r in rows if r['path'] == path]
+            self.assertTrue(any('outside' in x for x in reasons()))
+            files['sylphx.toml'] += declaration + '\n'
+            self.assertTrue(any('top-level permissions' in x for x in reasons()))
+
+
 if __name__ == "__main__":
     unittest.main()

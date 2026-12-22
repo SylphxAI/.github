@@ -11,6 +11,9 @@
     "red-main.yml"
   ],
   "optional_class_workflows": {
+    "hosting": ["deploy.yml"],
+    "mobile_ci": ["mobile.yml", "mobile-build.yml"],
+    "live_canary": ["live-canary.yml"],
     "release": ["release.yml"],
     "pages": ["pages-publish.yml"],
     "npm": [
@@ -20,6 +23,23 @@
       "keel-pin-check.yml",
       "keel-repin.yml"
     ]
+  },
+  "operational_profiles": {
+    "deploy.yml": {
+      "EpiowAI/epiow-desk": "9c03e003ff68ae274163813a7118334fcb97e931156e3130aac69e4530f7d12f"
+    },
+    "mobile.yml": {
+      "EpiowAI/epiow-desk": "97d5a96cb58f9b39819deec35125373bf3ac9fed80678ecc0d01fdc8fea44302"
+    },
+    "mobile-release.yml": {
+      "EpiowAI/epiow-minutes": "db34be52604845555216eb604e8472f59d0f99d0981ebddc8719f6384223b7f3"
+    },
+    "live-canary.yml": {
+      "EpiowAI/epiow": "e72478a0707edd1a7d6b1a6a5f7cf5039e38a2c8307877613fb799bb3eb51349"
+    },
+    "mobile-build.yml": {
+      "EpiowAI/epiow": "23f9f2fc950841e4423fb8ff44e11e3d53a554da13f9fcc3cb418db6ac8cc15d"
+    }
   },
   "image_publish_policy": {
     "manifest_key": "image_publish_workflows",
@@ -39,8 +59,12 @@
   "broker_publish_policy": {
     "manifest_key": "broker_publish_workflows",
     "allowed_name_patterns": [
-      "^publish-sdks\\.yml$"
+      "^publish-sdks\\.yml$",
+      "^mobile-release\\.yml$"
     ],
+    "broker_by_filename": {
+      "mobile-release.yml": "SylphxAI/.github/.github/actions/broker-write-token@3939e643224785d1e4ede6dc6f4736d20c41f699"
+    },
     "required_broker_action": "SylphxAI/.github/.github/actions/broker-write-token@main",
     "allowed_triggers": [
       "workflow_dispatch"

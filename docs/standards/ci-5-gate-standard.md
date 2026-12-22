@@ -227,3 +227,34 @@ Top zero-I/O pure-Rust module in each consumer app with a real Rust engine, read
 | `SylphxAI/pixzy` | `vault/crates/pixzy-vault-core/src/dedup/candidates.rs` | 131 | `link_perceptual`, 256-bit `pdq::Hash` (`[u32; 8]`) pigeonhole banding, burst-window two-pointer union-find (`root`/`unite`) | Zero-I/O, zero-float integer banding & union-find core. Stage A proves the pigeonhole recall theorem (Hamming distance `<= strict` guarantees band collision across `count = max(strict + 1, 8)` bands); Stage B fuzzes `link_perceptual` across 10,000+ hash/timestamp batches. Prune repetitive clustering matrix cases in `dedup/tests.rs` (6 tests) + inline test (1) -> keep 3–5 examples + E2E/recovery boundary tests. |
 | `SylphxAI/tryit` | `crates/puzzled-core/src/capabilities/puzzle_play/domain/wordle_eval.rs` | 370 | `LetterStatus`, `evaluate_guess`, `is_winning_guess`, `is_perfect_game`, `format_score_display`, `compare_for_percentile`, `validate_and_score` | Zero-I/O, zero-float anti-cheat evaluator with duplicate-letter multiset conservation, claim validation, and percentile total-order invariants. Prune redundant combinatorial cases among 13 inline tests -> keep 3–5 examples + server/DB/E2E tests. *(Runner-up: `scoring.rs`, 314 LOC, 9 inline tests.)* |
 | `SylphxAI/luzzy` | `crates/luzzy-core/src/coach/stream_gate.rs` | 339 | `Gated`, `StreamGate::new`, `push`, `finish` | Safety-critical, zero-I/O, zero-float streaming prefix automaton guaranteeing `crisis::SAFETY_SENTINEL` never leaks across arbitrary chunk splits and clean text passes through unchanged (`<=9` byte tail holdback). Prune chunk-split matrix tests among 11 inline tests -> keep 3–5 examples + `*_postgres.rs` boundary tests. *(Runner-up: `streak.rs`, 343 LOC, 15 inline tests.)* |
+
+## Operational workflows are not extra CI gates
+
+Opt in under `[ci].classes`. These are exact filenames, not suffix matches.
+All require explicit `permissions: {}`, main-only jobs, pinned checkout without
+persisted credentials, and job-local contents read. No PR trigger, reusable job,
+YAML anchor, alias, merge key or duplicate key is accepted.
+
+| Declaration | File | Bound operation |
+| --- | --- | --- |
+| hosting | deploy.yml | Successful same-repository Desk CI main push/dispatch, green head SHA; manual main preview only. Only the release step uses the hosting API secret. |
+| mobile_ci | mobile.yml, mobile-build.yml | Main push or main dispatch, one read-only Cargo broker at main per job. Desk has no signing secrets. Core packaging uses scoped Android/iOS signing inputs; iOS build is explicit dispatch only. |
+| live_canary | live-canary.yml | Scheduled/dispatch production probes and summary only. No issue writes, demo allocation, secrets or OIDC. |
+| broker_publish_workflows = ["mobile-release.yml"] (not a class) | mobile-release.yml | Main dispatch, release environment, Android signing only; optional emulator smoke. The broker pin is filename-specific; publish-sdks.yml still requires main. |
+
+Only mobile jobs add id-token write. The broker must request contents read only
+for SylphxAI/cargo-index with the expected trust policy and lane. Separate
+workflow-lint enterprise-ref rules still apply, including legacy-pin checks.
+Do not add a second CI workflow for build checks, or put production config
+changes into a test gate.
+
+The central operational_profiles table binds each repository and filename to
+the entire parsed workflow, including shell, action inputs, runners and secret
+placement. Comments and mapping order are immaterial. A new or changed profile
+requires central review of the consumer diff, including invoked scripts; never
+accept a digest from the consumer manifest. Recompute with profile_digest(text)
+in ci_standard_ops.py after strict YAML validation. Reviewers with consumer
+access can reconstruct the initial profiles from Desk abbccd9, Minutes 268e4ce
+and core 59dffad: move contents read to jobs, expand anchors, use main guards,
+remove Desk PR execution and select the main Cargo lane and github.sha. Replace
+the canary alert step and optional demo input/argument with summary-only probes. Keep Desk CI's name stable for hosting.

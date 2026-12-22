@@ -111,10 +111,17 @@ def resolve_mode_and_allowlist(repository: str, ci_cfg: dict, policy: dict, mode
     )
 
 
-def check_declared_workflows(head, current, ci_cfg: dict, policy: dict, mode: str) -> list[dict]:
+def check_declared_workflows(head, current, ci_cfg: dict, policy: dict, mode: str, *,
+                             repository: str = "", allowed=()) -> list[dict]:
     if mode not in {"enforce", "staged"}:
         return []
     hits: list[dict] = []
+    operational = [f"{WORKFLOW_DIR}{name}" for name in sorted(_IP.OPS.CLASSES.intersection(allowed))
+                   if f"{WORKFLOW_DIR}{name}" in current]
+    if operational:
+        head._prefetch(operational)
+    for wp in operational:
+        hits.extend(_IP.check_operational(wp, head.read(wp, encoding_errors="replace") or "", policy, repository))
     money = {}
     for _, key, label, validator, checker in ALLOWLIST_SPECS:
         names = validator(ci_cfg, policy)[0]
@@ -127,6 +134,8 @@ def check_declared_workflows(head, current, ci_cfg: dict, policy: dict, mode: st
                 hits.append(_row(wp, RULE_WORKFLOW, f"Declared {label} workflow '{wp}' does not exist."))
             else:
                 options = {}
+                if checker is _IP.check_broker_publish_workflow:
+                    options["repository"] = repository
                 if key in {"money_catalogue_workflows", "money_access_refusal_workflows"}:
                     options["bindings"] = money.setdefault(key, set())
                 hits.extend(checker(wp, head.read(wp, encoding_errors="replace") or "", policy, **options))

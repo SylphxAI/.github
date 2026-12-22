@@ -6,9 +6,15 @@ permissions, job keys, and protected-ref guards.
 """
 from __future__ import annotations
 
+import importlib.util
+from pathlib import Path
 import json
 import re
 import yaml
+
+_spec = importlib.util.spec_from_file_location("ci_standard_ops", Path(__file__).with_name("ci_standard_ops.py"))
+OPS = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(OPS)
 
 RULE_WORKFLOW = "ci-standard-no-adhoc-workflow"
 _ATTEST_USES_RE = re.compile(r"actions/attest@[0-9a-f]{40}")
@@ -33,40 +39,7 @@ def _row(path: str, reason: str, line: int = 1) -> dict:
     return {"path": path, "line": line, "rule": RULE_WORKFLOW, "reason": reason}
 
 
-class _StrictSafeLoader(yaml.SafeLoader):
-    """Rejects duplicate mapping keys, anchors, aliases, and merge keys."""
-
-    def compose_node(self, parent, index):
-        if isinstance(self.peek_event(), yaml.AliasEvent):
-            mark = self.peek_event().start_mark
-            raise yaml.YAMLError(f"YAML aliases are forbidden (line {mark.line + 1}).")
-        node = super().compose_node(parent, index)
-        if getattr(self, "_last_anchor", None):
-            raise yaml.YAMLError("YAML anchors are forbidden.")
-        return node
-
-    def compose_document(self):
-        self.anchors = {}
-        return super().compose_document()
-
-    def _no_anchor(self, anchor):
-        if anchor is not None: raise yaml.YAMLError("YAML anchors are forbidden.")
-    def compose_mapping_node(self, anchor): self._no_anchor(anchor); return super().compose_mapping_node(anchor)
-    def compose_sequence_node(self, anchor): self._no_anchor(anchor); return super().compose_sequence_node(anchor)
-    def compose_scalar_node(self, anchor): self._no_anchor(anchor); return super().compose_scalar_node(anchor)
-
-    def construct_mapping(self, node, deep=False):
-        mapping: dict = {}
-        for key_node, value_node in node.value:
-            if key_node.tag == "tag:yaml.org,2002:merge":
-                raise yaml.YAMLError(f"YAML merge key '<<' is forbidden (line {key_node.start_mark.line + 1}).")
-            key = self.construct_object(key_node, deep=deep)
-            if not isinstance(key, (str, int, float, bool, type(None))):
-                raise yaml.YAMLError(f"Unhashable YAML key at line {key_node.start_mark.line + 1}.")
-            if key in mapping:
-                raise yaml.YAMLError(f"Duplicate YAML mapping key {key!r} (line {key_node.start_mark.line + 1}).")
-            mapping[key] = self.construct_object(value_node, deep=deep)
-        return mapping
+_StrictSafeLoader = OPS.StrictSafeLoader
 
 
 def _valid_protected_ref_guard(expr: object) -> bool:
@@ -245,7 +218,7 @@ def validate_broker_publish_names(ci_cfg: dict, policy: dict) -> tuple[list[str]
             errors.append(_row("sylphx.toml", f"[ci] {key} entry {item!r} must be a non-empty trimmed filename."))
             continue
         if "/" in item or "\\" in item or ".." in item or not any(p.fullmatch(item) for p in pats):
-            errors.append(_row("sylphx.toml", f"Broker publish workflow {item!r} violates allowed filename patterns (publish-sdks.yml)."))
+            errors.append(_row("sylphx.toml", f"Broker publish workflow {item!r} violates allowed filename patterns (publish-sdks.yml or mobile-release.yml)."))
             continue
         if item in seen:
             errors.append(_row("sylphx.toml", f"Duplicate entry '{item}' in [ci] {key}."))
@@ -277,7 +250,14 @@ def _is_allowed_perm_map(perms: object, allow: dict[str, str]) -> bool:
     )
 
 
-def check_broker_publish_workflow(path: str, text: str, policy: dict) -> list[dict]:
+def check_operational(path, text, policy, repository):
+    error = OPS.validate(Path(path).name, text, policy, repository, _StrictSafeLoader)
+    return [_row(path, error)] if error else []
+
+
+def check_broker_publish_workflow(path: str, text: str, policy: dict, repository: str = "") -> list[dict]:
+    if Path(path).name == "mobile-release.yml":
+        return check_operational(path, text, policy, repository)
     pol = policy.get("broker_publish_policy", {})
     broker_ref = pol.get("required_broker_action", "SylphxAI/.github/.github/actions/broker-write-token@main")
     allowed_trigs = set(pol.get("allowed_triggers", ["workflow_dispatch"]))
