@@ -464,10 +464,10 @@ def craton_findings(path, text, _added, architecture, root_toml_text=None):
                         continue
                     if _forbidden_dep(pkg):
                         yield _dep_line(text, key), CRATON_RULE, f"Forbidden Layer-0 runtime/I/O/UI/engine dependency '{pkg}' in SylphxAI/craton."
-                    elif crate == CRATON_CORE and pkg.startswith("craton-"):
-                        yield _dep_line(text, key), CRATON_RULE, f"craton-core must have zero internal craton-* dependencies (found '{pkg}')."
-                    elif crate and crate != CRATON_CORE and pkg.startswith("craton-") and pkg != CRATON_CORE:
-                        yield _dep_line(text, key), CRATON_RULE, f"Strict internal DAG violation: '{crate}' may only depend on 'craton-core' (found '{pkg}')."
+                    elif crate and pkg.startswith("craton-"):
+                        owners = architecture.source_scope.load_sibling("craton_dag").OWNERS
+                        if crate == CRATON_CORE or (pkg != CRATON_CORE and pkg not in owners.get(crate, ())):
+                            yield _dep_line(text, key), CRATON_RULE, f"Strict internal DAG violation: '{crate}' cannot depend on '{pkg}'."
     if parts[0] == "crates" and PurePosixPath(path).suffix == ".rs":
         _, code, _ = architecture.source_views(text, ".rs")
         if parts[2:] == ("src", "lib.rs") and not _has_no_std(code):
