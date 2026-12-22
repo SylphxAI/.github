@@ -11,7 +11,7 @@ adding a check alone to a branch that fails it turns that branch red.
 
 | Template | Reusable workflow | Guide |
 | --- | --- | --- |
-| `red-main.yml` | event-driven red-main Direct-Trunk handler | [ci-template.md](../docs/ci-template.md) |
+| `red-main.yml` | red-main recovery handler; direct reverts cannot bypass queue rules | [ci-template.md](../docs/ci-template.md) |
 | `rust-ci.yml` | `rust-ci.yml` (format, clippy and tests on the organization's shared compile cache) | [rust-ci.md](../docs/rust-ci.md) |
 | `rust-check.yml` | `rust-check.yml` | [rust-check.md](../docs/rust-check.md) |
 | `keel-repin.yml` | the `keel-repin` action (repin PR for a Keel title; no reusable workflow) | [keel-repin.md](../docs/keel-repin.md) |

@@ -18,10 +18,12 @@ Knowledge: `org:governance/agents-full`.
 - Work in your own worktree under `/scratch/wt/`, never in a shared clone; no
   `git stash`, no `--no-verify`. The desk is IO-bound, so run only the narrowest
   test locally and leave full runs to CI.
-- Follow the [fleet delivery policy](docs/build-once-ci-policy.md) for internal
-  direct-trunk changes. Check the current base and effective repository rules
-  before landing. Retain external PR gates and any enforced merge queue.
-  Reserve `OrganizationAdmin` break-glass for incident and governance recovery.
+- Follow the [fleet delivery policy](docs/build-once-ci-policy.md). Open a PR
+  for every change, including docs. Wait for green `ci-ok` on its current head,
+  then call GraphQL `enqueuePullRequest` with `expectedHeadOid` set to that SHA.
+  The merge queue requires `ci-ok` again on `merge_group` and squash-merges
+  with zero required approvals. Never push to `main` or bypass the queue.
+  Verify the merged commit and changed files on `main` before closing the task.
 - Before removing or renaming a shared action or workflow, check callers across
   all four organizations: `gh search code "<name>" --owner SylphxAI --owner
   Cubeage --owner EpiowAI --owner OzyrixLtd`.
