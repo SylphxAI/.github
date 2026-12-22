@@ -32,6 +32,7 @@ ALLOWLIST_SPECS = (
     ("broker_publish_policy", "broker_publish_workflows", "broker publish", _IP.validate_broker_publish_names, _IP.check_broker_publish_workflow),
     ("crates_publish_policy", "crates_publish_workflows", "crates publish", _IP.validate_crates_publish_names, _IP.check_crates_publish_workflow),
     ("money_catalogue_policy", "money_catalogue_workflows", "money catalogue", _MC.validate_money_catalogue_names, _MC.check_money_catalogue_workflow),
+    ("money_access_refusal_policy", "money_access_refusal_workflows", "Money Access refusal", _MC.validate_refusal_names, _MC.check_refusal_workflow),
     ("rust_check_policy", "rust_check_workflows", "rust check", _RC.validate_rust_check_names, _RC.check_rust_check_workflow),
     ("indexnow_policy", "indexnow_workflows", "indexnow", _IX.validate_indexnow_names, _IX.check_indexnow_workflow),
 )
@@ -112,7 +113,8 @@ def check_declared_workflows(head, current, ci_cfg: dict, policy: dict, mode: st
     if mode not in {"enforce", "staged"}:
         return []
     hits: list[dict] = []
-    for _, _, label, validator, checker in ALLOWLIST_SPECS:
+    money = {}
+    for _, key, label, validator, checker in ALLOWLIST_SPECS:
         names = validator(ci_cfg, policy)[0]
         if not names:
             continue
@@ -122,5 +124,10 @@ def check_declared_workflows(head, current, ci_cfg: dict, policy: dict, mode: st
             if wp not in current:
                 hits.append(_row(wp, RULE_WORKFLOW, f"Declared {label} workflow '{wp}' does not exist."))
             else:
-                hits.extend(checker(wp, head.read(wp, encoding_errors="replace") or "", policy))
+                options = {}
+                if key in {"money_catalogue_workflows", "money_access_refusal_workflows"}:
+                    options["bindings"] = money.setdefault(key, set())
+                hits.extend(checker(wp, head.read(wp, encoding_errors="replace") or "", policy, **options))
+    if len(money) == 2 and (not all(money.values()) or len(set.union(*money.values())) != 1):
+        hits.append(_row("sylphx.toml", RULE_WORKFLOW, "Money catalogue and refusal bindings must match."))
     return hits
