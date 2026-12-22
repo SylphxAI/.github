@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+from tests.test_ci_standard_formal import production_manifest_fixture
 import unittest
 from test_stack_conformance import GitTest, ROOT, WithoutSources, sc
 
@@ -485,7 +486,7 @@ class PlatformGitTest(unittest.TestCase):
                 self.assertEqual(self.scan(changed, deleted, repository)[2], [])
 
     def test_split_hosts_in_added_csp_and_comments_pass_full_check(self):
-        base = self.commit({"README.md": "Fixture\n"})
+        base = self.commit({**production_manifest_fixture(), "README.md": "Fixture\n"})
         head = self.commit({APP_PATH: '// api.identity.sylphx.com\n'
                            'const headers = {"Content-Security-Policy": "connect-src https://api.events.sylphx.com"};\n'})
         status, output, rows = self.scan(base, head, APP)
@@ -724,7 +725,10 @@ class PlatformGitTest(unittest.TestCase):
 
     def test_hq682_diff_scoped_git_ratchets_across_all_four_orgs(self):
         # Inherited legacy SDKs and silent swallows at base must NEVER fail unrelated edits.
-        base = self.commit({
+        proofs = production_manifest_fixture()
+        proofs.pop(".github/workflows/ci.yml")
+        proofs["sylphx.toml"] = proofs["sylphx.toml"].replace('standard = "5-gate"', "")
+        base = self.commit({**proofs,
             "apps/web-public/package.json": json.dumps({
                 "name": "web-public",
                 "dependencies": {"@sentry/browser": "10.71.0", "@sentry/nextjs": "^10.71.0"},

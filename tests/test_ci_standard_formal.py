@@ -165,8 +165,10 @@ class FormalDifferentialStandardTests(unittest.TestCase):
         self.assertTrue(any(r["rule"] == CS.RULE_FORMAL and "does not exist" in r["reason"] for r in rows), rows)
 
 
-if __name__ == "__main__":
-    unittest.main()
+def production_manifest_fixture():
+    return _lean_tree('formal_oracle = "formal/kernel/Main.lean"\n'
+                      'formal_differential_test = "crates/engine/tests/diff_oracle.rs"\n'
+                      'formal_kani = "src/kani.rs"\n', {"src/kani.rs": ""})
 
 
 class ProductionProofFloor(unittest.TestCase):
@@ -191,3 +193,7 @@ class ProductionProofFloor(unittest.TestCase):
                     for path in ("sylphx.toml", "src/kani.rs", "formal/kernel/Main.lean",
                                  "crates/engine/tests/diff_oracle.rs"):
                         self.assertTrue(check({k: v for k, v in tree.items() if k != path}))
+
+
+if __name__ == "__main__":
+    unittest.main()
