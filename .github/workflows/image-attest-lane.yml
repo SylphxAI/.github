@@ -53,7 +53,7 @@ permissions: {}
 
 jobs:
   attest:
-    runs-on: ${{ inputs.runner-class == 'sylphx-linux-control' && 'sylphx-linux-control' || (inputs.runner-class == 'sylphx-linux-large' && 'sylphx-linux-large' || 'sylphx-linux-standard') }}
+    runs-on: ${{ (inputs.runner-class == 'sylphx-linux-control') && 'sylphx-linux-control' || ((inputs.runner-class == 'sylphx-linux-large') && 'sylphx-linux-large' || ('sylphx-linux-standard')) }}
     timeout-minutes: 5
     permissions:
       contents: read
