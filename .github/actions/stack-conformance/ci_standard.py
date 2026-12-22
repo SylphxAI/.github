@@ -336,6 +336,8 @@ def _evaluate(head, base, current, previous, changed, *, repository: str = "", m
                 hits.append(_row(wf, RULE_WORKFLOW, f"New ad-hoc workflow '{name}' outside approved allowlist; upgrade {policy['standard_id']} in SylphxAI/.github instead."))
 
     hits.extend(_AL.check_declared_workflows(head, current, ci_cfg, policy, mode))
+    if mode in {"enforce", "staged"}:
+        hits.extend(_AL.check_manual_classes(head, current, ci_cfg, policy, repository))
 
     if mode == "enforce":
         if ".github/workflows/ci.yml" not in current:

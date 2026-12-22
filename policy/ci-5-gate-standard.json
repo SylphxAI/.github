@@ -23,6 +23,14 @@
     "keel_consumer": [
       "keel-pin-check.yml",
       "keel-repin.yml"
+    ],
+    "art-generation": [
+      "concept-frames.yml",
+      "store-art.yml"
+    ],
+    "store-delivery": [
+      "play-track.yml",
+      "release-ios.yml"
     ]
   },
   "image_publish_policy": {
@@ -481,7 +489,12 @@
       "SylphxAI/sylphx-os",
       "SylphxAI/sylphx-vcs",
       "SylphxAI/keel",
-      "SylphxAI/craton"
+      "SylphxAI/craton",
+      "Cubeage/tycoon-engine",
+      "Cubeage/hk-mahjong-tycoon",
+      "Cubeage/cubeage-kit",
+      "Cubeage/cubeage-platform",
+      "Cubeage/fun-big2-keel"
     ],
     "staged_repos": {
       "SylphxAI/sylphx": {
@@ -560,6 +573,22 @@
         "formal_required": false,
         "observed_workflow_count": 2,
         "non_standard_entries_to_retire": 1
+      }
+    }
+  },
+  "manual_workflow_pins": {
+    "art-generation": {
+      "repository": "Cubeage/brand",
+      "sha256": {
+        "concept-frames.yml": "b1e92bb92d4787c0e74bd5e2b8d15b1a271fce51df1f1d3c2b7e03c29e38cefb",
+        "store-art.yml": "6c92864f11eb6732c59b9f646d5f02f4734bf43176339379ff2e8a3f4fc0f096"
+      }
+    },
+    "store-delivery": {
+      "repository": "Cubeage/fun-mahjong-keel",
+      "sha256": {
+        "play-track.yml": "f4eda9369e6a831cc929cbd501cc2e6093c063ce9bdf66a23cf4cb3e1dd06653",
+        "release-ios.yml": "e02f1be133e8b0172048155a5f29114af637800e7cee373d41517fdde4f6c1c5"
       }
     }
   }

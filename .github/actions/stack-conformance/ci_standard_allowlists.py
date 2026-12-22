@@ -124,3 +124,71 @@ def check_declared_workflows(head, current, ci_cfg: dict, policy: dict, mode: st
             else:
                 hits.extend(checker(wp, head.read(wp, encoding_errors="replace") or "", policy))
     return hits
+
+
+def check_manual_classes(head, current, ci_cfg, policy, repository):
+    """Require both explicit consumer opt-in and a central, repo-bound content pin."""
+    import hashlib
+    import yaml
+
+    hits = []
+    classes = ci_cfg.get("classes", [])
+    for cls in ("art-generation", "store-delivery"):
+        names = policy["optional_class_workflows"][cls]
+        pins = policy["manual_workflow_pins"][cls]
+        declared = isinstance(classes, list) and cls in classes
+        if declared and repository.lower() != pins["repository"].lower():
+            hits.append(_row("sylphx.toml", RULE_WORKFLOW, f"{cls} not approved for this repository."))
+        paths = {WORKFLOW_DIR + name: name for name in names if WORKFLOW_DIR + name in current}
+        if declared and not paths:
+            hits.append(_row("sylphx.toml", RULE_WORKFLOW, f"No {cls} workflow found."))
+        head._prefetch(list(paths))
+        for path, name in paths.items():
+            if not declared:
+                hits.append(_row(path, RULE_WORKFLOW, f"Missing explicit {cls} class."))
+                continue
+            text = head.read(path, encoding_errors="replace") or ""
+            try:
+                doc = yaml.load(text, Loader=_IP._StrictSafeLoader)
+                valid = _manual_shape(doc, name, cls)
+            except (yaml.YAMLError, ValueError, RecursionError):
+                valid = False
+            if not valid:
+                hits.append(_row(path, RULE_WORKFLOW, f"Invalid {cls} dispatch, permissions, steps or environment."))
+            elif hashlib.sha256(text.encode()).hexdigest() != pins["sha256"].get(name):
+                hits.append(_row(path, RULE_WORKFLOW, f"Unreviewed {cls} workflow content."))
+    return hits
+
+
+def _manual_shape(doc, name, cls):
+    read = {"contents": "read"}
+    if not isinstance(doc, dict) or doc.get("permissions") != read:
+        return False
+    events = doc.get(True)  # unquoted YAML 1.1 'on'
+    if "on" in doc or not isinstance(events, dict) or set(events) != {"workflow_dispatch"}:
+        return False
+    jobs = doc.get("jobs")
+    if not isinstance(jobs, dict) or len(jobs) != 1:
+        return False
+    job = next(iter(jobs.values()))
+    if not isinstance(job, dict) or "uses" in job or "continue-on-error" in job:
+        return False
+    if job.get("runs-on") != "sylphx-linux-standard":
+        return False
+    permissions = read
+    if cls == "store-delivery":
+        play = name == "play-track.yml"
+        if job.get("environment") != ("google-play" if play else "app-store-connect"):
+            return False
+        if job.get("if") != "github.ref == 'refs/heads/main' && github.ref_protected":
+            return False
+        if play:
+            permissions = {**read, "id-token": "write"}
+    elif "environment" in job:
+        return False
+    if job.get("permissions", read) != permissions:
+        return False
+    steps = job.get("steps")
+    return isinstance(steps, list) and bool(steps) and all(
+        isinstance(step, dict) and "continue-on-error" not in step for step in steps
+    )
