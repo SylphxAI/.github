@@ -1,8 +1,8 @@
 """Fail-closed check allowing unrelated edits in a workflow whose base
 migration-guard step uses `if:` or non-literal inputs, only when ALL
-non-`jobs` top-level keys, the exact `jobs` key, the guard job itself, and
-every job in its direct/transitive `needs:` closure are strictly unchanged,
-and no added/modified sibling job spoofs check names or alters `permissions:`."""
+protected workflow and job fields remain unchanged and no sibling spoofs
+check names. The only permission change allowed is moving inherited read
+grants to job scope without expanding them."""
 
 from dataclasses import dataclass
 import yaml
@@ -189,13 +189,55 @@ def _top_perm_empty_or_contents_read(doc: dict) -> bool:
     return False
 
 
+def _without_permissions(mapping: dict) -> dict:
+    return {k: v for k, v in mapping.items() if k.casefold() != "permissions"}
+
+
+def _read_only_perm(perm: object) -> bool:
+    return type(perm) is dict and all(
+        isinstance(k, str) and "${{" not in k
+        and isinstance(v, _Scalar) and v.tag == _STR_TAG and v.value in {"read", "none"}
+        for k, v in perm.items()
+    )
+
+
+def _perm_leq(new_perm: object, allowed_base_perm: object) -> bool:
+    if not _read_only_perm(new_perm) or not _read_only_perm(allowed_base_perm):
+        return False
+    for scope, value in new_perm.items():
+        present, allowed = _ci_lookup(allowed_base_perm, scope)
+        if not present or (value.value == "read" and allowed.value != "read"):
+            return False
+    return True
+
+
+def _relocation_base(old_scope: dict, new_scope: dict) -> dict | None:
+    _, old_perm = _ci_lookup(old_scope, "permissions")
+    _, new_perm = _ci_lookup(new_scope, "permissions")
+    if (
+        old_perm and _read_only_perm(old_perm) and new_perm == {}
+        and _without_permissions(old_scope) == _without_permissions(new_scope)
+    ):
+        return old_perm
+    return None
+
+
+def _relocated_job_permissions_safe(old_def: dict, new_def: dict, base_perm: dict) -> bool:
+    old_has_perm, old_perm = _ci_lookup(old_def, "permissions")
+    new_has_perm, new_perm = _ci_lookup(new_def, "permissions")
+    if old_has_perm:
+        return (new_has_perm, new_perm) == (old_has_perm, old_perm)
+    return not new_has_perm or _perm_leq(new_perm, base_perm)
+
+
 def _siblings_safe(
     old_jobs: dict[str, tuple[str, object]],
     new_jobs: dict[str, tuple[str, object]],
     closure: set[str],
     guard_names: set[str],
     guard_dynamic_name: bool,
-    top_perm_safe: bool,
+    old_top_perm_safe: bool,
+    relocation_base: dict | None,
 ) -> bool:
     # Block deleting any non-closure sibling that pinned permissions:.
     for jid, old_item in old_jobs.items():
@@ -203,7 +245,7 @@ def _siblings_safe(
             continue
         if isinstance(old_item[1], dict):
             old_has_perm, _ = _ci_lookup(old_item[1], "permissions")
-            if old_has_perm and not top_perm_safe:
+            if old_has_perm and (not old_top_perm_safe or relocation_base is not None):
                 return False
     for jid, new_item in new_jobs.items():
         if jid in closure:
@@ -217,8 +259,18 @@ def _siblings_safe(
         # Block permissions addition, modification, or removal on changed siblings,
         # and require top-level permissions: {} or contents: read for added siblings.
         new_has_perm, new_perm = _ci_lookup(new_def, "permissions")
-        if old_item is None or not isinstance(old_item[1], dict):
-            if new_has_perm or not top_perm_safe:
+        if relocation_base is not None and old_item is not None:
+            # Only an existing inheriting job may receive the old read grants.
+            old_key, old_def = old_item
+            if (
+                old_key != new_key or not isinstance(old_def, dict)
+                or _ci_lookup(old_def, "permissions")[0]
+                or _without_permissions(old_def) != _without_permissions(new_def)
+                or not _relocated_job_permissions_safe(old_def, new_def, relocation_base)
+            ):
+                return False
+        elif old_item is None or not isinstance(old_item[1], dict):
+            if new_has_perm or not old_top_perm_safe:
                 return False
         else:
             old_has_perm, old_perm = _ci_lookup(old_item[1], "permissions")
@@ -257,8 +309,12 @@ def guard_job_unchanged(old_blob: object, new_blob: object, job: str) -> bool:
     new_doc = _parse_doc(new_blob)
     if old_doc is None or new_doc is None:
         return False
-    if _non_jobs_scope(old_doc) != _non_jobs_scope(new_doc):
-        return False
+    old_scope, new_scope = _non_jobs_scope(old_doc), _non_jobs_scope(new_doc)
+    relocation_base = None
+    if old_scope != new_scope:
+        relocation_base = _relocation_base(old_scope, new_scope)
+        if relocation_base is None:
+            return False
     old_indexed = _index_jobs(old_doc)
     new_indexed = _index_jobs(new_doc)
     if old_indexed is None or new_indexed is None:
@@ -274,8 +330,20 @@ def guard_job_unchanged(old_blob: object, new_blob: object, job: str) -> bool:
     for jid in closure:
         old_item = old_jobs.get(jid)
         new_item = new_jobs.get(jid)
-        if old_item is None or new_item is None or old_item != new_item:
+        if relocation_base is None:
+            if old_item is None or new_item is None or old_item != new_item:
+                return False
+        elif old_item is None or new_item is None:
             return False
+        else:
+            old_key, old_def = old_item
+            new_key, new_def = new_item
+            if (
+                old_key != new_key or not isinstance(old_def, dict) or not isinstance(new_def, dict)
+                or _without_permissions(old_def) != _without_permissions(new_def)
+                or not _relocated_job_permissions_safe(old_def, new_def, relocation_base)
+            ):
+                return False
     guard_key, guard_def = old_jobs[start_fold]
     if not isinstance(guard_def, dict):
         return False
@@ -287,6 +355,7 @@ def guard_job_unchanged(old_blob: object, new_blob: object, job: str) -> bool:
         guard_names,
         guard_dynamic_name,
         _top_perm_empty_or_contents_read(old_doc),
+        relocation_base,
     )
 
 
