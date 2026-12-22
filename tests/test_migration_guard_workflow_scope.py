@@ -234,3 +234,82 @@ class WorkflowScopeGuardTests(unittest.TestCase):
                 rb = subprocess.run([sys.executable, "-P", str(MG_DIR / "migration_guard.py")], env=env, capture_output=True, text=True)
                 self.assertEqual(rb.returncode, 1, rb.stdout + rb.stderr)
                 self.assertIn("literal base migration-directories", rb.stdout + rb.stderr)
+
+    def test_relocation_rejects_pinned_sibling_deletion(self) -> None:
+        for grants in ("{contents: read, packages: read}", "{contents: read}"):
+            base = BASE_WF.replace("permissions: {}", f"permissions: {grants}")
+            for pin in ("contents: write", "id-token: write", "packages: read"):
+                with self.subTest(grants=grants, pin=pin):
+                    old = base + f"  extra:\n    permissions: {{{pin}}}\n    runs-on: x\n"
+                    self.assertFalse(WSG.guard_job_unchanged(old, BASE_WF, "static-and-policy"))
+
+    def test_relocation_sibling_boundaries(self) -> None:
+        old = BASE_WF.replace("permissions: {}", "permissions: {contents: read, packages: read}")
+        head = BASE_WF.replace("  formal-proofs:\n", "  formal-proofs:\n    permissions: {contents: read}\n")
+        job = "static-and-policy"
+        self.assertTrue(WSG.guard_job_unchanged(old, head, job))
+        self.assertTrue(WSG.guard_job_unchanged(old + "  extra:\n    runs-on: x\n", head, job))
+        for perm in ("", "    permissions: {contents: read}\n", "    permissions: {contents: write}\n"):
+            with self.subTest(perm=perm):
+                self.assertFalse(WSG.guard_job_unchanged(old, head + f"  extra:\n{perm}    runs-on: x\n", job))
+        pinned = head.replace("permissions: {}", "permissions: {contents: read, packages: read}")
+        edited = head.replace("echo old", "echo new")
+        self.assertFalse(WSG.guard_job_unchanged(pinned, edited, job))
+        self.assertFalse(WSG.guard_job_unchanged(old, edited, job))
+
+    def test_read_only_permissions_relocation_end_to_end(self) -> None:
+        grants = "{contents: read, pull-requests: read, checks: read, actions: read}"
+        base_wf = BASE_WF.replace("permissions: {}", f"permissions: {grants}")
+        head_wf = BASE_WF.replace(
+            "  static-and-policy:\n", f"  static-and-policy:\n    permissions: {grants}\n"
+        ).replace("  formal-proofs:\n", "  formal-proofs:\n    permissions: {contents: read}\n")
+        cases = (
+            ("delete pinned write", base_wf + "  extra:\n    permissions: {contents: write}\n    runs-on: x\n", head_wf, 1),
+            ("delete pinned read", base_wf + "  extra:\n    permissions: {packages: read}\n    runs-on: x\n", head_wf, 1),
+            ("relocation", base_wf, head_wf, 0),
+            ("guard write", base_wf, head_wf.replace(f"    permissions: {grants}", "    permissions: {contents: write}"), 1),
+            ("sibling write", base_wf, head_wf.replace("{contents: read}", "{contents: write}"), 1),
+            ("new scope", base_wf, head_wf.replace("{contents: read}", "{packages: read}"), 1),
+            ("write base", base_wf.replace(grants, "{contents: write}"), head_wf, 1),
+            ("guard condition", base_wf, head_wf.replace("== 'pull_request'", "!= 'pull_request'"), 1),
+            ("top-level env", base_wf, head_wf.replace("jobs:\n", "env: {LANE: new}\njobs:\n"), 1),
+            ("dependency escalation", base_wf, head_wf.replace("  plan:\n", "  plan:\n    permissions: {id-token: write}\n"), 1),
+            ("sibling strategy", base_wf, head_wf.replace("  formal-proofs:\n", "  formal-proofs:\n    strategy: {}\n"), 1),
+            ("sibling reusable workflow", base_wf, head_wf.replace("  formal-proofs:\n", "  formal-proofs:\n    uses: ./.github/workflows/other.yml\n"), 1),
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+
+            def git(*args: str) -> str:
+                return subprocess.run(["git", "-C", td, *args], check=True, capture_output=True, text=True).stdout.strip()
+
+            git("init", "-b", "main")
+            git("config", "user.name", "t")
+            git("config", "user.email", "t@t")
+            wf = root / ".github/workflows/ci.yml"
+            wf.parent.mkdir(parents=True)
+            (root / "migrations").mkdir()
+            (root / "migrations/0001_init.sql").write_text("CREATE TABLE t (id int PRIMARY KEY);\n")
+            for label, old, new, expected in cases:
+                with self.subTest(label=label):
+                    commits = []
+                    for text in (old, new):
+                        wf.write_text(text)
+                        git("add", ".")
+                        git("commit", "--allow-empty", "-m", label)
+                        commits.append(git("rev-parse", "HEAD"))
+                    env = {
+                        "PATH": "/usr/local/bin:/usr/bin:/bin",
+                        "GITHUB_WORKSPACE": td,
+                        "GITHUB_WORKFLOW_REF": "SylphxAI/test/.github/workflows/ci.yml@refs/pull/1/merge",
+                        "GITHUB_JOB": "static-and-policy",
+                        "MIGRATION_DIALECT": "postgres",
+                        "MIGRATION_DIRECTORIES": "migrations",
+                        "MIGRATION_BASE": commits[0],
+                        "MIGRATION_HEAD": commits[1],
+                    }
+                    result = subprocess.run([sys.executable, "-P", str(MG_DIR / "migration_guard.py")], env=env, capture_output=True, text=True)
+                    output = result.stdout + result.stderr
+                    self.assertEqual(result.returncode, expected, output)
+                    if expected:
+                        self.assertIn("literal base migration-directories", output)
