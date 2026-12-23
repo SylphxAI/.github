@@ -62,6 +62,14 @@ class RustCiWorkflow(unittest.TestCase):
         self.assertEqual(job()["env"]["CARGO_PROFILE_DEV_DEBUG"], "0")
         self.assertEqual(job()["env"]["CARGO_PROFILE_TEST_DEBUG"], "0")
 
+    def test_partition_transfers_share_bounded_parts(self) -> None:
+        jobs = yaml.safe_load(self.text)["jobs"]
+        publish = step("Publish archive and runtime binaries")
+        restore = next(s for s in jobs["partition"]["steps"] if s.get("name") == "Restore test bundle")
+        self.assertEqual(publish["env"], restore["env"])
+        self.assertEqual(int(publish["env"]["RUN_STORE_PART_BYTES"]), 16 * 1024 * 1024)
+        self.assertEqual(int(publish["env"]["RUN_STORE_MAX_BYTES"]), 8 * 1024**3)
+
     def test_archive_retention_is_opt_in_and_put_only(self) -> None:
         workflow = yaml.safe_load(self.text)
         spec = workflow[True]["workflow_call"]["inputs"]["retain-archive"]

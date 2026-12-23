@@ -655,6 +655,9 @@ jobs:
         uses: ./.rust-cache-source/.github/actions/run-store
         env: &transfer
           RUN_STORE_MAX_BYTES: '8589934592'
+          # Four simultaneous 64 MiB reads can exceed the 60s attempt
+          # deadline even with a prompt HTTP 200. Bound retransmission cost.
+          RUN_STORE_PART_BYTES: '16777216'
         with:
           mode: put
           retention-days: ${{ inputs.retain-archive && '1' || '' }}
