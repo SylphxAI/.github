@@ -1,0 +1,76 @@
+{
+  "repository": "SylphxAI/bgca",
+  "revision": "7ff073a9ed857a58c6d99d85f40828697a87540a",
+  "filename": "deploy-customer.yml",
+  "workflow": {
+    "name": "Deploy Customer",
+    "concurrency": {"group": "customer-rollout", "cancel-in-progress": false},
+    "permissions": {},
+    "jobs": {
+      "build-image": {
+        "runs-on": "sylphx-linux-standard",
+        "if": "github.ref_protected && github.ref == 'refs/heads/main'",
+        "timeout-minutes": 30,
+        "permissions": {"contents": "read", "id-token": "write", "attestations": "write"},
+        "outputs": {"bundle": "${{ steps.bind.outputs.bundle }}", "digest": "${{ steps.bind.outputs.digest }}"},
+        "steps": [
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": false}},
+          {"id": "bind", "run": "set -euo pipefail\ndocker build --platform linux/amd64 -f Dockerfile.web --label \"org.opencontainers.image.revision=$GITHUB_SHA\" -t \"matchfound-web:$GITHUB_SHA\" .\ndocker save \"matchfound-web:$GITHUB_SHA\" | gzip -1 > image.tgz\necho \"digest=$(sha256sum image.tgz | cut -d' ' -f1)\" >> \"$GITHUB_OUTPUT\"\necho \"bundle=image-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT\" >> \"$GITHUB_OUTPUT\""},
+          {"uses": "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8", "with": {"subject-path": "image.tgz"}},
+          {"uses": "SylphxAI/.github/.github/actions/run-store@main", "with": {"mode": "put", "name": "${{ steps.bind.outputs.bundle }}", "path": "image.tgz", "retention-days": 7}}
+        ]
+      },
+      "deploy-uat": {
+        "name": "Deploy UAT",
+        "needs": ["build-image"],
+        "if": "github.ref_protected && github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.target == 'uat' || inputs.target == 'both')",
+        "runs-on": "sylphx-linux-standard",
+        "environment": "customer-uat",
+        "steps": [
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": false}},
+          {"name": "Install sshpass", "run": {"source_step": 1, "sha256": "4dedea80f904fa0c187cd4d9ba2abb0287df3bc7b4d59f64cf3f620c90a64cbf", "prefix": ""}},
+          {"uses": "SylphxAI/.github/.github/actions/run-store@main", "with": {"mode": "get", "path": "image", "name": "${{ needs.build-image.outputs.bundle }}"}},
+          {"env": {"GH_TOKEN": "${{ github.token }}"}, "run": "gh attestation verify image/image.tgz --repo \"$GITHUB_REPOSITORY\" --source-ref refs/heads/main --source-digest \"$GITHUB_SHA\" --signer-workflow \"$GITHUB_REPOSITORY/.github/workflows/deploy-customer.yml\" --no-public-good"},
+          {"name": "Deploy to customer UAT", "env": {"SSH_HOST": "${{ secrets.MATCHFOUND_UAT_HOST }}", "SSH_PORT": "${{ secrets.MATCHFOUND_UAT_PORT }}", "SSH_USER": "${{ secrets.MATCHFOUND_SSH_USER }}", "SSH_PASSWORD": "${{ secrets.MATCHFOUND_SSH_PASSWORD }}", "SSH_PRIVATE_KEY": "${{ secrets.MATCHFOUND_SSH_PRIVATE_KEY }}", "ENV_NAME": "uat", "WEB_ONLY": "0", "GIT_SHA": "${{ github.sha }}", "MATCHFOUND_IMAGE_REF": "matchfound-web:${{ github.sha }}", "MATCHFOUND_IMAGE_TAR": "${{ github.workspace }}/image/image.tgz", "DIGEST": "${{ needs.build-image.outputs.digest }}"}, "run": {"source_step": 3, "sha256": "4c3103cf62462ea0448e1584e5f50da82699774ad76856dc889783705b216bbe", "prefix": "set -euo pipefail\ntest -s \"$MATCHFOUND_IMAGE_TAR\"\nprintf \"%s  %s\\n\" \"$DIGEST\" \"$MATCHFOUND_IMAGE_TAR\" | sha256sum -c -\n", "output": "90aa2c28beed49dcd63a5873d6250823f4facbfc56e93e2e6dda8f7dbf231f86"}},
+          {"name": "Public health + homepage smoke (UAT)", "run": {"source_step": 4, "sha256": "4a0ba65f1b50b50a35a7c3ca95f5167c8c7962842fd91491d4831670277096c4", "tls": true, "output": "9ac68857a8073234e70a7024cb3eb611b9e23d48b4a7a4175e880ca8df5ae65a"}}
+        ],
+        "permissions": {"contents": "read", "id-token": "write", "attestations": "read"},
+        "timeout-minutes": 30
+      },
+      "deploy-prod-web01": {
+        "name": "Deploy Production web-01",
+        "needs": ["build-image", "deploy-uat"],
+        "if": "github.ref_protected && github.ref == 'refs/heads/main' && !cancelled() && needs.build-image.result == 'success' && (inputs.target == 'prod' || (inputs.target == 'both' && needs.deploy-uat.result == 'success'))",
+        "runs-on": "sylphx-linux-standard",
+        "environment": "customer-prod",
+        "steps": [
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": false}},
+          {"name": "Install sshpass", "run": {"source_step": 1, "sha256": "4dedea80f904fa0c187cd4d9ba2abb0287df3bc7b4d59f64cf3f620c90a64cbf", "prefix": ""}},
+          {"uses": "SylphxAI/.github/.github/actions/run-store@main", "with": {"mode": "get", "path": "image", "name": "${{ needs.build-image.outputs.bundle }}"}},
+          {"env": {"GH_TOKEN": "${{ github.token }}"}, "run": "gh attestation verify image/image.tgz --repo \"$GITHUB_REPOSITORY\" --source-ref refs/heads/main --source-digest \"$GITHUB_SHA\" --signer-workflow \"$GITHUB_REPOSITORY/.github/workflows/deploy-customer.yml\" --no-public-good"},
+          {"name": "Deploy to customer production web-01", "env": {"SSH_HOST": "${{ secrets.MATCHFOUND_PROD_HOST }}", "SSH_PORT": "${{ secrets.MATCHFOUND_PROD_WEB01_PORT }}", "SSH_USER": "${{ secrets.MATCHFOUND_SSH_USER }}", "SSH_PASSWORD": "${{ secrets.MATCHFOUND_SSH_PASSWORD }}", "SSH_PRIVATE_KEY": "${{ secrets.MATCHFOUND_SSH_PRIVATE_KEY }}", "ENV_NAME": "prod", "WEB_ONLY": "0", "GIT_SHA": "${{ github.sha }}", "MATCHFOUND_IMAGE_REF": "matchfound-web:${{ github.sha }}", "MATCHFOUND_IMAGE_TAR": "${{ github.workspace }}/image/image.tgz", "DIGEST": "${{ needs.build-image.outputs.digest }}"}, "run": {"source_step": 3, "sha256": "4c3103cf62462ea0448e1584e5f50da82699774ad76856dc889783705b216bbe", "prefix": "set -euo pipefail\ntest -s \"$MATCHFOUND_IMAGE_TAR\"\nprintf \"%s  %s\\n\" \"$DIGEST\" \"$MATCHFOUND_IMAGE_TAR\" | sha256sum -c -\n", "output": "90aa2c28beed49dcd63a5873d6250823f4facbfc56e93e2e6dda8f7dbf231f86"}}
+        ],
+        "permissions": {"contents": "read", "id-token": "write", "attestations": "read"},
+        "timeout-minutes": 30
+      },
+      "deploy-prod-web02": {
+        "name": "Deploy Production web-02",
+        "needs": ["build-image", "deploy-prod-web01"],
+        "if": "github.ref_protected && github.ref == 'refs/heads/main' && needs.deploy-prod-web01.result == 'success' && !cancelled() && needs.build-image.result == 'success'",
+        "runs-on": "sylphx-linux-standard",
+        "environment": "customer-prod",
+        "steps": [
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": false}},
+          {"name": "Install sshpass", "run": {"source_step": 1, "sha256": "4dedea80f904fa0c187cd4d9ba2abb0287df3bc7b4d59f64cf3f620c90a64cbf", "prefix": ""}},
+          {"uses": "SylphxAI/.github/.github/actions/run-store@main", "with": {"mode": "get", "path": "image", "name": "${{ needs.build-image.outputs.bundle }}"}},
+          {"env": {"GH_TOKEN": "${{ github.token }}"}, "run": "gh attestation verify image/image.tgz --repo \"$GITHUB_REPOSITORY\" --source-ref refs/heads/main --source-digest \"$GITHUB_SHA\" --signer-workflow \"$GITHUB_REPOSITORY/.github/workflows/deploy-customer.yml\" --no-public-good"},
+          {"name": "Deploy to customer production web-02", "env": {"SSH_HOST": "${{ secrets.MATCHFOUND_PROD_HOST }}", "SSH_PORT": "${{ secrets.MATCHFOUND_PROD_WEB02_PORT }}", "SSH_USER": "${{ secrets.MATCHFOUND_SSH_USER }}", "SSH_PASSWORD": "${{ secrets.MATCHFOUND_SSH_PASSWORD }}", "SSH_PRIVATE_KEY": "${{ secrets.MATCHFOUND_SSH_PRIVATE_KEY }}", "ENV_NAME": "prod", "WEB_ONLY": "1", "GIT_SHA": "${{ github.sha }}", "MATCHFOUND_IMAGE_REF": "matchfound-web:${{ github.sha }}", "MATCHFOUND_IMAGE_TAR": "${{ github.workspace }}/image/image.tgz", "DIGEST": "${{ needs.build-image.outputs.digest }}"}, "run": {"source_step": 3, "sha256": "4c3103cf62462ea0448e1584e5f50da82699774ad76856dc889783705b216bbe", "prefix": "set -euo pipefail\ntest -s \"$MATCHFOUND_IMAGE_TAR\"\nprintf \"%s  %s\\n\" \"$DIGEST\" \"$MATCHFOUND_IMAGE_TAR\" | sha256sum -c -\n", "output": "90aa2c28beed49dcd63a5873d6250823f4facbfc56e93e2e6dda8f7dbf231f86"}},
+          {"name": "Public health + homepage smoke (Production)", "run": {"source_step": 4, "sha256": "b5433a996b1177c488f6b64ab79940d7becd9dcdf3932360091b75bdfb18013d", "tls": true, "output": "3d22fb50c81a9293b299d7c0befbc7ac2a01c26d8ab4eb89f56021325479d700"}}
+        ],
+        "permissions": {"contents": "read", "id-token": "write", "attestations": "read"},
+        "timeout-minutes": 30
+      }
+    },
+    "on": {"workflow_dispatch": {"inputs": {"target": {"description": "Deploy target", "required": true, "type": "choice", "options": ["uat", "prod", "both"], "default": "uat"}}}, "push": {"branches": ["main"], "paths": ["apps/web/**", "Dockerfile.web", "package.json", "bun.lock", "deploy/matchfound/**", ".github/workflows/deploy-customer.yml"]}}
+  }
+}

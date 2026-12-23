@@ -1,0 +1,37 @@
+{
+  "repository": "SylphxAI/pixzy",
+  "revision": "e68fd9965b49c6b028d4f1e4037fbb8bdd123296",
+  "filename": "release.yml",
+  "workflow": {
+    "name": "Release",
+    "permissions": {"contents": "read"},
+    "jobs": {
+      "build-and-release": {
+        "name": "Build & Release",
+        "runs-on": "sylphx-linux-standard",
+        "timeout-minutes": 30,
+        "permissions": {"contents": "write", "id-token": "write", "attestations": "write"},
+        "steps": [
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": false}},
+          {"env": {"GH_TOKEN": "${{ github.token }}"}, "run": "set -euo pipefail\n[[ \"$GITHUB_REF_NAME\" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]]\ntest \"$(gh api \"repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...master\" --jq .merge_base_commit.sha)\" = \"$GITHUB_SHA\""},
+          {"uses": "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1", "with": {"node-version": "22.23.5", "package-manager-cache": false}},
+          {"uses": "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6", "with": {"bun-version-file": ".bun-version"}},
+          {"name": "Install dependencies", "run": {"source_step": 3, "sha256": "ed6ae2ba19763eb56c4691c7113c556bc1dc78a2b5868187f418bcb53ecd3ffd", "prefix": ""}},
+          {"name": "Assert tag matches package version", "run": {"source_step": 5, "sha256": "f36d341543660d04cceb6be425bb4fac436b7fffc1c107ade75e9c8e10c269da", "prefix": ""}},
+          {"name": "Build", "run": {"source_step": 9, "sha256": "dbe8a9e2c64d84bd2d8ce1e2a7a2c9f7065a368739b34bd88dd7bb4e233b7e94", "prefix": ""}},
+          {"name": "Verify artifacts", "run": {"source_step": 10, "sha256": "ab75641d62aaa4d056562e40a3d88e34442bdb191de80ac5e263817054de9b04", "prefix": ""}},
+          {"name": "Create extension ZIPs", "run": {"source_step": 11, "sha256": "75cf340f20d2406bdc99d9d1572a24816ec28347f689d21f1e5142a5149594f5", "prefix": ""}},
+          {"name": "Verify packaged store metadata offline", "run": {"source_step": 12, "sha256": "d95aaa9d4f4e4bca639976d23d4c6fb5b9b0effe843237916dc7abda61cd9c2d", "prefix": ""}},
+          {"name": "Build and verify isolated Test Mode packages", "run": {"source_step": 13, "sha256": "a00d3915fc570b139f5fa8f6abaefa33e792cb621ae18c2558826de0254d8e85", "prefix": ""}},
+          {"name": "Gate all production and Test Mode extension ZIPs", "uses": "./.github/actions/pixzy-extension-store-gate", "with": {"zip-paths": "google-photos-delete-tool.zip\ngoogle-photos-delete-tool-edge.zip\ngoogle-photos-delete-tool-firefox.zip\ngoogle-photos-delete-tool-preview.zip\ngoogle-photos-delete-tool-edge-preview.zip\ngoogle-photos-delete-tool-firefox-preview.zip\n", "firefox-zip-paths": "google-photos-delete-tool-firefox.zip\ngoogle-photos-delete-tool-firefox-preview.zip\n"}},
+          {"name": "Collect release assets and SHA-256 checksums", "run": {"source_step": 15, "sha256": "e6eb231a6bf8134ae437b7009319e63c748811989146bbed7aa0121967902471", "prefix": ""}},
+          {"name": "Attest build provenance", "uses": "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8", "with": {"subject-path": "release-assets/*"}},
+          {"name": "Create GitHub Release", "uses": "softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3", "with": {"files": "release-assets/*\n", "generate_release_notes": true, "overwrite_files": false}}
+        ],
+        "environment": "extension-release",
+        "if": "github.ref_protected && startsWith(github.ref, 'refs/tags/v')"
+      }
+    },
+    "on": {"push": {"tags": ["v*"]}}
+  }
+}

@@ -116,12 +116,28 @@ def check_declared_workflows(head, current, ci_cfg: dict, policy: dict, mode: st
     if mode not in {"enforce", "staged"}:
         return []
     hits: list[dict] = []
-    operational = [f"{WORKFLOW_DIR}{name}" for name in sorted(_IP.OPS.CLASSES.intersection(allowed))
+    delivery = policy["delivery_profiles"]
+    operational = [f"{WORKFLOW_DIR}{name}" for name in sorted((_IP.OPS.CLASSES | delivery.keys()).intersection(allowed))
                    if f"{WORKFLOW_DIR}{name}" in current]
     if operational:
         head._prefetch(operational)
     for wp in operational:
-        hits.extend(_IP.check_operational(wp, head.read(wp, encoding_errors="replace") or "", policy, repository))
+        name = Path(wp).name
+        text = head.read(wp, encoding_errors="replace") or ""
+        approved = delivery.get(name, {})
+        expected = next((v for k, v in approved.items() if k.lower() == repository.lower()), None)
+        if expected or name not in _IP.OPS.CLASSES:
+            # Existing rollout declarations predate opt-in delivery profiles.
+            if mode == "staged" and name == "release.yml" and not expected and any(
+                repo.lower() == repository.lower() and "release" in cfg.get("classes", ())
+                for repo, cfg in policy["rollout"]["staged_repos"].items()
+            ):
+                continue
+            problem = _IP.OPS.delivery_contract(text, expected)
+            if problem:
+                hits.append(_row(wp, RULE_WORKFLOW, problem))
+        else:
+            hits.extend(_IP.check_operational(wp, text, policy, repository))
     money = {}
     for _, key, label, validator, checker in ALLOWLIST_SPECS:
         names = validator(ci_cfg, policy)[0]

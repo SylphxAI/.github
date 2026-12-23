@@ -1,0 +1,32 @@
+{
+  "repository": "SylphxAI/tryit",
+  "revision": "54cad580be8a0c03b5490f6d4f6768ebd4255d61",
+  "filename": "mobile-build.yml",
+  "workflow": {
+    "name": "Tryit Android signed bundle",
+    "permissions": {},
+    "concurrency": {"group": "tryit-android-internal", "cancel-in-progress": false},
+    "jobs": {
+      "android": {
+        "if": "github.ref_protected && github.ref == 'refs/heads/main'",
+        "runs-on": "${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-standard' }}",
+        "permissions": {"contents": "read", "id-token": "write"},
+        "timeout-minutes": 60,
+        "env": {"CARGO_BUILD_JOBS": "2", "CARGO_INCREMENTAL": "0", "TRYIT_AUTH_PUBLISHABLE_KEY": "${{ vars.TRYIT_AUTH_PUBLISHABLE_KEY }}", "TRYIT_PLAY_GAMES_APP_ID": "${{ vars.TRYIT_PLAY_GAMES_APP_ID }}", "TRYIT_GOOGLE_SERVER_CLIENT_ID": "${{ vars.TRYIT_GOOGLE_SERVER_CLIENT_ID }}", "ANDROID_PLAY_APP_SIGNING_SHA256": "${{ vars.ANDROID_PLAY_APP_SIGNING_SHA256 }}"},
+        "steps": [
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": false}},
+          {"uses": "dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec", "with": {"targets": "aarch64-linux-android,x86_64-linux-android"}},
+          {"uses": "actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9", "with": {"distribution": "temurin", "java-version": "21"}},
+          {"name": "Bind release configuration", "run": {"source_step": 3, "sha256": "3bb30aef7cdcac5e261ea0ae3396de14bef438c0bde8043a0b86abb70caee78b", "prefix": ""}},
+          {"name": "Install Android SDK and NDK", "env": {"ANDROID_TOOLS_VERSION": "13114758"}, "shell": "bash", "run": {"source_step": 4, "sha256": "c478e791302ad07908aa686175f28715be2ab85d7117aa878bdc08bc3095ebc8", "prefix": ""}},
+          {"name": "Authenticate private Keel registry", "id": "keel-registry", "uses": "SylphxAI/.github/.github/actions/broker-write-token@main", "with": {"access-org": "org_fs01afbdccgn8xdk1ghj5y47w0vtph", "trust-policy": "orgs/org_fs01afbdccgn8xdk1ghj5y47w0vtph/trust_policies/cargo-index-tryit-read", "ci-name": "cargo-index-tryit-mobile-android-main", "repository": "SylphxAI/cargo-index", "read-only": "true", "permissions": "{\"contents\":\"read\"}"}},
+          {"name": "Install pinned Keel and check title sources", "env": {"TRYIT_KEEL_INDEX_TOKEN": "${{ steps.keel-registry.outputs.token }}"}, "shell": "bash", "run": {"source_step": 6, "sha256": "d7c9462942bba0e5aa8ee299b6752a9adf86e1dc927c665048cbb8a679b99926", "prefix": ""}},
+          {"name": "Build and verify signed Play bundle", "env": {"ANDROID_KEYSTORE": "${{ secrets.ANDROID_KEYSTORE_BASE64 }}", "ANDROID_KEY_ALIAS": "${{ secrets.ANDROID_KEY_ALIAS }}", "TRYIT_KEEL_INDEX_TOKEN": "${{ steps.keel-registry.outputs.token }}", "KEEL_ANDROID_KEYSTORE_PASSWORD": "${{ secrets.ANDROID_KEYSTORE_PASSWORD }}", "KEEL_ANDROID_KEY_PASSWORD": "${{ secrets.ANDROID_KEY_PASSWORD }}"}, "shell": "bash", "run": {"source_step": 7, "sha256": "2549c4ad9bc872dee5386663f4943b933fa1a58d61c2c8c6f1440ecc6a8989ba", "prefix": ""}},
+          {"name": "Remove Android SDK output", "if": "always()", "run": {"source_step": 8, "sha256": "24091fcb761591b6e478caae972761425c75c6207a62935d669458afcd88394b", "prefix": ""}}
+        ],
+        "environment": "mobile-release"
+      }
+    },
+    "on": {"push": {"branches": ["main"], "paths": ["crates/puzzled-mobile/**", "crates/puzzled-core/**", "apps/mobile/**", "brand/app-icon/**", ".github/workflows/mobile-build.yml"]}, "workflow_dispatch": null}
+  }
+}

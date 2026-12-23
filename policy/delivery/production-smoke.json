@@ -1,0 +1,25 @@
+{
+  "repository": "SylphxAI/luzzy",
+  "revision": "64f92df8f0d1f1677fff5f57892abd5d2f9ca925",
+  "filename": "production-smoke.yml",
+  "workflow": {
+    "name": "Production smoke",
+    "permissions": {"contents": "read"},
+    "concurrency": {"group": "production-smoke", "cancel-in-progress": false},
+    "jobs": {
+      "public-smoke": {
+        "name": "Public pages and API readiness",
+        "runs-on": "sylphx-linux-control",
+        "timeout-minutes": 10,
+        "env": {"PYTHONDONTWRITEBYTECODE": "1", "SMOKE_RECEIPT_NAME": "production-smoke-${{ github.run_id }}-${{ github.run_attempt }}"},
+        "steps": [
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": false}},
+          {"name": "Read public production (main only)", "if": "github.event_name != 'pull_request'", "run": {"source_step": 2, "sha256": "707a7c7dd64694413e612b51c6317c2675b7db2176f76f602a632f6afb55ed41", "prefix": ""}},
+          {"name": "Publish the production receipt, including failures", "if": "always() && github.event_name != 'pull_request'", "run": {"source_step": 3, "sha256": "ba5ea788a90b97b2f2aa072914d62bbe0b2621239d8b589491fbe16ee19e8b79", "prefix": ""}}
+        ],
+        "if": "github.ref_protected && github.ref == 'refs/heads/main'"
+      }
+    },
+    "on": {"schedule": [{"cron": "17 5 * * *"}], "workflow_dispatch": null, "push": {"branches": ["main"], "paths": [".github/workflows/production-smoke.yml", "scripts/production_smoke.py", "scripts/tests/test_production_smoke.py", "messages/**", "config/money-catalogue.json"]}}
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "repository": "SylphxAI/pixzy",
+  "revision": "e68fd9965b49c6b028d4f1e4037fbb8bdd123296",
+  "filename": "cws-status.yml",
+  "workflow": {
+    "name": "Chrome Web Store status (read-only)",
+    "permissions": {},
+    "concurrency": {"group": "cws-status", "cancel-in-progress": false},
+    "jobs": {
+      "status": {
+        "name": "Read Chrome Web Store status",
+        "runs-on": "sylphx-linux-standard",
+        "timeout-minutes": 10,
+        "steps": [
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": false}},
+          {"uses": "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1", "with": {"node-version": "26.13.1"}},
+          {"name": "Read status", "env": {"CWS_SERVICE_ACCOUNT_JSON": "${{ secrets.CWS_SERVICE_ACCOUNT_JSON }}", "CWS_PUBLISHER_ID": "${{ secrets.CWS_PUBLISHER_ID || vars.CWS_PUBLISHER_ID }}", "CHROME_EXTENSION_ID": "${{ secrets.CHROME_EXTENSION_ID }}", "CHROME_CLIENT_ID": "${{ secrets.CHROME_CLIENT_ID }}", "CHROME_CLIENT_SECRET": "${{ secrets.CHROME_CLIENT_SECRET }}", "CHROME_REFRESH_TOKEN": "${{ secrets.CHROME_REFRESH_TOKEN }}"}, "run": {"source_step": 2, "sha256": "f13d915c2ce2cf57ce523fc52dc3818f9b787b05e78ae541943af7c6613c506c", "prefix": ""}}
+        ],
+        "if": "github.ref_protected && github.ref == 'refs/heads/master'",
+        "permissions": {"contents": "read"}
+      }
+    },
+    "on": {"workflow_dispatch": null}
+  }
+}

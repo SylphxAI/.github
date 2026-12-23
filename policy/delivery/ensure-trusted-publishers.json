@@ -1,0 +1,22 @@
+{
+  "repository": "SylphxAI/repomap",
+  "revision": "5e5d9b19fa63b87b6729a7f6738ac268ece5b02d",
+  "filename": "ensure-trusted-publishers.yml",
+  "workflow": {
+    "name": "Ensure crates.io trusted publishers",
+    "permissions": {},
+    "jobs": {
+      "ensure": {
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 20,
+        "steps": [
+          {"uses": "SylphxAI/.github/.github/actions/ensure-trusted-publishers@main", "with": {"crates": "sylphx-repomap-core sylphx-repomap"}, "env": {"CARGO_REGISTRY_TOKEN": "${{ secrets.CARGO_REGISTRY_TOKEN }}"}}
+        ],
+        "if": "github.ref_protected && github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'",
+        "environment": "crates-io-bootstrap",
+        "permissions": {"contents": "read"}
+      }
+    },
+    "on": {"workflow_dispatch": null}
+  }
+}

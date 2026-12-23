@@ -1,0 +1,28 @@
+{
+  "repository": "SylphxAI/tryit",
+  "revision": "54cad580be8a0c03b5490f6d4f6768ebd4255d61",
+  "filename": "first-session-captures.yml",
+  "workflow": {
+    "name": "First-session captures",
+    "concurrency": {"group": "first-session-captures", "cancel-in-progress": false},
+    "jobs": {
+      "capture": {
+        "permissions": {"contents": "read", "id-token": "write"},
+        "if": "github.ref_protected && github.ref == 'refs/heads/main'",
+        "runs-on": "${{ github.event.repository.visibility == 'public' && 'ubuntu-24.04' || 'sylphx-linux-standard' }}",
+        "timeout-minutes": 12,
+        "steps": [
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": false}},
+          {"name": "Pin the Playwright browser cache", "run": {"source_step": 1, "sha256": "525a8b8700357843d976697fbd6b2760821ef869faf77d34b73825cf48c43a8e", "prefix": ""}},
+          {"uses": "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6", "with": {"bun-version": "1.4.4"}},
+          {"run": {"source_step": 3, "sha256": "ed6ae2ba19763eb56c4691c7113c556bc1dc78a2b5868187f418bcb53ecd3ffd", "prefix": ""}},
+          {"run": {"source_step": 4, "sha256": "b5646f18883677937cbd537c7d138b18ee852a4b1ef1b901bdc3b2efe56f47d9", "prefix": ""}},
+          {"run": {"source_step": 5, "sha256": "138454533da4ddb29e77b8666e078f7a38627c9747fd331aa0dbf63deb2d1131", "prefix": ""}, "env": {"BASE_URL": "https://tryit.fun", "CAPTURE_NYT": "${{ inputs.capture_nyt }}"}},
+          {"name": "Store first-session captures", "if": "always() && hashFiles('artifacts/first-session/**') != ''", "uses": "SylphxAI/.github/.github/actions/run-store@main", "with": {"mode": "put", "name": "first-session-${{ github.sha }}-${{ github.run_attempt }}", "path": "artifacts/first-session", "retention-days": 1}}
+        ]
+      }
+    },
+    "on": {"workflow_dispatch": {"inputs": {"capture_nyt": {"description": "Include NYT reference entry pages", "type": "boolean", "default": true}}}},
+    "permissions": {}
+  }
+}
