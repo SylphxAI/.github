@@ -59,6 +59,46 @@ class RustSccachePolicy(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout + result.stderr, "")
 
+    def test_end_report_distinguishes_refused_writes_from_successful_writes(self):
+        read_only = '{"effective_cache_mode":"ReadOnly","stats":{"cache_writes":0}}'
+        result = run_policy("rust_sccache_policy_note 17", stdin=read_only)
+        self.assertEqual(result.returncode, 0)
+        self.assertNotIn("::warning::", result.stdout)
+        self.assertIn("Zero successful writes", result.stdout)
+        self.assertIn("17 refused write(s)", result.stdout)
+        self.assertIn("This job does not warm the cache.", result.stdout)
+
+    def test_end_report_never_certifies_missing_ambiguous_or_contradictory_evidence(self):
+        read_only = '{"effective_cache_mode":"ReadOnly","stats":{"cache_writes":0}}'
+        for stats in ("", "malformed", "null", "{}", read_only + read_only,
+                      '{"effective_cache_mode":"ReadOnly"}',
+                      '{"stats":{"cache_writes":0}}', read_only.replace("ReadOnly", "ReadWrite"),
+                      *(read_only.replace(":0", ":" + n) for n in ("1", "-1", "0.5", "null", "false", '"0"'))):
+            with self.subTest(stats=stats):
+                result = run_policy("rust_sccache_policy_note 0", stdin=stats)
+                self.assertEqual(result.returncode, 0)
+                self.assertTrue(result.stdout.startswith("::warning::"))
+                self.assertNotIn("This job does not warm", result.stdout)
+                self.assertNotIn("Zero successful writes", result.stdout)
+                self.assertEqual(result.stderr, "")
+
+    def test_report_warns_when_sccache_is_unavailable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = Path(tmp, "summary")
+            result = run_policy("rust_sccache_report_policy </dev/null", GITHUB_STEP_SUMMARY=str(summary))
+            self.assertEqual(result.returncode, 0)
+            self.assertIn("::warning::sccache: statistics are missing or invalid", result.stdout)
+            self.assertIn("Read-only policy unverified", summary.read_text())
+
+    def test_doctest_report_requires_a_requested_policy_and_running_backend(self):
+        workflow = yaml.safe_load((GITHUB / "workflows" / "rust-ci.yml").read_text())
+        steps = workflow["jobs"]["doctests"]["steps"]
+        report = steps[-1]
+        self.assertEqual(report["if"], "always() && vars.SYLPHX_RUST_SCCACHE_MODE != '' && "
+                         "steps.sccache.outputs.backend == 'buildcache'")
+        self.assertEqual(report["env"]["BACKEND"], "${{ steps.sccache.outputs.backend }}")
+        self.assertIn("/rust-sccache/cache-report.sh", report["run"])
+
     def test_cold_fallback_removes_inherited_wrapper_when_requested(self):
         with tempfile.TemporaryDirectory() as tmp:
             files = {name: str(Path(tmp, name)) for name in
@@ -70,7 +110,7 @@ class RustSccachePolicy(unittest.TestCase):
             self.assertEqual(Path(files["GITHUB_OUTPUT"]).read_text(), "backend=none\n")
 
     def test_only_cache_start_and_report_steps_receive_the_variable(self):
-        for name, count in (("rust-ci", 3), ("rust-check", 2)):
+        for name, count in (("rust-ci", 4), ("rust-check", 2)):
             spec = yaml.safe_load((GITHUB / "workflows" / (name + ".yml")).read_text())
             self.assertNotIn(POLICY, spec.get("env", {}))
             found = []

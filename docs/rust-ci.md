@@ -101,9 +101,11 @@ pass it on the `rust-sccache` and `rust-sccache-report` steps, for example
 The action sets WebDAV to read-only for the compiler cache and verifies the
 running server’s mode before enabling the wrapper. A malformed nonempty value
 warns and requests read-only. An unverified mode makes the job compile cold.
-A verified start adds a read-only note to the job summary. Cache misses can
-still count as refused writes. Check the effective mode and zero successful
-writes in the cache report.
+The startup note describes the initial mode only. The final report confirms
+read-only operation only when the effective mode is `ReadOnly` and the server
+reports zero successful writes. Locally refused writes can still appear on
+cache misses. Missing, invalid or contradictory results produce a warning.
+The report runs even after a failed compile when the cache started.
 
 Run Store uploads, retained artifacts, source fetches and tool archives keep
 their existing behavior. Pinned revisions need an update to pick up this

@@ -16,7 +16,7 @@ if [ "$backend" = buildcache ]; then
     echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
     echo "sccache ${VERSION:-} on BuildCache"
     if [[ -n "${SYLPHX_RUST_SCCACHE_MODE:-}" ]]; then
-      echo "Rust compile cache verified read-only for this job." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+      echo "Rust compile cache started in read-only mode." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
     fi
   else
     echo "::warning::sccache startup or cache mode check failed on BuildCache. Compiling without cache."

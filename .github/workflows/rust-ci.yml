@@ -747,3 +747,9 @@ jobs:
           for pkg in $PACKAGES; do args+=(-p "$pkg"); done
           if [[ -z "$PACKAGES" ]]; then args+=(--workspace); fi
           cargo test --doc "${args[@]}"
+      - name: Report read-only compiler cache
+        if: always() && vars.SYLPHX_RUST_SCCACHE_MODE != '' && steps.sccache.outputs.backend == 'buildcache'
+        env:
+          BACKEND: ${{ steps.sccache.outputs.backend }}
+          SYLPHX_RUST_SCCACHE_MODE: ${{ vars.SYLPHX_RUST_SCCACHE_MODE }}
+        run: bash "$GITHUB_WORKSPACE/.rust-cache-source/.github/actions/rust-sccache/cache-report.sh"
