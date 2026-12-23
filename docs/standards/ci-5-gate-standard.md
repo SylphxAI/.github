@@ -299,7 +299,7 @@ external repository or registry settings.
 | Adoption reference | Classes | Contract |
 | --- | --- | --- |
 | bgca#132 | `customer_delivery` | `deploy-customer.yml`: main push to UAT or dispatch UAT, production or both. Build once at event SHA, attest and verify the same archive and checksum before each host, sequential production and TLS smoke. No host rebuild or arbitrary SHA. At the recorded revision `deploy.yml` is duplicate CI, not a deployment; keep platform packaging separate and fold its checks into the shared gates. |
-| tryit#1036 | `mobile_ci`, `session_capture` | Signed mobile and TestFlight lanes, read-only Cargo broker, `first-session-captures.yml` with run-specific output. |
+| tryit#1036 | `mobile_ci`, `session_capture`, `post_merge_verify` | Protected main Verify, signed Android and TestFlight after read-only native iOS checks, read-only Cargo broker, `first-session-captures.yml` with run-specific output. |
 | pixzy#556 | `release`, `browser_store`, `desktop_release` | Protected v-tag extension build and provenance; store-publish and bootstrap-amo consume verified ZIPs. Staged submission binds current SHA and content digest; promotion uses existing revision. Preserve cws-status, canary and vault-release. |
 | luzzy#1013 | `post_merge_verify`, `parity_capture` | Render `verify` and `parity-capture` separately from `c15d1464152aef0c16cd5035e47ed56b8a739da8`. Keep `production_smoke`. |
 | luzzy#1013 | `production_smoke` | Main push paths, schedule or dispatch, production-smoke receipt even on failure. |
@@ -332,3 +332,25 @@ external repository or registry settings.
   local artifact actions centrally; do not substitute another kit caller's
   digest. Fold extra CI jobs into the shared gates and migrate remaining
   nonstandard workflow files separately.
+
+#### Tryit #1036 migration
+
+At `2b819e16a04506a4862b84135e1ab1ec063d5b6f` retain both mobile files
+as-is. Android uses Ubuntu 24.04 for public runs. The macOS `native-ci`
+job tests the core and checks the iOS target without signing rights; `ios`
+requires it before entering `mobile-release`.
+
+Add `post_merge_verify` to `[ci].classes` and render `profile=tryit-verify`
+using the command above. Prefer literal YAML blocks (`|`) for multiline
+commands: keep generated shell readable. Neither
+change alone admits Verify. The recipe expands
+aliases, disables checkout credential persistence, moves permissions to jobs
+and requires protected main, including dispatch. Only same-run store and
+read-only Cargo broker jobs retain OIDC. Keep the audit schedule, lane plan,
+database and served-build checks. `verified` remains asynchronous, not a
+substitute for `ci-ok` or proof evidence.
+
+Update `scripts/ci-contract-helpers.ts` to model `github.ref_protected` and
+`github.ref`. In `scripts/ci-contract.test.ts` assert the guarded `always()`
+for `verified` (leave `ci-ok` unchanged), test rejection off protected main,
+and check parsed run bodies rather than YAML quoting for browser commands.

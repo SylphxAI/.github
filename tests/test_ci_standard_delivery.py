@@ -122,3 +122,31 @@ class Delivery(unittest.TestCase):
                     result = subprocess.run(['bash', '-ec', 'file=$1; ' + check, 'check', file.name],
                                             cwd=tmp, capture_output=True)
                     self.assertEqual(result.returncode == 0, accepted)
+
+    def test_tryit_release_prerequisite_and_verify_authority(self):
+        def profile(name):
+            return json.loads((ROOT / (name + '.json')).read_text())['workflow']
+
+        mobile = profile('mobile')['jobs']
+        self.assertEqual(mobile['ios']['needs'], 'native-ci')
+        self.assertEqual(mobile['native-ci']['permissions'], {'contents': 'read'})
+        self.assertNotIn('environment', mobile['native-ci'])
+        self.assertEqual(mobile['ios']['environment'], 'mobile-release')
+        verify = profile('tryit-verify')
+        self.assertEqual(set(verify['on']), {'push', 'schedule', 'workflow_dispatch'})
+        self.assertEqual(verify['on']['push'], {'branches': ['main']})
+        self.assertEqual(verify['permissions'], {})
+        jobs = verify['jobs']
+        self.assertIn('always()', jobs['verified']['if'])
+        self.assertEqual(set(jobs['verified']['needs']), set(jobs) - {'audit', 'verified'})
+        for name, job in jobs.items():
+            self.assertTrue(job['if'].startswith("github.ref_protected && github.ref == 'refs/heads/main'"))
+            writes = {k for k, v in job['permissions'].items() if v != 'read'}
+            actions = {step.get('uses', '').split('/')[-1] for step in job['steps']}
+            oidc = actions & {'broker-write-token@main', 'run-store@main'}
+            self.assertEqual(writes, {'id-token'} if oidc else set(), name)
+            if oidc:
+                self.assertEqual(job['permissions']['id-token'], 'write')
+        self.assertTrue(OPS.delivery_shape(yaml.safe_dump(dict(verify, on={'pull_request': None}))))
+        jobs['build']['steps'][0]['with']['persist-credentials'] = True
+        self.assertIn('credential-free', OPS.delivery_shape(yaml.safe_dump(verify)))
