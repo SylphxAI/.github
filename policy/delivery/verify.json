@@ -1,0 +1,647 @@
+{
+  "repository": "SylphxAI/luzzy",
+  "revision": "c15d1464152aef0c16cd5035e47ed56b8a739da8",
+  "filename": "verify.yml",
+  "workflow": {
+    "name": "Verify",
+    "concurrency": {
+      "group": "${{ github.ref == 'refs/heads/main' && 'verify-push-refs/heads/main' || format('verify-{0}-{1}', github.event_name, github.ref) }}",
+      "cancel-in-progress": false
+    },
+    "env": {
+      "NODE_ENV": "test"
+    },
+    "permissions": {
+      "contents": "read"
+    },
+    "jobs": {
+      "plan": {
+        "runs-on": "sylphx-linux-control",
+        "timeout-minutes": 10,
+        "outputs": {
+          "base": "${{ steps.range.outputs.base }}",
+          "run": "${{ steps.range.outputs.run }}"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "filter": "blob:none",
+              "persist-credentials": false,
+              "fetch-depth": 0
+            }
+          },
+          {
+            "id": "range",
+            "uses": "SylphxAI/.github/.github/actions/ci-range@main",
+            "with": {
+              "only": "${{ inputs.lanes }}",
+              "global-patterns": "",
+              "lanes": "rust: crates/* Cargo.toml Cargo.lock proto/* rust-toolchain.toml atlas/* atlas.hcl config/* messages/en.json messages/ja.json messages/zh-Hans.json messages/zh-Hant.json evals/content-limits/* docs/study-reminder-conversion.sql vitest.integration.config.ts scripts/grpc-launch-smoke.ts scripts/ci-coach-loop-smoke.ts src/server/grpc/* src/generated/* .github/scripts/start-scratch-postgres.sh .github/workflows/verify.yml\nweb: src/* public/* messages/* brand/* config/* scripts/* test-support/* package.json bun.lock .bun-version tsconfig.json vite.config.ts vitest.config.ts vitest.setup.tsx sylphx.toml product-standard.toml proto/* crates/luzzy-core/src/exam/packs/* .github/__tests__/* .github/lighthouse-*.json .github/workflows/ci.yml .github/workflows/verify.yml .github/workflows/red-main.yml\ne2e: src/* public/* messages/* config/* scripts/check_homepage_ssr.py scripts/ci-e2e-runner.ts package.json bun.lock vite.config.ts tsconfig.json Dockerfile crates/* Cargo.toml Cargo.lock proto/* rust-toolchain.toml atlas/* sylphx.toml .github/scripts/start-scratch-postgres.sh .github/workflows/verify.yml\nquality: src/* public/* messages/* scripts/* config/* package.json bun.lock vite.config.ts tsconfig.json lighthouserc.cjs Dockerfile proto/* crates/* patches/* e2e/auth.spec.ts e2e/csp.spec.ts e2e/consent.spec.ts e2e/sample-audio.spec.ts e2e/guest-voice-entry.spec.ts e2e/signed-in-catalog.spec.ts e2e/storefront-checkout.spec.ts e2e/changelog.spec.ts e2e/welcome-return.spec.ts e2e/subscription-plan-change.spec.ts e2e/signal-otp.spec.ts e2e/aha-cross-promo.spec.ts e2e/growth-speaking.spec.ts e2e/exam-grade-stream.spec.ts e2e/exam-oral-voice-entry.spec.ts e2e/score-pass.spec.ts playwright.config.ts .github/lighthouse-*.json .github/workflows/verify.yml\n"
+            }
+          }
+        ],
+        "if": "github.ref_protected && github.ref == 'refs/heads/main'",
+        "permissions": {
+          "contents": "read",
+          "actions": "read",
+          "checks": "read"
+        }
+      },
+      "rust": {
+        "permissions": {
+          "contents": "read",
+          "id-token": "write"
+        },
+        "name": "Rust product",
+        "needs": "plan",
+        "if": "github.ref_protected && github.ref == 'refs/heads/main' && fromJSON(needs.plan.outputs.run).rust",
+        "runs-on": "sylphx-linux-standard",
+        "timeout-minutes": 45,
+        "steps": [
+          {
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Install protoc",
+            "run": "set -euo pipefail\ncd \"$(mktemp -d \"$RUNNER_TEMP/protoc.XXXXXXXX\")\"\ncurl -fsSL --retry 3 https://github.com/protocolbuffers/protobuf/releases/download/v29.3/protoc-29.3-linux-x86_64.zip -o protoc.zip\necho '3e866620c5be27664f3d2fa2d656b5f3e09b5152b42f1bedbf427b333e90021a  protoc.zip' | sha256sum -c -\nunzip -q protoc.zip\necho \"PROTOC=$PWD/bin/protoc\" >> \"$GITHUB_ENV\"\n"
+          },
+          {
+            "name": "Read the pinned Rust toolchain",
+            "id": "rust",
+            "run": {
+              "source_step": 2,
+              "sha256": "59b0e159d8f112bbc236232402e1f7d7ace205d4596a97c5238421d75d6b9332"
+            }
+          },
+          {
+            "uses": "dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067",
+            "with": {
+              "toolchain": "${{ steps.rust.outputs.channel }}",
+              "components": "clippy, rustfmt"
+            }
+          },
+          {
+            "name": "Put cargo on PATH",
+            "run": {
+              "source_step": 4,
+              "sha256": "6523955edf70f26d63ef6a2e02a8e8bd6330f3ce1f8853e9d2b9190ffaccb0b3"
+            }
+          },
+          {
+            "name": "Cache Cargo registry",
+            "uses": "SylphxAI/.github/.github/actions/cache-toolchain@main",
+            "with": {
+              "toolchain": "cargo"
+            }
+          },
+          {
+            "name": "Compile cache (sccache)",
+            "id": "sccache",
+            "uses": "SylphxAI/.github/.github/actions/rust-sccache@main"
+          },
+          {
+            "name": "Start scratch Postgres",
+            "run": {
+              "source_step": 7,
+              "sha256": "219b24ac1ee2eb0831a2c3f16a36e8298c7054d0d34735fd8426cb799fbce21c"
+            }
+          },
+          {
+            "name": "Test",
+            "run": {
+              "source_step": 8,
+              "sha256": "7e5b80b422da85ae7c70b6cc69337b2589bbc6ae3a81a4b3d878b76d76d9d235"
+            }
+          },
+          {
+            "name": "Set up job-local Node",
+            "uses": "actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38",
+            "with": {
+              "node-version": "24"
+            }
+          },
+          {
+            "name": "Cache Bun dependencies",
+            "uses": "SylphxAI/.github/.github/actions/cache-toolchain@main",
+            "with": {
+              "toolchain": "bun",
+              "extra-key": "bun-1.4.4"
+            }
+          },
+          {
+            "name": "Install bun (job-local)",
+            "run": "set -euo pipefail\nexport BUN_INSTALL=\"$(mktemp -d \"$RUNNER_TEMP/bun.XXXXXXXX\")\"\ncd \"$BUN_INSTALL\"\ncurl -fsSL --retry 3 https://registry.npmjs.org/@oven/bun-linux-x64/-/bun-linux-x64-1.4.4.tgz -o bun.tgz\ntest \"$(openssl dgst -sha512 -binary bun.tgz | openssl base64 -A)\" = 'CHbbkmHVM28T1GFq+6GL4Ao4ujwwYwj1CxFFwEFzLanPfNsId9AhbIP0Q4reWuWBkGimUkoQygrK7Rgjtj3vog=='\ntar xzf bun.tgz --strip-components=1 package/bin/bun\n\"$BUN_INSTALL/bin/bun\" --version\necho \"$BUN_INSTALL/bin\" >> \"$GITHUB_PATH\"\necho \"BUN_INSTALL=$BUN_INSTALL\" >> \"$GITHUB_ENV\"\n"
+          },
+          {
+            "name": "Install dependencies (cached, retried for registry flake)",
+            "run": {
+              "source_step": 12,
+              "sha256": "a616a68545967937e5234afc6b9743524f26010cb7e29f883260e4cc1987dd78"
+            }
+          },
+          {
+            "name": "Verify browser adapter against Rust",
+            "run": {
+              "source_step": 13,
+              "sha256": "6416b7af74210fb46525a957bf540f6ce8bafa1dbdaeb36338c8629f10dfe377"
+            }
+          },
+          {
+            "name": "Coach loop smoke (declare adult -> start -> turns -> feedback persisted)",
+            "run": {
+              "source_step": 14,
+              "sha256": "1a1c1e12b9c22043c6af2387ba7db60b9ab07bc510e739311940d5faaff5e6a7"
+            }
+          },
+          {
+            "name": "Cache report",
+            "if": "always() && steps.sccache.outputs.backend != 'none' && steps.sccache.outputs.backend != ''",
+            "env": {
+              "BACKEND": "${{ steps.sccache.outputs.backend }}"
+            },
+            "run": {
+              "source_step": 15,
+              "sha256": "75b8a1939de6da02abb3cb203b021aa08a7f8d79e6ad18b698289cd0a0b13914"
+            }
+          },
+          {
+            "name": "Stop scratch Postgres",
+            "if": "always()",
+            "run": {
+              "source_step": 16,
+              "sha256": "adab98ed71171223dc59df31f1be135fa34d4f4a30ac167012347b2c80e75bb0"
+            }
+          }
+        ]
+      },
+      "web": {
+        "name": "Web product",
+        "needs": "plan",
+        "if": "github.ref_protected && github.ref == 'refs/heads/main' && fromJSON(needs.plan.outputs.run).web",
+        "runs-on": "sylphx-linux-standard",
+        "timeout-minutes": 20,
+        "steps": [
+          {
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Set up job-local Node",
+            "uses": "actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38",
+            "with": {
+              "node-version": "24"
+            }
+          },
+          {
+            "name": "Cache Bun dependencies",
+            "uses": "SylphxAI/.github/.github/actions/cache-toolchain@main",
+            "with": {
+              "toolchain": "bun",
+              "extra-key": "bun-1.4.4"
+            }
+          },
+          {
+            "name": "Install bun (job-local)",
+            "run": "set -euo pipefail\nexport BUN_INSTALL=\"$(mktemp -d \"$RUNNER_TEMP/bun.XXXXXXXX\")\"\ncd \"$BUN_INSTALL\"\ncurl -fsSL --retry 3 https://registry.npmjs.org/@oven/bun-linux-x64/-/bun-linux-x64-1.4.4.tgz -o bun.tgz\ntest \"$(openssl dgst -sha512 -binary bun.tgz | openssl base64 -A)\" = 'CHbbkmHVM28T1GFq+6GL4Ao4ujwwYwj1CxFFwEFzLanPfNsId9AhbIP0Q4reWuWBkGimUkoQygrK7Rgjtj3vog=='\ntar xzf bun.tgz --strip-components=1 package/bin/bun\n\"$BUN_INSTALL/bin/bun\" --version\necho \"$BUN_INSTALL/bin\" >> \"$GITHUB_PATH\"\necho \"BUN_INSTALL=$BUN_INSTALL\" >> \"$GITHUB_ENV\"\n"
+          },
+          {
+            "name": "Install dependencies (cached, retried for registry flake)",
+            "run": {
+              "source_step": 4,
+              "sha256": "a616a68545967937e5234afc6b9743524f26010cb7e29f883260e4cc1987dd78"
+            }
+          },
+          {
+            "name": "Behavior tests",
+            "run": {
+              "source_step": 5,
+              "sha256": "6db66d503b699cd590f11dba8494fbd1d30d68894fc9ef681f8b9a89db1a3a89"
+            }
+          }
+        ]
+      },
+      "e2e": {
+        "permissions": {
+          "contents": "read",
+          "id-token": "write"
+        },
+        "name": "Composition smoke",
+        "needs": "plan",
+        "if": "github.ref_protected && github.ref == 'refs/heads/main' && fromJSON(needs.plan.outputs.run).e2e",
+        "runs-on": "sylphx-linux-standard",
+        "timeout-minutes": 20,
+        "steps": [
+          {
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Set up job-local Node",
+            "uses": "actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38",
+            "with": {
+              "node-version": "24"
+            }
+          },
+          {
+            "name": "Cache Bun dependencies",
+            "uses": "SylphxAI/.github/.github/actions/cache-toolchain@main",
+            "with": {
+              "toolchain": "bun",
+              "extra-key": "bun-1.4.4"
+            }
+          },
+          {
+            "name": "Install bun (job-local)",
+            "run": "set -euo pipefail\nexport BUN_INSTALL=\"$(mktemp -d \"$RUNNER_TEMP/bun.XXXXXXXX\")\"\ncd \"$BUN_INSTALL\"\ncurl -fsSL --retry 3 https://registry.npmjs.org/@oven/bun-linux-x64/-/bun-linux-x64-1.4.4.tgz -o bun.tgz\ntest \"$(openssl dgst -sha512 -binary bun.tgz | openssl base64 -A)\" = 'CHbbkmHVM28T1GFq+6GL4Ao4ujwwYwj1CxFFwEFzLanPfNsId9AhbIP0Q4reWuWBkGimUkoQygrK7Rgjtj3vog=='\ntar xzf bun.tgz --strip-components=1 package/bin/bun\n\"$BUN_INSTALL/bin/bun\" --version\necho \"$BUN_INSTALL/bin\" >> \"$GITHUB_PATH\"\necho \"BUN_INSTALL=$BUN_INSTALL\" >> \"$GITHUB_ENV\"\n"
+          },
+          {
+            "name": "Install dependencies (cached, retried for registry flake)",
+            "run": {
+              "source_step": 4,
+              "sha256": "a616a68545967937e5234afc6b9743524f26010cb7e29f883260e4cc1987dd78"
+            }
+          },
+          {
+            "name": "Install protoc",
+            "run": "set -euo pipefail\ncd \"$(mktemp -d \"$RUNNER_TEMP/protoc.XXXXXXXX\")\"\ncurl -fsSL --retry 3 https://github.com/protocolbuffers/protobuf/releases/download/v29.3/protoc-29.3-linux-x86_64.zip -o protoc.zip\necho '3e866620c5be27664f3d2fa2d656b5f3e09b5152b42f1bedbf427b333e90021a  protoc.zip' | sha256sum -c -\nunzip -q protoc.zip\necho \"PROTOC=$PWD/bin/protoc\" >> \"$GITHUB_ENV\"\n"
+          },
+          {
+            "name": "Read the pinned Rust toolchain",
+            "id": "rust",
+            "run": {
+              "source_step": 6,
+              "sha256": "59b0e159d8f112bbc236232402e1f7d7ace205d4596a97c5238421d75d6b9332"
+            }
+          },
+          {
+            "uses": "dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067",
+            "with": {
+              "toolchain": "${{ steps.rust.outputs.channel }}",
+              "components": "clippy, rustfmt"
+            }
+          },
+          {
+            "name": "Put cargo on PATH",
+            "run": {
+              "source_step": 8,
+              "sha256": "6523955edf70f26d63ef6a2e02a8e8bd6330f3ce1f8853e9d2b9190ffaccb0b3"
+            }
+          },
+          {
+            "name": "Cache Cargo registry",
+            "uses": "SylphxAI/.github/.github/actions/cache-toolchain@main",
+            "with": {
+              "toolchain": "cargo"
+            }
+          },
+          {
+            "name": "Compile cache (sccache)",
+            "id": "sccache",
+            "uses": "SylphxAI/.github/.github/actions/rust-sccache@main"
+          },
+          {
+            "name": "Build SolidStart for composition smoke",
+            "run": {
+              "source_step": 11,
+              "sha256": "fc4df723da4763fc0142b301731b186c5c8780bc11fd74e8e3f536d792600858"
+            },
+            "env": {
+              "NODE_ENV": "production",
+              "DATABASE_URL": {
+                "source_step": 11,
+                "sha256": "f6f52d3113f00848b2234e6e99430b7633b8eaba82cc305bd9957670e5608586"
+              },
+              "NEXT_PUBLIC_APP_URL": "http://localhost:3000",
+              "SKIP_ENV_VALIDATION": true
+            }
+          },
+          {
+            "name": "Validate localized homepage SSR with a slow catalogue",
+            "run": {
+              "source_step": 12,
+              "sha256": "eeed0c407ac64e2644db51a35ebfd82cec9475c80003036925dcb5d6a661ecae"
+            }
+          },
+          {
+            "name": "Prebuild luzzy-server",
+            "run": {
+              "source_step": 13,
+              "sha256": "ae3ae76569e23439588bfc89a3033a677353751b589d8e77585afb65ffa21726"
+            },
+            "env": {
+              "PROTOC": "${{ env.PROTOC }}"
+            }
+          },
+          {
+            "name": "Start scratch Postgres",
+            "run": {
+              "source_step": 14,
+              "sha256": "219b24ac1ee2eb0831a2c3f16a36e8298c7054d0d34735fd8426cb799fbce21c"
+            }
+          },
+          {
+            "name": "Run composition HTTP smoke",
+            "run": {
+              "source_step": 15,
+              "sha256": "3aa7c08ab256f2833905b68267a3bc8e2f6b479bae914b93241c63b1c48300d4"
+            },
+            "env": {
+              "NODE_ENV": "production",
+              "CI": true,
+              "PORT": 3000,
+              "DATABASE_URL": {
+                "source_step": 15,
+                "sha256": "f6f52d3113f00848b2234e6e99430b7633b8eaba82cc305bd9957670e5608586"
+              },
+              "NEXT_PUBLIC_APP_URL": "http://localhost:3000",
+              "SKIP_ENV_VALIDATION": true
+            }
+          },
+          {
+            "name": "Stop scratch Postgres",
+            "if": "always()",
+            "run": {
+              "source_step": 16,
+              "sha256": "adab98ed71171223dc59df31f1be135fa34d4f4a30ac167012347b2c80e75bb0"
+            }
+          },
+          {
+            "name": "Cache report",
+            "if": "always() && steps.sccache.outputs.backend != 'none' && steps.sccache.outputs.backend != ''",
+            "env": {
+              "BACKEND": "${{ steps.sccache.outputs.backend }}"
+            },
+            "run": {
+              "source_step": 17,
+              "sha256": "75b8a1939de6da02abb3cb203b021aa08a7f8d79e6ad18b698289cd0a0b13914"
+            }
+          }
+        ]
+      },
+      "quality": {
+        "name": "Quality gates",
+        "needs": "plan",
+        "if": "github.ref_protected && github.ref == 'refs/heads/main' && fromJSON(needs.plan.outputs.run).quality",
+        "runs-on": "sylphx-linux-standard",
+        "timeout-minutes": 30,
+        "env": {
+          "NODE_ENV": "production",
+          "DATABASE_URL": {
+            "source_step": -1,
+            "sha256": "f6f52d3113f00848b2234e6e99430b7633b8eaba82cc305bd9957670e5608586"
+          },
+          "NEXT_PUBLIC_APP_URL": "http://127.0.0.1:3000",
+          "SKIP_ENV_VALIDATION": "true",
+          "QUALITY_BASE_URL": "http://127.0.0.1:3000",
+          "TIMING_REQUIRED": "${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Set up job-local Node",
+            "uses": "actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38",
+            "with": {
+              "node-version": "24"
+            }
+          },
+          {
+            "name": "Cache Bun dependencies",
+            "uses": "SylphxAI/.github/.github/actions/cache-toolchain@main",
+            "with": {
+              "toolchain": "bun",
+              "extra-key": "bun-1.4.4"
+            }
+          },
+          {
+            "name": "Install bun (job-local)",
+            "run": "set -euo pipefail\nexport BUN_INSTALL=\"$(mktemp -d \"$RUNNER_TEMP/bun.XXXXXXXX\")\"\ncd \"$BUN_INSTALL\"\ncurl -fsSL --retry 3 https://registry.npmjs.org/@oven/bun-linux-x64/-/bun-linux-x64-1.4.4.tgz -o bun.tgz\ntest \"$(openssl dgst -sha512 -binary bun.tgz | openssl base64 -A)\" = 'CHbbkmHVM28T1GFq+6GL4Ao4ujwwYwj1CxFFwEFzLanPfNsId9AhbIP0Q4reWuWBkGimUkoQygrK7Rgjtj3vog=='\ntar xzf bun.tgz --strip-components=1 package/bin/bun\n\"$BUN_INSTALL/bin/bun\" --version\necho \"$BUN_INSTALL/bin\" >> \"$GITHUB_PATH\"\necho \"BUN_INSTALL=$BUN_INSTALL\" >> \"$GITHUB_ENV\"\n"
+          },
+          {
+            "name": "Install dependencies (cached, retried for registry flake)",
+            "run": {
+              "source_step": 4,
+              "sha256": "a616a68545967937e5234afc6b9743524f26010cb7e29f883260e4cc1987dd78"
+            }
+          },
+          {
+            "name": "Resolve a Chrome for axe and Lighthouse",
+            "run": {
+              "source_step": 5,
+              "sha256": "69d2fb1991ae6876e00cb24452851d8995c45338bdee64a6966f4e00d08c1d88"
+            }
+          },
+          {
+            "name": "Require runner browser libraries",
+            "id": "browser-deps",
+            "run": "\"$CHROME_PATH\" --version"
+          },
+          {
+            "name": "Build the web app",
+            "run": {
+              "source_step": 7,
+              "sha256": "fc4df723da4763fc0142b301731b186c5c8780bc11fd74e8e3f536d792600858"
+            }
+          },
+          {
+            "name": "Start the built app (production artifact)",
+            "id": "start-app",
+            "env": {
+              "GA_MEASUREMENT_ID": "G-FZN04NT81S",
+              "GOOGLE_ADS_ID": "AW-123456789",
+              "GOOGLE_ADS_PURCHASE_LABEL": "fixturePurchase",
+              "API_INTERNAL_URL": "http://127.0.0.1:13901",
+              "SYLPHX_AUTH_URL": "http://127.0.0.1:13901",
+              "SYLPHX_AUTH_ORGANIZATION_ID": {
+                "source_step": 8,
+                "sha256": "cf4544722d234a8ca145f6d2e654ce46515967421c2afec601284c2d8b7eb73f"
+              },
+              "SYLPHX_PUBLISHABLE_KEY": {
+                "source_step": 8,
+                "sha256": "f928354722ea6f9887f5d9c99688ceebc30de96d2c5a49f409a48a4aca04ecd9"
+              },
+              "SYLPHX_AUTH_SECRET_KEY": {
+                "source_step": 8,
+                "sha256": "3fbec7dc8ea9a3ed53700d53ebee85fbc5ca632c0acd901781c533ab7945cbd4"
+              }
+            },
+            "run": {
+              "source_step": 8,
+              "sha256": "662e3017fb2c988200e0da09ec6d092ecfd06fb7b0196f127f41635d59260b75"
+            }
+          },
+          {
+            "name": "Served-HTML guard (empty-shell regression)",
+            "id": "served-html",
+            "continue-on-error": true,
+            "run": {
+              "source_step": 9,
+              "sha256": "b6830c854d592d4e8193aeda499cbcad0e687488a7eaf9f931266169ecb10752"
+            }
+          },
+          {
+            "name": "axe over served HTML",
+            "id": "axe",
+            "continue-on-error": true,
+            "run": {
+              "source_step": 10,
+              "sha256": "a3ae69705708ef13f04ca12a40f2a08caac971ab7c9e7ff5702d12c99fbafa9e"
+            }
+          },
+          {
+            "name": "Playwright quality specs",
+            "id": "csp",
+            "continue-on-error": true,
+            "env": {
+              "LUZZY_E2E_ADS": "1",
+              "PLAYWRIGHT_BASE_URL": "${{ env.QUALITY_BASE_URL }}"
+            },
+            "run": {
+              "source_step": 11,
+              "sha256": "aa2fcefdc5e419528fb838022d71a03e8609a180bc7ec033d6516b03efc6da59"
+            }
+          },
+          {
+            "name": "Client bundle budget",
+            "id": "bundle",
+            "continue-on-error": true,
+            "run": {
+              "source_step": 12,
+              "sha256": "587b9a9085fcc910233f8cbccb4945ef3e1ae46b2df330b3c689df57cb95cb43"
+            }
+          },
+          {
+            "name": "Collect Lighthouse report",
+            "id": "lhci",
+            "continue-on-error": true,
+            "run": {
+              "source_step": 13,
+              "sha256": "07aa139d0a310a6bc2b039b5218a48fcfa12205c473725410f02c17f9602074e"
+            },
+            "env": {
+              "LHCI_EXTERNAL_SERVER": "1",
+              "LHCI_RUNS": "${{ env.TIMING_REQUIRED == 'true' && '3' || '1' }}"
+            }
+          },
+          {
+            "name": "Enforce accessibility, best-practices and SEO",
+            "id": "lhci-quality",
+            "continue-on-error": true,
+            "run": {
+              "source_step": 14,
+              "sha256": "ed7a3f470c17508888533b754842fec4070343f23aabd3a9d29d0d9471e25e71"
+            }
+          },
+          {
+            "name": "Enforce Lighthouse timing after merge",
+            "id": "lhci-timing",
+            "if": "env.TIMING_REQUIRED == 'true' && github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group'",
+            "continue-on-error": true,
+            "run": {
+              "source_step": 15,
+              "sha256": "b6dc58ae97c7beeaeba423eb35bf13ac71ed4e70f2bc54e9890fd6a06c8bb00a"
+            }
+          },
+          {
+            "name": "Report per-category Lighthouse numbers",
+            "if": "always()",
+            "env": {
+              "LHCI_STEP_OUTCOME": "${{ steps.lhci.outcome }}"
+            },
+            "run": {
+              "source_step": 16,
+              "sha256": "8b7a52455bc45f1dba55335250dff5bc22b8645d5d8b94ba63b828ec606f49f1"
+            }
+          },
+          {
+            "name": "Stop the built app",
+            "if": "always()",
+            "run": {
+              "source_step": 17,
+              "sha256": "3e0aec345c82f1e67dbf1af795e40dddd89bd8463be924b59203030b9dbe3bc7"
+            }
+          },
+          {
+            "name": "Gate verdict",
+            "if": "always()",
+            "env": {
+              "TIMING_OUTCOME": "${{ steps.lhci-timing.outcome }}"
+            },
+            "run": {
+              "source_step": 18,
+              "sha256": "5ccf5b30db503d473221826032995848f1bb9c5e0766fdd4676fe36ac0cf14e1"
+            }
+          }
+        ]
+      },
+      "verified": {
+        "name": "verified",
+        "if": "github.ref_protected && github.ref == 'refs/heads/main' && always()",
+        "needs": [
+          "plan",
+          "rust",
+          "web",
+          "e2e",
+          "quality"
+        ],
+        "runs-on": "sylphx-linux-control",
+        "timeout-minutes": 5,
+        "permissions": {
+          "actions": "read"
+        },
+        "steps": [
+          {
+            "name": "Require every selected lane to succeed",
+            "if": "${{ !cancelled() }}",
+            "shell": "bash",
+            "run": {
+              "source_step": 0,
+              "sha256": "c0a6ba28aeeac6d1cbd448cb852bbff0682f4984f6ac485cd7f7284de63c774d"
+            }
+          },
+          {
+            "name": "Fail cancelled verification",
+            "if": "${{ cancelled() }}",
+            "run": {
+              "source_step": 1,
+              "sha256": "c67de1524a3950cd75b6fa49ee6610dfc7d42f4a8cdda114481f4522d002f237"
+            }
+          }
+        ]
+      }
+    },
+    "on": {
+      "push": {
+        "branches": [
+          "main"
+        ]
+      },
+      "schedule": [
+        {
+          "cron": "23 4 * * *"
+        }
+      ],
+      "workflow_dispatch": {
+        "inputs": {
+          "lanes": {
+            "description": "Comma-separated lanes to run. Empty runs every lane the range selects.",
+            "type": "string",
+            "default": ""
+          }
+        }
+      }
+    }
+  }
+}

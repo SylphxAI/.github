@@ -12,6 +12,16 @@ ROOT = Path(__file__).resolve().parents[3] / 'policy/delivery'
 def render(profile, source):
     workflow = profile['workflow']
     for key, job in workflow['jobs'].items():
+        # Private fixture values (including local connection settings) stay in the consumer.
+        for item in [job, *job.get('steps', [])]:
+            for name, spec in item.get('env', {}).items():
+                if isinstance(spec, dict):
+                    original = source['jobs'][key]
+                    index = spec['source_step']
+                    value = (original if index == -1 else original['steps'][index])['env'][name]
+                    if hashlib.sha256(value.encode()).hexdigest() != spec['sha256']:
+                        raise ValueError(f"{key}: supply original workflow at {profile['revision']}")
+                    item['env'][name] = value
         for step in job.get('steps', []):
             spec = step.get('run')
             if not isinstance(spec, dict):

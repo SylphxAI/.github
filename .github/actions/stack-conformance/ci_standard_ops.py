@@ -151,9 +151,17 @@ def validate(name, text, policy, repository, loader):
     return None
 
 
+# Keep private fixture settings in the source checkout, like private scripts.
+COMMITTED_ENV = {'DATABASE_URL', 'SYLPHX_AUTH_ORGANIZATION_ID', 'SYLPHX_PUBLISHABLE_KEY', 'SYLPHX_AUTH_SECRET_KEY'}
+
+
 def delivery_digest(text):
     tree = yaml.load(text, Loader=yaml.BaseLoader)
     for job in tree['jobs'].values():
+        for item in [job, *job.get('steps', [])]:
+            env = item.get('env', {})
+            for name in COMMITTED_ENV.intersection(env):
+                env[name] = hashlib.sha256(env[name].encode()).hexdigest()
         for step in job.get('steps', []):
             if 'run' in step:
                 step['run'] = hashlib.sha256(step['run'].encode()).hexdigest()

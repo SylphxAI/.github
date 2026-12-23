@@ -95,6 +95,7 @@ Standard consumer repositories may only contain:
 - Universal: `ci.yml`, `red-main.yml`
 - Optional declared classes (set in `policy/ci-5-gate-standard.json` or `sylphx.toml` `[ci] classes = [...]`):
   - `release`: `release.yml`
+  - `post_merge_verify`: `verify.yml` and `parity_capture`: `parity-capture.yml` (separate reviewed Luzzy profiles only)
   - `pages`: `pages-publish.yml`
   - `npm`: `publish-npm.yml`
   - `keel_consumer`: `keel-pin-check.yml`, `keel-repin.yml`
@@ -288,8 +289,7 @@ git show "$(jq -r .revision "$spec"):$file" >original.yml &&
 python3 "$shared/.github/actions/stack-conformance/delivery.py" "$profile" original.yml >candidate.yml
 ```
 
-Review before replacing the named caller. The two `release.yml` recipes use
-`pixzy-release` and `repomap-release`. Changes need central profile review.
+Review before replacing the named caller. Select a `release.yml` recipe by repository, not filename. Changes need central profile review.
 No alternate triggers, job names, additional steps, cross-run downloads or
 credential persistence. Require protected default branches (master for Pixzy),
 protected release tags restricted to approved producers, and environments
@@ -301,6 +301,34 @@ external repository or registry settings.
 | bgca#132 | `customer_delivery` | `deploy-customer.yml`: main push to UAT or dispatch UAT, production or both. Build once at event SHA, attest and verify the same archive and checksum before each host, sequential production and TLS smoke. No host rebuild or arbitrary SHA. At the recorded revision `deploy.yml` is duplicate CI, not a deployment; keep platform packaging separate and fold its checks into the shared gates. |
 | tryit#1036 | `mobile_ci`, `session_capture` | Signed mobile and TestFlight lanes, read-only Cargo broker, `first-session-captures.yml` with run-specific output. |
 | pixzy#556 | `release`, `browser_store`, `desktop_release` | Protected v-tag extension build and provenance; store-publish and bootstrap-amo consume verified ZIPs. Staged submission binds current SHA and content digest; promotion uses existing revision. Preserve cws-status, canary and vault-release. |
+| luzzy#1013 | `post_merge_verify`, `parity_capture` | Render `verify` and `parity-capture` separately from `c15d1464152aef0c16cd5035e47ed56b8a739da8`. Keep `production_smoke`. |
 | luzzy#1013 | `production_smoke` | Main push paths, schedule or dispatch, production-smoke receipt even on failure. |
 | anymd#1259 | `scorecard` | Public main Scorecard OIDC attestation and SARIF upload only. |
 | repomap#219 | `publisher_setup`, `release` | Public main `ensure-trusted-publishers.yml` manual bootstrap in separate environment. Crates publication requires enablement, package checks and crates-io OIDC. Pinned release kit; publish only same-run wheels in pypi. |
+
+#### Consumer migration checks
+
+- **Luzzy:** Render both files before opting in. The original callers are not
+  approved. Each job requires protected main. Verify retains push, dispatch,
+  nightly, lane selection, the `verified` verdict and red-main identity, not a
+  second `ci-ok`. Only Rust and e2e get job-wide OIDC for `rust-sccache`;
+  restrict external trust to BuildCache, not publishing. Parity is read-only
+  and checks 64 public receipts. Provide Linux x64 runners with browser
+  libraries preinstalled. Bun and protoc downloads are digest checked; no
+  host package installation. Private fixture env commitments use `source_step`
+  -1 for job scope, otherwise the original zero-based step. Separately change
+  `start-scratch-postgres.sh:43` to export a non-owner runtime role without
+  superuser or BYPASSRLS after admin setup and migrations.
+- **anymd #1259:** No `release.yml` approval at
+  `9d943db5ada501eba0b5e19a11623e0b9ecb2293`. The initial reusable publisher
+  can dispatch off main with write and OIDC authority. Guard every job on
+  protected public main, use `github.event.repository.visibility` rather than
+  `github.repository_visibility`, and restrict signing and Winget submission
+  credentials to protected environments. The trust job downloads existing
+  release assets by version and then attests them. Do not certify those bytes
+  as this run's build: consume same-run outputs or verify producer, protected
+  tag, source SHA and asset digests against independently authenticated build
+  evidence before signing or redistribution. Review the resulting caller and
+  local artifact actions centrally; do not substitute another kit caller's
+  digest. Fold extra CI jobs into the shared gates and migrate remaining
+  nonstandard workflow files separately.
