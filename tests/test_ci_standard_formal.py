@@ -165,10 +165,14 @@ class FormalDifferentialStandardTests(unittest.TestCase):
         self.assertTrue(any(r["rule"] == CS.RULE_FORMAL and "does not exist" in r["reason"] for r in rows), rows)
 
 
-def production_manifest_fixture():
-    return _lean_tree('formal_oracle = "formal/kernel/Main.lean"\n'
+def production_manifest_fixture(*, staged=False):
+    files = _lean_tree('formal_oracle = "formal/kernel/Main.lean"\n'
                       'formal_differential_test = "crates/engine/tests/diff_oracle.rs"\n'
                       'formal_kani = "src/kani.rs"\n', {"src/kani.rs": ""})
+    if staged:
+        files.pop(".github/workflows/ci.yml")
+        files["sylphx.toml"] = files["sylphx.toml"].replace('standard = "5-gate"', "")
+    return files
 
 
 class ProductionProofFloor(unittest.TestCase):

@@ -1,6 +1,5 @@
 """HQ #587: verify literal coverage, production scope and committed ranges."""
-import hashlib
-import json
+import hashlib, json
 from pathlib import Path
 from tests.test_ci_standard_formal import production_manifest_fixture
 import unittest
@@ -725,10 +724,7 @@ class PlatformGitTest(unittest.TestCase):
 
     def test_hq682_diff_scoped_git_ratchets_across_all_four_orgs(self):
         # Inherited legacy SDKs and silent swallows at base must NEVER fail unrelated edits.
-        proofs = production_manifest_fixture()
-        proofs.pop(".github/workflows/ci.yml")
-        proofs["sylphx.toml"] = proofs["sylphx.toml"].replace('standard = "5-gate"', "")
-        base = self.commit({**proofs,
+        base = self.commit({**production_manifest_fixture(staged=True),
             "apps/web-public/package.json": json.dumps({
                 "name": "web-public",
                 "dependencies": {"@sentry/browser": "10.71.0", "@sentry/nextjs": "^10.71.0"},
