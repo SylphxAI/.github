@@ -107,5 +107,71 @@ class RunnerSelectTest(unittest.TestCase):
                         self.assertEqual(lines[key], label)
 
 
+
+    def test_protected_main_routes_large_to_served_large_main_only(self):
+        served_main = {"SylphxAI", "EpiowAI", "OzyrixLtd", "Cubeage"}
+        orgs = (*json.loads((ROOT / "policy/merge-runner-labels.json").read_text())["orgs"], "unknown")
+        for owner in orgs:
+            for event in ("push", "workflow_dispatch", "pull_request", "pull_request_target", "schedule", "release", "merge_group"):
+                for ref in ("refs/heads/main", "refs/heads/topic", "refs/tags/v1", ""):
+                    for protected in (True, False):
+                        for visibility in ("private", "internal", "public"):
+                            with self.subTest(owner=owner, event=event, ref=ref, protected=protected, visibility=visibility):
+                                _, runners = RS.select_runners(
+                                    owner=owner.lower(),
+                                    event_name=event,
+                                    visibility=visibility,
+                                    ref=ref,
+                                    ref_protected=protected,
+                                )
+                                if visibility == "public":
+                                    self.assertEqual(runners["large"], "ubuntu-latest")
+                                elif event == "merge_group" and "sylphx-linux-large-merge" in RS.served_merge_labels(owner):
+                                    self.assertEqual(runners["large"], "sylphx-linux-large-merge")
+                                elif (event in ("push", "workflow_dispatch")
+                                      and ref == "refs/heads/main" and protected
+                                      and owner in served_main):
+                                    self.assertEqual(runners["large"], "sylphx-linux-large-main")
+                                else:
+                                    self.assertEqual(runners["large"], "sylphx-linux-large")
+                                for other in ("control", "small", "standard", "xlarge", "2xlarge"):
+                                    self.assertFalse(runners[other].endswith("-main"))
+
+    def test_main_reads_ref_and_ref_protected_env_for_large_main(self):
+        cases = [
+            ("push", "refs/heads/main", "true", "SylphxAI", "private", "sylphx-linux-large-main"),
+            ("workflow_dispatch", "refs/heads/main", "true", "Cubeage", "private", "sylphx-linux-large-main"),
+            ("push", "refs/heads/main", "false", "SylphxAI", "private", "sylphx-linux-large"),
+            ("push", "refs/heads/topic", "true", "SylphxAI", "private", "sylphx-linux-large"),
+            ("push", "refs/heads/main", "true", "TseFamily", "private", "sylphx-linux-large"),
+            ("push", "refs/heads/main", "true", "SylphxAI", "public", "ubuntu-latest"),
+        ]
+        for event_name, ref, ref_protected, owner, visibility, expected_large in cases:
+            with self.subTest(event=event_name, ref=ref, protected=ref_protected, owner=owner, visibility=visibility):
+                with tempfile.TemporaryDirectory() as tmp:
+                    out_file = Path(tmp) / "github_output"
+                    env = {
+                        "RUNNER_SELECT_OWNER": owner,
+                        "RUNNER_SELECT_EVENT": event_name,
+                        "RUNNER_SELECT_VISIBILITY": visibility,
+                        "RUNNER_SELECT_REF": ref,
+                        "RUNNER_SELECT_REF_PROTECTED": ref_protected,
+                        "GITHUB_OUTPUT": str(out_file),
+                    }
+                    old = {k: os.environ.get(k) for k in env}
+                    try:
+                        os.environ.update(env)
+                        self.assertEqual(RS.main(), 0)
+                    finally:
+                        for k, v in old.items():
+                            if v is None:
+                                os.environ.pop(k, None)
+                            else:
+                                os.environ[k] = v
+                    lines = dict(line.split("=", 1) for line in out_file.read_text().splitlines())
+                    self.assertEqual(lines["large"], expected_large)
+                    self.assertEqual(json.loads(lines["runners"])["large"], expected_large)
+
+
 if __name__ == "__main__":
     unittest.main()

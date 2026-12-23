@@ -185,7 +185,8 @@ jobs:
     permissions: &permissions
       contents: read
       id-token: write
-    # Mirror policy/merge-runner-labels.json here because runs-on precedes steps.
+    # Mirror policy/merge-runner-labels.json (merge_group) and sylphx-hands main_listener::expand
+    # + /opt/main-job-started.sh (protected push/workflow_dispatch on refs/heads/main) here because runs-on precedes steps.
     runs-on: &runner >-
       ${{ github.event.repository.visibility == 'public' && inputs.runs-on == 'ubuntu-latest' && 'ubuntu-latest' ||
           format('sylphx-linux-{0}{1}',
@@ -194,12 +195,22 @@ jobs:
             inputs.runner-class == 'large-main' && 'large-main' ||
             inputs.runner-class == 'large' && 'large' ||
             inputs.runner-class == 'small' && 'small' || 'standard',
-            github.event.repository.visibility != 'public' && github.event_name == 'merge_group' && (
-              github.repository_owner == 'SylphxAI' && inputs.runner-class != 'large-main' ||
-              github.repository_owner == 'EpiowAI' && (inputs.runner-class == 'standard' || inputs.runner-class == 'large' || inputs.runner-class == 'xlarge') ||
-              github.repository_owner == 'OzyrixLtd' && inputs.runner-class == 'large' ||
-              github.repository_owner == 'Cubeage' && inputs.runner-class == 'standard'
-            ) && '-merge' || '') }}
+            github.event.repository.visibility != 'public' && (
+              github.event_name == 'merge_group' && (
+                github.repository_owner == 'SylphxAI' && inputs.runner-class != 'large-main' ||
+                github.repository_owner == 'EpiowAI' && (inputs.runner-class == 'standard' || inputs.runner-class == 'large' || inputs.runner-class == 'xlarge') ||
+                github.repository_owner == 'OzyrixLtd' && inputs.runner-class == 'large' ||
+                github.repository_owner == 'Cubeage' && inputs.runner-class == 'standard'
+              ) && '-merge' ||
+              (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+              github.ref == 'refs/heads/main' && github.ref_protected == true &&
+              inputs.runner-class == 'large' && (
+                github.repository_owner == 'SylphxAI' ||
+                github.repository_owner == 'EpiowAI' ||
+                github.repository_owner == 'OzyrixLtd' ||
+                github.repository_owner == 'Cubeage'
+              ) && '-main'
+            ) || '') }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     outputs:
       shards: ${{ steps.plan.outputs.shards }}

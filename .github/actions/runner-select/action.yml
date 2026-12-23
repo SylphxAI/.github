@@ -16,6 +16,14 @@ inputs:
     description: Calling repository visibility (public or private).
     required: false
     default: ${{ github.event.repository.visibility || 'private' }}
+  ref:
+    description: Triggering Git ref (used with ref-protected for protected main routing).
+    required: false
+    default: ${{ github.ref }}
+  ref-protected:
+    description: Whether the triggering Git ref is branch-protected.
+    required: false
+    default: ${{ github.ref_protected }}
 
 outputs:
   priority:
@@ -52,4 +60,6 @@ runs:
         RUNNER_SELECT_EVENT: ${{ inputs.event-name }}
         RUNNER_SELECT_OWNER: ${{ inputs.repository-owner }}
         RUNNER_SELECT_VISIBILITY: ${{ inputs.repository-visibility }}
+        RUNNER_SELECT_REF: ${{ inputs.ref }}
+        RUNNER_SELECT_REF_PROTECTED: ${{ inputs.ref-protected }}
       run: python3 "$GITHUB_ACTION_PATH/runner_select.py"

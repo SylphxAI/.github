@@ -77,24 +77,34 @@ class RustCiWorkflow(unittest.TestCase):
         self.assertEqual(spec["runs-on"]["default"], "")
         self.assertNotRegex(self.text, r"(macos|windows)-(latest|\d)")
 
-    def test_runner_anchor_matches_served_merge_capacity(self) -> None:
+    def test_runner_anchor_matches_served_merge_and_protected_main_capacity(self) -> None:
         orgs = json.loads((ROOT / "policy/merge-runner-labels.json").read_text())["orgs"]
+        main_orgs = {"SylphxAI", "EpiowAI", "OzyrixLtd", "Cubeage"}
         sizes = ("small", "standard", "large", "large-main", "xlarge", "2xlarge")
         events = ("merge_group", "pull_request", "push", "workflow_dispatch", "release")
         selector = job()["runs-on"]
-        cases = itertools.product((*orgs, "unknown"), sizes, events,
-                                  ("private", "internal", "public"), ("", "ubuntu-latest"))
-        for owner, size, event, visibility, override in cases:
-            with self.subTest(owner=owner, size=size, event=event, visibility=visibility, override=override):
+        cases = itertools.product(
+            (*orgs, "unknown"), sizes, events,
+            ("private", "internal", "public"), ("", "ubuntu-latest"),
+            ("refs/heads/main", "refs/heads/topic"), (True, False),
+        )
+        for owner, size, event, visibility, override, ref, protected in cases:
+            with self.subTest(owner=owner, size=size, event=event, visibility=visibility,
+                              override=override, ref=ref, protected=protected):
                 label = f"sylphx-linux-{size}"
                 if visibility == "public":
                     label = override or label
                 elif event == "merge_group" and label + "-merge" in orgs.get(owner, []):
                     label += "-merge"
+                elif (event in ("push", "workflow_dispatch")
+                      and ref == "refs/heads/main" and protected
+                      and size == "large" and owner in main_orgs):
+                    label = "sylphx-linux-large-main"
                 errors = []
                 actual = expression(selector, {
                     "github.repository_owner": {owner}, "github.event_name": {event},
                     "github.event.repository.visibility": {visibility},
+                    "github.ref": {ref}, "github.ref_protected": {protected},
                     "inputs.runs-on": {override}, "inputs.runner-class": {size},
                 }, errors=errors)
                 self.assertEqual(errors, [])
@@ -177,6 +187,10 @@ class RustCiWorkflow(unittest.TestCase):
 
     def test_never_uses_the_platform_key_or_a_ref_scoped_key(self) -> None:
         declaration = job()
+        runs_on = declaration.pop('runs-on')
+        self.assertIn("github.ref == 'refs/heads/main' && github.ref_protected == true", runs_on)
+        for banned in ("RGW_S3", "ci-sccache", "AWS_ACCESS_KEY_ID", "github.head_ref", "github.sha", "run_id"):
+            self.assertNotIn(banned, runs_on)
         checkout = next(s for s in declaration['steps'] if s.get('name') == 'Checkout')
         self.assertEqual(checkout['with'].pop('ref'), '${{ github.event.inputs.code-merge || github.sha }}')
         body = yaml.safe_dump(declaration)
