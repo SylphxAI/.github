@@ -1,0 +1,464 @@
+{
+  "repository": "SylphxAI/sylphx-data",
+  "revision": "561f27c0407f37c8be588d81ef4a829c82879a96",
+  "filename": "release.yml",
+  "workflow": {
+    "name": "Release",
+    "permissions": {
+      "contents": "read"
+    },
+    "concurrency": {
+      "group": "${{ inputs.source_sha == '' && 'release-publication' || format('private-build-{0}', github.run_id) }}",
+      "cancel-in-progress": false
+    },
+    "env": {
+      "CARGO_INCREMENTAL": "0",
+      "CARGO_BUILD_JOBS": "2",
+      "CARGO_PROFILE_TEST_DEBUG": "0",
+      "GIT_NO_REPLACE_OBJECTS": "1",
+      "REPOSITORY_PRIVATE": "${{ github.event.repository.private }}",
+      "REF_PROTECTED": "${{ github.ref_protected }}",
+      "SOURCE_SHA": "${{ inputs.source_sha }}",
+      "TAG": "${{ inputs.tag }}",
+      "PRERELEASE": "${{ inputs.prerelease == true }}"
+    },
+    "jobs": {
+      "verify": {
+        "if": "${{ github.repository == 'SylphxAI/sylphx-data' && github.event.repository.private && github.ref_protected && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}",
+        "runs-on": "sylphx-linux-large",
+        "timeout-minutes": 45,
+        "defaults": {
+          "run": {
+            "shell": "bash"
+          }
+        },
+        "outputs": {
+          "source": "${{ steps.select.outputs.source }}",
+          "tag_oid": "${{ steps.select.outputs.tag_oid }}"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            "with": {
+              "persist-credentials": false,
+              "ref": "${{ github.sha }}",
+              "fetch-depth": 0
+            }
+          },
+          {
+            "name": "Check release source policy",
+            "run": {
+              "source_step": 1,
+              "sha256": "c5f503a326e7df09ed76ec85c950a608c6366ce7d0f1d92c78db754241657a2c"
+            }
+          },
+          {
+            "name": "Select and materialize the exact source",
+            "id": "select",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}"
+            },
+            "run": {
+              "source_step": 2,
+              "sha256": "6fdc0aa728dee645cd58a51407f51a5ba93bbbf105b3ffaca6e66acd1e16e967"
+            }
+          },
+          {
+            "name": "Prepare pinned Fabric input",
+            "if": "steps.select.outputs.fabric_required == 'true'",
+            "uses": "./.github/actions/prepare-fabric",
+            "with": {
+              "app-id": "${{ vars.SYLPHX_BUILDER_APP_ID }}",
+              "private-key": "${{ secrets.SYLPHX_BUILDER_PRIVATE_KEY }}",
+              "source-dir": ".build-input/release-source"
+            }
+          },
+          {
+            "name": "Recheck source identity after preparation",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}",
+              "VERIFIED_SOURCE": "${{ steps.select.outputs.source }}",
+              "VERIFIED_TAG_OID": "${{ steps.select.outputs.tag_oid }}"
+            },
+            "run": {
+              "source_step": 4,
+              "sha256": "e936dbb6831fe9f4112ebf1f3913ec1e7c8f9047653b5835b821dbe792572a7c"
+            }
+          },
+          {
+            "name": "Verify source",
+            "working-directory": ".build-input/release-source",
+            "env": {
+              "RUSTDOCFLAGS": "-D warnings",
+              "VERIFIED_SOURCE": "${{ steps.select.outputs.source }}"
+            },
+            "run": {
+              "source_step": 5,
+              "sha256": "3ea8cb742ea95282627aca5b7f7c35324440ba1ee4c345e4e8298755073767b0"
+            }
+          },
+          {
+            "name": "Remove selected release checkout and pinned input",
+            "if": "always()",
+            "run": {
+              "source_step": 6,
+              "sha256": "54ea7eaade96671de6117e769a4bdaf4f81af5922a5033c42e0b8844faea9174"
+            }
+          }
+        ]
+      },
+      "release": {
+        "needs": "verify",
+        "if": "${{ needs.verify.result == 'success' && inputs.source_sha == '' && github.repository == 'SylphxAI/sylphx-data' && github.event.repository.private && github.ref_protected && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}",
+        "permissions": {
+          "contents": "write",
+          "packages": "write",
+          "id-token": "write",
+          "attestations": "write"
+        },
+        "runs-on": "sylphx-linux-large",
+        "timeout-minutes": 45,
+        "defaults": {
+          "run": {
+            "shell": "bash"
+          }
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            "with": {
+              "persist-credentials": false,
+              "ref": "${{ github.sha }}",
+              "fetch-depth": 0
+            }
+          },
+          {
+            "name": "Verify exact release tag and materialize its commit",
+            "id": "select",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}",
+              "VERIFIED_SOURCE": "${{ needs.verify.outputs.source }}",
+              "VERIFIED_TAG_OID": "${{ needs.verify.outputs.tag_oid }}"
+            },
+            "run": {
+              "source_step": 1,
+              "sha256": "ad0e71fb20994dd6acb19cb234487de58a0ae7dbca6aaa7f2e670b873462d43e"
+            }
+          },
+          {
+            "name": "Prepare pinned Fabric input",
+            "if": "steps.select.outputs.fabric_required == 'true'",
+            "uses": "./.github/actions/prepare-fabric",
+            "with": {
+              "app-id": "${{ vars.SYLPHX_BUILDER_APP_ID }}",
+              "private-key": "${{ secrets.SYLPHX_BUILDER_PRIVATE_KEY }}",
+              "source-dir": ".build-input/release-source"
+            }
+          },
+          {
+            "name": "Recheck tag and selected source after preparation",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}",
+              "VERIFIED_SOURCE": "${{ steps.select.outputs.source }}",
+              "VERIFIED_TAG_OID": "${{ steps.select.outputs.tag_oid }}"
+            },
+            "run": {
+              "source_step": 3,
+              "sha256": "6f326091bef9e81550cee2920490172dc7e11ce0259b164b42f211f891816198"
+            }
+          },
+          {
+            "name": "Build and smoke-test release images",
+            "working-directory": ".build-input/release-source",
+            "env": {
+              "DOCKER_BUILDKIT": "1",
+              "FABRIC_REQUIRED": "${{ steps.select.outputs.fabric_required }}",
+              "VERIFIED_SOURCE": "${{ needs.verify.outputs.source }}"
+            },
+            "run": {
+              "source_step": 4,
+              "sha256": "7980c92f8af19a17b32ec92d07f93a0dbda734783341f2132c09718f5958f523"
+            }
+          },
+          {
+            "name": "Stage binary release assets",
+            "id": "stage-binaries",
+            "working-directory": ".build-input/release-source",
+            "env": {
+              "VERIFIED_SOURCE": "${{ needs.verify.outputs.source }}",
+              "VERIFIED_TAG_OID": "${{ needs.verify.outputs.tag_oid }}"
+            },
+            "run": {
+              "source_step": 5,
+              "sha256": "fa416670b6c273a393b0dfb4a8ab8fb924acc69962fa72b2b8a149ba1706cb53"
+            }
+          },
+          {
+            "name": "Checkout shared registry tooling",
+            "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            "with": {
+              "repository": "SylphxAI/.github",
+              "ref": "ba8d052badeab2a9c5e938e6c991a6c62ca7826b",
+              "path": ".image-lane",
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Ensure OCI copy client is available",
+            "run": {
+              "source_step": 7,
+              "sha256": "747b9d50b9e8211fd8bdd4af85f929ac05d19d082716abe608a1c26f3a8932a5"
+            }
+          },
+          {
+            "name": "Publish and read back the release images",
+            "id": "publish",
+            "working-directory": ".build-input/release-source",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}",
+              "VERIFIED_SOURCE": "${{ needs.verify.outputs.source }}",
+              "VERIFIED_TAG_OID": "${{ needs.verify.outputs.tag_oid }}"
+            },
+            "run": {
+              "source_step": 8,
+              "sha256": "f4f909e918aea03300ef0075e5f7d6af74dcb57626d2aa0cfa31295251b79845"
+            }
+          },
+          {
+            "name": "Sign the verified datad manifest",
+            "id": "attest-datad",
+            "uses": "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6",
+            "with": {
+              "subject-name": "${{ steps.publish.outputs.datad_image }}",
+              "subject-digest": "${{ steps.publish.outputs.datad_digest }}",
+              "predicate-type": "https://sylphx.com/attestations/datad-release/v1",
+              "predicate-path": "${{ env.RELEASE_ASSETS }}/sylphx-data-provenance.json",
+              "push-to-registry": false
+            }
+          },
+          {
+            "name": "Sign the verified Data KV manifest",
+            "if": "steps.publish.outputs.kv_digest != ''",
+            "id": "attest-kv",
+            "uses": "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6",
+            "with": {
+              "subject-name": "${{ steps.publish.outputs.kv_image }}",
+              "subject-digest": "${{ steps.publish.outputs.kv_digest }}",
+              "predicate-type": "https://sylphx.com/attestations/data-kv-release/v1",
+              "predicate-path": "${{ env.RELEASE_ASSETS }}/data-kvd-provenance.json",
+              "push-to-registry": false
+            }
+          },
+          {
+            "name": "Sign the verified static musl release binaries",
+            "if": "steps.stage-binaries.outputs.static_provenance != ''",
+            "id": "attest-binaries",
+            "uses": "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6",
+            "with": {
+              "subject-checksums": "${{ env.RELEASE_ASSETS }}/SHA256SUMS",
+              "predicate-type": "https://sylphx.com/attestations/datad-static-release/v1",
+              "predicate-path": "${{ steps.stage-binaries.outputs.static_provenance }}",
+              "push-to-registry": false
+            }
+          },
+          {
+            "name": "Verify the private attestations and publish the GitHub release",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}",
+              "DATAD_IMAGE": "${{ steps.publish.outputs.datad_image }}",
+              "DATAD_DIGEST": "${{ steps.publish.outputs.datad_digest }}",
+              "DATAD_ATTESTATION_URL": "${{ steps.attest-datad.outputs.attestation-url }}",
+              "KV_IMAGE": "${{ steps.publish.outputs.kv_image }}",
+              "KV_DIGEST": "${{ steps.publish.outputs.kv_digest }}",
+              "KV_ATTESTATION_URL": "${{ steps.attest-kv.outputs.attestation-url }}",
+              "STATIC_ATTESTATION_URL": "${{ steps.attest-binaries.outputs.attestation-url }}",
+              "VERIFIED_SOURCE": "${{ needs.verify.outputs.source }}",
+              "VERIFIED_TAG_OID": "${{ needs.verify.outputs.tag_oid }}"
+            },
+            "run": {
+              "source_step": 12,
+              "sha256": "9be6cefc403161defde04bb64cbd31573616861c0b56c371333d0445a08a51e6"
+            }
+          },
+          {
+            "name": "Remove temporary release assets",
+            "if": "always() && env.RELEASE_ASSETS != ''",
+            "run": {
+              "source_step": 13,
+              "sha256": "79d3238c6d12260138bab3476e2ff26cd517889eb2502f8a1a06dfeed70e21ad"
+            }
+          },
+          {
+            "name": "Remove local OCI tags",
+            "if": "always()",
+            "run": {
+              "source_step": 14,
+              "sha256": "45c0ef4d1206c66853269a4ab9dc07463cb69b6f7a9871c8e7c01bbe19c10313"
+            }
+          },
+          {
+            "name": "Remove selected release checkout and pinned input",
+            "if": "always()",
+            "run": {
+              "source_step": 15,
+              "sha256": "54ea7eaade96671de6117e769a4bdaf4f81af5922a5033c42e0b8844faea9174"
+            }
+          }
+        ]
+      },
+      "private-build": {
+        "needs": "verify",
+        "if": "${{ needs.verify.result == 'success' && inputs.source_sha != '' && github.repository == 'SylphxAI/sylphx-data' && github.event.repository.private && github.ref_protected && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}",
+        "permissions": {
+          "contents": "read",
+          "id-token": "write",
+          "attestations": "write"
+        },
+        "runs-on": "sylphx-linux-xlarge",
+        "timeout-minutes": 45,
+        "defaults": {
+          "run": {
+            "shell": "bash"
+          }
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            "with": {
+              "persist-credentials": false,
+              "ref": "${{ github.sha }}",
+              "fetch-depth": 0
+            }
+          },
+          {
+            "name": "Select and materialize the exact source",
+            "id": "select",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}",
+              "VERIFIED_SOURCE": "${{ needs.verify.outputs.source }}"
+            },
+            "run": {
+              "source_step": 1,
+              "sha256": "04c30e5c418110446aedd913a97126a0f0d8699aba9c0c645df0964490d71260"
+            }
+          },
+          {
+            "name": "Prepare pinned Fabric input",
+            "if": "steps.select.outputs.fabric_required == 'true'",
+            "uses": "./.github/actions/prepare-fabric",
+            "with": {
+              "app-id": "${{ vars.SYLPHX_BUILDER_APP_ID }}",
+              "private-key": "${{ secrets.SYLPHX_BUILDER_PRIVATE_KEY }}",
+              "source-dir": ".build-input/release-source"
+            }
+          },
+          {
+            "name": "Recheck source identity after preparation",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}",
+              "VERIFIED_SOURCE": "${{ needs.verify.outputs.source }}"
+            },
+            "run": {
+              "source_step": 3,
+              "sha256": "e936dbb6831fe9f4112ebf1f3913ec1e7c8f9047653b5835b821dbe792572a7c"
+            }
+          },
+          {
+            "name": "Allocate run-owned paths",
+            "run": {
+              "source_step": 4,
+              "sha256": "021cbc90487484f737c01877ae34bac9206ebd82ebfe07ec5c5c875f7c4cf28a"
+            }
+          },
+          {
+            "name": "Build, smoke-test and stage binaries from one image ID",
+            "id": "stage",
+            "working-directory": ".build-input/release-source",
+            "env": {
+              "DOCKER_BUILDKIT": "1",
+              "FABRIC_REQUIRED": "${{ steps.select.outputs.fabric_required }}",
+              "MAIN_SHA": "${{ github.sha }}",
+              "WORKFLOW_SHA": "${{ github.workflow_sha }}",
+              "PLATFORM": "linux/amd64",
+              "RUST_ALPINE_BASE": "docker.io/library/rust:1.98.1-alpine@sha256:7cc1c22d77d9432f7fe012a70e6d3e555af54c2a6832700ed7d553f1769ae89f",
+              "RUST_BOOKWORM_BASE": "docker.io/library/rust:1.98.1-bookworm@sha256:93ce27a88655056a51dbdd8f5f2d7ddc071c7b0070fb288a37b5a285fc83971e",
+              "RUNTIME_BASE": "docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e"
+            },
+            "run": {
+              "source_step": 5,
+              "sha256": "6c11308be6bd4382feacfe580fc46b38e12abad8d786b210bb008afa432f5661"
+            }
+          },
+          {
+            "name": "Attest the verified private executables",
+            "id": "attest-private",
+            "uses": "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6",
+            "with": {
+              "subject-checksums": "${{ steps.stage.outputs.artifact_dir }}/SHA256SUMS",
+              "predicate-type": "https://sylphx.com/attestations/datad-private-build/v1",
+              "predicate-path": "${{ steps.stage.outputs.artifact_dir }}/provenance.json",
+              "push-to-registry": false
+            }
+          },
+          {
+            "name": "Preserve the signed bundle alongside the binaries",
+            "env": {
+              "BUNDLE": "${{ steps.attest-private.outputs.bundle-path }}",
+              "ARTIFACT_DIR": "${{ steps.stage.outputs.artifact_dir }}"
+            },
+            "run": {
+              "source_step": 7,
+              "sha256": "47d0491474ef913d570d76aacc549acc46d7d82da85dfb63d96685577a529772"
+            }
+          },
+          {
+            "name": "Upload private build artifacts",
+            "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+            "with": {
+              "name": "datad-linux-amd64-${{ github.run_id }}-${{ github.run_attempt }}",
+              "path": "${{ steps.stage.outputs.artifact_dir }}/",
+              "if-no-files-found": "error",
+              "include-hidden-files": false,
+              "retention-days": 3
+            }
+          },
+          {
+            "name": "Remove this run's local build resources",
+            "if": "always() && env.PRIVATE_BUILD_DIR != ''",
+            "run": {
+              "source_step": 9,
+              "sha256": "5d2580556009d0a5309758c8ce49d2a269fab69e8fbf9641b314fd701de1c5be"
+            }
+          },
+          {
+            "name": "Remove selected release checkout and pinned input",
+            "if": "always()",
+            "run": {
+              "source_step": 10,
+              "sha256": "54ea7eaade96671de6117e769a4bdaf4f81af5922a5033c42e0b8844faea9174"
+            }
+          }
+        ]
+      }
+    },
+    "on": {
+      "workflow_dispatch": {
+        "inputs": {
+          "tag": {
+            "description": "Existing tag on protected main or an ancestor (for example v0.1.0-canary.1)",
+            "type": "string"
+          },
+          "source_sha": {
+            "description": "Full commit SHA on protected main for a private binary build (mutually exclusive with tag)",
+            "type": "string"
+          },
+          "prerelease": {
+            "description": "Mark the GitHub release as a prerelease",
+            "type": "boolean",
+            "default": true
+          }
+        }
+      }
+    }
+  }
+}

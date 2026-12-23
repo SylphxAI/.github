@@ -277,8 +277,8 @@ git show "$(jq -r .revision "$spec"):$file" >original.yml &&
 python3 "$shared/.github/actions/stack-conformance/delivery.py" "$profile" original.yml >candidate.yml
 ```
 
-Review before replacing the named caller. The two `release.yml` recipes use
-`pixzy-release` and `repomap-release`. Changes need central profile review.
+Review before replacing the named caller. The `release.yml` recipes use
+`pixzy-release`, `repomap-release` and `sylphx-data-release`. Changes need central profile review.
 No alternate triggers, job names, additional steps, cross-run downloads or
 credential persistence. Require protected default branches (master for Pixzy),
 protected release tags restricted to approved producers, and environments
