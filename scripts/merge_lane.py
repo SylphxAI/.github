@@ -388,7 +388,8 @@ def runner_evaluations(workflows, *, private=None, repository_present=True, only
     visibility = {'private' if private else 'public'} if private is not None else {'private', 'public'}
     context = {'github.event.repository.visibility': visibility if repository_present else {None},
                'github.event.repository.private': ({private} if private is not None else {True, False}) if repository_present else {None},
-               'github.repository_visibility': visibility}
+               'github.repository_visibility': visibility,
+               'github.repository_owner': {org or ''}}
 
     def visit(name, inherited, ancestry):
         if name not in documents or name in ancestry:

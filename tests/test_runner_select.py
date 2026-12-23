@@ -23,7 +23,7 @@ class RunnerSelectTest(unittest.TestCase):
         self.assertEqual(runners["standard"], "sylphx-linux-standard")
         self.assertEqual(runners["large"], "sylphx-linux-large")
 
-    def test_events_change_priority_not_canonical_size_or_visibility(self):
+    def test_unknown_owner_keeps_canonical_labels_and_event_priority(self):
         events = {"merge_group": True, "push": True, "release": True, "workflow_dispatch": True,
                   "pull_request": False, "pull_request_target": False, "schedule": False}
         tiers = ("small", "standard", "large", "xlarge", "2xlarge")
@@ -34,6 +34,23 @@ class RunnerSelectTest(unittest.TestCase):
                     self.assertIs(priority, expected)
                     self.assertEqual(runners, {tier: "ubuntu-latest" if visibility == "public"
                                               else f"sylphx-linux-{tier}" for tier in ("control", *tiers)})
+
+    def test_only_merge_groups_use_served_same_size_labels(self):
+        orgs = json.loads((ROOT / "policy/merge-runner-labels.json").read_text())["orgs"]
+        for owner, labels in orgs.items():
+            for event in ("merge_group", "pull_request", "push", "release", "workflow_dispatch"):
+                for visibility in ("private", "internal", "public"):
+                    with self.subTest(owner=owner, event=event, visibility=visibility):
+                        priority, runners = RS.select_runners(
+                            owner=owner.lower(), event_name=event, visibility=visibility)
+                        self.assertEqual(priority, event != "pull_request")
+                        for size in ("control", *RS.SIZES):
+                            label = f"sylphx-linux-{size}"
+                            if visibility == "public":
+                                label = "ubuntu-latest"
+                            elif event == "merge_group" and label + "-merge" in labels:
+                                label += "-merge"
+                            self.assertEqual(runners[size], label)
 
     def test_schedule_stays_non_priority(self):
         priority, runners = RS.select_runners(event_name="schedule")
@@ -61,6 +78,7 @@ class RunnerSelectTest(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as tmp:
                     out_file = Path(tmp) / "github_output"
                     env = {
+                        "RUNNER_SELECT_OWNER": "SylphxAI",
                         "RUNNER_SELECT_EVENT": event_name,
                         "RUNNER_SELECT_VISIBILITY": visibility,
                         "GITHUB_OUTPUT": str(out_file),
@@ -78,18 +96,15 @@ class RunnerSelectTest(unittest.TestCase):
                     lines = dict(line.split("=", 1) for line in out_file.read_text().splitlines())
                     self.assertEqual(lines["priority"], expected_priority)
                     runners = json.loads(lines["runners"])
-                    if expected_prefix == "ubuntu-latest":
-                        self.assertEqual(set(runners.values()), {"ubuntu-latest"})
-                        self.assertEqual(lines["runner-2xlarge"], "ubuntu-latest")
-                    else:
-                        self.assertEqual(lines["control"], "sylphx-linux-control")
-                        self.assertEqual(lines["standard"], "sylphx-linux-standard")
-                        self.assertEqual(lines["large"], "sylphx-linux-large")
-                        self.assertEqual(lines["runner-2xlarge"], "sylphx-linux-2xlarge")
-                        self.assertNotIn("2xlarge", lines)
-                        self.assertEqual(runners["2xlarge"], lines["runner-2xlarge"])
-                        for label in runners.values():
-                            self.assertFalse(label.endswith("-merge"), f"retired label emitted: {label}")
+                    self.assertEqual(set(lines), {"priority", "control", "small", "standard", "large",
+                                                  "xlarge", "runner-2xlarge", "runners"})
+                    self.assertEqual(set(runners), {"control", *RS.SIZES})
+                    for size, label in runners.items():
+                        key = "runner-2xlarge" if size == "2xlarge" else size
+                        suffix = "-merge" if event_name == "merge_group" and size != "control" else ""
+                        expected = "ubuntu-latest" if visibility == "public" else f"{expected_prefix}-{size}{suffix}"
+                        self.assertEqual(label, expected)
+                        self.assertEqual(lines[key], label)
 
 
 if __name__ == "__main__":

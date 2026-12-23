@@ -9,7 +9,7 @@ inputs:
     required: false
     default: ${{ github.event_name }}
   repository-owner:
-    description: Deprecated compatibility input; canonical labels are owner-independent.
+    description: Calling organization used to look up served merge queue runners.
     required: false
     default: ${{ github.repository_owner }}
   repository-visibility:
@@ -50,5 +50,6 @@ runs:
       shell: bash
       env:
         RUNNER_SELECT_EVENT: ${{ inputs.event-name }}
+        RUNNER_SELECT_OWNER: ${{ inputs.repository-owner }}
         RUNNER_SELECT_VISIBILITY: ${{ inputs.repository-visibility }}
       run: python3 "$GITHUB_ACTION_PATH/runner_select.py"
