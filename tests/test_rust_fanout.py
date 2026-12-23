@@ -34,6 +34,9 @@ class Fanout(unittest.TestCase):
         self.assertNotIn('Private git dependencies', shard)
         self.assertIn('always()', shard['Stop PostgreSQL']['if'])
         put = steps('rust')['Publish archive and runtime binaries']
+        self.assertFalse(FLOW[True]['workflow_call']['inputs']['retain-test-bundle']['default'])
+        self.assertEqual(put['with']['retention-days'], "${{ inputs.retain-test-bundle && '1' || '' }}")
+        self.assertNotIn('retention-days', shard['Restore test bundle']['with'])
         self.assertEqual(put['env'], shard['Restore test bundle']['env'])
         self.assertGreater(int(put['env']['RUN_STORE_MAX_BYTES']), 2**30)
         self.assertIn('--archive-file', shard['Run partition without compiling']['run'])

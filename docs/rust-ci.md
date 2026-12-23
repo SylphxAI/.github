@@ -252,6 +252,8 @@ Use the Cargo workspace root. Package and binary names are space-separated;
 empty packages selects the workspace. The producer compiles extra binaries
 in the dev profile and publishes them beside the nextest archive in one
 run-store bundle (8 GiB packed limit on both ends, 64 MiB parts).
+For queues longer than the ordinary cache lifetime, set `retain-test-bundle: true`
+to require one day of confirmed retention for the archive and all parts.
 Each shard checks out the same sources, restores target/debug binaries on
 PATH, optionally starts a loopback-only server (DATABASE_URL), runs the
 workspace-relative Bash fixture, then runs the archive without a Rust build.
