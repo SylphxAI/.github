@@ -95,7 +95,7 @@ Standard consumer repositories may only contain:
 - Universal: `ci.yml`, `red-main.yml`
 - Optional declared classes (set in `policy/ci-5-gate-standard.json` or `sylphx.toml` `[ci] classes = [...]`):
   - `release`: `release.yml`
-  - `post_merge_verify`: `verify.yml` and `parity_capture`: `parity-capture.yml` (separate reviewed Luzzy profiles only)
+  - `post_merge_verify`: `verify.yml` and `parity_capture`: `parity-capture.yml` (reviewed Luzzy and Tryit Verify profiles; parity only for Luzzy)
   - `pages`: `pages-publish.yml`
   - `npm`: `publish-npm.yml`
   - `keel_consumer`: `keel-pin-check.yml`, `keel-repin.yml`

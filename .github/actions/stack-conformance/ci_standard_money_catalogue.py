@@ -316,6 +316,8 @@ def check_money_catalogue_workflow(path: str, text: str, policy: dict, *, bindin
     _, ref = _ACCESS.profile(repository)
     dispatch = on_map.get("workflow_dispatch")
     inputs = dispatch.get("inputs") if isinstance(dispatch, dict) else None
+    if isinstance(inputs, dict) and any(str(key).casefold() == "verify_only" and key != "verify_only" for key in inputs):
+        hits.append(_row(path, "Use only canonical verify_only input spelling."))
     verify_only = isinstance(inputs, dict) and "verify_only" in inputs
     if verify_only:
         spec = inputs["verify_only"]

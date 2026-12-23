@@ -121,7 +121,7 @@ class MoneyAccessTests(unittest.TestCase):
                .replace(MAIN + "\n", MAIN + " && inputs.verify_only != true\n")
                .replace(MAIN + " && github.event_name", MAIN + " && inputs.verify_only == true && github.event_name"))
         self.assertEqual(findings(cat), [])
-        for bad in (cat.replace(READ_SUFFIX, ""), cat.replace("'-read'", "''"), cat.replace("boolean", "string"),
+        for bad in (cat.replace("verify_only:", "Verify_Only:"), cat.replace(READ_SUFFIX, ""), cat.replace("'-read'", "''"), cat.replace("boolean", "string"),
                     cat.replace("!= true", "== true"), cat.replace("cancel-in-progress: false", "cancel-in-progress: true")):
             self.assertTrue(findings(bad))
 
