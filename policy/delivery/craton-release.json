@@ -11,7 +11,7 @@
     },
     "jobs": {
       "consumers": {
-        "if": "github.ref_protected && inputs.mode == 'package' && github.ref == 'refs/heads/main'",
+        "if": "inputs.mode == 'package' && ((github.ref_protected && github.ref == 'refs/heads/main') || inputs.dry-run)",
         "runs-on": "sylphx-linux-standard",
         "timeout-minutes": 20,
         "permissions": {
