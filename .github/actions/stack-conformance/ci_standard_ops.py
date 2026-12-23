@@ -95,6 +95,49 @@ def _cargo(name, steps, policy):
     })
 
 
+VERIFICATION = {"vault.yml", "verify-extended.yml"}
+VAULT_GUARD = ("${{ !cancelled() && (github.event_name != 'merge_group' || needs.changes.outputs.vault != 'false') "
+               "&& (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}")
+
+
+def _verification(name, events, jobs):
+    """Additional checks only; executable steps and all inputs also require the exact digest."""
+    vault = name == "vault.yml"
+    triggers = {"push", "pull_request", "merge_group"} if vault else {"push", "workflow_dispatch", "schedule"}
+    expected = {"changes", "check"} if vault else {
+        "plan", "extension-extended", "large-library", "web-container-full", "bench", "verified",
+    }
+    if set(events) != triggers or events["push"]["branches"] != ["master"] or set(jobs) != expected:
+        return "Unexpected verification triggers or jobs."
+    for key, job in jobs.items():
+        perms = dict(READ)
+        if key == "check":
+            perms["id-token"] = "write"
+            if job["if"] != VAULT_GUARD:
+                return "Vault requires the same-repository guard."
+        if key == "plan":
+            perms.update(actions="read", checks="read")
+        if job.get("permissions") != perms or {"uses", "secrets", "continue-on-error", "environment"}.intersection(job):
+            return f"{key}: unexpected verification authority."
+        brokers = []
+        for step in job["steps"]:
+            action = step.get("uses", "")
+            if action.startswith("actions/checkout@") and step["with"]["persist-credentials"] is not False:
+                return f"{key}: require credential-free checkout."
+            if action.startswith(BROKER):
+                brokers.append(step)
+        if key == "check":
+            if len(brokers) != 1 or brokers[0]["uses"] != BROKER + "main" or "if" in brokers[0]:
+                return "Vault requires one unconditional Cargo broker."
+            args = brokers[0]["with"]
+            if (args["repository"] != "SylphxAI/cargo-index" or args["read-only"] != "true"
+                    or args["permissions"] != '{"contents":"read"}'):
+                return "Vault requires read-only Cargo access."
+        elif brokers:
+            return f"{key}: unexpected broker."
+    return None
+
+
 def _contract(name, doc, policy):
     if not isinstance(doc, dict) or doc.get("permissions") != {}:
         return "Require explicit top-level permissions: {}."
@@ -102,6 +145,8 @@ def _contract(name, doc, policy):
         if "on" in doc:
             return "Duplicate workflow trigger."
         doc["on"] = doc.pop(True)
+    if name in VERIFICATION:
+        return _verification(name, doc["on"], doc["jobs"])
     if set(doc) - {"name", "on", "jobs", "permissions", "concurrency", "env"} or not _events(name, doc["on"]):
         return "Unexpected workflow fields or triggers."
     jobs = doc["jobs"]

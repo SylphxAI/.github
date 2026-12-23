@@ -17,6 +17,8 @@
     "post_merge_verify": ["verify.yml"],
     "session_capture": ["first-session-captures.yml"],
     "browser_store": ["store-publish.yml", "bootstrap-amo.yml", "cws-status.yml", "canary.yml"],
+    "vault_ci": ["vault.yml"],
+    "extended_verification": ["verify-extended.yml"],
     "desktop_release": ["vault-release.yml"],
     "production_smoke": ["production-smoke.yml"],
     "scorecard": ["scorecard.yml"],
@@ -53,6 +55,8 @@
     "vault-release.yml": {"SylphxAI/pixzy": "e010b699cb0403e3dc2039d322ee2d63a43b076cb3cf55a28d840ddc89775795"}
   },
   "operational_profiles": {
+    "vault.yml": {"SylphxAI/pixzy": "b51eae2ded58ee98051ed8d1cdfc2e47cea87cf25874b726548939542485de98"},
+    "verify-extended.yml": {"SylphxAI/pixzy": "c5e38c3b928b3264259499055d407aac9dc30c03472f4e61d64b06aee1fb898b"},
     "deploy.yml": {
       "EpiowAI/epiow-desk": "9c03e003ff68ae274163813a7118334fcb97e931156e3130aac69e4530f7d12f"
     },

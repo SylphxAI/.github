@@ -271,6 +271,35 @@ and core 59dffad: move contents read to jobs, expand anchors, use main guards,
 remove Desk PR execution and select the main Cargo lane and github.sha. Replace
 the canary alert step and optional demo input/argument with summary-only probes. Keep Desk CI's name stable for hosting.
 
+### Pixzy verification identities (T-178)
+
+`SylphxAI/pixzy` only: append `vault_ci` and `extended_verification` to
+`[ci].classes` alongside the three delivery classes. These two exact operational
+profiles supplement, never replace, the shared gates. Do not grant the shared
+caller OIDC. Keep the release and store recipes unchanged: the branch-update
+scanner decodes YAML-quoted multiline commands before shell analysis.
+
+To reproduce the reviewed profiles start with `vault.yml` and
+`verify-extended.yml` at `9d2ed35db780eaed93930f2cdc89baa74687b8a7`.
+For both, set workflow `permissions: {}`, add `permissions: {contents: read}`
+to jobs lacking permissions, preserve all explicit job permissions, and set
+`persist-credentials: false` on every checkout. Preserve scalar spellings,
+including empty triggers, step order and run bodies. Then:
+
+* `vault.yml`: expand `registry_env` explicitly at each use (no anchors).
+  Use this exact `check.if` (one line):
+  `${{ !cancelled() && (github.event_name != 'merge_group' || needs.changes.outputs.vault != 'false') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}`.
+  Only this private workspace check gets OIDC. Preserve PR, merge-group and
+  master lane selection, read-only Cargo index broker, native builds, tests
+  and differential proof. The broker must independently enforce repository,
+  workflow, event and lane trust; static review does not grant registry access.
+* `verify-extended.yml`: no other changes. Keep master push, schedules and
+  dispatch, benchmark SHA check, all three planned lanes and final verdict.
+  Only the planner needs actions/checks read. No OIDC, publication or PR trigger.
+
+Verify with `profile_digest` against `operational_profiles` as above. Changes
+require central review, not an additional filename exemption.
+
 ### Enforced delivery callers (T-177, T-178, T-179)
 
 Keep `standard = "5-gate"`, the canonical `ci.yml` and all proof declarations. Add

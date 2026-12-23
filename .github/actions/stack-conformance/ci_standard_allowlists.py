@@ -117,7 +117,8 @@ def check_declared_workflows(head, current, ci_cfg: dict, policy: dict, mode: st
         return []
     hits: list[dict] = []
     delivery = policy["delivery_profiles"]
-    operational = [f"{WORKFLOW_DIR}{name}" for name in sorted((_IP.OPS.CLASSES | delivery.keys()).intersection(allowed))
+    profiles = _IP.OPS.CLASSES | _IP.OPS.VERIFICATION
+    operational = [f"{WORKFLOW_DIR}{name}" for name in sorted((profiles | delivery.keys()).intersection(allowed))
                    if f"{WORKFLOW_DIR}{name}" in current]
     if operational:
         head._prefetch(operational)
@@ -126,7 +127,7 @@ def check_declared_workflows(head, current, ci_cfg: dict, policy: dict, mode: st
         text = head.read(wp, encoding_errors="replace") or ""
         approved = delivery.get(name, {})
         expected = next((v for k, v in approved.items() if k.lower() == repository.lower()), None)
-        if expected or name not in _IP.OPS.CLASSES:
+        if expected or name not in profiles:
             # Existing rollout declarations predate opt-in delivery profiles.
             if mode == "staged" and name == "release.yml" and not expected and any(
                 repo.lower() == repository.lower() and "release" in cfg.get("classes", ())
