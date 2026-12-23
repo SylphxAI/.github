@@ -302,6 +302,33 @@ def _siblings_safe(
     return True
 
 
+def _only_final_script_changed(old: dict, new: dict) -> bool:
+    """The last inline script cannot affect a completed migration guard.
+
+    Keep every step, permission, condition and input identical. Permit only
+    script text in an existing final run step, with no new Actions expressions.
+    Never apply to dependencies: they can affect the guard through outputs.
+    """
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return False
+    steps = old.get("steps")
+    if not isinstance(steps, list) or not steps or not isinstance(steps[-1], dict):
+        return False
+    new_steps = new.get("steps")
+    if not isinstance(new_steps, list) or not new_steps or not isinstance(new_steps[-1], dict):
+        return False
+    if not any(isinstance(step, dict) and isinstance(step.get("uses"), _Scalar)
+               and step["uses"].value.partition("@")[0].casefold() == "sylphxai/.github/.github/actions/migration-guard"
+               for step in steps[:-1]):
+        return False
+    for step in (steps[-1], new_steps[-1]):
+        script = step.get("run")
+        if (not isinstance(script, _Scalar) or script.tag != _STR_TAG or "${{" in script.value
+                or _ci_lookup(step, "uses")[0] or _ci_lookup(step, "id")[0]):
+            return False
+    return new == {**old, "steps": [*steps[:-1], {**steps[-1], "run": new_steps[-1]["run"]}]}
+
+
 def guard_job_unchanged(old_blob: object, new_blob: object, job: str) -> bool:
     if not isinstance(job, str) or not job:
         return False
@@ -331,7 +358,12 @@ def guard_job_unchanged(old_blob: object, new_blob: object, job: str) -> bool:
         old_item = old_jobs.get(jid)
         new_item = new_jobs.get(jid)
         if relocation_base is None:
-            if old_item is None or new_item is None or old_item != new_item:
+            if old_item is None or new_item is None:
+                return False
+            if old_item != new_item and not (
+                jid == start_fold and old_item[0] == new_item[0]
+                and _only_final_script_changed(old_item[1], new_item[1])
+            ):
                 return False
         elif old_item is None or new_item is None:
             return False
