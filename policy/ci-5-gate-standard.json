@@ -236,13 +236,13 @@
       "name",
       "on",
       "permissions",
-      "concurrency",
       "jobs"
     ],
     "allowed_top_permissions": {
       "contents": "read"
     },
     "allowed_job_keys": [
+      "concurrency",
       "name",
       "if",
       "permissions",

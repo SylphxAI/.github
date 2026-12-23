@@ -153,6 +153,7 @@ def check_declared_workflows(head, current, ci_cfg: dict, policy: dict, mode: st
                 if checker is _IP.check_broker_publish_workflow:
                     options["repository"] = repository
                 if key in {"money_catalogue_workflows", "money_access_refusal_workflows"}:
+                    options["repository"] = repository
                     options["bindings"] = money.setdefault(key, set())
                 hits.extend(checker(wp, head.read(wp, encoding_errors="replace") or "", policy, **options))
     if len(money) == 2 and (not all(money.values()) or len(set.union(*money.values())) != 1):

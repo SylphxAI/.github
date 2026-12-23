@@ -23,13 +23,14 @@ GOOD_IX = (
     "        type: string\n"
     "permissions:\n"
     "  contents: read\n"
-    "concurrency:\n"
-    "  group: indexnow-production\n"
-    "  cancel-in-progress: false\n"
     "jobs:\n"
     "  submit:\n"
+    "    concurrency:\n      group: indexnow-production\n      cancel-in-progress: false\n"
     "    name: Submit production sitemap\n"
-    "    if: github.ref == 'refs/heads/main'\n"
+    "    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || "
+    "(github.event_name == 'check_run' && github.event.check_run.app.id == 1299545 && "
+    "github.event.check_run.conclusion == 'success' && startsWith(github.event.check_run.name, 'sylphx/deploy (') && "
+    "contains(github.event.check_run.name, '/Production · ')))\n"
     "    permissions:\n"
     "      contents: read\n"
     "      checks: read\n"
@@ -73,8 +74,8 @@ class IndexNowWorkflowTests(unittest.TestCase):
         self.assertEqual(CS.full_tree_findings(_MemTree(pinned), set(pinned), repository="SylphxAI/demo"), [])
         wd_only = (
             "name: IndexNow\non:\n  workflow_dispatch:\n    inputs:\n      sha:\n        required: true\n        type: string\n"
-            "permissions:\n  contents: read\nconcurrency:\n  group: indexnow\n  cancel-in-progress: false\n"
-            "jobs:\n  submit:\n    if: github.ref == 'refs/heads/master'\n    permissions:\n      contents: read\n      checks: read\n"
+            "permissions:\n  contents: read\n"
+            "jobs:\n  submit:\n    concurrency: {group: indexnow, cancel-in-progress: false}\n    if: github.ref == 'refs/heads/master'\n    permissions:\n      contents: read\n      checks: read\n"
             "    uses: SylphxAI/.github/.github/workflows/indexnow.yml@main\n    with:\n      sha: ${{ inputs.sha }}\n"
         )
         self.assertEqual(CS.full_tree_findings(_MemTree(dict(ok, **{".github/workflows/indexnow.yml": wd_only})), set(ok), repository="SylphxAI/demo"), [])
@@ -97,9 +98,11 @@ class IndexNowWorkflowTests(unittest.TestCase):
             ("top_env", "env:\n  FOO: bar\n" + GOOD_IX, "disallowed top-level key(s): env"),
             ("top_name_expr", GOOD_IX.replace("name: IndexNow Production", "name: x ${{ toJSON(vars) }}"), "top-level 'name' must be a static literal"),
             ("top_perms_checks", GOOD_IX.replace("  contents: read\n", "  contents: read\n  checks: read\n", 1), "top-level permissions must be strictly"),
-            ("missing_conc", GOOD_IX.replace("concurrency:\n  group: indexnow-production\n  cancel-in-progress: false\n", ""), "must declare top-level 'concurrency'"),
+            ("missing_conc", GOOD_IX.replace("    concurrency:\n      group: indexnow-production\n      cancel-in-progress: false\n", ""), "concurrency must be a mapping"),
+            ("top_lock", "concurrency: {group: indexnow, cancel-in-progress: false}\n" + GOOD_IX, "disallowed top-level key(s): concurrency"),
             ("conc_expr", GOOD_IX.replace("group: indexnow-production", "group: ix-${{ github.sha }}"), "static literal"),
             ("conc_cancel_true", GOOD_IX.replace("cancel-in-progress: false", "cancel-in-progress: true"), "cancel-in-progress: false"),
+            ("failed_check", GOOD_IX.replace("success", "failure"), "filter successful"),
             ("bad_trigger", GOOD_IX.replace("  check_run:\n    types: [completed]\n", "  pull_request:\n"), "trigger 'pull_request' is forbidden"),
             ("bad_cr_types", GOOD_IX.replace("types: [completed]", "types: [created]"), "types: [completed]"),
             ("optional_sha", GOOD_IX.replace("required: true", "required: false"), "required string input 'sha'"),
@@ -111,7 +114,7 @@ class IndexNowWorkflowTests(unittest.TestCase):
             ("foreign_uses", GOOD_IX.replace("SylphxAI/.github/.github/workflows/indexnow.yml@main", "evil/repo/.github/workflows/indexnow.yml@main"), "must delegate strictly"),
             ("tag_uses", GOOD_IX.replace("@main", "@v1"), "must delegate strictly"),
             ("if_or_bypass", GOOD_IX.replace("if: github.ref == 'refs/heads/main'", "if: github.ref == 'refs/heads/main' || true"), "at top-level &&"),
-            ("if_outer_space", GOOD_IX.replace("if: github.ref == 'refs/heads/main'", "if: \" ${{ github.ref == 'refs/heads/main' }}\""), "at top-level &&"),
+            ("if_outer_space", GOOD_IX.replace(next(line.strip() for line in GOOD_IX.splitlines() if "if: github.ref" in line), "if: \" ${{ github.ref == 'refs/heads/main' }}\""), "at top-level &&"),
             ("if_bracket_and", GOOD_IX.replace("if: github.ref == 'refs/heads/main'", "if: fromJSON('[true]')[true && github.ref == 'refs/heads/main']"), "at top-level &&"),
             ("bad_with_sha", GOOD_IX.replace("${{ github.event.check_run.head_sha || inputs.sha }}", "evil"), "with must be strictly"),
             ("dup_key", GOOD_IX + "  submit:\n    uses: x\n", "Duplicate YAML mapping key"),
