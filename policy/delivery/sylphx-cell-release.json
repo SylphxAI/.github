@@ -1,0 +1,584 @@
+{
+  "repository": "SylphxAI/sylphx-cell",
+  "revision": "4ac265f4bd120a1fcb14bd69d7a70f0446bd558a",
+  "filename": "release.yml",
+  "workflow": {
+    "name": "Release",
+    "run-name": "${{ inputs.executor_base_sha != '' && format('Cell guest for {0}', inputs.executor_base_sha) || inputs.diagnostic_only && format('Diagnostic {0}', inputs.source_sha) || 'Release' }}",
+    "permissions": {},
+    "concurrency": {
+      "group": "${{ inputs.executor_base_sha != '' && format('cell-guest-export-{0}-{1}', inputs.executor_base_sha, inputs.source_sha) || 'release-publication' }}",
+      "cancel-in-progress": false
+    },
+    "env": {
+      "CARGO_INCREMENTAL": "0",
+      "CARGO_BUILD_JOBS": "4",
+      "CARGO_PROFILE_DEV_DEBUG": "0",
+      "CARGO_PROFILE_TEST_DEBUG": "0",
+      "LC_ALL": "C"
+    },
+    "jobs": {
+      "release": {
+        "if": "github.ref_protected && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && github.repository == 'SylphxAI/sylphx-cell' && github.event.repository.private && inputs.executor_base_sha == '' && inputs.diagnostic_only != true",
+        "permissions": {
+          "contents": "write",
+          "actions": "read",
+          "checks": "read",
+          "packages": "write",
+          "id-token": "write",
+          "attestations": "write"
+        },
+        "runs-on": "sylphx-linux-large",
+        "timeout-minutes": 60,
+        "defaults": {
+          "run": {
+            "shell": "bash"
+          }
+        },
+        "env": {
+          "EXPECTED_SOURCE_SHA": "${{ inputs.source_sha }}",
+          "TAG": "${{ github.event_name == 'push' && github.ref_name || inputs.tag }}",
+          "PRERELEASE": "${{ github.event_name == 'workflow_dispatch' && inputs.prerelease == true }}",
+          "PUBLISH_OCI": "${{ github.event_name == 'push' || inputs.publish_oci == true }}",
+          "PUSH_SYLPHX_REGISTRY": "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.push_sylphx_registry == true }}",
+          "SYLPHX_IMAGE": "registry.sylphx.com/sylphx/sylphx-cell"
+        },
+        "steps": [
+          {
+            "name": "Validate release inputs",
+            "env": {
+              "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}"
+            },
+            "run": {
+              "sha256": "2c945dd80e414f2fa6c8fd2f72f5835d7b32c312a7b03d5c5b97778b8684d744"
+            }
+          },
+          {
+            "uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "with": {
+              "persist-credentials": false,
+              "fetch-depth": 0
+            }
+          },
+          {
+            "name": "Require authenticated Green before staging private dependencies",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}"
+            },
+            "run": {
+              "sha256": "d1aa96730a6937a3fbefd30cb3513dc6ee61138728694fb564c19e73e58e22e9"
+            }
+          },
+          {
+            "name": "Stage verified private Rust inputs",
+            "uses": "./scripts/fabric-input",
+            "with": {
+              "app-id": "${{ vars.SYLPHX_BUILDER_APP_ID }}",
+              "private-key": "${{ secrets.SYLPHX_BUILDER_PRIVATE_KEY }}"
+            }
+          },
+          {
+            "name": "Run repository gates",
+            "run": {
+              "sha256": "8512c021132e2e0ec0af997399a81c7b61e404479e579aaf6d31376b8c5d717e"
+            }
+          },
+          {
+            "name": "Build and smoke-test release artifacts",
+            "env": {
+              "DOCKER_BUILDKIT": "1",
+              "RELEASE_SMOKE_TMPDIR": "${{ vars.RELEASE_SMOKE_TMPDIR }}"
+            },
+            "run": {
+              "sha256": "f571e0ed2129501c15e002d374b7ef5f1207c089691dbc8b9122c80a2aa00a32"
+            }
+          },
+          {
+            "name": "Recheck Green before publication",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}"
+            },
+            "run": {
+              "sha256": "d2c9c3857170171df097df0da2325058593b7848e685ba5dde605cf5f7d73b2f"
+            }
+          },
+          {
+            "name": "Verify tag identity and prepare draft release",
+            "id": "release",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}"
+            },
+            "run": {
+              "sha256": "d6d9b70ab788f524ed75917952b83343cee940d8a9104c8f9ef2fe8f683e18cf"
+            }
+          },
+          {
+            "name": "Sign the six static release files",
+            "if": "steps.release.outputs.published == 'false'",
+            "id": "provenance",
+            "uses": "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6",
+            "with": {
+              "subject-path": "dist/celld-linux-amd64\ndist/celld-${{ env.TAG }}-linux-amd64.tar.gz\ndist/cellctl-linux-amd64\ndist/cellctl-${{ env.TAG }}-linux-amd64.tar.gz\ndist/SHA256SUMS\ndist/release-pointer.json\n",
+              "push-to-registry": false,
+              "create-storage-record": false
+            }
+          },
+          {
+            "name": "Verify the signed static release before publication",
+            "if": "steps.release.outputs.published == 'false'",
+            "id": "verified",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}",
+              "ATTESTATION_BUNDLE": "${{ steps.provenance.outputs.bundle-path }}",
+              "ATTESTATION_ID": "${{ steps.provenance.outputs.attestation-id }}",
+              "PREPARED_SUBJECTS": "${{ steps.release.outputs.subjects }}"
+            },
+            "run": {
+              "sha256": "13a04a2b52416e052b0faf5d13e02576e1c49d194123638fff027a679a95b11f"
+            }
+          },
+          {
+            "name": "Build, verify and push both OCI targets",
+            "if": "env.PUBLISH_OCI == 'true' && steps.release.outputs.published == 'false'",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}",
+              "DOCKER_BUILDKIT": "1"
+            },
+            "run": {
+              "sha256": "b9948ff50e4687f78a062f242f5313862089961e66b00f34798e257054a084f1"
+            }
+          },
+          {
+            "name": "Publish release and report immutable artifacts",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}",
+              "PUBLISHED": "${{ steps.release.outputs.published }}",
+              "RELEASE_ID": "${{ steps.release.outputs.release_id }}",
+              "BINDING": "${{ steps.release.outputs.binding }}",
+              "PREPARED_SUBJECTS": "${{ steps.release.outputs.subjects }}",
+              "VERIFIED_SUBJECTS": "${{ steps.verified.outputs.subjects }}"
+            },
+            "run": {
+              "sha256": "5564fc1f8d179b0d7270eb6bf7d8a9567f845f5abc1018cc1dd5f8e54f450fc5"
+            }
+          },
+          {
+            "name": "Remove private build inputs",
+            "if": "always()",
+            "run": {
+              "sha256": "104d67a898b983ae83ccc83916b7c3b5fa5fa26bdbf7963ce373342044e8384b"
+            }
+          },
+          {
+            "name": "Log out of container registries",
+            "if": "always()",
+            "run": {
+              "sha256": "44b56f0a8d3eef51fa2ebbe1ebd80c1dbbde34b1832595254d7be74e97af410b"
+            }
+          }
+        ]
+      },
+      "diagnostic-build": {
+        "if": "github.ref_protected && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'SylphxAI/sylphx-cell' && github.event.repository.private && inputs.executor_base_sha == '' && inputs.diagnostic_only == true",
+        "runs-on": "sylphx-linux-large",
+        "timeout-minutes": 60,
+        "permissions": {
+          "contents": "read"
+        },
+        "env": {
+          "PUBLISH_OCI": "true"
+        },
+        "defaults": {
+          "run": {
+            "shell": "bash"
+          }
+        },
+        "steps": [
+          {
+            "name": "Validate diagnostic inputs",
+            "env": {
+              "SOURCE_SHA": "${{ inputs.source_sha }}"
+            },
+            "run": {
+              "sha256": "3535ddfdc010ce12e155c1ce74c62f759862ae24db17d94d0f05c2368efeeb6f"
+            }
+          },
+          {
+            "uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "with": {
+              "ref": "${{ github.sha }}",
+              "fetch-depth": 0,
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Select exact protected-main ancestor",
+            "id": "select",
+            "env": {
+              "SOURCE_SHA": "${{ inputs.source_sha }}"
+            },
+            "run": {
+              "sha256": "e43d6bcf867b043f937a9e0be4ada2c72ecab68dbc7234ee99a268336eda1766"
+            }
+          },
+          {
+            "name": "Stage verified private Rust inputs",
+            "if": "steps.select.outputs.fabric_required == 'true'",
+            "uses": "./scripts/fabric-input",
+            "with": {
+              "app-id": "${{ vars.SYLPHX_BUILDER_APP_ID }}",
+              "private-key": "${{ secrets.SYLPHX_BUILDER_PRIVATE_KEY }}"
+            }
+          },
+          {
+            "name": "Run repository gates",
+            "run": {
+              "sha256": "8512c021132e2e0ec0af997399a81c7b61e404479e579aaf6d31376b8c5d717e"
+            }
+          },
+          {
+            "name": "Build and smoke-test release artifacts",
+            "env": {
+              "DOCKER_BUILDKIT": "1",
+              "RELEASE_SMOKE_TMPDIR": "${{ vars.RELEASE_SMOKE_TMPDIR }}"
+            },
+            "run": {
+              "sha256": "f571e0ed2129501c15e002d374b7ef5f1207c089691dbc8b9122c80a2aa00a32"
+            }
+          },
+          {
+            "name": "Build and smoke-test the amd64 canary",
+            "env": {
+              "DOCKER_BUILDKIT": "1"
+            },
+            "run": {
+              "sha256": "678eb9b319ddeead2abc1f3259a13ea93f34662a1865f413a19071a7aa8bac26"
+            }
+          },
+          {
+            "uses": "actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f",
+            "id": "handoff",
+            "with": {
+              "name": "celld-diagnostic-${{ github.run_attempt }}",
+              "path": "${{ runner.temp }}/diagnostic/",
+              "if-no-files-found": "error",
+              "compression-level": 0,
+              "retention-days": 1
+            }
+          },
+          {
+            "name": "Remove private build inputs",
+            "if": "always()",
+            "run": {
+              "sha256": "104d67a898b983ae83ccc83916b7c3b5fa5fa26bdbf7963ce373342044e8384b"
+            }
+          }
+        ],
+        "outputs": {
+          "artifact_id": "${{ steps.handoff.outputs.artifact-id }}"
+        }
+      },
+      "diagnostic-publish": {
+        "if": "inputs.executor_base_sha == '' && inputs.diagnostic_only == true && github.ref_protected && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'",
+        "needs": "diagnostic-build",
+        "runs-on": "sylphx-linux-large",
+        "timeout-minutes": 15,
+        "permissions": {
+          "id-token": "write",
+          "attestations": "write"
+        },
+        "env": {
+          "DIAGNOSTIC_IMAGE": "registry.sylphx.com/sylphx/sylphx-cell",
+          "PREDICATE_TYPE": "https://sylphx.com/attestations/cell-diagnostic/v1"
+        },
+        "defaults": {
+          "run": {
+            "shell": "bash"
+          }
+        },
+        "steps": [
+          {
+            "name": "Require an exact build artifact ID",
+            "env": {
+              "ARTIFACT_ID": "${{ needs.diagnostic-build.outputs.artifact_id }}"
+            },
+            "run": {
+              "sha256": "ab995c407f70ec72bb37528f936ef727cb1ac046553fc8b076fe14c1736409ff"
+            }
+          },
+          {
+            "uses": "actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131",
+            "with": {
+              "artifact-ids": "${{ needs.diagnostic-build.outputs.artifact_id }}",
+              "path": "${{ runner.temp }}/diagnostic"
+            }
+          },
+          {
+            "name": "Publish only the qualification tag and verify immutable readback",
+            "id": "publish",
+            "env": {
+              "SOURCE_SHA": "${{ inputs.source_sha }}",
+              "ARTIFACT_ID": "${{ needs.diagnostic-build.outputs.artifact_id }}"
+            },
+            "run": {
+              "sha256": "f87003d530a42aea379997d6854cded35251472eb123c89ca47869432eb0e51c"
+            }
+          },
+          {
+            "name": "Sign the exact registry-read qualification image",
+            "id": "attest",
+            "uses": "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6",
+            "with": {
+              "subject-name": "${{ env.DIAGNOSTIC_IMAGE }}",
+              "subject-digest": "${{ steps.publish.outputs.digest }}",
+              "predicate-type": "${{ env.PREDICATE_TYPE }}",
+              "predicate-path": "${{ runner.temp }}/diagnostic/predicate.json",
+              "push-to-registry": false
+            }
+          },
+          {
+            "name": "Verify the stored signature against the registry manifest",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}",
+              "DIGEST": "${{ steps.publish.outputs.digest }}",
+              "ATTESTATION_URL": "${{ steps.attest.outputs.attestation-url }}"
+            },
+            "run": {
+              "sha256": "dd3339bc1d7b6762fe4acde2f6efe22aed3c25bb901cc8ea7d60fc5a8d48fcf4"
+            }
+          }
+        ]
+      },
+      "executor-build": {
+        "if": "github.ref_protected && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'SylphxAI/sylphx-cell' && github.event.repository.private && inputs.executor_base_sha != ''",
+        "runs-on": "sylphx-linux-large",
+        "timeout-minutes": 45,
+        "permissions": {
+          "contents": "read",
+          "actions": "read",
+          "checks": "read"
+        },
+        "defaults": {
+          "run": {
+            "shell": "bash"
+          }
+        },
+        "env": {
+          "EXPECTED_SOURCE_SHA": "${{ inputs.source_sha }}",
+          "BASE_SHA": "${{ inputs.executor_base_sha }}"
+        },
+        "outputs": {
+          "artifact": "${{ steps.transfer.outputs.artifact-id }}",
+          "digest": "${{ steps.build.outputs.digest }}",
+          "attempt": "${{ github.run_attempt }}"
+        },
+        "steps": [
+          {
+            "name": "Validate isolated executor inputs",
+            "env": {
+              "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",
+              "ISOLATED": "${{ inputs.tag == '' && !inputs.diagnostic_only && !inputs.publish_oci && !inputs.push_sylphx_registry }}"
+            },
+            "run": {
+              "sha256": "6c7a51705b32330ceb2f7751a34e40af23208e49712a0b9f0a269bda35e0e00d"
+            }
+          },
+          {
+            "uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "with": {
+              "persist-credentials": false,
+              "fetch-depth": 0
+            }
+          },
+          {
+            "name": "Check the approved guest inputs and authenticated Green",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}"
+            },
+            "run": {
+              "sha256": "586c13291ce740afede9b8dba10bd2d9976f5d11274a247cb633ab1121ecb9fa"
+            }
+          },
+          {
+            "name": "Stage verified private Rust inputs",
+            "uses": "./scripts/fabric-input",
+            "with": {
+              "app-id": "${{ vars.SYLPHX_BUILDER_APP_ID }}",
+              "private-key": "${{ secrets.SYLPHX_BUILDER_PRIVATE_KEY }}"
+            }
+          },
+          {
+            "id": "build",
+            "run": {
+              "sha256": "501069198dd606149b9ea9f71254763ed801aa178e17a29f7ab7ee250729726a"
+            }
+          },
+          {
+            "id": "transfer",
+            "uses": "actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f",
+            "with": {
+              "name": "cell-guest-build-${{ github.run_id }}-${{ github.run_attempt }}",
+              "path": "${{ runner.temp }}/executor/cell-guest",
+              "if-no-files-found": "error",
+              "retention-days": 1
+            }
+          },
+          {
+            "name": "Remove private build inputs",
+            "if": "always()",
+            "run": {
+              "sha256": "104d67a898b983ae83ccc83916b7c3b5fa5fa26bdbf7963ce373342044e8384b"
+            }
+          }
+        ]
+      },
+      "executor-sign": {
+        "needs": "executor-build",
+        "if": "github.repository == 'SylphxAI/sylphx-cell' && github.event.repository.private && github.ref_protected && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.executor_base_sha != ''",
+        "runs-on": "sylphx-linux-standard",
+        "timeout-minutes": 15,
+        "permissions": {
+          "contents": "read",
+          "actions": "read",
+          "checks": "read",
+          "attestations": "write",
+          "id-token": "write"
+        },
+        "defaults": {
+          "run": {
+            "shell": "bash"
+          }
+        },
+        "env": {
+          "BASE_SHA": "${{ inputs.executor_base_sha }}",
+          "EXPECTED_SOURCE_SHA": "${{ inputs.source_sha }}",
+          "BUILT_DIGEST": "${{ needs.executor-build.outputs.digest }}"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "with": {
+              "persist-credentials": false,
+              "fetch-depth": 0
+            }
+          },
+          {
+            "name": "Require the same build attempt and approved inputs",
+            "env": {
+              "BUILD_ATTEMPT": "${{ needs.executor-build.outputs.attempt }}",
+              "BUILD_ID": "${{ needs.executor-build.outputs.artifact }}"
+            },
+            "run": {
+              "sha256": "9b8bc961bdedbc78371febe8ff12a461e06b09e791aefc707ebe062b866af466"
+            }
+          },
+          {
+            "uses": "actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131",
+            "with": {
+              "artifact-ids": "${{ needs.executor-build.outputs.artifact }}",
+              "merge-multiple": true,
+              "path": "${{ runner.temp }}/executor"
+            }
+          },
+          {
+            "name": "Verify the transfer and recheck Green before signing",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}"
+            },
+            "run": {
+              "sha256": "d7d4631a0a9ee44573869c90a792b544cdeb7a7af6e7cff9b341e555d7fa7df6"
+            }
+          },
+          {
+            "id": "provenance",
+            "uses": "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6",
+            "with": {
+              "subject-name": "cell-guest",
+              "subject-digest": "${{ env.BUILT_DIGEST }}",
+              "push-to-registry": false,
+              "create-storage-record": false
+            }
+          },
+          {
+            "name": "Verify the exact private SLSA statement",
+            "id": "verified",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}",
+              "ATTESTATION_BUNDLE": "${{ steps.provenance.outputs.bundle-path }}",
+              "ATTESTATION_ID": "${{ steps.provenance.outputs.attestation-id }}"
+            },
+            "run": {
+              "sha256": "15ae0900e9278c1861b8ad5106dfccf595a7a318badb2b3ff2017a8bd9a49b83"
+            }
+          },
+          {
+            "id": "export",
+            "uses": "actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f",
+            "with": {
+              "name": "cell-guest-linux-amd64-${{ github.run_id }}-${{ github.run_attempt }}",
+              "path": "${{ runner.temp }}/executor/cell-guest\n${{ runner.temp }}/executor/cell-guest.bundle.json\n",
+              "if-no-files-found": "error",
+              "retention-days": 7
+            }
+          },
+          {
+            "name": "Read back the exact signed executor archive",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}",
+              "ATTESTATION_ID": "${{ steps.provenance.outputs.attestation-id }}",
+              "BUNDLE_DIGEST": "${{ steps.verified.outputs.bundle_digest }}",
+              "ARCHIVE_ID": "${{ steps.export.outputs.artifact-id }}",
+              "ARCHIVE_DIGEST": "${{ steps.export.outputs.artifact-digest }}"
+            },
+            "run": {
+              "sha256": "db23739f27874e8291141cd022f51520f8547ebd8890e6f76ef86ff50ce4e6c4"
+            }
+          }
+        ]
+      }
+    },
+    "on": {
+      "push": {
+        "tags": [
+          "v*"
+        ]
+      },
+      "workflow_dispatch": {
+        "inputs": {
+          "tag": {
+            "description": "Required for ordinary releases (for example v0.1.0-canary.1)",
+            "type": "string"
+          },
+          "diagnostic_only": {
+            "description": "Publish only a SHA-pinned diagnostic canary to the Sylphx registry",
+            "type": "boolean",
+            "default": false
+          },
+          "source_sha": {
+            "description": "Exact protected main SHA for releases, or an approved main ancestor for diagnostics",
+            "type": "string"
+          },
+          "executor_base_sha": {
+            "description": "Export only cell-guest with identical build inputs to this approved static SHA. Clear tag and disable both registry flags.",
+            "type": "string"
+          },
+          "prerelease": {
+            "description": "Mark as a prerelease",
+            "type": "boolean",
+            "default": true
+          },
+          "publish_oci": {
+            "description": "Publish both OCI targets to GHCR",
+            "type": "boolean",
+            "default": true
+          },
+          "push_sylphx_registry": {
+            "description": "Dual-push production canary OCI image to registry.sylphx.com via GitHub OIDC",
+            "type": "boolean",
+            "default": true
+          }
+        }
+      }
+    }
+  }
+}
