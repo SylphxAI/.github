@@ -489,6 +489,8 @@ jobs:
         if: steps.sccache-source.outcome == 'success'
         continue-on-error: true
         uses: ./.rust-cache-source/.github/actions/rust-sccache
+        env:
+          SYLPHX_RUST_SCCACHE_MODE: ${{ vars.SYLPHX_RUST_SCCACHE_MODE }}
         with:
           key-prefix: ${{ inputs.key-prefix }}
       - &cold-cache
@@ -633,7 +635,11 @@ jobs:
         if: always() && steps.sccache.outputs.backend != 'none' && steps.sccache.outputs.backend != ''
         env:
           BACKEND: ${{ steps.sccache.outputs.backend }}
+          SYLPHX_RUST_SCCACHE_MODE: ${{ vars.SYLPHX_RUST_SCCACHE_MODE }}
         run: |
+          if [[ -n "$SYLPHX_RUST_SCCACHE_MODE" ]]; then
+            exec bash "$GITHUB_WORKSPACE/.rust-cache-source/.github/actions/rust-sccache/cache-report.sh"
+          fi
           stats="$(sccache --show-stats 2>&1)" || stats="sccache stats unavailable"
           printf '%s\n' "$stats"
           {

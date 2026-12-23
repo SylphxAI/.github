@@ -18,7 +18,10 @@ hits="${hits:-0}"; misses="${misses:-0}"; write_errors="${write_errors:-0}"
 # A failed startup write probe can also produce ReadOnly. Only treat refused
 # writes as expected when the selected backend was deliberately set read-only.
 case "${BACKEND:-}" in
-  buildcache) configured="${SCCACHE_WEBDAV_RW_MODE:-}" ;;
+  buildcache)
+    configured="${SCCACHE_WEBDAV_RW_MODE:-}"
+    if [[ -n "${SYLPHX_RUST_SCCACHE_MODE:-}" ]]; then configured=READ_ONLY; fi
+    ;;
   *) configured="" ;;
 esac
 

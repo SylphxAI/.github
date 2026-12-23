@@ -84,6 +84,33 @@ step last, with `if: always()` and `backend: ${{ steps.<id>.outputs.backend }}`.
 It prints the hit rate and warns without failing the job if expected writes
 fail. Deliberate read-only operation is reported without that warning.
 
+### Pause optional Rust compile-cache writes
+
+Set the caller repository’s Actions variable `SYLPHX_RUST_SCCACHE_MODE` to
+`READ_ONLY` for new jobs. An organization variable can cover selected repositories.
+The shared `rust-ci.yml` and `rust-check.yml` already forward it. Direct callers
+pass it on the `rust-sccache` and `rust-sccache-report` steps, for example
+
+```yaml
+- uses: SylphxAI/.github/.github/actions/rust-sccache@main
+  id: sccache
+  env:
+    SYLPHX_RUST_SCCACHE_MODE: ${{ vars.SYLPHX_RUST_SCCACHE_MODE }}
+```
+
+The action sets WebDAV to read-only for the compiler cache and verifies the
+running server’s mode before enabling the wrapper. A malformed nonempty value
+warns and requests read-only. An unverified mode makes the job compile cold.
+A verified start adds a read-only note to the job summary. Cache misses can
+still count as refused writes. Check the effective mode and zero successful
+writes in the cache report.
+
+Run Store uploads, retained artifacts, source fetches and tool archives keep
+their existing behavior. Pinned revisions need an update to pick up this
+control. Already running compilers keep their startup mode. To resume normal
+warming, remove the variable at the applicable scope and check a new run.
+An empty or absent setting preserves the runner’s existing behavior.
+
 ## Inputs
 
 Every input is optional. The contract the rollout repositories adopt:
