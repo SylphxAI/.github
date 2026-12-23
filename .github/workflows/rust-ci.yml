@@ -138,6 +138,10 @@ on:
         description: Zero keeps cargo test. 1-64 builds a nextest archive and runs hash partitions.
         type: number
         default: 0
+      retain-archive:
+        description: Require one day of verified Run Store retention for queued nextest shards.
+        type: boolean
+        default: false
       packages:
         description: Space-separated Cargo package names for archive and docs; empty selects workspace.
         type: string
@@ -642,6 +646,7 @@ jobs:
           RUN_STORE_MAX_BYTES: '8589934592'
         with:
           mode: put
+          retention-days: ${{ inputs.retain-archive && '1' || '' }}
           name: ${{ steps.plan.outputs.bundle }}
           path: ${{ runner.temp }}/nextest-bundle
       - name: Cache report
