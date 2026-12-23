@@ -263,7 +263,10 @@ class WorkflowScopeGuardTests(unittest.TestCase):
         head_wf = BASE_WF.replace(
             "  static-and-policy:\n", f"  static-and-policy:\n    permissions: {grants}\n"
         ).replace("  formal-proofs:\n", "  formal-proofs:\n    permissions: {contents: read}\n")
+        pinned = "  extra:\n    permissions: {checks: read}\n    runs-on: x\n"
         cases = (
+            ("preserve pinned read", base_wf + pinned, head_wf + pinned, 0),
+            ("modify pinned read", base_wf + pinned, head_wf + pinned.replace("checks: read", "actions: read"), 1),
             ("delete pinned write", base_wf + "  extra:\n    permissions: {contents: write}\n    runs-on: x\n", head_wf, 1),
             ("delete pinned read", base_wf + "  extra:\n    permissions: {packages: read}\n    runs-on: x\n", head_wf, 1),
             ("relocation", base_wf, head_wf, 0),
