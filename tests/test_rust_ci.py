@@ -62,6 +62,18 @@ class RustCiWorkflow(unittest.TestCase):
         self.assertEqual(job()["env"]["CARGO_PROFILE_DEV_DEBUG"], "0")
         self.assertEqual(job()["env"]["CARGO_PROFILE_TEST_DEBUG"], "0")
 
+    def test_archive_retention_is_opt_in_and_put_only(self) -> None:
+        workflow = yaml.safe_load(self.text)
+        spec = workflow[True]["workflow_call"]["inputs"]["retain-archive"]
+        self.assertEqual(spec["type"], "boolean")
+        self.assertIs(spec["default"], False)
+        publish = step("Publish archive and runtime binaries")["with"]
+        self.assertEqual(publish["mode"], "put")
+        self.assertEqual(publish["retention-days"], "${{ inputs.retain-archive && '1' || '' }}")
+        restore = next(s for s in workflow["jobs"]["partition"]["steps"] if s.get("name") == "Restore test bundle")
+        self.assertNotIn("retention-days", restore["with"])
+        self.assertNotIn("continue-on-error", restore)
+
     def test_inputs_are_not_spliced_into_run_bodies(self) -> None:
         for s in job()["steps"]:
             if "run" in s:
