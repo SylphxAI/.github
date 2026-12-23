@@ -277,8 +277,8 @@ git show "$(jq -r .revision "$spec"):$file" >original.yml &&
 python3 "$shared/.github/actions/stack-conformance/delivery.py" "$profile" original.yml >candidate.yml
 ```
 
-Review before replacing the named caller. The two `release.yml` recipes use
-`pixzy-release` and `repomap-release`. Changes need central profile review.
+Review before replacing the named caller. The `release.yml` recipes use
+`pixzy-release`, `repomap-release` and `vcs-release`. Changes need central profile review.
 No alternate triggers, job names, additional steps, cross-run downloads or
 credential persistence. Require protected default branches (master for Pixzy),
 protected release tags restricted to approved producers, and environments
@@ -293,3 +293,4 @@ external repository or registry settings.
 | luzzy#1013 | `production_smoke` | Main push paths, schedule or dispatch, production-smoke receipt even on failure. |
 | anymd#1259 | `scorecard` | Public main Scorecard OIDC attestation and SARIF upload only. |
 | repomap#219 | `publisher_setup`, `release` | Public main `ensure-trusted-publishers.yml` manual bootstrap in separate environment. Crates publication requires enablement, package checks and crates-io OIDC. Pinned release kit; publish only same-run wheels in pypi. |
+| sylphx-vcs (T-205) | `release` | `vcs-release`: protected v-tag pushes build binaries; protected main dispatch also supports verifier qualification and competitor arena. Pinned Craton input, same-run artifacts only. The source caller is not approved as-is: the recipe excludes cross-run shadow OCI publishing and its inputs. Coordinate adoption separately; do not overwrite a live publishing lane. |

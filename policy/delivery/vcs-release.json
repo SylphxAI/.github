@@ -1,0 +1,346 @@
+{
+  "repository": "SylphxAI/sylphx-vcs",
+  "revision": "cdf71d47ef678c50d5afc5a0b947abc9e663c2c8",
+  "filename": "release.yml",
+  "workflow": {
+    "name": "Release binaries",
+    "permissions": {},
+    "concurrency": {
+      "group": "release-${{ github.event.inputs.mode || github.ref }}",
+      "cancel-in-progress": false
+    },
+    "jobs": {
+      "craton": {
+        "if": "github.ref_protected && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.mode == 'binaries' || inputs.mode == 'qualify-verifier' || inputs.mode == 'competitor-arena')))",
+        "permissions": {
+          "contents": "read",
+          "id-token": "write"
+        },
+        "uses": "SylphxAI/sylphx-vcs/.github/workflows/release.yml@2022cec466db17936268227133dcb5dbb0395880",
+        "with": {
+          "release": true
+        }
+      },
+      "build": {
+        "needs": "craton",
+        "if": "github.ref_protected && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'binaries'))",
+        "permissions": {
+          "contents": "read"
+        },
+        "runs-on": "sylphx-linux-standard",
+        "timeout-minutes": 20,
+        "strategy": {
+          "fail-fast": false,
+          "matrix": {
+            "target": [
+              "x86_64-unknown-linux-musl",
+              "x86_64-unknown-linux-gnu"
+            ]
+          }
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "with": {
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Select pinned Rust toolchain",
+            "run": {
+              "source_step": 1,
+              "sha256": "b597b88cdb4b6d0ed629936581af81ecb256e66c068da6fa631dd05aea0297b7"
+            }
+          },
+          {
+            "name": "Install musl C toolchain for the bundled grammar parsers",
+            "if": "matrix.target == 'x86_64-unknown-linux-musl'",
+            "shell": "bash",
+            "run": {
+              "source_step": 2,
+              "sha256": "1dfe690973560d6328564ee95017782a8ed664961b8fa9302d98422a88d32202"
+            }
+          },
+          {
+            "name": "Prepare pinned Craton input",
+            "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+            "with": {
+              "name": "locked-craton",
+              "path": ".build-input/craton"
+            }
+          },
+          {
+            "name": "Build and package x86_64 Linux binaries",
+            "shell": "bash",
+            "env": {
+              "TARGET": "${{ matrix.target }}"
+            },
+            "run": {
+              "source_step": 4,
+              "sha256": "a7f8a662470ac945bd40fdcc9a4638cd339cccfa824019766b7e53f64d3e217f"
+            }
+          },
+          {
+            "name": "Upload release bundle",
+            "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+            "with": {
+              "name": "vcs-${{ matrix.target }}",
+              "retention-days": 7,
+              "path": "dist/vcs-${{ matrix.target }}.tar.gz\ndist/SHA256SUMS\n",
+              "if-no-files-found": "error",
+              "compression-level": 0
+            }
+          }
+        ]
+      },
+      "qualify-verifier": {
+        "needs": "craton",
+        "if": "github.ref_protected && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'qualify-verifier'",
+        "runs-on": "sylphx-linux-standard",
+        "timeout-minutes": 20,
+        "permissions": {
+          "contents": "read"
+        },
+        "env": {
+          "CARGO_BUILD_JOBS": 1,
+          "CARGO_PROFILE_TEST_DEBUG": "0",
+          "RUSTFLAGS": "-C debuginfo=0",
+          "CARGO_TARGET_DIR": "${{ github.workspace }}/target"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "with": {
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Build trusted launcher and ensure jq is available",
+            "shell": "bash",
+            "run": {
+              "source_step": 1,
+              "sha256": "b4ce5f033747b1099cf2786fc02774aab8fc131167a6178afb8f22f4258d6172"
+            }
+          },
+          {
+            "name": "Select pinned Rust toolchain",
+            "run": {
+              "source_step": 2,
+              "sha256": "b597b88cdb4b6d0ed629936581af81ecb256e66c068da6fa631dd05aea0297b7"
+            }
+          },
+          {
+            "name": "Prepare pinned Craton input",
+            "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+            "with": {
+              "name": "locked-craton",
+              "path": ".build-input/craton"
+            }
+          },
+          {
+            "name": "Require live kernel namespace isolation",
+            "run": {
+              "source_step": 4,
+              "sha256": "07d4b8b2737e3acbee937951215ec1bea0c24a8c03a9e411a11c4ffbb5d2280c"
+            }
+          },
+          {
+            "name": "Build locked verifier binaries",
+            "run": {
+              "source_step": 5,
+              "sha256": "5d7eb561eebf1d070e867a71ba394be84e8d247c61bb67c4ea867d2d848762f3"
+            }
+          },
+          {
+            "name": "Qualify the isolated verifier and validate the receipt",
+            "id": "qualification",
+            "shell": "bash",
+            "run": {
+              "source_step": 6,
+              "sha256": "3cc8fae052520d77d5d1f0817d1e0a432a581f1fa862e600748f014f9f92eda9"
+            }
+          },
+          {
+            "name": "Upload sanitized verifier qualification receipt",
+            "if": "${{ !cancelled() && steps.qualification.outputs.receipt_created == 'true' }}",
+            "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+            "with": {
+              "name": "verify-qualification",
+              "retention-days": 3,
+              "path": "${{ runner.temp }}/verify-qualification.json",
+              "if-no-files-found": "error"
+            }
+          }
+        ]
+      },
+      "qualify-self-ci": {
+        "needs": "craton",
+        "if": "github.ref_protected && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'qualify-verifier'",
+        "runs-on": "sylphx-linux-standard",
+        "timeout-minutes": 30,
+        "permissions": {
+          "contents": "read"
+        },
+        "env": {
+          "CARGO_BUILD_JOBS": 1,
+          "CARGO_PROFILE_TEST_DEBUG": "0",
+          "RUSTFLAGS": "-C debuginfo=0",
+          "CARGO_TARGET_DIR": "${{ github.workspace }}/target"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "with": {
+              "persist-credentials": false,
+              "fetch-depth": 0
+            }
+          },
+          {
+            "name": "Build trusted launcher and ensure jq is available",
+            "shell": "bash",
+            "run": {
+              "source_step": 1,
+              "sha256": "b4ce5f033747b1099cf2786fc02774aab8fc131167a6178afb8f22f4258d6172"
+            }
+          },
+          {
+            "name": "Select pinned Rust toolchain",
+            "shell": "bash",
+            "run": {
+              "source_step": 2,
+              "sha256": "93dfc267f5aff56b81e44036e307a6f0eab77cbb50a09384b1566451f4455b94"
+            }
+          },
+          {
+            "name": "Prepare pinned Craton input",
+            "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+            "with": {
+              "name": "locked-craton",
+              "path": ".build-input/craton"
+            }
+          },
+          {
+            "name": "Build locked verifier and bridge binaries",
+            "run": {
+              "source_step": 4,
+              "sha256": "822d1759ec8fe28c076a1f1a749c8dac96de769ae3c724f543e4e1a74fcff01d"
+            }
+          },
+          {
+            "name": "Qualify real offline repository CI and validate the receipt",
+            "id": "self-ci",
+            "shell": "bash",
+            "run": {
+              "source_step": 5,
+              "sha256": "6ca0992b69fbe6e414ab10ecd9e1d69530a2040a715de90f4a8265cd9d1c65d5"
+            }
+          },
+          {
+            "name": "Upload sanitized self-CI qualification receipt",
+            "if": "${{ !cancelled() && steps.self-ci.outputs.receipt_created == 'true' }}",
+            "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+            "with": {
+              "name": "self-ci-qualification",
+              "retention-days": 3,
+              "path": "${{ runner.temp }}/self-ci-qualification.json",
+              "if-no-files-found": "error"
+            }
+          }
+        ]
+      },
+      "competitor-arena": {
+        "needs": "craton",
+        "if": "github.ref_protected && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'competitor-arena'",
+        "runs-on": "${{ inputs.runner_label == 'sylphx-linux-large' && 'sylphx-linux-large' || inputs.runner_label == 'sylphx-linux-android-kvm' && 'sylphx-linux-android-kvm' || 'sylphx-linux-standard' }}",
+        "timeout-minutes": 45,
+        "permissions": {
+          "contents": "read"
+        },
+        "env": {
+          "ARENA_RUNNER_LABEL": "${{ inputs.runner_label }}"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "with": {
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Install build dependencies if missing",
+            "shell": "bash",
+            "run": {
+              "source_step": 1,
+              "sha256": "10c12449bbd8e369a7ccbd06442eaedc378a5ab20dc3604c9860fcb6ca248417"
+            }
+          },
+          {
+            "name": "Prepare pinned Craton input",
+            "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+            "with": {
+              "name": "locked-craton",
+              "path": ".build-input/craton"
+            }
+          },
+          {
+            "name": "Build pinned competitors and Sylphx VCS",
+            "shell": "bash",
+            "run": {
+              "source_step": 3,
+              "sha256": "2f6ce4c77d9ed79277dc32dabe42f8365152d82252a1718d77e6c17ed50d3a69"
+            }
+          },
+          {
+            "name": "Run same-host arena",
+            "shell": "bash",
+            "run": {
+              "source_step": 4,
+              "sha256": "d36bb09ab7f547b304620835432bb6ab8a9810896a410ac4ab306979943f9d9c"
+            }
+          },
+          {
+            "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+            "with": {
+              "name": "vcs-competitor-scorecard",
+              "retention-days": 3,
+              "path": "${{ runner.temp }}/vcs-arena-report/scorecard.*",
+              "if-no-files-found": "error"
+            }
+          }
+        ]
+      }
+    },
+    "on": {
+      "push": {
+        "tags": [
+          "v*"
+        ]
+      },
+      "workflow_dispatch": {
+        "inputs": {
+          "mode": {
+            "description": "Release action",
+            "type": "choice",
+            "default": "binaries",
+            "options": [
+              "binaries",
+              "qualify-verifier",
+              "competitor-arena"
+            ]
+          },
+          "runner_label": {
+            "description": "Runner pool (competitor-arena only)",
+            "required": false,
+            "type": "choice",
+            "options": [
+              "sylphx-linux-standard",
+              "sylphx-linux-large",
+              "sylphx-linux-android-kvm"
+            ],
+            "default": "sylphx-linux-standard"
+          }
+        }
+      }
+    }
+  }
+}

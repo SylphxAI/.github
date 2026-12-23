@@ -64,6 +64,35 @@ class Delivery(unittest.TestCase):
                  'sylphx.toml': '[ci]\nstandard="5-gate"\nformal="none"\nformal_reason="fixture"\nclasses=' + json.dumps(classes) + '\n'}
         return CS.full_tree_findings(_MemTree(files), set(files), repository=repo)
 
+    def test_vcs_release_trust(self):
+        fixture = json.loads((ROOT / 'vcs-release.json').read_text())
+        doc = fixture['workflow']
+        expected = CS.load_policy()['delivery_profiles']['release.yml']['SylphxAI/sylphx-vcs']
+        jobs = doc['jobs']
+        self.assertEqual(set(jobs), {'craton', 'build', 'qualify-verifier', 'qualify-self-ci', 'competitor-arena'})
+        self.assertEqual(set(doc['on']['workflow_dispatch']['inputs']), {'mode', 'runner_label'})
+        for key, job in jobs.items():
+            self.assertTrue(job['if'].startswith('github.ref_protected && '))
+            self.assertIn("github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'", job['if'])
+            if key != 'craton':
+                self.assertEqual(job['permissions'], {'contents': 'read'})
+            for step in job.get('steps', []):
+                if 'run' in step:
+                    step['run'] = step['run']['sha256']
+        self.assertEqual(OPS.profile_digest(yaml.safe_dump(doc)), expected)
+        # Even shape-valid edits must invalidate the reviewed commitment.
+        for obj, field, replacement in (
+            (jobs['craton'], 'uses', jobs['craton']['uses'].split('@')[0] + '@main'),
+            (jobs['build'], 'if', jobs['build']['if'] + ' || always()'),
+            (jobs['build']['steps'][3]['with'], 'run-id', '123'),
+            (jobs['build']['steps'][4], 'run', '0' * 64),
+        ):
+            before = obj.copy()
+            obj[field] = replacement
+            self.assertNotEqual(OPS.profile_digest(yaml.safe_dump(doc)), expected)
+            obj.clear()
+            obj.update(before)
+
     def test_same_release_substitution(self):
         import subprocess
         import tempfile
