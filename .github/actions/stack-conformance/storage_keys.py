@@ -5,6 +5,7 @@ import subprocess
 STORAGE_REPOS = {"sylphxai/infra", *("sylphxai/sylphx-" + name for name in
                                       ("cell", "os", "fabric", "data", "vcs"))}
 STORAGE_KEY = re.compile(
+    r"\b(?:SYLPHX_API_KEY|(?:CELLD|FABRICD?|VCS(?:_LFS)?)_S3_CREDENTIALS_FILE)\b|"
     r"(?:s3|aws|object(?:s|storage)?|storage|r2|b2)[_.-]*"
     r"(?:access[_.-]*key|secret[_.-]*(?:access[_.-]*)?key|shared[_.-]*credentials[_.-]*file)", re.I)
 
