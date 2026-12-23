@@ -85,7 +85,7 @@ class PublicHostedRunners(unittest.TestCase):
     def test_cache_retention_always_uses_self_hosted_lane(self):
         workflow = 'actions-cache-prune.yml'
         for private in (False, True):
-            routes = [route for route in runner_evaluations(WORKFLOWS, private=private)
+            routes = [route for route in runner_evaluations(WORKFLOWS, private=private, org='SylphxAI')
                       if route.file == workflow and route.job == 'prune']
             self.assertEqual({route.event for route in routes}, {'schedule', 'workflow_dispatch'})
             for route in routes:

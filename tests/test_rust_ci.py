@@ -4,6 +4,8 @@ shell bodies, one organization-wide cache namespace, and a cache report."""
 
 from __future__ import annotations
 
+import itertools
+import json
 import os
 import pathlib
 import re
@@ -16,6 +18,9 @@ import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "rust-ci.yml"
+sys.path.insert(0, str(ROOT / "scripts"))
+from merge_lane import expression
+
 TEMPLATE = ROOT / "workflow-templates" / "rust-ci.yml"
 
 
@@ -67,11 +72,33 @@ class RustCiWorkflow(unittest.TestCase):
         self.assertIn("sylphx-linux-{0}", runs_on)
         self.assertIn("inputs.runner-class == 'xlarge' && 'xlarge'", runs_on)
         self.assertIn("inputs.runner-class == 'large-main' && 'large-main'", runs_on)
-        self.assertNotIn("-merge", runs_on)
         self.assertIn("github.event.repository.visibility == 'public' && inputs.runs-on == 'ubuntu-latest' && 'ubuntu-latest'", runs_on)
         spec = yaml.safe_load(self.text)[True]["workflow_call"]["inputs"]
         self.assertEqual(spec["runs-on"]["default"], "")
         self.assertNotRegex(self.text, r"(macos|windows)-(latest|\d)")
+
+    def test_runner_anchor_matches_served_merge_capacity(self) -> None:
+        orgs = json.loads((ROOT / "policy/merge-runner-labels.json").read_text())["orgs"]
+        sizes = ("small", "standard", "large", "large-main", "xlarge", "2xlarge")
+        events = ("merge_group", "pull_request", "push", "workflow_dispatch", "release")
+        selector = job()["runs-on"]
+        cases = itertools.product((*orgs, "unknown"), sizes, events,
+                                  ("private", "internal", "public"), ("", "ubuntu-latest"))
+        for owner, size, event, visibility, override in cases:
+            with self.subTest(owner=owner, size=size, event=event, visibility=visibility, override=override):
+                label = f"sylphx-linux-{size}"
+                if visibility == "public":
+                    label = override or label
+                elif event == "merge_group" and label + "-merge" in orgs.get(owner, []):
+                    label += "-merge"
+                errors = []
+                actual = expression(selector, {
+                    "github.repository_owner": {owner}, "github.event_name": {event},
+                    "github.event.repository.visibility": {visibility},
+                    "inputs.runs-on": {override}, "inputs.runner-class": {size},
+                }, errors=errors)
+                self.assertEqual(errors, [])
+                self.assertEqual(actual, {label})
 
     def test_fast_linker_wired_without_polluting_rustflags(self) -> None:
         toolchain = step("Rust toolchain")["run"]

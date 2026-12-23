@@ -24,9 +24,11 @@ Use `steps.runners.outputs.runner-2xlarge` for the 2xlarge scalar: GitHub expres
 
 ## Labels and priority
 
-Private and internal repositories get bare `sylphx-linux-*` labels of the
-requested size. Public repositories get `ubuntu-latest`. The `priority`
-output still reflects the triggering event, but does not change the label.
-The old `repository-owner` input is retained for existing calls and has no
-routing effect. Workflow-lint resolves local and enterprise `@main` calls
-without executing workflow code.
+Public repositories get `ubuntu-latest`. Private and internal repositories
+use bare `sylphx-linux-*` labels except on `merge_group`, when each size uses
+its dedicated `-merge` label if listed for `repository-owner` in
+[the capacity policy](../../../policy/merge-runner-labels.json). Unknown owners
+and unserved sizes keep the bare label. The control runner never switches.
+
+The independent `priority` output is true for `merge_group`, `push`, `release`
+and `workflow_dispatch`. Only the first changes runner selection.
