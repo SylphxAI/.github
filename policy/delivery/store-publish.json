@@ -1,0 +1,137 @@
+{
+  "repository": "SylphxAI/pixzy",
+  "revision": "e68fd9965b49c6b028d4f1e4037fbb8bdd123296",
+  "filename": "store-publish.yml",
+  "workflow": {
+    "name": "Publish Stores (manual)",
+    "concurrency": {"group": "store-publish", "cancel-in-progress": false},
+    "jobs": {
+      "resolve": {
+        "name": "Resolve target tag & pending stores",
+        "if": "github.ref_protected && github.ref == 'refs/heads/master' && (inputs.staged_ref == '' && inputs.publish_staged_version == '')",
+        "runs-on": "sylphx-linux-standard",
+        "timeout-minutes": 5,
+        "permissions": {"contents": "read"},
+        "outputs": {"tag": "${{ steps.resolve.outputs.tag }}", "stores": "${{ steps.resolve.outputs.stores }}", "sha": "${{ steps.resolve.outputs.sha }}"},
+        "steps": [
+          {"uses": "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1", "with": {"node-version": "22.23.5", "package-manager-cache": false}},
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": false}},
+          {"name": "Resolve tag and pending stores", "id": "resolve", "env": {"TAG": "${{ inputs.tag }}", "REQUESTED": "${{ inputs.stores }}", "CANCEL": "${{ inputs.cancel_pending }}", "GH_TOKEN": "${{ github.token }}"}, "run": {"source_step": 2, "sha256": "51a2c345c7af9cfcad72f0d6e5aef8bade16443b7d38882ee8d7f21d47c2f122", "edits": [[0, 0, "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.https://github.com.helper GIT_CONFIG_VALUE_0=\"!gh auth git-credential\"\n"], [7, 7, "[[ \"$TAG\" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]]\n[[ \"$REQUESTED\" =~ ^(auto|(cws|edge|amo)(,(cws|edge|amo))*)$ ]]\nsha=$(gh api \"repos/$GITHUB_REPOSITORY/commits/refs%2Ftags%2F$TAG\" --jq .sha)\n[[ \"$sha\" =~ ^[0-9a-f]{40}$ ]]\ntest \"$(gh api \"repos/$GITHUB_REPOSITORY/compare/$sha...$GITHUB_SHA\" --jq .merge_base_commit.sha)\" = \"$sha\"\necho \"sha=$sha\" >> \"$GITHUB_OUTPUT\"\n"]], "output": "f8f354f69874c27aac52e861c245d425885c17a3c03622dfcf3c351b7b0b028b"}}
+        ]
+      },
+      "build": {
+        "name": "Verify release assets",
+        "needs": "resolve",
+        "if": "github.ref_protected && github.ref == 'refs/heads/master' && (needs.resolve.outputs.stores != '')",
+        "runs-on": "sylphx-linux-standard",
+        "timeout-minutes": 30,
+        "permissions": {"contents": "read", "id-token": "write", "attestations": "read"},
+        "outputs": {"handoff_name": "${{ steps.handoff.outputs.name }}"},
+        "steps": [
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": false}},
+          {"uses": "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1", "with": {"node-version": "22.23.5", "package-manager-cache": false}},
+          {"env": {"TAG": "${{ needs.resolve.outputs.tag }}", "SHA": "${{ needs.resolve.outputs.sha }}", "GH_TOKEN": "${{ github.token }}"}, "run": "set -euo pipefail\ngh release download \"$TAG\" -p SHA256SUMS\ngh attestation verify SHA256SUMS --repo \"$GITHUB_REPOSITORY\" --source-ref \"refs/tags/$TAG\" --source-digest \"$SHA\" --signer-workflow \"$GITHUB_REPOSITORY/.github/workflows/release.yml\" --no-public-good\nfor file in google-photos-delete-tool{,-edge,-firefox}.zip; do\n  gh release download \"$TAG\" -p \"$file\"\n  gh attestation verify \"$file\" --repo \"$GITHUB_REPOSITORY\" --source-ref \"refs/tags/$TAG\" --source-digest \"$SHA\" --signer-workflow \"$GITHUB_REPOSITORY/.github/workflows/release.yml\" --no-public-good\n  grep -Fx -- \"$(sha256sum -- \"$file\")\" SHA256SUMS\n  test \"v$(unzip -p \"$file\" manifest.json | jq -er .version)\" = \"$TAG\"\ndone"},
+          {"name": "Gate Chrome, Edge and Firefox extension ZIPs", "uses": "./.github/actions/pixzy-extension-store-gate", "with": {"zip-paths": "google-photos-delete-tool.zip\ngoogle-photos-delete-tool-edge.zip\ngoogle-photos-delete-tool-firefox.zip\n", "firefox-zip-paths": "google-photos-delete-tool-firefox.zip"}},
+          {"name": "Verify packaged locales against current store policy offline", "run": "node scripts/store-preflight.mjs --dry-run"},
+          {"name": "Collect store ZIPs", "run": {"source_step": 11, "sha256": "159883453e70f437a5b982192167b7c3d57502ff3b196c705a6a630abe8a821d", "prefix": ""}},
+          {"id": "handoff", "run": "echo \"name=store-zips-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT\" >> \"$GITHUB_OUTPUT\""},
+          {"uses": "SylphxAI/.github/.github/actions/run-store@main", "with": {"mode": "put", "name": "${{ steps.handoff.outputs.name }}", "path": "store-zips", "retention-days": 1}}
+        ]
+      },
+      "cws": {
+        "name": "Publish to Chrome Web Store",
+        "needs": ["resolve", "build"],
+        "if": "github.ref_protected && github.ref == 'refs/heads/master' && (contains(needs.resolve.outputs.stores, 'cws'))",
+        "runs-on": "sylphx-linux-standard",
+        "timeout-minutes": 20,
+        "permissions": {"contents": "write", "id-token": "write"},
+        "steps": [
+          {"uses": "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1", "with": {"node-version": "22.23.5", "package-manager-cache": false}},
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": false}},
+          {"name": "Credential guard", "id": "creds", "env": {"CWS_SERVICE_ACCOUNT_JSON": "${{ secrets.CWS_SERVICE_ACCOUNT_JSON }}", "CWS_PUBLISHER_ID": "${{ secrets.CWS_PUBLISHER_ID || vars.CWS_PUBLISHER_ID }}", "CHROME_EXTENSION_ID": "${{ secrets.CHROME_EXTENSION_ID }}", "CHROME_CLIENT_ID": "${{ secrets.CHROME_CLIENT_ID }}", "CHROME_CLIENT_SECRET": "${{ secrets.CHROME_CLIENT_SECRET }}", "CHROME_REFRESH_TOKEN": "${{ secrets.CHROME_REFRESH_TOKEN }}"}, "run": {"source_step": 2, "sha256": "bed9279a12fc0e5257c0a30ab483479e0f7c4571061743328ba5db3ad90114da", "prefix": ""}},
+          {"name": "Store state check", "id": "state", "if": "steps.creds.outputs.ready == 'yes'", "run": {"source_step": 3, "sha256": "8f9b23b0a5ecbfb65be57e2c00476e3aad535be58f0faae3b214768fc7c34742", "prefix": "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.https://github.com.helper GIT_CONFIG_VALUE_0=\"!gh auth git-credential\"\n", "output": "e4b094dc884ac96cadef99073a72689e658292b7345a479b143ac86896db6a08"}, "env": {"GH_TOKEN": "${{ github.token }}"}},
+          {"name": "Already recorded", "if": "steps.creds.outputs.ready == 'yes' && steps.state.outputs.status != 'pending'", "run": {"source_step": 4, "sha256": "566543785592bcc38fef7fcc3d57657d4772be914f22c2fdf5b75b55df0a0b63", "prefix": ""}},
+          {"uses": "SylphxAI/.github/.github/actions/run-store@main", "if": "steps.creds.outputs.ready == 'yes' && steps.state.outputs.status == 'pending'", "with": {"mode": "get", "name": "${{ needs.build.outputs.handoff_name }}", "path": "zips"}},
+          {"name": "Publish via Chrome Web Store API v2", "id": "v2", "if": "steps.creds.outputs.ready == 'yes' && steps.state.outputs.status == 'pending'", "env": {"CWS_SERVICE_ACCOUNT_JSON": "${{ secrets.CWS_SERVICE_ACCOUNT_JSON }}", "CWS_PUBLISHER_ID": "${{ secrets.CWS_PUBLISHER_ID || vars.CWS_PUBLISHER_ID }}", "CHROME_EXTENSION_ID": "${{ secrets.CHROME_EXTENSION_ID }}", "CHROME_CLIENT_ID": "${{ secrets.CHROME_CLIENT_ID }}", "CHROME_CLIENT_SECRET": "${{ secrets.CHROME_CLIENT_SECRET }}", "CHROME_REFRESH_TOKEN": "${{ secrets.CHROME_REFRESH_TOKEN }}", "CANCEL_PENDING": "${{ inputs.cancel_pending && 'true' || 'false' }}"}, "run": {"source_step": 6, "sha256": "17a896fd6f04cd790a483be371ab1ada9dd4d0c1fd3c4f437a473e78ac94dab0", "prefix": ""}},
+          {"name": "Record submitted state", "if": "steps.v2.outputs.published == 'yes'", "run": {"source_step": 7, "sha256": "b6f98bb60bb4a4edcab346bdb6fdee7c79a037d091198ef84278c24a73ef9aed", "prefix": "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.https://github.com.helper GIT_CONFIG_VALUE_0=\"!gh auth git-credential\"\n", "output": "8064372b2bc9fd2c30d7efd92e8d51e3b8e2212e09f8b78411aefdfb0cc7f638"}, "env": {"GH_TOKEN": "${{ github.token }}"}}
+        ],
+        "environment": "store-cws"
+      },
+      "edge": {
+        "name": "Publish to Microsoft Edge Add-ons",
+        "needs": ["resolve", "build"],
+        "if": "github.ref_protected && github.ref == 'refs/heads/master' && (contains(needs.resolve.outputs.stores, 'edge'))",
+        "runs-on": "sylphx-linux-standard",
+        "timeout-minutes": 20,
+        "permissions": {"contents": "write", "id-token": "write"},
+        "steps": [
+          {"uses": "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1", "with": {"node-version": "22.23.5", "package-manager-cache": false}},
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": false}},
+          {"name": "Credential guard", "id": "creds", "env": {"HAS_EDGE": "${{ secrets.EDGE_CLIENT_ID != '' && secrets.EDGE_API_KEY != '' && secrets.EDGE_PRODUCT_ID != '' }}"}, "run": {"source_step": 2, "sha256": "14eb8cbcd97787d7ec489901717de56f60ea506e60617204258149945b1952ab", "prefix": ""}},
+          {"name": "Store state check", "id": "state", "if": "steps.creds.outputs.ready == 'yes'", "run": {"source_step": 3, "sha256": "cb0f0ea5761ee463eabfb7257b5e3c9db0f414b6063427c8b251d2fec2c65dbc", "prefix": "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.https://github.com.helper GIT_CONFIG_VALUE_0=\"!gh auth git-credential\"\n", "output": "436ce36ede47828f6fb83a375dca5fbe14f62ac1b8f6bca281224e8149088d59"}, "env": {"GH_TOKEN": "${{ github.token }}"}},
+          {"name": "Already recorded", "if": "steps.creds.outputs.ready == 'yes' && steps.state.outputs.status != 'pending'", "run": {"source_step": 4, "sha256": "a2ff641cd5f328bccdc0d13da5a469c8e735cf19837a7bb1fa91f3039d230b19", "prefix": ""}},
+          {"uses": "SylphxAI/.github/.github/actions/run-store@main", "if": "steps.creds.outputs.ready == 'yes' && steps.state.outputs.status == 'pending'", "with": {"mode": "get", "name": "${{ needs.build.outputs.handoff_name }}", "path": "zips"}},
+          {"name": "Submit Edge package and poll both operations (v1.1)", "id": "wait", "if": "steps.creds.outputs.ready == 'yes' && steps.state.outputs.status == 'pending'", "env": {"EDGE_CLIENT_ID": "${{ secrets.EDGE_CLIENT_ID }}", "EDGE_API_KEY": "${{ secrets.EDGE_API_KEY }}", "EDGE_PRODUCT_ID": "${{ secrets.EDGE_PRODUCT_ID }}", "RELEASE_TAG": "${{ needs.resolve.outputs.tag }}"}, "run": {"source_step": 6, "sha256": "b3497fa04a69e42cb6a708c14c4324324558d5672b8a34db892c30ca87498b11", "prefix": ""}},
+          {"name": "Record submitted state", "if": "steps.wait.outputs.published == 'yes'", "run": {"source_step": 7, "sha256": "335a87736a3a8880166ce41bfa6ea2e2d7993cc81e4ebd795fe19032f4d8cf5b", "prefix": "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.https://github.com.helper GIT_CONFIG_VALUE_0=\"!gh auth git-credential\"\n", "output": "30f719784ae15494d0645b8a3bfe453cd67c932369025b601d36490f118b5ef7"}, "env": {"GH_TOKEN": "${{ github.token }}"}}
+        ],
+        "environment": "store-edge"
+      },
+      "amo": {
+        "name": "Publish to Firefox Add-ons (AMO)",
+        "needs": ["resolve", "build"],
+        "if": "github.ref_protected && github.ref == 'refs/heads/master' && (contains(needs.resolve.outputs.stores, 'amo'))",
+        "runs-on": "sylphx-linux-standard",
+        "timeout-minutes": 20,
+        "permissions": {"contents": "write", "id-token": "write"},
+        "steps": [
+          {"uses": "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1", "with": {"node-version": "22.23.5", "package-manager-cache": false}},
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": false}},
+          {"name": "Credential guard", "id": "creds", "env": {"HAS_AMO": "${{ secrets.FIREFOX_JWT_ISSUER != '' && secrets.FIREFOX_JWT_SECRET != '' }}"}, "run": {"source_step": 2, "sha256": "c2a6c49e295803659a3f86334913ae6a41f69c7e30be3c2221c316c05e6f3c9a", "prefix": ""}},
+          {"name": "Store state check", "id": "state", "if": "steps.creds.outputs.ready == 'yes'", "run": {"source_step": 3, "sha256": "e876c397a8a1e095e2ad2734051bf8ba37676a02deefaad40d72f5928c046dfe", "prefix": "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.https://github.com.helper GIT_CONFIG_VALUE_0=\"!gh auth git-credential\"\n", "output": "d5c10ffe898f38ccc3584113981fa5b557cd623ddd23e9061fdc251a4c859d74"}, "env": {"GH_TOKEN": "${{ github.token }}"}},
+          {"name": "Already recorded", "if": "steps.creds.outputs.ready == 'yes' && steps.state.outputs.status != 'pending'", "run": {"source_step": 4, "sha256": "0f41e2e5ee4ac99a4e7b6ba3617e9dc34b78f9a9b0e9b9f4e7460f6293707b6d", "prefix": ""}},
+          {"uses": "SylphxAI/.github/.github/actions/run-store@main", "if": "steps.creds.outputs.ready == 'yes' && steps.state.outputs.status == 'pending'", "with": {"mode": "get", "name": "${{ needs.build.outputs.handoff_name }}", "path": "zips"}},
+          {"name": "Publish to Firefox Add-ons", "if": "steps.creds.outputs.ready == 'yes' && steps.state.outputs.status == 'pending'", "uses": "wdzeng/firefox-addon@3184ee491b500e080885e046051366a4228c6e5d", "with": {"addon-guid": "google-photos-delete-tool@shtse8.github.io", "xpi-path": "zips/google-photos-delete-tool-firefox.zip", "jwt-issuer": "${{ secrets.FIREFOX_JWT_ISSUER }}", "jwt-secret": "${{ secrets.FIREFOX_JWT_SECRET }}", "approval-notes": "Release ${{ needs.resolve.outputs.tag }}. DOM automation clicks the same UI\nelements a human would. Contact: hi@pixzy.ai\n"}},
+          {"name": "Record submitted state", "if": "steps.creds.outputs.ready == 'yes' && steps.state.outputs.status == 'pending'", "run": {"source_step": 7, "sha256": "b8930462c00b60c7da4615a4e091c4ee11952d54563199891e127df5ffcb60dd", "prefix": "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.https://github.com.helper GIT_CONFIG_VALUE_0=\"!gh auth git-credential\"\n", "output": "53f5c25b344e004c5cd9cc4bb35f015cc4b5eff56e70d22869acf4c76d5bc033"}, "env": {"GH_TOKEN": "${{ github.token }}"}}
+        ],
+        "environment": "store-amo"
+      },
+      "cws-staged": {
+        "name": "Submit to Chrome Web Store as STAGED",
+        "if": "github.ref_protected && github.ref == 'refs/heads/master' && (inputs.staged_ref != '' && inputs.publish_staged_version == '')",
+        "runs-on": "sylphx-linux-standard",
+        "timeout-minutes": 30,
+        "permissions": {"contents": "read"},
+        "steps": [
+          {"uses": "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1", "with": {"node-version": "22.23.5", "package-manager-cache": false}},
+          {"name": "Validate inputs", "env": {"REF": "${{ inputs.staged_ref }}", "DIGEST": "${{ inputs.content_digest }}", "TAG": "${{ inputs.tag }}", "STORES": "${{ inputs.stores }}", "CANCEL": "${{ inputs.cancel_pending }}"}, "run": {"source_step": 1, "sha256": "f7ab1a8c443239ff9670d8770916dd04186e6e4ce2a043fa4b2c45a7a038b871", "edits": [[5, 5, "test \"$REF\" = \"$GITHUB_SHA\"\n"]], "output": "d7558fe6f4acb9357e6412c40b777ee2ee4cff0b6f616465fdf711d2681bc168"}},
+          {"name": "Check out the publisher (this workflow's commit)", "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"path": "tool", "persist-credentials": false}},
+          {"name": "Check out the commit to submit", "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"ref": "${{ inputs.staged_ref }}", "path": "build", "persist-credentials": false}},
+          {"uses": "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6", "with": {"bun-version-file": "build/.bun-version"}},
+          {"name": "Build the store zip", "working-directory": "build", "run": {"source_step": 5, "sha256": "5d3f8516e37f5e05422cad65150de36a11250d5cf07f81d79a94199870ca2b33", "prefix": ""}},
+          {"name": "Verify staged artifacts against current store policy offline", "working-directory": "build", "run": {"source_step": 6, "sha256": "c24a022cc0ab680d90c99b6644711b3110ef45477b4f202d5d14e3b6db23cbdb", "prefix": ""}},
+          {"name": "Gate staged Chrome extension ZIP", "uses": "./tool/.github/actions/pixzy-extension-store-gate", "with": {"zip-paths": "build/google-photos-delete-tool.zip"}},
+          {"name": "Pin the package (content digest, version, untagged)", "env": {"DIGEST": "${{ inputs.content_digest }}", "GH_TOKEN": "${{ github.token }}"}, "run": {"source_step": 8, "sha256": "907f8f4808b2ea14bd482100a828ab7cee3a7353103ef24928c80b300714b563", "edits": [[8, 9, "tags=$(gh api \"repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$VER\" --jq length)\nif [[ \"$tags\" != 0 ]]; then\n"]], "output": "80de1a38176c3f8a1976dbfd63966ef15ad0a7d225db127bc0aaa6a578305776"}},
+          {"name": "Upload and submit for review with STAGED_PUBLISH", "id": "submit", "env": {"CWS_SERVICE_ACCOUNT_JSON": "${{ secrets.CWS_SERVICE_ACCOUNT_JSON }}", "CWS_PUBLISHER_ID": "${{ secrets.CWS_PUBLISHER_ID || vars.CWS_PUBLISHER_ID }}", "CHROME_EXTENSION_ID": "${{ secrets.CHROME_EXTENSION_ID }}", "CHROME_CLIENT_ID": "${{ secrets.CHROME_CLIENT_ID }}", "CHROME_CLIENT_SECRET": "${{ secrets.CHROME_CLIENT_SECRET }}", "CHROME_REFRESH_TOKEN": "${{ secrets.CHROME_REFRESH_TOKEN }}"}, "run": {"source_step": 9, "sha256": "b3814b44c83cb9a30b180465269bc93da2a82866b58ccbbdb483dbb6d8ea3fe4", "prefix": ""}},
+          {"name": "Fail when a submission is already in review", "if": "steps.submit.outputs.blocked == 'yes'", "run": {"source_step": 10, "sha256": "3065a9d8f5645fdc2be6bd07723c38436dd44cd5aa4068ff60bb4fce66d103a8", "prefix": ""}}
+        ],
+        "environment": "store-cws"
+      },
+      "cws-publish-staged": {
+        "name": "Publish existing STAGED revision",
+        "if": "github.ref_protected && github.ref == 'refs/heads/master' && (inputs.publish_staged_version != '')",
+        "runs-on": "sylphx-linux-standard",
+        "timeout-minutes": 10,
+        "permissions": {"contents": "read"},
+        "steps": [
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": false}},
+          {"uses": "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1", "with": {"node-version": "26.13.1"}},
+          {"name": "Validate exclusive inputs", "env": {"TAG": "${{ inputs.tag }}", "CANCEL": "${{ inputs.cancel_pending }}", "STAGED_REF": "${{ inputs.staged_ref }}", "CONTENT_DIGEST": "${{ inputs.content_digest }}", "STORES": "${{ inputs.stores }}"}, "run": {"source_step": 2, "sha256": "32ca7c1ee24e598d367574aab12fa2fc3c703535a70749c7ae3db3cde864cf1b", "prefix": ""}},
+          {"name": "Publish the existing revision and read it back", "env": {"VERSION": "${{ inputs.publish_staged_version }}", "CWS_SERVICE_ACCOUNT_JSON": "${{ secrets.CWS_SERVICE_ACCOUNT_JSON }}", "CWS_PUBLISHER_ID": "${{ secrets.CWS_PUBLISHER_ID || vars.CWS_PUBLISHER_ID }}", "CHROME_EXTENSION_ID": "${{ secrets.CHROME_EXTENSION_ID }}", "CHROME_CLIENT_ID": "${{ secrets.CHROME_CLIENT_ID }}", "CHROME_CLIENT_SECRET": "${{ secrets.CHROME_CLIENT_SECRET }}", "CHROME_REFRESH_TOKEN": "${{ secrets.CHROME_REFRESH_TOKEN }}"}, "run": {"source_step": 3, "sha256": "8c9d6b69aaceff5766982117df507109a8b1994b8540d78cb925fd0b42d6a54a", "prefix": ""}}
+        ],
+        "environment": "store-cws"
+      }
+    },
+    "on": {"workflow_dispatch": {"inputs": {"stores": {"description": "Stores to consider: cws,edge,amo (comma list) or auto", "default": "auto", "type": "string"}, "tag": {"description": "Git tag to build and publish (default: latest release tag)", "required": false, "type": "string", "default": ""}, "cancel_pending": {"description": "CWS only: cancel a pending review before upload (stores=cws)", "required": false, "type": "boolean", "default": false}, "staged_ref": {"description": "CWS only: build this commit and submit it with STAGED_PUBLISH instead of publishing a tag (stores=cws)", "required": false, "type": "string", "default": ""}, "content_digest": {"description": "With staged_ref: expected content digest of the Chrome zip (scripts/zip-content-digest.sh)", "required": false, "type": "string", "default": ""}, "publish_staged_version": {"description": "CWS only: publish this existing approved STAGED version without uploading (stores=cws)", "required": false, "type": "string", "default": ""}}}},
+    "permissions": {}
+  }
+}
