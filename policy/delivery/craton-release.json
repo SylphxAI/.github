@@ -1,0 +1,420 @@
+{
+  "repository": "SylphxAI/craton",
+  "revision": "f2a89f6d206ae7063e52161f85bd321a1cd002d3",
+  "filename": "release.yml",
+  "workflow": {
+    "name": "Release",
+    "permissions": {},
+    "concurrency": {
+      "group": "craton-private-registry-${{ github.event.inputs.mode || 'package' }}-${{ (github.event.inputs.mode == 'arena' && github.event.inputs.runner) || 'default' }}",
+      "cancel-in-progress": false
+    },
+    "jobs": {
+      "consumers": {
+        "if": "github.ref_protected && inputs.mode == 'package' && github.ref == 'refs/heads/main'",
+        "runs-on": "sylphx-linux-standard",
+        "timeout-minutes": 20,
+        "permissions": {
+          "contents": "read",
+          "actions": "read"
+        },
+        "env": {
+          "RUSTUP_TOOLCHAIN": "1.100.1",
+          "PYTHONDONTWRITEBYTECODE": "1"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "fetch-depth": 0,
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Install pinned Rust for archive verification",
+            "run": {
+              "source_step": 1,
+              "sha256": "7b94239959f9d056d4187ef9c0e9741ca2fec516e3e5f1307ff675083a0ee768"
+            }
+          },
+          {
+            "name": "Resolve previous sealed main revision",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}"
+            },
+            "run": {
+              "source_step": 2,
+              "sha256": "0fa527bfe0d4bf9ca99384b2af26083c9559ffd4dcfa5a5a0abd09dd81ca85e8"
+            }
+          },
+          {
+            "name": "Check consumer contracts and paired workloads",
+            "run": {
+              "source_step": 3,
+              "sha256": "780c547aa481d5885e216f51203f1b2e502282b757ae60cbe2018187c20ecd6f"
+            }
+          }
+        ]
+      },
+      "package": {
+        "needs": "consumers",
+        "if": "github.ref_protected && inputs.mode == 'package' && github.ref == 'refs/heads/main'",
+        "runs-on": "sylphx-linux-standard",
+        "timeout-minutes": 20,
+        "permissions": {
+          "contents": "read",
+          "actions": "read",
+          "id-token": "write"
+        },
+        "env": {
+          "PYTHONDONTWRITEBYTECODE": "1",
+          "PYTHONUNBUFFERED": "1",
+          "RUSTUP_TOOLCHAIN": "1.100.1"
+        },
+        "steps": [
+          {
+            "name": "Require the authorized main revision for a live release",
+            "if": "!inputs.dry-run",
+            "env": {
+              "RELEASE_SOURCE_SHA": "${{ inputs.source-sha }}"
+            },
+            "run": {
+              "source_step": 0,
+              "sha256": "d82a32e76e51036cb08fda030abddf25d858d7d4306a6ed47a1ba606fd3eb39c"
+            }
+          },
+          {
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Install pinned Rust",
+            "run": {
+              "source_step": 2,
+              "sha256": "ea74572d14f2e70b93ecbab3f81c41b06b8219c649e5cba925ef63f5bc89ff2f"
+            }
+          },
+          {
+            "name": "Package and verify independently versioned crates offline",
+            "run": {
+              "source_step": 3,
+              "sha256": "51a3e0c20d41e102eb4df5dc0463119d457cf785c7eecf1aa6ec906dc7ac66eb"
+            }
+          },
+          {
+            "name": "Check standalone archives without registry access",
+            "if": "inputs.dry-run",
+            "run": {
+              "source_step": 4,
+              "sha256": "26f55b1c333e134781a4cefd4dafda2d7e426cd3cd880a34be1ddf8dba51a816"
+            }
+          },
+          {
+            "uses": "SylphxAI/.github/.github/actions/broker-write-token@main",
+            "if": "!inputs.dry-run",
+            "id": "broker",
+            "with": {
+              "access-org": "org_fs01afbdccgn8xdk1ghj5y47w0vtph",
+              "trust-policy": "orgs/org_fs01afbdccgn8xdk1ghj5y47w0vtph/trust_policies/cargo-index-craton-publish",
+              "ci-name": "cargo-index-craton-publish",
+              "repository": "SylphxAI/cargo-index",
+              "permissions": "{\"contents\":\"write\",\"pull_requests\":\"write\"}"
+            }
+          },
+          {
+            "name": "Seal the release and open the append-only registry PR",
+            "if": "!inputs.dry-run",
+            "env": {
+              "INDEX_TOKEN": "${{ steps.broker.outputs.token }}",
+              "SOURCE_TOKEN": "${{ github.token }}"
+            },
+            "run": {
+              "source_step": 6,
+              "sha256": "6b5bfb6093cf2266c58aa56d23f111bcd9d7d73f5ebadd2bc05e6ec614c17110"
+            }
+          },
+          {
+            "name": "Revoke the registry installation token",
+            "if": "${{ always() && steps.broker.outputs.token != '' }}",
+            "env": {
+              "INDEX_TOKEN": "${{ steps.broker.outputs.token }}"
+            },
+            "run": {
+              "source_step": 7,
+              "sha256": "6095b69468109f1e8e505837d3b1a30f65a3a79431200fe12be3c493216bb56e"
+            }
+          }
+        ]
+      },
+      "cold-read": {
+        "if": "github.ref_protected && inputs.mode == 'verify-registry' && github.ref == 'refs/heads/main'",
+        "runs-on": "sylphx-linux-standard",
+        "timeout-minutes": 15,
+        "permissions": {
+          "contents": "read",
+          "id-token": "write"
+        },
+        "env": {
+          "PYTHONDONTWRITEBYTECODE": "1",
+          "PYTHONUNBUFFERED": "1"
+        },
+        "steps": [
+          {
+            "name": "Fetch only the verifier from this workflow revision (no checkout)",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}"
+            },
+            "run": {
+              "source_step": 0,
+              "sha256": "b2a863cce8fd025a8d62ec64517fa31da14bed611de11beb200ee9b3b7d390dd"
+            }
+          },
+          {
+            "name": "Install pinned Rust",
+            "run": {
+              "source_step": 1,
+              "sha256": "8711168e3b980517111bf0a3f616d9a302aeb95f559f7a5bf349f356961013a1"
+            }
+          },
+          {
+            "uses": "SylphxAI/.github/.github/actions/broker-write-token@main",
+            "id": "broker",
+            "with": {
+              "access-org": "org_fs01afbdccgn8xdk1ghj5y47w0vtph",
+              "trust-policy": "orgs/org_fs01afbdccgn8xdk1ghj5y47w0vtph/trust_policies/cargo-index-craton-cold-read",
+              "ci-name": "cargo-index-craton-cold-read",
+              "repository": "SylphxAI/cargo-index",
+              "read-only": "true",
+              "permissions": "{\"contents\":\"read\"}"
+            }
+          },
+          {
+            "name": "Resolve, download, check and test all 11 registry crates",
+            "env": {
+              "INDEX_TOKEN": "${{ steps.broker.outputs.token }}",
+              "CRATON_VERSION": "${{ inputs.version }}"
+            },
+            "run": {
+              "source_step": 3,
+              "sha256": "09d246c7e195893bf838047ac7f31716c75dbef47d99b2b4dfe0575f5f6e6eb2"
+            }
+          },
+          {
+            "name": "Revoke the registry installation token",
+            "if": "${{ always() && steps.broker.outputs.token != '' }}",
+            "env": {
+              "INDEX_TOKEN": "${{ steps.broker.outputs.token }}"
+            },
+            "run": {
+              "source_step": 4,
+              "sha256": "6095b69468109f1e8e505837d3b1a30f65a3a79431200fe12be3c493216bb56e"
+            }
+          }
+        ]
+      },
+      "arena-plan": {
+        "name": "Check runner and revisions",
+        "if": "github.ref_protected && inputs.mode == 'arena' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'",
+        "runs-on": "sylphx-linux-control",
+        "timeout-minutes": 5,
+        "permissions": {
+          "contents": "read"
+        },
+        "outputs": {
+          "baseline": "${{ steps.plan.outputs.baseline }}",
+          "candidate": "${{ steps.plan.outputs.candidate }}"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "persist-credentials": false,
+              "fetch-depth": 0
+            }
+          },
+          {
+            "id": "plan",
+            "env": {
+              "RUNNER_LABEL": "${{ inputs.runner }}",
+              "BASELINE": "${{ inputs.baseline }}",
+              "CANDIDATE": "${{ inputs.candidate }}",
+              "CPU": "${{ inputs.cpu }}",
+              "ROUNDS": "${{ inputs.rounds }}",
+              "BENCH": "${{ inputs.bench }}"
+            },
+            "run": {
+              "source_step": 1,
+              "sha256": "c7a86fda3fb9f555f95fa47478d9a8e708cd2f56748208f0d48cf8dd6787bab3"
+            }
+          }
+        ]
+      },
+      "arena-benchmark": {
+        "name": "Same-iron benchmark",
+        "needs": "arena-plan",
+        "if": "github.ref_protected && inputs.mode == 'arena' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'",
+        "runs-on": "${{ inputs.runner == 'sylphx-linux-large' && 'sylphx-linux-large' || 'sylphx-linux-standard' }}",
+        "timeout-minutes": 120,
+        "permissions": {
+          "contents": "read"
+        },
+        "env": {
+          "CARGO_INCREMENTAL": "0"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "persist-credentials": false,
+              "fetch-depth": 0
+            }
+          },
+          {
+            "name": "Provide libclang for Arena bindgen",
+            "run": {
+              "source_step": 1,
+              "sha256": "7f219eae8f51f2f16fb6afce67e07ba4a91cead4fd8da6bcc7b92bad2914d996"
+            }
+          },
+          {
+            "name": "Execute the locked A/A/B harness",
+            "env": {
+              "BASELINE": "${{ needs.arena-plan.outputs.baseline }}",
+              "CANDIDATE": "${{ needs.arena-plan.outputs.candidate }}",
+              "CPU": "${{ inputs.cpu }}",
+              "ROUNDS": "${{ inputs.rounds }}",
+              "BENCH": "${{ inputs.bench }}",
+              "RUNNER_LABEL": "${{ inputs.runner }}"
+            },
+            "run": {
+              "source_step": 2,
+              "sha256": "b3f94f13d5fda3553914f9fdde2048a9f19c4277ab06b119e4b27dfd22962e1b"
+            }
+          },
+          {
+            "name": "Upload JSON, Markdown, and raw receipts",
+            "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+            "with": {
+              "name": "arena-${{ github.run_id }}-${{ github.run_attempt }}",
+              "path": "${{ runner.temp }}/arena-${{ github.run_id }}-${{ github.run_attempt }}/",
+              "retention-days": 7,
+              "if-no-files-found": "error"
+            }
+          }
+        ]
+      },
+      "scorecard": {
+        "name": "Arena scorecard",
+        "if": "github.ref_protected && inputs.mode == 'scorecard' && github.ref == 'refs/heads/main'",
+        "runs-on": "sylphx-linux-large",
+        "timeout-minutes": 60,
+        "permissions": {
+          "contents": "read"
+        },
+        "env": {
+          "RUSTUP_TOOLCHAIN": "1.100.1",
+          "CARGO_INCREMENTAL": "0"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "persist-credentials": false
+            }
+          },
+          {
+            "run": {
+              "source_step": 1,
+              "sha256": "7b94239959f9d056d4187ef9c0e9741ca2fec516e3e5f1307ff675083a0ee768"
+            }
+          },
+          {
+            "name": "Provide libclang for Arena bindgen",
+            "run": {
+              "source_step": 2,
+              "sha256": "7f219eae8f51f2f16fb6afce67e07ba4a91cead4fd8da6bcc7b92bad2914d996"
+            }
+          },
+          {
+            "name": "Build and measure paired workloads",
+            "run": {
+              "source_step": 3,
+              "sha256": "84e055536739c441fb60aae7381052c71da7b272ed085c09d58d75487d136629"
+            }
+          },
+          {
+            "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+            "with": {
+              "name": "arena-scorecard",
+              "retention-days": 7,
+              "if-no-files-found": "error",
+              "path": "arena/receipts/scorecard.json\narena/receipts/world-score.json\narena/receipts/world-history.jsonl\narena/receipts/product/\narena/receipts/connectivity.json\ndocs/delivery.json\ndocs/SCORECARD.md\ndocs/SCORECARD.html\n"
+            }
+          }
+        ]
+      }
+    },
+    "on": {
+      "workflow_dispatch": {
+        "inputs": {
+          "mode": {
+            "description": "Release action (package, verify-registry, arena, or scorecard)",
+            "type": "choice",
+            "default": "package",
+            "options": [
+              "package",
+              "verify-registry",
+              "arena",
+              "scorecard"
+            ]
+          },
+          "dry-run": {
+            "description": "Build and verify the archives without writing to the registry (package only)",
+            "type": "boolean",
+            "default": false
+          },
+          "source-sha": {
+            "description": "Exact verified main SHA to publish (package live runs)",
+            "type": "string",
+            "required": false
+          },
+          "version": {
+            "description": "Exact Craton bundle version to verify (verify-registry only)",
+            "type": "string",
+            "required": false,
+            "default": "0.24.0"
+          },
+          "runner": {
+            "description": "Runner label (arena only)",
+            "type": "string",
+            "default": "sylphx-linux-standard"
+          },
+          "baseline": {
+            "description": "Baseline commit SHA on main (arena only; blank uses candidate)",
+            "type": "string"
+          },
+          "candidate": {
+            "description": "Candidate commit SHA on main (arena only; blank uses dispatch commit)",
+            "type": "string"
+          },
+          "cpu": {
+            "description": "Logical CPU (arena only; required on bare metal)",
+            "type": "string"
+          },
+          "rounds": {
+            "description": "Number of A/A/B triplets (arena only)",
+            "type": "number",
+            "default": 3
+          },
+          "bench": {
+            "description": "Arena benchmark target (arena only)",
+            "type": "string",
+            "default": "head_to_head"
+          }
+        }
+      }
+    }
+  }
+}
