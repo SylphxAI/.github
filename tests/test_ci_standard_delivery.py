@@ -69,19 +69,61 @@ class Delivery(unittest.TestCase):
         doc = fixture['workflow']
         expected = CS.load_policy()['delivery_profiles']['release.yml']['SylphxAI/sylphx-vcs']
         jobs = doc['jobs']
-        self.assertEqual(set(jobs), {'craton', 'build', 'qualify-verifier', 'qualify-self-ci', 'competitor-arena'})
-        self.assertEqual(set(doc['on']['workflow_dispatch']['inputs']), {'mode', 'runner_label'})
+        self.assertEqual(set(jobs), {'craton', 'build', 'qualify-verifier', 'qualify-self-ci', 'competitor-arena',
+                                     'shadow-oci', 'validate-release', 'shadow-result'})
+        inputs = doc['on']['workflow_dispatch']['inputs']
+        self.assertEqual(set(inputs), {'mode', 'runner_label', 'expected_sha', 'release_authorized'})
+        self.assertIn('shadow-oci', inputs['mode']['options'])
+        self.assertIs(inputs['release_authorized']['default'], False)
+        validation, verdict = jobs['validate-release'], jobs['shadow-result']
+        self.assertEqual(jobs['craton']['needs'], 'validate-release')
+        self.assertEqual(jobs['build']['needs'], 'craton')
+        self.assertNotIn('inputs.', validation['if'])
+        self.assertEqual(validation['steps'][0]['if'], "github.event_name == 'workflow_dispatch' && inputs.mode == 'shadow-oci'")
+        self.assertEqual(verdict['needs'], 'shadow-oci')
+        self.assertIn("inputs.mode == 'shadow-oci' && !cancelled()", verdict['if'])
+        for gate in (validation, verdict):
+            self.assertEqual(gate['permissions'], {})
+            self.assertEqual(len(gate['steps']), 1)
+            self.assertNotIn('uses', gate['steps'][0])
+            self.assertNotIn('secrets.', json.dumps(gate))
+            self.assertNotIn('github.token', json.dumps(gate))
+        shadow = jobs['shadow-oci']
+        self.assertEqual(shadow['needs'], 'build')
+        self.assertIn("needs.build.result == 'success'", shadow['if'])
+        self.assertNotIn('push', shadow['if'])
+        self.assertEqual(shadow['permissions'], {'contents': 'read', 'pull-requests': 'read', 'checks': 'read',
+                                                  'actions': 'read', 'attestations': 'write', 'id-token': 'write'})
+        for key in ('craton', 'build', 'shadow-oci'):
+            for guard in ("inputs.mode == 'shadow-oci'", "github.repository_id == '1473073602'",
+                          "github.event.repository.visibility == 'private'", "github.run_attempt == '1'",
+                          'inputs.release_authorized', 'inputs.expected_sha == github.sha'):
+                self.assertIn(guard, jobs[key]['if'])
+        prepare = shadow['steps'][1]['env']
+        self.assertEqual(prepare['EXPECTED_SHA'], '${{ inputs.expected_sha }}')
+        for output in ('archive_sha256', 'artifact_id', 'artifact_digest'):
+            self.assertIn(output, jobs['build']['outputs'])
+            self.assertEqual(prepare[output.upper()], '${{ needs.build.outputs.' + output + ' }}')
         for key, job in jobs.items():
             self.assertTrue(job['if'].startswith('github.ref_protected && '))
             self.assertIn("github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'", job['if'])
-            if key != 'craton':
+            if key not in ('craton', 'shadow-oci', 'validate-release', 'shadow-result'):
                 self.assertEqual(job['permissions'], {'contents': 'read'})
             for step in job.get('steps', []):
                 if 'run' in step:
-                    step['run'] = step['run']['sha256']
+                    body = step['run']
+                    step['run'] = (body.get('output', body['sha256']) if isinstance(body, dict)
+                                   else hashlib.sha256(body.encode()).hexdigest())
         self.assertEqual(OPS.profile_digest(yaml.safe_dump(doc)), expected)
         # Even shape-valid edits must invalidate the reviewed commitment.
         for obj, field, replacement in (
+            (validation, 'permissions', {'id-token': 'write'}),
+            (validation['steps'][0], 'run', '0' * 64),
+            (jobs['craton'], 'needs', []),
+            (verdict, 'if', verdict['if'].replace('!cancelled()', 'success()')),
+            (prepare, 'ARTIFACT_ID', '${{ inputs.release_run }}'),
+            (shadow, 'needs', 'craton'),
+            (shadow, 'if', shadow['if'].replace('inputs.release_authorized', 'true')),
             (jobs['craton'], 'uses', jobs['craton']['uses'].split('@')[0] + '@main'),
             (jobs['build'], 'if', jobs['build']['if'] + ' || always()'),
             (jobs['build']['steps'][3]['with'], 'run-id', '123'),

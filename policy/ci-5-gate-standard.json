@@ -40,7 +40,7 @@
     "first-session-captures.yml": {"SylphxAI/tryit": "f29787e4a8ac16ff1160c052464bd769242352494f69e6dee7792bdd65a222dc"},
     "mobile-build.yml": {"SylphxAI/tryit": "8956e4782869f295f46eb9a83304a265a977d688624653e3962678c7f933052a"},
     "mobile.yml": {"SylphxAI/tryit": "54560fcbeab35c9fb036cd89bbe40c68b2506b055e0b89c51e53b8bdd37a2097"},
-    "release.yml": {"SylphxAI/pixzy": "91f24e11c890005e10e6e57f6db3759a8d4b9d0c762a3aae00fd8b5ebe7158f4", "SylphxAI/repomap": "fe6cdaf55cc9909e4eb901d40dea2b2d4b9821fa4da8bbeca05a5355686ca539", "SylphxAI/sylphx-vcs": "3a980390387cb435af03c9931aa7a6fb5ae5d328f49318f708cd09f51ac46f05"},
+    "release.yml": {"SylphxAI/pixzy": "91f24e11c890005e10e6e57f6db3759a8d4b9d0c762a3aae00fd8b5ebe7158f4", "SylphxAI/repomap": "fe6cdaf55cc9909e4eb901d40dea2b2d4b9821fa4da8bbeca05a5355686ca539", "SylphxAI/sylphx-vcs": "d6ab388c8137b2036c772895295c842629c442e1ca4b35d1602769e7842ac83f"},
     "production-smoke.yml": {"SylphxAI/luzzy": "4b8368b980995c462b4dd595383ec59cf5f8b4dbdb4f41cfbe2c6f9de89fed12"},
     "scorecard.yml": {"SylphxAI/anymd": "0349a1cff2e31f8ba7069e8c395237872df5b37738f89f1a0c90aac742378a0d"},
     "store-publish.yml": {"SylphxAI/pixzy": "7642544f4adfa26dbef5e12b478d34a1e140ed22536da7f8cac4d277cb75c1f3"},
