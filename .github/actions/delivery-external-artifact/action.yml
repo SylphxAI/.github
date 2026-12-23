@@ -1,0 +1,17 @@
+name: Register external delivery artifact
+description: Publish one existing OCI layout and bind its managed digest to the current push with GitHub OIDC.
+inputs:
+  layout:
+    description: Path to the single-entry OCI layout from this push (requires skopeo and Python 3.11+).
+    required: true
+  target:
+    description: JSON containing project (orgs/.../projects/...), ci_name, scope, service_id and policy_revision.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        OCI_LAYOUT: ${{ inputs.layout }}
+        DELIVERY_TARGET: ${{ inputs.target }}
+      run: python3 -I "$GITHUB_ACTION_PATH/register.py"
