@@ -4,12 +4,6 @@
   "filename": "verify.yml",
   "workflow": {
     "name": "Verify",
-    "env": {
-      "TURBO_TOKEN": "${{ secrets.TURBO_TOKEN }}",
-      "TURBO_TEAM": "sylphx",
-      "TURBO_API": "https://turbo.sylphx.com",
-      "TURBO_REMOTE_CACHE_SIGNATURE_KEY": "${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}"
-    },
     "concurrency": {
       "group": "verify-${{ github.event_name }}-${{ github.ref }}",
       "cancel-in-progress": false
@@ -227,7 +221,7 @@
           {"name": "Start the fixture APIs and the served builds", "working-directory": "apps/puzzled", "env": {"SKIP_ENV_VALIDATION": "true", "NODE_ENV": "production", "SYLPHX_PUBLIC_URL": "https://tryit.fun"}, "run": {"source_step": 10, "sha256": "368c5fa316f5869ee34f1f9728511467fbcd3e1fd9e8e1feb592b8ac7affbc25"}},
           {"name": "Board, home and phone-first craft", "working-directory": "apps/puzzled", "env": {"BASE_URL": "http://localhost:3017", "PLAYWRIGHT_HTML_OUTPUT_DIR": "playwright-report/board"}, "run": {"source_step": 11, "sha256": "cc14dde1a44910699d51525d0f9bc9597305e2128c7bcba6a65729992cb80cb8"}},
           {"name": "Pricing with the open store", "if": "always()", "working-directory": "apps/puzzled", "env": {"BASE_URL": "http://localhost:3018", "PLAYWRIGHT_HTML_OUTPUT_DIR": "playwright-report/pricing"}, "run": {"source_step": 12, "sha256": "e980eeb0a893ec6f40cb2787ab8280eec6763f193db5740697dca2829b055677"}},
-          {"name": "Sign-in through the local Auth fixture", "working-directory": "apps/puzzled", "env": {"SKIP_ENV_VALIDATION": "true", "NODE_ENV": "production", "API_INTERNAL_URL": "http://127.0.0.1:8788", "SYLPHX_PUBLIC_URL": "https://tryit.fun", "SYLPHX_API_URL": "https://signal.example.test", "SOLID_AUTH_FIXTURE_URL": "https://127.0.0.1:18875", "SYLPHX_AUTH_URL": "https://127.0.0.1:18875", "SYLPHX_AUTH_ORGANIZATION_ID": "organization-00000000-0000-4000-8000-000000000123", "SYLPHX_PUBLISHABLE_KEY": "sylphx_pk_local_fixture", "SYLPHX_AUTH_SECRET_KEY": "sylphx_sk_local_fixture", "PORT": "3019", "BASE_URL": "http://localhost:3019", "PLAYWRIGHT_HTML_OUTPUT_DIR": "playwright-report/auth"}, "run": {"source_step": 13, "sha256": "15234d357ef0eabaa50fb53cb4356d4b2a1d64d8957a57c526a1bbb308153275"}},
+          {"name": "Sign-in through the local Auth fixture", "working-directory": "apps/puzzled", "env": {"SKIP_ENV_VALIDATION": "true", "NODE_ENV": "production", "API_INTERNAL_URL": "http://127.0.0.1:8788", "SYLPHX_PUBLIC_URL": "https://tryit.fun", "SYLPHX_API_URL": "https://signal.example.test", "SOLID_AUTH_FIXTURE_URL": "https://127.0.0.1:18875", "SYLPHX_AUTH_URL": "https://127.0.0.1:18875", "SYLPHX_AUTH_ORGANIZATION_ID": {"source_step": 13, "sha256": "e1038d4ee311134ee40279dfcffaa09945a3271b496157f489dd3d4d99537ae4"}, "SYLPHX_PUBLISHABLE_KEY": {"source_step": 13, "sha256": "617e7d064ccd079e16b5bb0c23454dc422cf0369d67043db6f2cadce5eeaf6bd"}, "SYLPHX_AUTH_SECRET_KEY": {"source_step": 13, "sha256": "e2baa0372a4569a2b945cdcd167a348bc6667beb7f1219e4f68196fb9bd673ae"}, "PORT": "3019", "BASE_URL": "http://localhost:3019", "PLAYWRIGHT_HTML_OUTPUT_DIR": "playwright-report/auth"}, "run": {"source_step": 13, "sha256": "15234d357ef0eabaa50fb53cb4356d4b2a1d64d8957a57c526a1bbb308153275"}},
           {"name": "Stop the served builds and fixture APIs", "if": "always()", "run": {"source_step": 14, "sha256": "6ab0d4b96416033785aa867bd1f26999f1a1c56eb3e65523b24577d12dc82ae5"}},
           {"name": "Stage the Playwright report", "id": "playwright-report", "if": "always() && hashFiles('apps/puzzled/playwright-report/**', 'apps/puzzled/test-results/**') != ''", "run": {"source_step": 15, "sha256": "c67b7328c36a875616c1f4adffccc792dbb983b90671bf417effa76986d013ac"}},
           {"name": "Store the Playwright report", "if": "always() && steps.playwright-report.outputs.path != ''", "uses": "SylphxAI/.github/.github/actions/run-store@main", "with": {"mode": "put", "name": "craft-playwright-report", "path": "${{ steps.playwright-report.outputs.path }}", "retention-days": 1}}

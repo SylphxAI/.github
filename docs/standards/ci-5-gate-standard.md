@@ -273,26 +273,21 @@ the canary alert step and optional demo input/argument with summary-only probes.
 
 ### Pixzy verification identities (T-178)
 
-`SylphxAI/pixzy` only: append `vault_ci` and `extended_verification` to
-`[ci].classes` alongside the three delivery classes. These two exact operational
-profiles supplement, never replace, the shared gates. Do not grant the shared
+`SylphxAI/pixzy` only: append `extended_verification` to
+`[ci].classes` alongside the three delivery classes. This exact operational
+profile supplements, never replaces, the shared gates. Do not grant the shared
 caller OIDC. Keep the release and store recipes unchanged: the branch-update
 scanner decodes YAML-quoted multiline commands before shell analysis.
 
-To reproduce the reviewed profiles start with `vault.yml` and
+To reproduce the reviewed profile start with
 `verify-extended.yml` at `9d2ed35db780eaed93930f2cdc89baa74687b8a7`.
-For both, set workflow `permissions: {}`, add `permissions: {contents: read}`
+Set workflow `permissions: {}`, add `permissions: {contents: read}`
 to jobs lacking permissions, preserve all explicit job permissions, and set
 `persist-credentials: false` on every checkout. Preserve scalar spellings,
 including empty triggers, step order and run bodies. Then:
 
-* `vault.yml`: expand `registry_env` explicitly at each use (no anchors).
-  Use this exact `check.if` (one line):
-  `${{ !cancelled() && (github.event_name != 'merge_group' || needs.changes.outputs.vault != 'false') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}`.
-  Only this private workspace check gets OIDC. Preserve PR, merge-group and
-  master lane selection, read-only Cargo index broker, native builds, tests
-  and differential proof. The broker must independently enforce repository,
-  workflow, event and lane trust; static review does not grant registry access.
+* `vault.yml` remains denied. Separate credential-free PR verification from
+  trusted private registry verification without dropping proof obligations.
 * `verify-extended.yml`: no other changes. Keep master push, schedules and
   dispatch, benchmark SHA check, all three planned lanes and final verdict.
   Only the planner needs actions/checks read. No OIDC, publication or PR trigger.
@@ -373,7 +368,7 @@ Add `post_merge_verify` to `[ci].classes` and render `profile=tryit-verify`
 using the command above. Prefer literal YAML blocks (`|`) for multiline
 commands: keep generated shell readable. Neither
 change alone admits Verify. The recipe expands
-aliases, disables checkout credential persistence, moves permissions to jobs
+aliases, removes workflow-wide Turbo cache credentials, disables checkout credential persistence, moves permissions to jobs
 and requires protected main, including dispatch. Only same-run store and
 read-only Cargo broker jobs retain OIDC. Keep the audit schedule, lane plan,
 database and served-build checks. `verified` remains asynchronous, not a

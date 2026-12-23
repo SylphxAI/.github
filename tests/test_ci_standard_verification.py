@@ -10,20 +10,11 @@ OPS = CS._AL._IP.OPS
 class Verification(unittest.TestCase):
     def test_verification_contracts(self):
         for name in OPS.VERIFICATION:
-            vault = name == 'vault.yml'
-            events = {'push': {'branches': ['master']}}
-            events.update({'pull_request': None, 'merge_group': None} if vault else
-                          {'schedule': [], 'workflow_dispatch': None})
-            keys = ['changes', 'check'] if vault else [
+            events = {'push': {'branches': ['master']}, 'schedule': [], 'workflow_dispatch': None}
+            keys = [
                 'plan', 'extension-extended', 'large-library', 'web-container-full', 'verified', 'bench']
             jobs = {k: {'permissions': dict(OPS.READ), 'steps': [{'run': 'echo reviewed'}]} for k in keys}
-            if vault:
-                jobs['check']['permissions']['id-token'] = 'write'
-                jobs['check']['if'] = OPS.VAULT_GUARD
-                jobs['check']['steps'].append({'uses': OPS.BROKER + 'main', 'with': {
-                    'repository': 'SylphxAI/cargo-index', 'read-only': 'true', 'permissions': '{"contents":"read"}'}})
-            else:
-                jobs['plan']['permissions'].update(actions='read', checks='read')
+            jobs['plan']['permissions'].update(actions='read', checks='read')
             doc = {'jobs': jobs, 'on': events, 'permissions': {}}
             policy = CS.load_policy()
             repo = 'SylphxAI/pixzy'
@@ -45,11 +36,5 @@ class Verification(unittest.TestCase):
             jobs[keys[0]]['permissions']['id-token'] = 'write'
             self.assertTrue(OPS._contract(name, doc, policy))
             del jobs[keys[0]]['permissions']['id-token']
-            if vault:
-                jobs['check']['if'] = 'always()'
-                self.assertTrue(OPS._contract(name, doc, policy))
-                jobs['check']['if'] = OPS.VAULT_GUARD
-                jobs['check']['steps'][-1]['with']['read-only'] = 'false'
-            else:
-                del jobs['verified']
+            del jobs['verified']
             self.assertTrue(OPS._contract(name, doc, policy))
