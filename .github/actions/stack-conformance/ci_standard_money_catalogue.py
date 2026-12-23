@@ -448,6 +448,8 @@ def check_money_catalogue_workflow(path: str, text: str, policy: dict, *, bindin
             hits.append(_row(path, "Expected reciprocal preview and production verification jobs."))
         else:
             pairs.add(pair)
+    if verify_only and not pairs:
+        hits.append(_row(path, "verify_only requires paired verification jobs."))
     if pairs:
         if any(not _is_ref_guard(_split_top_and(raw_jobs[jid].get("if")), {ref}) for jid in applies):
             hits.append(_row(path, "Apply and verification refs must match."))

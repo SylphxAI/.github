@@ -77,9 +77,10 @@ class MoneyAccessTests(unittest.TestCase):
 
     def test_pixzy_master_is_repo_bound(self):
         repo = "SylphxAI/pixzy"
-        cat, refusal = (text.replace("main", "master").replace("ubuntu-latest", "sylphx-linux-standard")
+        cat, refusal = (text.replace("main", "master")
                         for text in (CATALOGUE, REFUSAL))
         self.assertEqual(findings(cat, refusal, repository=repo), [])
+        self.assertTrue(findings(cat, refusal.replace("ubuntu-latest", "sylphx-linux-standard"), repository=repo))
         self.assertTrue(findings(cat, refusal))
         for bad in (refusal.replace("master", "main", 1), refusal.replace("master", "main"),
                     refusal.replace("EXPECTED_REF: refs/heads/master", "EXPECTED_REF: refs/heads/main"),

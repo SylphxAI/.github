@@ -2,7 +2,7 @@
 import json
 import unittest
 
-from test_ci_standard import CS, VALID_CI, _MemTree
+from tests.test_ci_standard import CS, VALID_CI, _MemTree
 
 OPS = CS._AL._IP.OPS
 

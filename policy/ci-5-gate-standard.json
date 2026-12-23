@@ -35,7 +35,7 @@
     ]
   },
   "delivery_profiles": {
-    "verify.yml": {"SylphxAI/luzzy": "d57c945624128692f6d96684bdfe4505acc16fc6fb4103cb7df91cb59c4cd1df", "SylphxAI/tryit": "3b7d92291f2fb5bf700802eb0382f50b0436fe2eae6bd5094415e1aad98987c0"},
+    "verify.yml": {"SylphxAI/luzzy": "c609f02375be6c5ae41abef4bd8acc6a3158d1bf2c1a7dea42ced013e4b72ac0", "SylphxAI/tryit": "3b7d92291f2fb5bf700802eb0382f50b0436fe2eae6bd5094415e1aad98987c0"},
     "parity-capture.yml": {"SylphxAI/luzzy": "24ffa39d0e1c464bb9f77df0c3cec05e5bb18b34f3afefbad4cda448cbc3f7ed"},
     "bootstrap-amo.yml": {"SylphxAI/pixzy": "60bc4ce25fe29b83f22f61e457cb23b434b5b8987e2094c6935b196b2e8be7c4"},
     "canary.yml": {"SylphxAI/pixzy": "2bb1ab3259df02fc78e5128b76981937b782b574eaf1abac1fc647fd72cd050a"},

@@ -40,8 +40,6 @@ def bindings(job, refusal, repository):
     """Return canonical (prefix, preview, production, other) or None on any deviation."""
     scopes, ref = profile(repository)
     runners = ('ubuntu-latest', 'sylphx-linux-control')
-    if repository.lower() == 'sylphxai/pixzy':
-        runners += ('sylphx-linux-standard',)
     if set(job) - {'name', 'if', 'runs-on', 'timeout-minutes', 'permissions', 'strategy', 'env', 'steps', 'needs'}:
         return None
     if refusal and 'needs' in job:
