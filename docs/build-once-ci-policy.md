@@ -1,9 +1,8 @@
 # Agent-native Fast Trunk CI/CD (fleet policy)
 
-**Canonical ADR (Platform):**  
-[ADR-01KYTNE0B96325DDAD28FD1341 — Agent-native Fast Trunk CI/CD](https://github.com/SylphxAI/sylphx/blob/main/docs/adr/ADR-01KYTNE0B96325DDAD28FD1341-agent-native-fast-trunk-cicd.md)
-
-Do not invent alternate ADR filenames (e.g. `ADR-01KYTNAGENTFASTTRUNK01`).
+Historical context: [ADR-01KYTNE0B96325DDAD28FD1341](https://github.com/SylphxAI/sylphx/blob/ceb0643e3c7dc0964bb524d416acd5267af899f9/docs/adr/ADR-01KYTNE0B96325DDAD28FD1341-agent-native-fast-trunk-cicd.md)
+(retired in SylphxAI/sylphx#19592). D5 protected exact-SHA pushes; it did not
+approve general trunk cancellation.
 
 ## GitHub admission (DEC-0019)
 
@@ -79,6 +78,23 @@ Compare the selected revision with the last authenticated successful ancestor.
 Cover every intervening change, even if its own run never started. Without a
 trustworthy baseline, run every lane. Reconcile against the current trunk tip
 before promotion because workflow arrival order can differ from commit order.
+
+**R3 exception: EpiowAI/epiow `.github/workflows/verify.yml` only.** Its
+read-only post-merge `plan` uses `ci-range@main` from the last authenticated
+successful `verified` push. Cancelled runs cannot advance that baseline. Keep
+manual diagnostic runs separate and allow only pushes to preempt pushes:
+
+```yaml
+concurrency:
+  group: verify-${{ github.event_name == 'push' && github.ref || format('dispatch-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+```
+
+[The reviewed fingerprint](../scripts/trunk_verify.py) binds the entire workflow
+except the introductory comment. For any other change restore `false` or
+re-review cumulative coverage, commands and aggregate before updating the pin.
+This does not apply to `ci.yml`, exact-SHA gates, releases, deploys or publishes;
+only a successful check on the actual candidate can authorize release.
 
 For a differential check, keep the immediate push comparison. A cumulative
 comparison also catches changes from replaced pushes, but an endpoint diff

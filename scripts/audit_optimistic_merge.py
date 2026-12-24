@@ -11,8 +11,7 @@ Rows, per non-archived repository of the policy's organizations:
   R2   ci.yml runs on merge_group and defines the `ci-ok` job
   R3   verify.yml defines a verified job and runs on native trunk push unless
        the repository explicitly adopts premerge verification; then ci-ok waits
-       for the reusable suite instead of repeating it on push. Trunk verify
-       never cancels an in-flight run.
+       for the suite. Active pushes drain except for the reviewed cumulative Verify.
   R3b  every other workflow that runs on push to the default branch is called
        from verify.yml or marked `# optimistic-merge: advisory`, else its red
        never reaches the red-main handler; and every other workflow that runs
@@ -610,16 +609,17 @@ def evaluate_rows(facts: dict, policy: dict, compare: Comparer) -> dict[str, dic
             missing.append(f"a push trigger covering {branch}")
         if not has_job(verify, "verified"):
             missing.append("a `verified` job")
+        from trunk_verify import VERIFY_PATH, supersedable_verify
+        cumulative = not premerge and branch == "main" and supersedable_verify(facts["repo"], VERIFY_PATH, verify)
         for line in _code_lines(verify):
             match = re.match(r"^\s*cancel-in-progress\s*:\s*(.+?)\s*(?:#.*)?$", line)
-            # `false`, or the starter's `github.event_name == 'pull_request'`
-            # (cancel a superseded pull-request run, never a trunk run).
             value = match.group(1).strip("'\"") if match else ""
-            if match and value.lower() not in ("false", "no", "0") and not PR_ONLY_CANCEL.fullmatch(value):
+            if match and not cumulative and value.lower() not in ("false", "no", "0") and not PR_ONLY_CANCEL.fullmatch(value):
                 missing.append("cancel-in-progress: false")
                 break
         summary = "premerge suite in ci-ok" if premerge else f"push to {branch}"
-        rows["R3"] = need(not missing, f"{summary}, verified, no trunk cancellation",
+        cancellation = "supersedable cumulative push" if cumulative else "no trunk cancellation"
+        rows["R3"] = need(not missing, f"{summary}, verified, {cancellation}",
                           "verification contract requires " + ", ".join(missing))
 
     # R3b

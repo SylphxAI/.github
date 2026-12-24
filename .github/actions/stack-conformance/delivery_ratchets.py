@@ -58,9 +58,6 @@ WORKFLOW_PATH = re.compile(r"^\.github/workflows/[^/]+\.ya?ml$")
 SPEND_PATH = re.compile(r"^\.github/workflows/[^/]+\.(?i:ya?ml)$")
 BIG_RUNNERS = frozenset(f"sylphx-linux-{size}{suffix}" for size in ("xlarge", "2xlarge") for suffix in ("", "-merge"))
 PRE_MERGE = {"pull_request", "pull_request_target", "merge_group"}
-# Only mutating release/deploy/publish lanes must refuse in-flight trunk
-# cancellation. Read-only cumulative Verify/CI lanes on Direct-Trunk SHOULD
-# preempt superseded runs with `cancel-in-progress: true` (ADR-01KYTNE0B96325DDAD28FD1341).
 TRUNK_LANE = re.compile(r"(?<![a-z])(?:release|deploy(?:ment)?|publish)(?![a-z])", re.I)
 MIGRATION_DIRS = {"migrations", "migrations_pg", "drizzle"}
 ULID = re.compile(r"[0-7][0-9A-HJKMNP-TV-Z]{25}", re.I | re.ASCII)
@@ -140,9 +137,7 @@ def workflow_debt(workflows, *, repository="", visibility=""):
     # Use the same GitHub event, job-if, matrix and runner selector semantics
     # as workflow-lint; local reusable jobs inherit the event of their caller.
     import yaml
-    spec = importlib.util.spec_from_file_location("delivery_merge_lane", Path(__file__).resolve().parents[3] / "scripts/merge_lane.py")
-    gh = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(gh)
+    gh = _load_script("merge_lane")
 
     documents = {}
     job_lines = {}
@@ -223,6 +218,12 @@ def workflow_debt(workflows, *, repository="", visibility=""):
                     for event, config in event_map.items()
                     if event in {"push", "workflow_dispatch", "schedule", "workflow_run", "repository_dispatch", "release"}
                     and starts_on_main(config)]
+        concurrency = document.get("concurrency")
+        if (trunk.epiow_verify(repository, path) and isinstance(concurrency, dict)
+                and any(ctx["github.event_name"] == {"push"} for ctx in contexts)
+                and trunk.unsafe_verify_push(repository, path, workflows[path], concurrency.get("cancel-in-progress", False), gh.expression)):
+            debt[(path, TRUNK_CANCEL, "workflow")] = row(path, TRUNK_CANCEL,
+                "Only the reviewed cumulative Verify may cancel a main push. Set cancel-in-progress: false.")
         workflow_lane = TRUNK_LANE.search(PurePosixPath(path).stem) or TRUNK_LANE.search(str(document.get("name", "")))
         locations = [("workflow", document)] if workflow_lane else []
         locations.extend((f"job {job_id!r}", job) for job_id, job in document["jobs"].items()
@@ -409,9 +410,7 @@ def _has_premerge_sylphx_migrate_lint(tree, paths):
     if not wf_paths:
         return False
     tree._prefetch(wf_paths)
-    spec = importlib.util.spec_from_file_location("delivery_merge_lane", Path(__file__).resolve().parents[3] / "scripts/merge_lane.py")
-    gh = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(gh)
+    gh = _load_script("merge_lane")
 
     docs = {}
     for p in wf_paths:
@@ -619,10 +618,12 @@ def dual_track_findings(head, current, added, changed, skip):
             if status == "invalid":
                 yield row(path, UNBOUNDED_DUAL_TRACK, info)
 
-
-def _load_sibling(name):
-    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(f"{name}.py"))
+SCRIPTS = Path(__file__).resolve().parents[3] / "scripts"
+def _load_script(name, directory=SCRIPTS):
+    spec = importlib.util.spec_from_file_location(name, directory / f"{name}.py")
     mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); return mod
+def _load_sibling(name): return _load_script(name, Path(__file__).parent)
+trunk = _load_script("trunk_verify")
 _orphan_workspace, _ci_standard = _load_sibling("orphan_workspace"), _load_sibling("ci_standard")
 def findings(head, base, changed, regular_paths, skip, *, repository="", visibility=""):
     current, previous = regular_paths(head.entries(), head.entries()), regular_paths(base.entries(), base.entries())
