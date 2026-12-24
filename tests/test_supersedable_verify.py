@@ -6,7 +6,7 @@ from unittest.mock import patch
 from test_audit_optimistic_merge import conformant, run_rows
 from test_delivery_ratchets import R
 from test_workflow_contract import contract
-import merge_lane
+import trunk_verify
 
 REPO = 'EpiowAI/epiow'
 PATH = '.github/workflows/verify.yml'
@@ -71,12 +71,10 @@ class SupersedableVerifyTest(unittest.TestCase):
         self.check_policy(VERIFY.replace(PUSH, 'false'), True)
 
     def test_reviewed_push_only_and_drift(self):
-        # Stack loads the evaluator afresh by file path. Share this test's
-        # evaluator so all three readers see the same synthetic approval.
+        # Stack loads the policy by file path rather than package import.
         digest = hashlib.sha256(VERIFY.encode()).hexdigest()
-        with patch.object(merge_lane, 'CUMULATIVE_VERIFY_SHA256', digest), \
-             patch.object(R, 'importlib') as loader:
-            loader.util.module_from_spec.return_value = merge_lane
+        with patch.object(trunk_verify, 'CUMULATIVE_VERIFY_SHA256', digest), \
+             patch.object(R.trunk, 'CUMULATIVE_VERIFY_SHA256', digest):
             self.check_policy(VERIFY, True)
             self.check_policy(VERIFY.replace('on:\n', '# Updated introduction\non:\n'), True)
             for old, new in [('ci-range@main', 'other@main'), ('contents: read', 'contents: write'),

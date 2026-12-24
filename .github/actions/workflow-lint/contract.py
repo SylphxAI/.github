@@ -30,8 +30,8 @@ from perf_gate import delivered, excludes_pre_merge, _strip_comment
 from expected_checks import DECLARATION, check_declaration
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts"))
-from merge_lane import (WorkflowLoader, epiow_verify, merge_lane_findings, runner_evaluations,
-                        unsafe_verify_push)
+from merge_lane import WorkflowLoader, expression, merge_lane_findings, runner_evaluations
+from trunk_verify import epiow_verify, unsafe_verify_push
 from audit_optimistic_merge import load_policy, exemption_for, waived_rows
 from workflow_ref_policy import ENTERPRISE_SOURCES, FULL_SHA, GITHUB_REF, valid_ref
 from artifact_retention import (
@@ -298,7 +298,7 @@ def scan_direct_trunk_concurrency(file, document, add, repository, text):
     if not conc or "cancel-in-progress" not in conc:
         return
     cancel_node = conc["cancel-in-progress"]
-    if unsafe_verify_push(repository, file, text, scalar(cancel_node)):
+    if unsafe_verify_push(repository, file, text, scalar(cancel_node), expression):
         add(
             cancel_node,
             "trunk push workflow cancels active main verification; set cancel-in-progress: false "

@@ -90,7 +90,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'push' }}
 ```
 
-[The reviewed fingerprint](../scripts/merge_lane.py) binds the entire workflow
+[The reviewed fingerprint](../scripts/trunk_verify.py) binds the entire workflow
 except the introductory comment. For any other change restore `false` or
 re-review cumulative coverage, commands and aggregate before updating the pin.
 This does not apply to `ci.yml`, exact-SHA gates, releases, deploys or publishes;
