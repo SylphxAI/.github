@@ -135,9 +135,13 @@ on:
         type: string
         default: '{}'
       partitions:
-        description: Zero keeps cargo test. 1-64 builds a nextest archive and runs hash partitions.
+        description: Zero keeps cargo test. 1-64 builds once and runs nextest hash partitions.
         type: number
         default: 0
+      local-partitions:
+        description: Run hash partitions concurrently on the producer with one shared fixture and no archive transfer.
+        type: boolean
+        default: false
       retain-archive:
         description: Require one day of verified Run Store retention for queued nextest shards.
         type: boolean
@@ -425,12 +429,18 @@ jobs:
           npm ci --ignore-scripts --include=dev --no-audit --no-fund
       - name: Plan partitions
         id: plan
-        if: inputs.partitions != 0
+        if: inputs.partitions != 0 || inputs.local-partitions
         env:
+          IN_LOCAL: ${{ inputs.local-partitions }}
+          IN_ISOLATED: ${{ inputs.postgres || inputs.retain-archive }}
           COUNT: ${{ inputs.partitions }}
         run: |
           set -euo pipefail
           [[ "$COUNT" =~ ^[1-9][0-9]?$ && "$COUNT" -le 64 ]]
+          if [[ "${IN_LOCAL:-}" == true && "${IN_ISOLATED:-}" == true ]]; then
+            echo 'local partitions cannot provide isolated PostgreSQL or retained archives' >&2
+            exit 2
+          fi
           [[ "$PACKAGES" =~ ^[a-zA-Z0-9_\ -]*$ && "$BINS" =~ ^[a-zA-Z0-9_\ -]*$ ]]
           for name in $PACKAGES $BINS; do [[ "$name" != -* ]]; done
           [[ "$PROFILE" =~ ^[a-zA-Z0-9_-]+$ ]]
@@ -624,8 +634,10 @@ jobs:
           curl --retry 3 -fsSL -o "$file" https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.150/cargo-nextest-0.9.150-x86_64-unknown-linux-gnu.tar.gz
           echo "b0959bc64232974224cf9fb22c915845398c0e8668fa7831eb5b43fb1eef781f  $file" | sha256sum -c -
           tar xzf "$file" -C "$RUNNER_TEMP" cargo-nextest
-      - name: Archive tests once
+      - name: ${{ inputs.local-partitions && 'Build local tests once' || 'Archive tests once' }}
         if: inputs.partitions > 0
+        env:
+          IN_LOCAL: ${{ inputs.local-partitions }}
         working-directory: ${{ inputs.workspace }}
         run: |
           set -euo pipefail
@@ -649,9 +661,14 @@ jobs:
           for pkg in $PACKAGES; do args+=(-p "$pkg"); done
           if [[ -z "$PACKAGES" ]]; then args+=(--workspace); fi
           if [[ -n "$FILTERSET" ]]; then args+=(-E "$FILTERSET"); fi
-          "$RUNNER_TEMP/cargo-nextest" nextest archive -P "$PROFILE" "${args[@]}" --archive-file "$out/tests.tar.zst"
+          if [[ "$IN_LOCAL" == true ]]; then
+            "$RUNNER_TEMP/cargo-nextest" nextest list -P "$PROFILE" "${args[@]}" \
+              --list-type binaries-only --message-format json > "$out/binaries.json"
+          else
+            "$RUNNER_TEMP/cargo-nextest" nextest archive -P "$PROFILE" "${args[@]}" --archive-file "$out/tests.tar.zst"
+          fi
       - name: Publish archive and runtime binaries
-        if: inputs.partitions > 0
+        if: inputs.partitions > 0 && !inputs.local-partitions
         uses: ./.rust-cache-source/.github/actions/run-store
         env: &transfer
           RUN_STORE_MAX_BYTES: '8589934592'
@@ -663,6 +680,62 @@ jobs:
           retention-days: ${{ inputs.retain-archive && '1' || '' }}
           name: ${{ steps.plan.outputs.bundle }}
           path: ${{ runner.temp }}/nextest-bundle
+      - name: Prepare local fixtures
+        if: inputs.local-partitions
+        working-directory: ${{ inputs.workspace }}
+        run: &prepare-fixtures |
+          set -euo pipefail
+          if [[ -d "$RUNNER_TEMP/nextest-bundle/bin" ]]; then
+            mkdir -p target/debug
+            install -m755 "$RUNNER_TEMP/nextest-bundle/bin/"* target/debug/
+            echo "$PWD/target/debug" >> "$GITHUB_PATH"
+            export PATH="$PWD/target/debug:$PATH"
+          fi
+          if [[ -n "$FIXTURE" ]]; then bash -- "$FIXTURE"; fi
+      - name: Run local partitions without compiling
+        id: local
+        if: inputs.local-partitions
+        working-directory: ${{ inputs.workspace }}
+        env:
+          COUNT: ${{ inputs.partitions }}
+          IN_LOCAL: ${{ inputs.local-partitions }}
+        run: &run-partitions |
+          set -euo pipefail
+          out="$RUNNER_TEMP/nextest-bundle"
+          args=(-P "$PROFILE" --no-tests=fail --no-fail-fast)
+          if [[ -n "$FILTERSET" ]]; then args+=(-E "$FILTERSET"); fi
+          run_partition() {
+            "$RUNNER_TEMP/cargo-nextest" nextest run "${args[@]}" --partition "hash:$1/$COUNT"
+          }
+          if [[ "$IN_LOCAL" != true ]]; then
+            args+=(--archive-file "$out/tests.tar.zst" --workspace-remap "$PWD" --extract-to "$PWD" --extract-overwrite)
+            run_partition "$SHARD"
+          else
+            args+=(--binaries-metadata "$out/binaries.json")
+            pids=()
+            for ((i=1; i<=COUNT; i++)); do
+              run_partition "$i" &
+              pids[i]=$!
+            done
+            # Reap every shard even after a failure. Never infer success from the last exit.
+            passed=()
+            for ((i=1; i<=COUNT; i++)); do
+              if wait "${pids[i]}"; then
+                passed+=("$i")
+                echo "PASS hash:$i/$COUNT"
+              else
+                echo "::error::Failed hash:$i/$COUNT"
+              fi
+            done
+            [[ ${#passed[@]} == "$COUNT" ]]
+            (IFS=,; echo "passed=[${passed[*]}]" >> "$GITHUB_OUTPUT")
+          fi
+      - name: Verify all ${{ inputs.partitions }} local partition receipts
+        if: inputs.local-partitions
+        env:
+          EXPECTED: ${{ steps.plan.outputs.shards }}
+          PASSED: ${{ steps.local.outputs.passed }}
+        run: '[[ -n "$EXPECTED" && "$EXPECTED" == "$PASSED" ]]'
       - name: Cache report
         # Hit rate per run, for the before/after numbers (docs/rust-ci.md).
         if: always() && steps.sccache.outputs.backend != 'none' && steps.sccache.outputs.backend != ''
@@ -690,7 +763,7 @@ jobs:
 
   partition:
     needs: rust
-    if: inputs.partitions != 0
+    if: inputs.partitions != 0 && !inputs.local-partitions
     permissions: *permissions
     runs-on: *runner
     timeout-minutes: ${{ inputs.timeout-minutes }}
@@ -722,24 +795,14 @@ jobs:
         run: bash .rust-cache-source/.github/actions/rust-ci/postgres.sh start
       - name: Prepare fixtures
         working-directory: ${{ inputs.workspace }}
-        run: |
-          set -euo pipefail
-          if [[ -d "$RUNNER_TEMP/nextest-bundle/bin" ]]; then
-            mkdir -p target/debug
-            install -m755 "$RUNNER_TEMP/nextest-bundle/bin/"* target/debug/
-            echo "$PWD/target/debug" >> "$GITHUB_PATH"
-            export PATH="$PWD/target/debug:$PATH"
-          fi
-          if [[ -n "$FIXTURE" ]]; then bash -- "$FIXTURE"; fi
+        run: *prepare-fixtures
       - name: Run partition without compiling
         working-directory: ${{ inputs.workspace }}
         env:
-          PARTITION: hash:${{ matrix.shard }}/${{ inputs.partitions }}
-        run: |
-          set -euo pipefail
-          args=()
-          if [[ -n "$FILTERSET" ]]; then args+=(-E "$FILTERSET"); fi
-          "$RUNNER_TEMP/cargo-nextest" nextest run --archive-file "$RUNNER_TEMP/nextest-bundle/tests.tar.zst"             --workspace-remap "$PWD" --extract-to "$PWD" --extract-overwrite -P "$PROFILE" "${args[@]}"             --partition "$PARTITION" --no-tests=fail --no-fail-fast
+          IN_LOCAL: ${{ inputs.local-partitions }}
+          SHARD: ${{ matrix.shard }}
+          COUNT: ${{ inputs.partitions }}
+        run: *run-partitions
       - name: Stop PostgreSQL
         if: always() && inputs.postgres && steps.pg.outcome != 'skipped'
         run: bash .rust-cache-source/.github/actions/rust-ci/postgres.sh stop

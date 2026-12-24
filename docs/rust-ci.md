@@ -228,7 +228,7 @@ ARM64 runner. Offline regressions in test_workflow_lint_release.py and
 test_release_download.py exercise all three consumer paths with both zero-network
 reuse and independent digest/version mismatches that fetch the verified asset.
 
-## Build once, run on multiple machines
+## Build once, run hash partitions
 
 Leave partitions at zero for the original ci-test / cargo test gate.
 With 1–64 partitions, nextest replaces that gate (test-args and
@@ -259,6 +259,15 @@ Write additional fixture variables to GITHUB_ENV. An empty shard fails;
 choose a count appropriate for the filtered suite. Doctests adds a separate
 Cargo job with the same packages and features. Use only non-secret application
 strings in extra-env, never production credentials.
+
+For large test bundles where transfer dominates the suite, set `local-partitions: true`
+with a positive partition count. The same producer uses nextest binary metadata
+instead of uploading or extracting an archive. All hash partitions run concurrently,
+share the checkout, target directory and one fixture invocation, and must each run
+nonempty and pass. Use only for concurrency-safe suites: nextest test groups and
+`NEXTEST_TEST_THREADS` limits apply **per partition**, not across processes. Size
+the latter via `extra-env` accordingly. PostgreSQL isolation and retained archives
+require the default distributed placement.
 
 For a private repository, private-registries accepts the JSON registry array
 from prime-private-cargo with Broker trust-policy and repository required
