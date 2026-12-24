@@ -41,7 +41,7 @@ The named Rust tests cover private, public and missing-repository payloads on
 and without the hosted override. Omitted input preserves both existing sizes
 and their same-size merge labels.
 
-## Caller compatibility census
+## Historical caller compatibility census
 
 Read 2026-11-06 UTC using org-wide GitHub code search across SylphxAI and
 Cubeage, then fetching each matched default-branch workflow through the API:
@@ -96,7 +96,10 @@ shared runner planner without a visibility override, or an expression whose
 possible private and missing-visibility outcomes are all self-hosted. A job
 `if` alone is not proof. For JSON runner matrices, use static include rows.
 
-Shared library calls at `@main` inherit the library checks above. Other calls
+Active shared library calls at `@main` inherit the library checks above.
+The five [retired workflows](action-pin-drift-check.md#retired-apis) have exact
+reviewed entries for the last provider commit only in addition to prior reviews.
+Their `@main` calls are refused. Other calls
 are limited to named shared workflows and reviewed immutable references. For
 a new pin, review the target revision, nested calls and forwarded runner inputs
 first. Add the SHA-256 of the entire `owner/repo/.github/workflows/file.yml@SHA`

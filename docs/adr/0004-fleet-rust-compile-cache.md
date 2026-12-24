@@ -42,7 +42,7 @@ What exists today:
   (`SYLPHX_CI_CACHE_*`, bucket `ci-sccache-<org>` on the in-cluster Ceph RGW,
   14-day expiry), then the repository's GitHub Actions cache. It never uses
   the platform's own `ci-sccache` bucket.
-- [`rust-check.yml`](../../.github/workflows/rust-check.yml) is a
+- [`rust-check.yml`](../rust-check.md) is a
   dispatch-only `cargo check` service for `sylphx build check`. It uses that
   action with one organization-wide namespace (`key-prefix: rustc`).
 - SylphxAI/cloud runs its own setup (`scripts/ci/setup-rust.sh`) on the

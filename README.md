@@ -14,14 +14,12 @@ Use one from another repository with
 | --- | --- |
 | [brand](.github/actions/brand/README.md) | Builds brand assets or checks provenance hashes and surface copies, with caller-owned masters and data |
 | [ci-policy](docs/ci-policy.md) | Short contribution metadata and added-commit secret checks, without a CI aggregate verdict or polling |
-| [ci-ok](.github/actions/ci-ok/action.yml) | Requires named job dependencies to succeed, with contribution metadata and added-commit secret checks; [caller migration](docs/ci-ok.md) |
-| [ci-ok-polling](.github/actions/ci-ok-polling/README.md) | Legacy cross-workflow verdict that fails immediately on concluded failures; prefer explicit job dependencies |
+| [ci-ok](.github/actions/ci-ok/action.yml) | Requires named job dependencies to succeed, with added-commit secret scanning; [caller migration](docs/ci-ok.md) |
 | [native-bridge-check](docs/native-bridge-check.md) | Checks Lua and Unity Android dispatch names against the exact pinned SDK release artifact |
 | [contribution-policy](docs/contribution-policy.md) | Checks commit identities and public pull request metadata in a separate workflow or explicit policy job |
 | [migration-guard](docs/migration-guard.md) | Refuses destructive PostgreSQL/MySQL migrations, edits to merged SQL migrations, and unsafe changes to schema snapshots |
 | [setup-ci-test](docs/ci-test.md) | Installs `ci-test`, which requires fresh evidence of executed libtest, JUnit or Vitest tests and preserves runner failures |
 | [main-red-gate](.github/actions/main-red-gate/action.yml) | Stop the line: while the trunk's newest conclusive Verify run is red and its way back is in motion, a merge group is admitted only for a revert, a live-outage fix or a pull request labelled `main-red-fix`; a red trunk with nothing in motion admits with a warning |
-| [needs-pass](.github/actions/needs-pass/action.yml) | The aggregate verdict of a workflow, including [added-commit secret scanning](docs/secret-scan.md) on PRs and merge groups. A skipped job never counts as passing a required check outside `merge_group`: list PR-time jobs in `required-unless-merge-group` so a `workflow_dispatch` run cannot post a green check over a red one |
 | [merge-lane](docs/merge-lane.md) | Workflow-lint and fleet-audit rule for same-size merge pools and local reusable call graphs |
 | [workflow-lint](.github/actions/workflow-lint/README.md) | Actionlint syntax/reference checks, pre-merge performance rules, and job timeout/required-path failure contracts (report-only inventory or enforce) |
 | [expected-checks](.github/actions/workflow-lint/README.md#resolved-expected-check-declaration) | Verifies canonical, evaluated-SHA expected-check JSON through a SHA-pinned organization-required workflow |
@@ -41,7 +39,8 @@ Use one from another repository with
 | [setup-sylphx-cli](.github/actions/setup-sylphx-cli/action.yml) | Installs a pinned `@sylphx/cli` |
 | [setup-changesets-publisher](.github/actions/setup-changesets-publisher/action.yml) | Installs the Changesets publish command used by release workflows |
 
-Reusable workflows are in [.github/workflows](.github/workflows); the CI fast-path recipe (`changes.yml`, `cache-toolchain`, `ci-fast-path` starter) is [docs/ci-template.md](docs/ci-template.md).
+Reusable workflows are in [.github/workflows](.github/workflows); the CI fast-path recipe (`ci-range`, `cache-toolchain`, `ci-fast-path` starter) is [docs/ci-template.md](docs/ci-template.md).
+See [retired APIs](docs/action-pin-drift-check.md#retired-apis) for existing immutable callers.
 
 The image lane accepts `source-sha` for post-verification dispatches. Pass the
 verified commit both as `source-sha` and `tag`; checkout and build evidence bind

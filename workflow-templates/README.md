@@ -13,7 +13,6 @@ adding a check alone to a branch that fails it turns that branch red.
 | --- | --- | --- |
 | `red-main.yml` | red-main recovery handler; direct reverts cannot bypass queue rules | [ci-template.md](../docs/ci-template.md) |
 | `rust-ci.yml` | `rust-ci.yml` (format, clippy and tests on the organization's shared compile cache) | [rust-ci.md](../docs/rust-ci.md) |
-| `rust-check.yml` | `rust-check.yml` | [rust-check.md](../docs/rust-check.md) |
 | `keel-repin.yml` | the `keel-repin` action (repin PR for a Keel title; no reusable workflow) | [keel-repin.md](../docs/keel-repin.md) |
 | `keel-pin-check.yml` | the `keel-pin-check` action (fails a pull request that pins Keel off Keel main or to two commits; warns when the pin is not a verified tag; no reusable workflow) | [keel-pin-check.md](../docs/keel-pin-check.md) |
 | `web-smoke.yml` | the `web-smoke` action (Keel web pack: Slow 3G splash and a drawn frame; no reusable workflow) | [web-smoke.md](../docs/web-smoke.md) |

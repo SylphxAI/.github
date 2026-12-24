@@ -101,14 +101,6 @@ class PrimePrivateCargo(unittest.TestCase):
                 prime.fetch(STATIC['index'], 'Bearer dummy')
         self.assertTrue(body.closed)
 
-    def test_workflow_primes_legacy_and_list_before_keel_and_cargo(self):
+    def test_action_has_only_registry_and_token_inputs(self):
         action = yaml.safe_load((ACTION / 'action.yml').read_text())
         self.assertEqual(set(action['inputs']), {'registries', 'tokens'})
-        spec = yaml.safe_load((ROOT / '.github/workflows/rust-check.yml').read_text())
-        steps = spec['jobs']['check']['steps']
-        positions = {s.get('name'): i for i, s in enumerate(steps)}
-        for name in ('Prime the legacy private sparse registry', 'Prime additional private sparse registries'):
-            self.assertLess(positions['Private Cargo registry'], positions[name])
-            self.assertLess(positions[name], positions['Install private Keel tools'])
-            self.assertLess(positions[name], positions['cargo check'])
-            self.assertTrue(steps[positions[name]]['uses'].endswith('/prime-private-cargo@main'))

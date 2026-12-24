@@ -129,7 +129,7 @@ def validate_image_publish_names(ci_cfg: dict, policy: dict) -> tuple[list[str],
 def check_image_publish_workflow(path: str, text: str, policy: dict) -> list[dict]:
     img_pol = policy.get("image_publish_policy", {})
     lane_re = re.compile(img_pol.get("lane_ref_pattern", r"SylphxAI/\.github/\.github/workflows/image-lane\.yml@(?:main|[0-9a-f]{40})"))
-    attest_lane_re = re.compile(img_pol.get("attest_lane_ref_pattern", r"SylphxAI/\.github/\.github/workflows/image-attest-lane\.yml@(?:main|[0-9a-f]{40})"))
+    attest_lane_re = re.compile(img_pol.get("attest_lane_ref_pattern", r"SylphxAI/\.github/\.github/workflows/image-attest-lane\.yml@[0-9a-f]{40}"))
     allowed_trigs = set(img_pol.get("allowed_triggers", ["push", "workflow_dispatch", "release"]))
     try:
         doc = yaml.load(text, Loader=_StrictSafeLoader)

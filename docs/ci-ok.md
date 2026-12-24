@@ -20,7 +20,7 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - uses: SylphxAI/.github/.github/actions/ci-ok@<full-release-sha> # main
+      - uses: SylphxAI/.github/.github/actions/ci-ok@main
         with:
           needs: ${{ toJSON(needs) }}
           required: build,tests
@@ -33,7 +33,7 @@ are green. A successful cleanup job does not establish that its dependencies
 succeeded. A required lane must preserve failures rather than mask them with
 `continue-on-error` or an unconditional success command.
 
-The action uses the existing `needs-pass` result policy. Explicitly required
+Explicitly required
 jobs must succeed. Other dependencies may skip for intentional path filtering,
 but their failures, cancellations and unknown results still fail the gate.
 The verdict also runs the [added-commit secret scan](secret-scan.md).
@@ -64,7 +64,14 @@ Reusable workflows inherit the caller's `github.workflow` context. Give their
 concurrency groups distinct identities or remove a redundant callee group;
 using the caller's cancellation group can cancel the caller itself.
 
-## Upgrade from the polling action
+## Upgrade from retired verdicts
+
+`needs-pass` and `ci-ok-polling` are [retired](action-pin-drift-check.md#retired-apis).
+For `needs-pass`, include every unconditional job in `required`. Resolve any
+per-event requirements explicitly rather than passing `required-unless-merge-group`.
+Keep advisory jobs outside the verdict and never mark required jobs advisory.
+For polling callers, keep [contribution metadata](contribution-policy.md) as a
+separate check and preserve all required external checks as described above.
 
 Upgrade the workflow and immutable shared pin in the same pull request. Add
 all required dependencies, `if: always()`, `needs: ${{ toJSON(needs) }}` and the

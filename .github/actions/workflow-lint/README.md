@@ -39,7 +39,7 @@ With full lint selected, the contract scans `.github/workflows/*.yml` and `*.yam
   job cannot have this field under GitHub's schema; check the called workflow's
   executable jobs instead.
 - Jobs on the transitive `needs` graph of `ci-ok`, a job named `ci-ok`, or a
-  job using the shared `needs-pass`/`ci-ok` action cannot set `continue-on-error`
+  job using the shared `ci-ok` action (or legacy pinned `needs-pass`) cannot set `continue-on-error`
   except to literal `false`, at job or step level, or run `|| true`. The only
   step exception is a 3-day artifact upload that runs exclusively on `failure()`:
   ignoring an error in that upload cannot mask the failure that triggered it.
@@ -52,6 +52,9 @@ With full lint selected, the contract scans `.github/workflows/*.yml` and `*.yam
   reference already occurs in the same file and job at the event base; without
   a readable base, no SHA pins are grandfathered. This does not change checkout
   provenance or the requirement to SHA-pin third-party actions.
+  [Retired APIs](../../../docs/action-pin-drift-check.md#retired-apis) cannot
+  track `@main`; existing immutable occurrences may advance only to the last
+  supported revision in the same file and job.
 
 - `SylphxAI/.github/.github/actions/money-catalogue-apply` and its sibling
   `money-access-verify` require a lowercase 40-hex SHA, including in composites.
@@ -132,7 +135,7 @@ ignore-only triggers normalize to `paths: ["**"]` plus the original
 cover GitHub's documented grammar, including ordered exclusion/reinclusion;
 Python `fnmatch` is not equivalent. Unsupported syntax is refused. Conditional
 or matrix children need a direct, always-running aggregate that executes the
-pinned shared `needs-pass`/`ci-ok` action over `toJSON(needs)`, without advisory
+shared `ci-ok` action (or legacy pinned `needs-pass`) over `toJSON(needs)`, without advisory
 exemptions. The job guard must remain true after failure and cancellation;
 `always() && success()`, `always() && !cancelled()`, or an `always()` string
 literal cannot prove a boundary. Reusable `ci-ok` closures are pruned only across
@@ -265,7 +268,7 @@ skip the artifact rule.
 
 ### Consumer rollout
 
-Callers using `@main` receive shared updates as they land. Except for those two Money actions, replace existing
+Callers using `@main` receive shared updates as they land. Except for those two Money actions and retired APIs, replace existing
 enterprise SHA pins with `@main` instead of rotating them to another SHA.
 
 1. Inventory workflows and local composite actions offline with

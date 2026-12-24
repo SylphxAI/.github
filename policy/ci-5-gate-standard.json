@@ -82,7 +82,7 @@
       "^docker-publish\\.yml$"
     ],
     "lane_ref_pattern": "SylphxAI/\\.github/\\.github/workflows/image-lane\\.yml@(?:main|[0-9a-f]{40})",
-    "attest_lane_ref_pattern": "SylphxAI/\\.github/\\.github/workflows/image-attest-lane\\.yml@(?:main|[0-9a-f]{40})",
+    "attest_lane_ref_pattern": "SylphxAI/\\.github/\\.github/workflows/image-attest-lane\\.yml@[0-9a-f]{40}",
     "allowed_triggers": [
       "push",
       "workflow_dispatch",
@@ -191,7 +191,7 @@
     "allowed_name_patterns": [
       "^sylphx-check\\.yml$"
     ],
-    "uses_pattern": "^SylphxAI/\\.github/\\.github/workflows/rust-check\\.yml@(?:main|[0-9a-f]{40})$",
+    "uses_pattern": "^SylphxAI/\\.github/\\.github/workflows/rust-check\\.yml@[0-9a-f]{40}$",
     "allowed_triggers": [
       "workflow_dispatch"
     ],
@@ -267,10 +267,8 @@
   },
   "org_control_workflows": [
     "app-fast-ci.yml",
-    "changes.yml",
     "circuit-breaker-audit.yml",
     "expected-checks.yml",
-    "image-attest-lane.yml",
     "image-lane.yml",
     "indexnow.yml",
     "pr-metadata.yml",
@@ -278,10 +276,7 @@
     "project-control.yml",
     "publish-npm.yml",
     "red-main.yml",
-    "release.yml",
-    "rust-check.yml",
     "rust-ci.yml",
-    "shared-baseline-check.yml",
     "standard-ci.yml"
   ],
   "required_gate_jobs": [

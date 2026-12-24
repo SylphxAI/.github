@@ -12,6 +12,7 @@ import yaml
 
 from merge_lane import JSONValue, RUNNER_SELECT_OUTPUT, expression
 from reusable_runner_spend import literal_self_hosted
+from workflow_ref_policy import RETIRED_PATHS
 
 
 # Exact remote workflow@SHA references audited outside the shared library.
@@ -86,7 +87,8 @@ def trusted_call(use, files):
         return WORKFLOW.fullmatch(use[2:]) and Path(use).name in files
     if use.startswith('SylphxAI/.github/') and use.endswith('@main'):
         # Every workflow_call in this library is independently checked in CI.
-        return WORKFLOW.fullmatch(use.removeprefix('SylphxAI/.github/').removesuffix('@main'))
+        path = use.removeprefix('SylphxAI/.github/').removesuffix('@main')
+        return path not in RETIRED_PATHS and WORKFLOW.fullmatch(path)
     if use in ('Cubeage/.github/.github/workflows/stack-conformance.yml@main',
                'Cubeage/.github/.github/workflows/keel-pin-check.yml@main'):
         return True

@@ -1,6 +1,10 @@
-# Remote cargo check
+# Remote cargo check (legacy immutable callers)
 
-`.github/workflows/rust-check.yml` is the one reusable `cargo check` job: it
+The dispatch workflow and starter are [retired](action-pin-drift-check.md#retired-apis).
+Use [Rust CI](rust-ci.md) for new builds. The following describes the last
+supported CLI contract for existing dispatch callers only.
+
+`.github/workflows/rust-check.yml` was a reusable `cargo check` job: it
 checks out a ref, installs the Rust toolchain the workspace pins (stable when it pins none), starts the
 org's own sccache, runs `cargo check --locked` for the given packages
 (optionally `--tests`), and prints cargo's output between `@@sylphx-check-begin` and
@@ -9,12 +13,9 @@ org's own sccache, runs `cargo check --locked` for the given packages
 It runs on `sylphx-linux-standard`, the class of a ready pull request; it does
 not use the merge-gate class.
 
-## Adopt it in a repository
+## Existing dispatch contract
 
-Copy `workflow-templates/rust-check.yml` to
-`.github/workflows/sylphx-check.yml` (the CLI dispatches that file name).
-It calls the shared reusable workflow on `@main`.
-The compile cache needs no secrets. Then, from any machine:
+The CLI dispatches `.github/workflows/sylphx-check.yml` in a caller repository:
 
     sylphx build check --repo ORG/REPO --ref my-branch -p my-crate [--tests]
 
@@ -31,7 +32,7 @@ The reusable job requests `id-token: write` (with `contents: read`) so the
 compile cache can use BuildCache. A reusable workflow cannot hold more
 permission than its caller gives it, so a caller that moves its pin to a commit
 with this requirement must grant `id-token: write` on the calling job (the
-starter's `check` job, next to its `uses:`), or GitHub refuses to start the
+caller's `check` job, next to its `uses:`), or GitHub refuses to start the
 workflow.
 
 Inputs never reach a shell: they travel as environment variables and are
@@ -61,7 +62,7 @@ Git's [`http.extraHeader` contract](https://github.com/git/git/blob/0ffa3e35c7c8
 
 ## Private Keel / `sylphx-private` (sparse index)
 
-In the starter's `jobs.check`, opt in as follows. Keep the existing dispatch
+In the caller's `jobs.check`, opt in as follows. Keep the existing dispatch
 inputs and `run-name` so `sylphx build check` can follow the run.
 
 ```yaml
@@ -69,7 +70,7 @@ check:
   permissions:
     contents: read
     id-token: write
-  uses: SylphxAI/.github/.github/workflows/rust-check.yml@main
+  uses: SylphxAI/.github/.github/workflows/rust-check.yml@3bbd7afab21f454b3646cc7f1d8b8e637e146273
   with:
     ref: ${{ inputs.ref }}
     packages: ${{ inputs.packages }}
@@ -127,7 +128,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: SylphxAI/.github/.github/workflows/rust-check.yml@main
+    uses: SylphxAI/.github/.github/workflows/rust-check.yml@3bbd7afab21f454b3646cc7f1d8b8e637e146273
     with:
       private-cargo-setup-keel: true
       private-cargo-registries: >-

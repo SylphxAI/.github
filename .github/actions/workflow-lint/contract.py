@@ -33,7 +33,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts"))
 from merge_lane import WorkflowLoader, expression, merge_lane_findings, runner_evaluations
 from trunk_verify import epiow_verify, unsafe_verify_push
 from audit_optimistic_merge import load_policy, exemption_for, waived_rows
-from workflow_ref_policy import ENTERPRISE_SOURCES, FULL_SHA, GITHUB_REF, valid_ref
+from workflow_ref_policy import ENTERPRISE_SOURCES, FULL_SHA, GITHUB_REF, LAST_PROVIDER_SHA, retired, valid_ref
 from artifact_retention import (
     action_problems as artifact_retention_action_problems,
     ci_workflows as artifact_ci_workflows,
@@ -623,11 +623,12 @@ def enterprise_pin_findings(root, workflows, actions, base):
                     if ref["repo"] != "SylphxAI/.github" or not re.fullmatch(r"[0-9a-f]{40}", ref["ref"] or ""):
                         yield Finding(path, node.start_mark.line + 1,
                                       "shared Money actions require SylphxAI/.github and a lowercase 40-hex SHA", True)
-                elif ref["ref"] != "main":
+                elif retired(ref["repo"], ref["path"]) or ref["ref"] != "main":
                     invalid.append((scope, node, ref))
             if not invalid:
                 continue
             legacy = Counter()
+            maintenance = Counter()
             if not base_checked:
                 base = available_base(root, base)
                 base_checked = True
@@ -635,13 +636,28 @@ def enterprise_pin_findings(root, workflows, actions, base):
                 old = git_output(root, "show", f"{base}:{path}")
                 if old is not None:
                     try:
-                        legacy.update((scope, scalar(node)) for scope, node, ref in
-                                      enterprise_refs(old.decode("utf-8"), composite=composite)
-                                      if FULL_SHA.fullmatch(ref["ref"] or ""))
+                        for scope, node, ref in enterprise_refs(old.decode("utf-8"), composite=composite):
+                            if FULL_SHA.fullmatch(ref["ref"] or ""):
+                                legacy[scope, scalar(node)] += 1
+                                if retired(ref["repo"], ref["path"]):
+                                    maintenance[scope, ref["path"]] += 1
                     except (UnicodeError, yaml.YAMLError):
                         pass  # An unreadable baseline cannot grant an exception.
             for scope, node, ref in invalid:
                 key = scope, scalar(node)
+                if retired(ref["repo"], ref["path"]):
+                    # Consume one old occurrence even when advancing it. A new
+                    # or duplicated pin cannot borrow the same baseline twice.
+                    api = scope, ref["path"]
+                    if maintenance[api] and (legacy[key] or ref["ref"] == LAST_PROVIDER_SHA):
+                        maintenance[api] -= 1
+                        if legacy[key]:
+                            legacy[key] -= 1
+                    else:
+                        yield Finding(path, node.start_mark.line + 1,
+                                      "first-party API retired; migrate or maintain an existing immutable pin at "
+                                      + LAST_PROVIDER_SHA, True)
+                    continue
                 if legacy[key]:
                     legacy[key] -= 1
                     continue

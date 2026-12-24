@@ -47,7 +47,18 @@ def test_calls_cannot_hide_hosted_jobs():
     assert errors({'uses': 'third-party/library/.github/workflows/build.yml@' + 'a' * 40})
     assert errors({'uses': './.github/workflows/missing.yml'})
     assert errors({'uses': './.github/workflows/ci.yml', 'with': {'runs-on': 'macos-latest'}})
-    assert not errors({'uses': 'SylphxAI/.github/.github/workflows/changes.yml@main', 'with': {'runner': 'ubuntu-latest'}})
+    assert not errors({'uses': 'SylphxAI/.github/.github/workflows/rust-ci.yml@main', 'with': {'runs-on': 'ubuntu-latest'}})
+
+
+def test_retired_workflow_spend_reviews_are_exact():
+    sha = '3bbd7afab21f454b3646cc7f1d8b8e637e146273'
+    for path in policy.RETIRED_PATHS:
+        if path.startswith('.github/workflows/'):
+            prefix = f'SylphxAI/.github/{path}@'
+            assert not errors({'uses': prefix + sha, 'with': {'runner': 'ubuntu-latest'}})
+            assert errors({'uses': prefix + 'main'})
+            assert errors({'uses': prefix + 'a' * 40})
+    assert errors({'uses': 'SylphxAI/.github/.github/workflows/other.yml@' + sha})
 
 
 def test_shadowed_jobs_and_symlinks_are_not_ignored(tmp_path):

@@ -353,7 +353,7 @@ class AdversarialContextTests(unittest.TestCase):
             jobs = yaml.safe_load(workflow.read_text())['jobs']
             self.assertIn('stack', jobs['ci-ok']['needs'])
             step = next(s for s in jobs['ci-ok']['steps']
-                        if s.get('uses', '').split('@')[0].endswith(('/needs-pass', '/ci-ok')))
+                        if s.get('uses', '').split('@')[0].endswith('/ci-ok'))
             action = step['uses'].split('@')[0].rsplit('/', 1)[1]
             script = ROOT / f'.github/actions/{action}/{action.replace("-", "_")}.py'
             required = step['with']['required']

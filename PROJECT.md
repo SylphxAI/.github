@@ -13,8 +13,7 @@ code, repository-specific policy, runtime state, delivery evidence and task reco
 Public surfaces:
 
 - `profile/README.md` and `.github/*` community health files
-- `.github/workflows/release.yml`
-- `.github/workflows/rust-check.yml` ([docs/rust-check.md](docs/rust-check.md))
+- `.github/workflows/rust-ci.yml` ([docs/rust-ci.md](docs/rust-ci.md))
 - `.github/workflows/publish-npm.yml`
 - `.github/workflows/red-main.yml`
 - `.github/workflows/circuit-breaker-audit.yml` ([docs/public-repo-consumers.md](docs/public-repo-consumers.md))

@@ -104,71 +104,20 @@ class ReusableRunnerSpend(unittest.TestCase):
 
     def test_existing_self_hosted_input_families_are_preserved_and_hosted_is_ignored(self):
         import yaml
-        for name, key, fallback in (('image-lane.yml', 'runner-class', 'sylphx-linux-standard'),
-                                    ('changes.yml', 'runner', 'sylphx-linux-control')):
-            document = yaml.load(WORKFLOWS[name], Loader=yaml.BaseLoader)
-            for job_id, job in document['jobs'].items():
-                if 'runs-on' not in job:
-                    continue
-                for value in ('sylphx-linux-standard', 'sylphx-linux-standard-merge',
-                              'sylphx-linux-large-merge', 'sylphx-linux-xlarge',
-                              'ubuntu-latest', 'macos-latest', 'ubuntu-24.04-16core', ''):
-                    result = expression(job['runs-on'], {
-                        'inputs.' + key: {value}, 'github.event.repository.visibility': {None},
-                    })
-                    expected = value if value.startswith('sylphx-linux-') else fallback
-                    if name == 'image-lane.yml' and job_id == 'preflight':
-                        expected = 'sylphx-linux-control'
-                    self.assertEqual(result, {expected})
-
-    def test_changes_hosted_opt_in_requires_affirmatively_public_caller(self):
-        import yaml
-        selector = yaml.load(WORKFLOWS['changes.yml'], Loader=yaml.BaseLoader)['jobs']['changes']['runs-on']
-        for visibility in ('public', 'private', 'internal', 'unknown', None):
-            for label in ('ubuntu-latest', 'ubuntu-24.04-16core', 'macos-latest', 'sylphx-linux-standard', ''):
-                with self.subTest(visibility=visibility, label=label):
+        document = yaml.load(WORKFLOWS['image-lane.yml'], Loader=yaml.BaseLoader)
+        for job_id, job in document['jobs'].items():
+            if 'runs-on' not in job:
+                continue
+            for value in ('sylphx-linux-standard', 'sylphx-linux-standard-merge',
+                          'sylphx-linux-large-merge', 'sylphx-linux-xlarge',
+                          'ubuntu-latest', 'macos-latest', 'ubuntu-24.04-16core', ''):
+                result = expression(job['runs-on'], {
+                    'inputs.runner-class': {value}, 'github.event.repository.visibility': {None},
+                })
+                expected = value if value.startswith('sylphx-linux-') else 'sylphx-linux-standard'
+                if job_id == 'preflight':
                     expected = 'sylphx-linux-control'
-                    if label == 'ubuntu-latest' and visibility == 'public':
-                        expected = label
-                    elif label == 'sylphx-linux-standard':
-                        expected = label
-                    self.assertEqual(expression(selector, {
-                        'github.event.repository.visibility': {visibility},
-                        'inputs.runner': {label},
-                    }), {expected})
-
-    def test_changes_default_uses_control_on_every_caller_event(self):
-        caller = f"""on: [{', '.join(EVENTS)}]
-jobs:
-  router:
-    uses: ./.github/workflows/changes.yml
-"""
-        for private in (True, False):
-            routes = runner_evaluations({'caller.yml': caller, 'changes.yml': WORKFLOWS['changes.yml']},
-                                        private=private)
-            self.assertEqual({route.event for route in routes}, set(EVENTS))
-            for route in routes:
-                self.assertEqual(route.errors, ())
-                self.assertEqual(route.values, {'sylphx-linux-control'})
-
-    def test_shared_baseline_routes_each_caller_event_by_repository_visibility(self):
-        caller = f"""on: [{', '.join(EVENTS)}]
-jobs:
-  baseline:
-    uses: ./.github/workflows/shared-baseline-check.yml
-"""
-        workflows = {'caller.yml': caller, 'shared-baseline-check.yml': WORKFLOWS['shared-baseline-check.yml']}
-        for private, repository_present, label in (
-            (False, True, 'ubuntu-latest'),
-            (True, True, 'sylphx-linux-control'),
-            (False, False, 'sylphx-linux-control'),
-        ):
-            with self.subTest(private=private, repository_present=repository_present):
-                routes = runner_evaluations(workflows, private=private, repository_present=repository_present)
-                self.assertEqual({route.event for route in routes}, set(EVENTS))
-                for route in routes:
-                    self.assertEqual(route.errors, ())
-                    self.assertEqual(route.values, {label})
+                self.assertEqual(result, {expected})
 
     def test_all_reusable_visibility_routes_fail_closed_when_payload_is_absent(self):
         import yaml

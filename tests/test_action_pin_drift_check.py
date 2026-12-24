@@ -54,7 +54,7 @@ class FakeGh:
                 raise RuntimeError("Not Found (HTTP 404)")
             return {"status": "behind"}
         if "/git/trees/" in path:
-            targets = [f".github/actions/{name}/action.yml" for name in ("x", "y", "needs-pass")]
+            targets = [f".github/actions/{name}/action.yml" for name in ("x", "y", "ci-ok", "needs-pass")]
             return {"truncated": False, "tree": [{"type": "blob", "mode": "100644", "path": target,
                                                    "sha": "fixture-blob"} for target in targets]}
         if "/git/blobs/" in path:
@@ -75,19 +75,19 @@ def judge(files, gh=None, days=drift.DRIFT_DAYS):
 class FindPins(unittest.TestCase):
     def test_all_shared_refs_are_found(self):
         text = workflow(
-            f"SylphxAI/.github/.github/actions/needs-pass@{BEHIND} # main",
+            f"SylphxAI/.github/.github/actions/ci-ok@{BEHIND} # main",
             f"SylphxAI/.github/.github/workflows/rust-ci.yml@{FRESH} # main",
-            "SylphxAI/.github/.github/actions/needs-pass@main",  # branch references are checked at captured main
+            "SylphxAI/.github/.github/actions/ci-ok@main",  # branch references are checked at captured main
             "actions/checkout@" + "f" * 40,
             "./.github/actions/local")
         found = drift.find_pins(text)
         self.assertEqual([(p["path"], p["sha"][0]) for p in found],
-                         [(".github/actions/needs-pass", "d"), (".github/workflows/rust-ci.yml", "b"),
-                          (".github/actions/needs-pass", "m")])
+                         [(".github/actions/ci-ok", "d"), (".github/workflows/rust-ci.yml", "b"),
+                          (".github/actions/ci-ok", "m")])
         self.assertEqual([p["line"] for p in found], [7, 8, 9])
 
     def test_a_comment_is_not_a_pin(self):
-        self.assertEqual(drift.find_pins(f"# uses: SylphxAI/.github/.github/actions/needs-pass@{BEHIND}\n"), [])
+        self.assertEqual(drift.find_pins(f"# uses: SylphxAI/.github/.github/actions/ci-ok@{BEHIND}\n"), [])
 
     def test_branch_comment_is_outside_the_quoted_pin(self):
         for quote in ("", "'", '"'):
@@ -106,9 +106,25 @@ class FindPins(unittest.TestCase):
 
 
 class Judge(unittest.TestCase):
+    def test_last_retired_pin_still_needs_exact_proof_but_does_not_follow_main(self):
+        fake = FakeGh()
+        sha = drift.LAST_PROVIDER_SHA
+        fake.dates[sha] = fake.dates[BEHIND]
+        ref = "SylphxAI/.github/.github/actions/needs-pass@"
+        files = {"ci.yml": workflow(ref + sha)}
+        self.assertEqual(judge(files, fake)[0], [])
+        self.assertTrue(any("/git/blobs/" in call for call in fake.calls))
+        for suffix in ("main", sha + " # main", BEHIND):
+            found, _ = judge({"ci.yml": workflow(ref + suffix)}, fake)
+            self.assertIn(sha, found[0]["why"])
+        for proof in ({"ancestor": False}, {"ancestor": True, "files": []}, {"error": "unreadable"}):
+            self.assertTrue(drift.validate_pin_provenance(files, HEAD, {sha: proof}))
+        active = {"ci.yml": workflow(f"SylphxAI/.github/.github/actions/ci-ok@{sha}")}
+        self.assertEqual(len(judge(active, fake)[0]), 2)  # age and missing marker
+
     def test_enterprise_main_resolves_targets_and_full_sha_still_checks_ancestry(self):
         for owner in ('SylphxAI', 'Cubeage', 'EpiowAI', 'OzyrixLtd'):
-            host = f'{owner}/.github/.github/actions/needs-pass'
+            host = f'{owner}/.github/.github/actions/ci-ok'
             fake = FakeGh()
             files = {'ci.yml': workflow(f'{host}@main')}
             report = drift.review_pins(files, 'Cubeage/title', gh=fake)
@@ -197,7 +213,7 @@ class Judge(unittest.TestCase):
                 self.assertEqual(drift.main_marker_errors(files), found)
 
     def test_pin_past_the_limit_fails_with_file_line_and_days(self):
-        found, _ = judge({".github/workflows/ci.yml": workflow(f"SylphxAI/.github/.github/actions/needs-pass@{BEHIND} # main")})
+        found, _ = judge({".github/workflows/ci.yml": workflow(f"SylphxAI/.github/.github/actions/ci-ok@{BEHIND} # main")})
         self.assertEqual(len(found), 1)
         self.assertEqual((found[0]["file"], found[0]["line"]), (".github/workflows/ci.yml", 7))
         self.assertEqual(found[0]["days"], drift.DRIFT_DAYS + 1)
@@ -230,6 +246,37 @@ class Judge(unittest.TestCase):
         found, _ = judge({"a.yml": workflow(f"SylphxAI/.github/.github/actions/x@{BEHIND} # main")},
                          days=drift.DRIFT_DAYS + 5)
         self.assertEqual(found, [])
+
+
+class RetiredProviders(unittest.TestCase):
+    def test_only_existing_occurrences_can_advance_to_last_provider_sha(self):
+        sys.path.insert(0, str(ROOT / ".github/actions/workflow-lint"))
+        self.addCleanup(sys.path.pop, 0)
+        import contract
+        import workflow_ref_policy as refs
+        last = "3bbd7afab21f454b3646cc7f1d8b8e637e146273"
+        self.assertEqual(refs.LAST_PROVIDER_SHA, last)
+        for path in refs.RETIRED_PATHS:
+            with self.subTest(path=path):
+                prefix = f"SylphxAI/.github/{path}@"
+                self.assertFalse(refs.valid_ref(prefix + "main"))
+                self.assertTrue(refs.valid_ref(prefix + last))
+                self.assertTrue(refs.valid_ref(f"Cubeage/.github/{path}@main"))
+                self.assertFalse((ROOT / path).exists())
+                old = workflow(prefix + BEHIND)
+                updated = workflow(prefix + last)
+                def failures(text, baseline=old):
+                    with mock.patch.object(contract, "available_base", return_value=HEAD), \
+                            mock.patch.object(contract, "git_output", return_value=baseline.encode()):
+                        return list(contract.enterprise_pin_findings(ROOT, {"ci.yml": text}, {}, HEAD))
+                self.assertFalse(failures(old))
+                self.assertFalse(failures(updated))
+                self.assertTrue(failures(updated, workflow()))
+                self.assertTrue(failures(updated, old.replace("  a:", "  b:")))
+                self.assertTrue(failures(workflow(prefix + "main")))
+                self.assertTrue(failures(workflow(prefix + FRESH)))
+                self.assertTrue(failures(workflow(prefix + last, prefix + BEHIND)))
+                self.assertTrue(failures(workflow(prefix + BEHIND, prefix + last)))
 
 
 class ReadRepo(unittest.TestCase):

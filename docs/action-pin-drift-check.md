@@ -4,11 +4,11 @@
 can publish reusable workflows and actions to callers on `@main`:
 
 ```yaml
-- uses: SylphxAI/.github/.github/actions/needs-pass@main
+- uses: SylphxAI/.github/.github/actions/ci-ok@main
 ```
 
 Other remote actions and reusable workflows require a full 40-hex commit SHA.
-For a shared source pinned to a SHA, use a merged main commit and add a `# main`
+For an active shared source already pinned to a SHA, use a merged main commit and add a `# main`
 comment to let Renovate keep it current. References inside the shared source
 itself don't require that comment. No other branch, tag, or short SHA is accepted.
 
@@ -16,9 +16,32 @@ The checker captures each referenced source's `main` once as an immutable anchor
 A full SHA must be reachable from that anchor; `@main` resolves to the anchor.
 The exact workflow or action metadata and nested source dependencies are checked.
 Unknown commits, missing files, or incomplete proof fail closed. The standalone
-check and fleet drift audit also reject immutable pins more than seven days
+check and fleet drift audit also reject active API pins more than seven days
 behind the main commit. Stack conformance checks syntax offline; it does not
 claim that a SHA is reachable.
+
+## Retired APIs
+
+These `SylphxAI/.github` paths no longer exist on `main`. Their last supported
+revision is `3bbd7afab21f454b3646cc7f1d8b8e637e146273`.
+
+| Retired path | Migration |
+| --- | --- |
+| `.github/actions/needs-pass`, `.github/actions/ci-ok-polling` | [ci-ok](ci-ok.md) with explicit dependencies, nonempty required IDs and separate metadata checks. Keep external status proofs. |
+| `.github/workflows/changes.yml` | [ci-range plan job](ci-template.md) with fail-closed lane selection. |
+| `.github/workflows/shared-baseline-check.yml` | Retain [public-source and SQL checks](shared-baseline-check.md) plus `policy-ratchet`; do not drop checks when changing the plan. |
+| `.github/workflows/rust-check.yml` | [Rust CI](rust-ci.md) for builds; it is not the legacy CLI dispatch protocol. |
+| `.github/workflows/release.yml` | [publish-npm.yml](specs/release-workflow.md), translating inputs and preserving the audited tarball. |
+| `.github/workflows/image-attest-lane.yml` | Keep digest, source, receipt and predicate verification; use the [attestation job contract](standards/ci-5-gate-standard.md). |
+
+Migrate rather than adding new callers. For a caller already pinned to an old
+commit, keep the immutable reference or advance it in place to the last
+supported revision above. **Remove `# main`** so Renovate cannot move it to
+a missing target. The workflow lint baseline limits maintenance to existing
+occurrences of the same API in the same file and job. The drift audit accepts
+only that final revision beyond the age limit. Ancestry, exact target, nested
+references and permission checks still apply. A pin freezes the referenced
+file, not any nested `@main` calls it makes.
 
 ## Local use
 

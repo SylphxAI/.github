@@ -184,8 +184,6 @@ def primitives(files):
                 called = yaml.load((ROOT / '.github/workflows' / target).read_text(), Loader=library.WorkflowLoader)
                 if 'workflow_call' not in library.events(called):
                     raise ValueError('not reusable')
-                if target == 'changes.yml':
-                    hits.append([path, name, target, 'changes'])
                 for inner in called['jobs'].values():
                     for step in inner.get('steps', []):
                         ref = step.get('uses', '')

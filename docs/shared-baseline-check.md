@@ -1,24 +1,27 @@
-# Shared baseline check
+# Shared baseline check (legacy immutable callers)
+
+The reusable workflow and path selector are [retired](action-pin-drift-check.md#retired-apis).
+Do not add new callers. Preserve disclosure checks, SQL checks, secret scanning
+and the policy ratchet when migrating. `scripts/shared_baseline_check.py` remains
+available for checking explicit base and head commits from trusted tooling.
 
 Use this check for new public-source disclosures and unphased destructive SQL.
 It reads Git objects, not the checked-out project's scripts. The public check
 reports the category and location without repeating the matched value. It is
 not a substitute for secret scanning.
 
-Add the job to the existing PR and merge-group code workflow. If the workflow
-already calls the shared path selector, update its pin and reuse its migration
-output. Here both jobs use the same published commit:
+Existing immutable callers used this combination:
 
 ```yaml
 jobs:
   changes:
-    uses: SylphxAI/.github/.github/workflows/changes.yml@<commit-sha> # main
+    uses: SylphxAI/.github/.github/workflows/changes.yml@3bbd7afab21f454b3646cc7f1d8b8e637e146273
     with:
       runner: ubuntu-latest # accepted only for public callers
   shared-baseline:
     needs: changes
     if: github.event.repository.visibility == 'public' || needs.changes.outputs.migrations != 'false'
-    uses: SylphxAI/.github/.github/workflows/shared-baseline-check.yml@<commit-sha> # main
+    uses: SylphxAI/.github/.github/workflows/shared-baseline-check.yml@3bbd7afab21f454b3646cc7f1d8b8e637e146273
     with:
       migrations: ${{ needs.changes.outputs.migrations }}
 ```

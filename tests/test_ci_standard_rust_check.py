@@ -7,6 +7,7 @@ import unittest
 from tests.test_ci_standard import CS, VALID_CI, _MemTree
 
 
+LAST = "3bbd7afab21f454b3646cc7f1d8b8e637e146273"
 GOOD_RC = (
     "name: Rust check\n"
     "on:\n"
@@ -44,7 +45,7 @@ GOOD_RC = (
     "    permissions:\n"
     "      contents: read\n"
     "      id-token: write\n"
-    "    uses: SylphxAI/.github/.github/workflows/rust-check.yml@main\n"
+    f"    uses: SylphxAI/.github/.github/workflows/rust-check.yml@{LAST}\n"
     "    with:\n"
     "      ref: ${{ inputs.ref }}\n"
     "      packages: ${{ inputs.packages }}\n"
@@ -65,7 +66,7 @@ class RustCheckWorkflowTests(unittest.TestCase):
             ),
         }
         self.assertEqual(CS.full_tree_findings(_MemTree(ok), set(ok), repository="SylphxAI/demo"), [])
-        pinned = dict(ok, **{".github/workflows/sylphx-check.yml": GOOD_RC.replace("@main", "@" + "a" * 40)})
+        pinned = dict(ok, **{".github/workflows/sylphx-check.yml": GOOD_RC.replace(LAST, "a" * 40)})
         self.assertEqual(CS.full_tree_findings(_MemTree(pinned), set(pinned), repository="SylphxAI/demo"), [])
         no_oidc = dict(ok, **{".github/workflows/sylphx-check.yml": GOOD_RC.replace("      id-token: write\n", "")})
         self.assertEqual(CS.full_tree_findings(_MemTree(no_oidc), set(no_oidc), repository="SylphxAI/demo"), [])
@@ -111,8 +112,9 @@ class RustCheckWorkflowTests(unittest.TestCase):
             ("job_env", GOOD_RC + "    env:\n      FOO: bar\n", "disallowed key(s): env"),
             ("job_perms_write", GOOD_RC.replace("      contents: read\n      id-token: write", "      contents: write\n      id-token: write"), "permissions must contain contents: read"),
             ("job_perms_missing_read", GOOD_RC.replace("      contents: read\n      id-token: write", "      id-token: write"), "permissions must contain contents: read"),
-            ("foreign_uses", GOOD_RC.replace("SylphxAI/.github/.github/workflows/rust-check.yml@main", "evil/repo/.github/workflows/rust-check.yml@main"), "must delegate strictly"),
-            ("tag_uses", GOOD_RC.replace("@main", "@v1"), "must delegate strictly"),
+            ("foreign_uses", GOOD_RC.replace("SylphxAI/.github", "evil/repo"), "must delegate strictly"),
+            ("retired_main", GOOD_RC.replace(LAST, "main"), "must delegate strictly"),
+            ("tag_uses", GOOD_RC.replace(LAST, "v1"), "must delegate strictly"),
             ("extra_with", GOOD_RC + "      git-deps: evil/repo\n", "forbids key(s): git-deps"),
             ("literal_with_ref", GOOD_RC.replace("ref: ${{ inputs.ref }}", "ref: evil"), "with.ref must equal strictly"),
             ("expr_with_ws", GOOD_RC.replace("workspace: ${{ inputs.workspace }}", "workspace: ${{ inputs.ref }}"), "with.workspace must equal strictly"),

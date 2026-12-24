@@ -289,7 +289,7 @@ class ContractTest(unittest.TestCase):
 
     def test_shared_aggregates_and_api_aggregate(self):
         text = workflow(build="    continue-on-error: true\n").replace("  ci-ok:", "  verdict:")
-        text = text.replace("      - run: echo ok", "      - uses: SylphxAI/.github/.github/actions/needs-pass@main")
+        text = text.replace("      - run: echo ok", "      - uses: SylphxAI/.github/.github/actions/needs-pass@3bbd7afab21f454b3646cc7f1d8b8e637e146273")
         self.assertEqual(len(self.scan(text)), 1)
         # An API aggregate without local needs must not leave other jobs unchecked.
         self.assertEqual(len(self.scan(workflow(build="    continue-on-error: true\n").replace("    needs: [build]\n", ""))), 1)
@@ -303,7 +303,7 @@ class ContractTest(unittest.TestCase):
             "  report:\n    runs-on: ubuntu-latest\n    timeout-minutes: 1\n"
             "    steps:\n      - run: report || true\n"
             "  cross-workflow:\n    runs-on: ubuntu-latest\n    timeout-minutes: 1\n"
-            "    steps:\n      - uses: SylphxAI/.github/.github/actions/ci-ok-polling@main\n"
+            "    steps:\n      - uses: SylphxAI/.github/.github/actions/ci-ok-polling@3bbd7afab21f454b3646cc7f1d8b8e637e146273\n"
         ))
         found = self.scan(text)
         self.assertEqual(len(found), 1)
