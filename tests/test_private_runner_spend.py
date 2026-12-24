@@ -25,7 +25,7 @@ def test_private_rejects_even_conditional_hosted_capacity(selector):
 
 def test_shared_visibility_and_missing_payload():
     job = yaml.load(subprocess.check_output(
-        ['git', 'show', '030193ac94132d2330269716039c6ae0face9c83:.github/workflows/private-runner-spend.yml'], cwd=ROOT, text=True), Loader=policy.Loader)['jobs']['verify']
+        ['git', 'show', 'b6ef93c1a3e0ba34d5d1be4f2664d7ddbeef36aa:.github/workflows/private-runner-spend.yml'], cwd=ROOT, text=True), Loader=policy.Loader)['jobs']['verify']
     assert not errors(job)
     assert policy.expression(job['runs-on'], {'github.event.repository.visibility': {'public'}}) == {'ubuntu-latest'}
     assert not errors({'runs-on': ['self-hosted', 'macos', 'standard']})
