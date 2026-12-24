@@ -17,15 +17,15 @@
         "timeout-minutes": 5,
         "steps": [
           {
-            "name": "Validate shadow OCI dispatch before acquiring credentials",
-            "if": "github.event_name == 'workflow_dispatch' && inputs.mode == 'shadow-oci'",
+            "name": "Validate exact source and shadow authorization before acquiring credentials",
             "shell": "bash",
             "env": {
               "EXPECTED_SHA": "${{ inputs.expected_sha }}",
               "AUTHORIZED": "${{ inputs.release_authorized }}",
-              "VISIBILITY": "${{ github.event.repository.visibility }}"
+              "VISIBILITY": "${{ github.event.repository.visibility }}",
+              "MODE": "${{ inputs.mode }}"
             },
-            "run": "set -euo pipefail\nreject() { echo \"::error::$1\"; exit 1; }\n[[ $GITHUB_REPOSITORY_ID == 1473073602 && $VISIBILITY == private ]] || reject 'Private sylphx-vcs required'\n[[ $GITHUB_RUN_ATTEMPT == 1 ]] || reject 'Start a new shadow-oci dispatch instead of rerunning'\n[[ $AUTHORIZED == true ]] || reject 'Explicit release_authorized confirmation required'\n[[ $EXPECTED_SHA =~ ^[0-9a-f]{40}$ && $EXPECTED_SHA == \"$GITHUB_SHA\" ]] || reject 'expected_sha must be the full lowercase dispatch SHA'\n"
+            "run": "set -euo pipefail\nreject() { echo \"::error::$1\"; exit 1; }\ncase $GITHUB_EVENT_NAME:$GITHUB_REF in\n  push:refs/tags/v*) exit 0 ;;\n  workflow_dispatch:refs/heads/main) ;;\n  *) reject 'Unexpected release source' ;;\nesac\ncase $MODE in\n  binaries|qualify-verifier|competitor-arena) exit 0 ;;\n  shadow-oci) ;;\n  *) reject 'Unknown release mode' ;;\nesac\n[[ $GITHUB_REPOSITORY_ID == 1473073602 && $VISIBILITY == private ]] || reject 'Private sylphx-vcs required'\n[[ $GITHUB_RUN_ATTEMPT == 1 ]] || reject 'Start a new shadow-oci dispatch instead of rerunning'\n[[ $AUTHORIZED == true ]] || reject 'Explicit release_authorized confirmation required'\n[[ $EXPECTED_SHA =~ ^[0-9a-f]{40}$ && $EXPECTED_SHA == \"$GITHUB_SHA\" ]] || reject 'expected_sha must be the full lowercase dispatch SHA'\n"
           }
         ]
       },

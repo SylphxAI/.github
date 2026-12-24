@@ -1,5 +1,6 @@
 """Exercise production policy, including private callers via their run-body commitments."""
 import hashlib
+import subprocess
 import json
 from pathlib import Path
 import unittest
@@ -84,7 +85,13 @@ class Delivery(unittest.TestCase):
         self.assertEqual(jobs['craton']['needs'], 'validate-release')
         self.assertEqual(jobs['build']['needs'], 'craton')
         self.assertNotIn('inputs.', validation['if'])
-        self.assertEqual(validation['steps'][0]['if'], "github.event_name == 'workflow_dispatch' && inputs.mode == 'shadow-oci'")
+        gate = validation['steps'][0]
+        self.assertNotIn('if', gate)
+        for ref, accepted in [('refs/heads/main', True), ('refs/heads/Main', False)]:
+            result = subprocess.run(['bash', '-e', '-c', gate['run']], capture_output=True, env={
+                'GITHUB_EVENT_NAME': 'workflow_dispatch', 'GITHUB_REF': ref, 'MODE': 'binaries',
+            })
+            self.assertEqual(result.returncode == 0, accepted)
         self.assertEqual(verdict['needs'], 'shadow-oci')
         self.assertIn("inputs.mode == 'shadow-oci' && !cancelled()", verdict['if'])
         for gate in (validation, verdict):
