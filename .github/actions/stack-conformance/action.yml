@@ -13,6 +13,8 @@ description: >
   Vendor model version literals in product source must use the runtime
   default or a Sylphx AI <provider>/<line>-latest alias. Existing literals
   use a separate shrinking model-pin category in the repository baseline.
+  Portfolio products additionally forbid new upstream IDs (even latest aliases)
+  and storefront pause switches against the event base.
   Enterprise .github references allow @main or a full commit SHA; other
   GitHub actions and reusable workflows require a full commit SHA.
   Repository automation also refuses forced branch updates, including force
@@ -74,6 +76,8 @@ runs:
       shell: bash
       env:
         BASE: ${{ inputs.base }}
+        PUSH_BASE: ${{ github.event.before }}
+        DISPATCH_BASE: ${{ github.event.inputs.code-base }}
         PR_BASE: ${{ github.event.pull_request.base.sha }}
         MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
         HEAD_REV: ${{ inputs.head }}
@@ -87,12 +91,17 @@ runs:
       run: |
         # Delivered customer repositories are hands-off; an unreadable property
         # leaves the check on.
+        portfolio=false
+        case "${GITHUB_REPOSITORY,,}" in
+          sylphxai/tachyn|sylphxai/luzzy|sylphxai/anyagents|sylphxai/vozzy|sylphxai/viszy.ai|sylphxai/growth|epiowai/epiow-minutes)
+            portfolio=true ;;
+        esac
         delivery=""
         if [ -n "${GH_TOKEN:-}" ]; then
           delivery="$(gh api "repos/$GITHUB_REPOSITORY/properties/values" \
             --jq '.[] | select(.property_name == "sylphx_delivery") | .value' 2>/dev/null || true)"
         fi
-        if [ "$delivery" = "delivered" ]; then
+        if [ "$delivery" = "delivered" ] && ! "$portfolio"; then
           echo "::notice::$GITHUB_REPOSITORY is a delivered customer repository; stack conformance is not checked."
           exit 0
         fi
@@ -119,6 +128,16 @@ runs:
             fi
             ;;
         esac
+        if "$portfolio"; then
+          # Never trust a caller's narrowed range, head or baseline for PRs.
+          case "$GITHUB_EVENT_NAME" in
+            pull_request|pull_request_target) anchor="$PR_BASE" ;;
+            merge_group) anchor="$MERGE_GROUP_BASE" ;;
+            push) anchor="$PUSH_BASE" ;;
+            *) anchor="${DISPATCH_BASE:-${BASE:-HEAD^1}}" ;;
+          esac
+          python3 -P "$GITHUB_ACTION_PATH/portfolio_models.py" --base "$anchor"
+        fi
         python3 "$GITHUB_ACTION_PATH/stack_conformance.py" check --base "$BASE" --head "$HEAD_REV" --baseline "$BASELINE" --report "$report" "${model_policy[@]}"
         case "$AUTH_SURFACE" in
           off)
