@@ -43,6 +43,33 @@ class DeliveryRatchetsTest(unittest.TestCase):
             head, base, changed, sc.regular_paths, sc.skipped,
             repository='Cubeage/game', visibility=visibility)}
 
+    def test_private_workflow_set_includes_unchanged_reusable_and_detects_deletion(self):
+        self.write(SHARED, 'on: workflow_call\njobs:\n  test:\n    runs-on: sylphx-linux-standard\n')
+        self.base = self.commit()
+        self.write(WORKFLOW, 'on: push\njobs:\n  test:\n    uses: ./.github/workflows/jobs.yml\n')
+        self.assertEqual(self.findings(visibility='private'), set())
+        self.base = self.commit()
+        (self.repo / SHARED).unlink()
+        self.assertEqual(self.findings(visibility='private'), {('private-runner-spend', '.github/workflows')})
+
+    def test_unrelated_change_does_not_invoke_spend_policy(self):
+        from unittest.mock import patch
+        self.write(WORKFLOW, 'on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n')
+        self.base = self.commit()
+        self.write('in/de/index', 'new entry')
+        with patch.object(R, '_load_sibling', side_effect=AssertionError('unexpected spend scan')):
+            self.assertEqual(self.findings(visibility='private'), set())
+
+    def test_runner_policy_rejects_ambiguous_yaml_and_symlinks(self):
+        self.write(WORKFLOW, 'on: push\njobs: {}\nJobs: {}\n')
+        self.base = self.commit()
+        self.write(WORKFLOW, 'on: pull_request\njobs: {}\nJobs: {}\n')
+        self.assertEqual(self.findings(visibility='private'), {('private-runner-spend', '.github/workflows')})
+        path = self.repo / WORKFLOW
+        path.unlink()
+        path.symlink_to('../../outside')
+        self.assertEqual(self.findings(visibility='private'), {('private-runner-spend', WORKFLOW)})
+
     def test_new_large_matrix_runner_in_local_reusable_workflow(self):
         self.write(SHARED, '''on: workflow_call
 jobs:
@@ -57,7 +84,7 @@ jobs:
   test:
     uses: ./.github/workflows/jobs.yml
 ''')
-        self.assertEqual(self.findings(), {(R.PR_RUNNER, SHARED)})
+        self.assertEqual(self.findings(visibility='public'), {(R.PR_RUNNER, SHARED)})
 
     def test_pr_workflow_with_push_only_heavy_lane(self):
         self.write(WORKFLOW, ''''on': {push: {}, pull_request: {}}
@@ -70,7 +97,7 @@ jobs:
     steps:
     - run: echo 'runs-on: sylphx-linux-xlarge'
 ''')
-        self.assertEqual(self.findings(), set())
+        self.assertEqual(self.findings(visibility='public'), set())
 
     def test_inherited_runner_and_concurrency_untouched_or_downgraded(self):
         release_wf = '.github/workflows/release.yaml'
@@ -100,7 +127,7 @@ jobs:
             with self.subTest(trigger=trigger, value=value):
                 self.write(release_wf, f'on: {trigger}\njobs:\n  test:\n    runs-on: ubuntu-latest\n'
                            f'    concurrency:\n      group: trunk\n      cancel-in-progress: {value}\n')
-                self.assertEqual(self.findings(), {(R.TRUNK_CANCEL, release_wf)} if blocked else set())
+                self.assertEqual(self.findings(visibility='public'), {(R.TRUNK_CANCEL, release_wf)} if blocked else set())
         (self.repo / release_wf).unlink()
         # Cumulative Direct-Trunk Verify workflows MUST be allowed to preempt superseded main pushes.
         self.write(WORKFLOW, (
@@ -108,7 +135,7 @@ jobs:
             'concurrency:\n  group: verify-${{ github.ref }}\n  cancel-in-progress: true\n'
             'jobs:\n  test:\n    runs-on: ubuntu-latest\n'
         ))
-        self.assertEqual(self.findings(), set())
+        self.assertEqual(self.findings(visibility='public'), set())
 
     def test_mega_crate_file_count_growth_is_no_longer_blocked(self):
         self.write('Cargo.toml', '[workspace]\nmembers = ["engine"]\n')

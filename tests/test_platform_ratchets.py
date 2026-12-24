@@ -519,7 +519,7 @@ class PlatformGitTest(unittest.TestCase):
             "README.md": "# Craton\nPrivate closed-source Layer-0 foundation owned by Sylphx Limited (`SylphxAI/craton`).\n",
             "docs/architecture.md": "Internal Sylphx Limited proprietary algorithm library.\n",
             ".github/workflows/ci.yml": (
-                "name: Verify\njobs:\n  ci:\n    steps:\n"
+                "name: Verify\njobs:\n  ci:\n    runs-on: sylphx-linux-control\n    steps:\n"
                 "      - uses: SylphxAI/.github/.github/actions/stack-conformance@main\n"
                 "      # DM #20: never run cargo publish or touch crates.io\n"
                 "      - run: cargo test --locked --workspace\n"
@@ -1324,7 +1324,7 @@ class PlatformGitTest(unittest.TestCase):
                 "-keyalg EC -groupname secp256r1 -sigalg SHA256withECDSA -validity 1\n"
             ),
             # YAML comment must pass
-            ".github/workflows/android.yml": "# Never run keytool -genkeypair -keyalg RSA\nname: Android\n",
+            ".github/workflows/android.yml": "# Never run keytool -genkeypair -keyalg RSA\nname: Android\njobs:\n  apk:\n    runs-on: sylphx-linux-standard\n",
             # Quarantined Google Play upload adapter stays exempt
             "scripts/google_play/upload.sh": "keytool -genkeypair -keystore upload.jks -keyalg RSA -keysize 2048\n",
         })
@@ -1343,7 +1343,7 @@ class PlatformGitTest(unittest.TestCase):
             ".github/workflows/android.yml": (
                 "name: Android\n"
                 "jobs:\n"
-                "  apk:\n"
+                "  apk:\n    runs-on: sylphx-linux-standard\n"
                 "    steps:\n"
                 "      - run: |\n"
                 "          keytool -genkeypair \\\n"
@@ -1359,7 +1359,7 @@ class PlatformGitTest(unittest.TestCase):
         self.assertEqual(status, 1, output)
         rsa_rows = [(p, l) for p, l, r in rows if r == hq.NO_NEW_RSA_RULE]
         self.assertEqual(rsa_rows, [
-            (".github/workflows/android.yml", 8),
+            (".github/workflows/android.yml", 9),
             ("android/build.gradle.kts", 1),
             ("scripts/csr.sh", 1),
             ("tools/android/package.sh", 2),

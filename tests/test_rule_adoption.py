@@ -24,9 +24,9 @@ POLL = "fn run() {\n loop {\n  query();\n  sleep(1);\n }\n}\n"
 
 
 def workflow(pin=OLD, verdict=False, marker="main"):
-    return ("jobs:\n  stack:\n    steps:\n      - uses: SylphxAI/.github/.github/actions/stack-conformance@"
+    return ("jobs:\n  stack:\n    runs-on: sylphx-linux-control\n    steps:\n      - uses: SylphxAI/.github/.github/actions/stack-conformance@"
             + pin + " # " + marker + "\n" +
-            ("  verdict:\n    if: needs.test.result != 'failure'\n" if verdict else ""))
+            ("  verdict:\n    runs-on: sylphx-linux-control\n    if: needs.test.result != 'failure'\n" if verdict else ""))
 
 
 class Fixture:
