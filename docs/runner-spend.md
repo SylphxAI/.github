@@ -104,3 +104,35 @@ string (no trailing newline) to `policy/runner-spend-pins.txt` so private
 paths need not be published. Advance the rule's source pin after verification.
 The rule protects integration; it does not stop jobs already dispatched on a
 feature branch. Billing stops are a separate control.
+
+## Private fleet audit
+
+Run from a trusted, clean checkout of this library's protected main on a
+private operator machine (Python 3.11+, PyYAML, authenticated `gh` with
+organization-wide read access including private contents and organization
+counts). Never run in public CI or upload the private report, even on failure.
+
+```sh
+private=$(mktemp -d)
+python3 scripts/private_ci_fleet.py "$private/audit.json"
+```
+
+Only aggregate JSON goes to stdout. The destination must be new, outside this
+checkout (created mode 0600). Keep the directory private and remove it after
+review. The report binds each non-archived private default branch to its SHA.
+Scope comes from the optimistic-merge organization policy, not code search or
+an operator-supplied subset. Hands-off entries are counted but not inspected.
+Pagination, connection totals and independent organization private counts must
+agree. Empty fleet, unknown coverage, missing heads, unreadable content and
+violations cannot pass. No consumer checkout, workflow execution or writes.
+
+- `adoption`: workflow/job, direct or shared @main caller and observed change
+  filter, verified-tree reuse, range or cache primitive. Counts are repositories
+  per primitive, not runtime hits. No evidence is drift.
+- `workflows`, `lines`, `jobs`, `extra`, `violations`: bloat beyond the 5-Gate
+  workflow allowlist (including declared classes), declaration and canonical CI
+  structure checks against the target state, even during staged rollout. This
+  does not replace full code, formal proof or migration checks.
+- `source_guard`: private runner-selector proof for every workflow plus a
+  separate reusable library check. Unsafe includes unknown selectors. Static
+  policy **cannot establish billed usage**.
