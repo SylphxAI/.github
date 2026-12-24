@@ -57,7 +57,8 @@ class PublicHostedRunners(unittest.TestCase):
                     possible = {expected}
                     if route.event in ('push', 'workflow_dispatch'):
                         possible.add('sylphx-linux-control-merge')
-                    self.assertEqual(route.values, possible)
+                    self.assertEqual(set().union(*(r.values for r in routes if (r.job, r.event) ==
+                                                   (route.job, route.event))), possible)
 
     def test_reusable_control_selectors_respect_caller_context_and_input(self):
         control = 'sylphx-linux-control'

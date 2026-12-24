@@ -107,7 +107,6 @@ def source_profile(tree):
 
     texts = {name: bind(PREFIX + name)
              for name in ("action.yml", "stack_conformance.py", "architecture.py", "model_pins.py")}
-    # Absent optional inputs must not change historical profile identities.
     tenant_path, force_path, deal_path, portable_path = (
         PREFIX + name for name in ("tenant_reads.py", "no_force_push.py", "deal_randomness.py", "project_portability.py"))
     domain_path = PREFIX + "cache-economy-profiles.json"
@@ -121,7 +120,6 @@ def source_profile(tree):
     if "rust_reachability.py" in action:
         bind(PREFIX + "rust_reachability.py", ast.parse, required="Rust reachability checker source missing")
     if "../auth-surface-guard/check.py" in action:
-        # Auth is conditional on caller inputs; bind source, not a rule entitlement.
         bind(".github/actions/auth-surface-guard/check.py", ast.parse, required="auth surface checker source missing")
     if deal_path in sources:
         bind("policy/deal-randomness-scope.json", json.loads, required="deal randomness scope policy missing")
@@ -144,7 +142,9 @@ def source_profile(tree):
                 bind(path, ast.parse, required="runner spend checker missing")
             bind("policy/runner-spend-pins.txt", required="runner spend pins missing")
         if PREFIX + "orphan_workspace.py" in paths: bind(PREFIX + "orphan_workspace.py", ast.parse)
-        bind("scripts/merge_lane.py", ast.parse, required="delivery workflow evaluator missing")
+        evaluator = bind("scripts/merge_lane.py", ast.parse, required="delivery workflow evaluator missing")
+        if "runner_contract.py" in evaluator:
+            bind("scripts/runner_contract.py", ast.parse, required="runner contract missing")
         bind("policy/merge-runner-labels.json", json.loads, required="delivery runner policy missing")
     if "platform_ratchets" in line_sources:
         bind("policy/architecture-repositories.json", json.loads, required="product scope catalog missing")

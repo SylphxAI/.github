@@ -8,6 +8,7 @@ executed. Requires the action's pinned PyYAML parser.
 """
 from __future__ import annotations
 
+import importlib.util
 import itertools
 import json
 import math
@@ -17,18 +18,18 @@ from typing import NamedTuple
 
 import yaml
 
-# Recorded upstream contract, including per-organization provisioning scope.
-RUNNER_CONTRACT = json.loads((Path(__file__).resolve().parents[1] / 'policy/merge-runner-labels.json').read_text())
-MERGE_LABELS = {label for labels in RUNNER_CONTRACT['orgs'].values() for label in labels}
+# The delivery ratchets also load this evaluator by file path.
+_spec = importlib.util.spec_from_file_location('runner_contract', Path(__file__).with_name('runner_contract.py'))
+contract = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(contract)
+RUNNER_SELECT_OUTPUT = contract.RUNNER_SELECT_OUTPUT
+MERGE_LABELS = contract.MERGE_LABELS - {contract.CONTROL_MERGE}
 SIZES = '|'.join(re.escape(label.removeprefix('sylphx-linux-').removesuffix('-merge')) for label in sorted(MERGE_LABELS))
 RETIRED_BUILD_ALIAS = re.compile(r'sylphx-linux-(?:small|standard|large|xlarge|2xlarge)-merge$', re.I)
 POOL = re.compile(r'sylphx-linux-(' + SIZES + r')(-merge)?$')
-RUNNER_SELECT_USE = re.compile(r'^(?:SylphxAI/\.github/|\./)\.github/actions/runner-select(?:@.+)?$')
-RUNNER_SELECT_OUTPUT = re.compile(
-    r'^\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.outputs\.(control|small|standard|large|xlarge|runner-2xlarge)\s*\}\}$'
-)
 TOKEN = re.compile(r"\s*(?:('(?:''|[^'])*')|(\&\&|\|\||==|!=|[!(),])|([A-Za-z_][\w-]*(?:\.(?:[\w-]+|\*))*)|(-?\d+(?:\.\d+)?(?:[eE][+-]?[0-9]+)?))")
 UNKNOWN = object()
+OTHER_REF = object()  # Any branch or tag except refs/heads/main.
 
 
 class WorkflowLoader(yaml.BaseLoader):
@@ -75,6 +76,8 @@ def equal_values(a, b):
     """
     if a is UNKNOWN or b is UNKNOWN or isinstance(a, JSONValue) or isinstance(b, JSONValue):
         return {False, True}
+    if OTHER_REF in (a, b):
+        return {False} if contract.MAIN in (a, b) else {False, True}
     if type(a) is type(b):
         return {(a.lower() if isinstance(a, str) else a) ==
                 (b.lower() if isinstance(b, str) else b)}
@@ -165,7 +168,7 @@ class Expression:
             if token == 'format' and arguments:
                 values = set()
                 for row in itertools.product(*arguments):
-                    if UNKNOWN in row or not isinstance(row[0], str):
+                    if UNKNOWN in row or OTHER_REF in row or not isinstance(row[0], str):
                         values.add(UNKNOWN)
                     else:
                         try:
@@ -185,7 +188,7 @@ class Expression:
             if token in ('contains', 'startsWith', 'endsWith') and len(arguments) == 2:
                 values = set()
                 for a, b in itertools.product(*arguments):
-                    if UNKNOWN in (a, b):
+                    if UNKNOWN in (a, b) or OTHER_REF in (a, b):
                         values.update((True, False))
                     elif isinstance(a, JSONValue) or isinstance(b, JSONValue):
                         decoded = json.loads(a.source) if isinstance(a, JSONValue) else a
@@ -248,7 +251,7 @@ def expression(text, context, *, condition=False, errors=None):
             errors.append(str(error))
         # Retain all literal build labels on an unsupported selector. A comment
         # cannot reach here because YAML has already decoded the scalar.
-        literals = set(re.findall(r'sylphx-linux-(?:' + SIZES + r')(?:-merge)?\b', text))
+        literals = set(re.findall(r'sylphx-linux-(?:control|' + SIZES + r')(?:-merge)?\b', text))
         return {UNKNOWN, *literals}
 
 
@@ -319,53 +322,6 @@ def runner_values(value, context, errors=None):
     return set()
 
 
-def _served_merge_for_org(org):
-    if org is None:
-        return MERGE_LABELS
-    low = org.strip().lower()
-    for name, labels in RUNNER_CONTRACT['orgs'].items():
-        if name.lower() == low:
-            return set(labels)
-    return set()
-
-
-def _runner_select_outputs(document, current):
-    """Statically resolve `needs.<job>.outputs.<key>` wired to `.github/actions/runner-select`."""
-    resolved = {}
-    jobs = document.get('jobs') or {}
-    visibilities = current.get('github.repository_visibility', {'private', 'public'})
-    for job_id, job in jobs.items():
-        if not isinstance(job, dict):
-            continue
-        select_step_ids = {
-            step.get('id')
-            for step in (job.get('steps') or [])
-            if isinstance(step, dict) and isinstance(step.get('id'), str)
-            and isinstance(step.get('uses'), str) and RUNNER_SELECT_USE.fullmatch(step['uses'].strip())
-            and ('@' not in step['uses'] or step['uses'].strip().endswith('@main'))
-        }
-        if not select_step_ids:
-            continue
-        for out_key, out_val in (job.get('outputs') or {}).items():
-            if not isinstance(out_val, str):
-                continue
-            match = RUNNER_SELECT_OUTPUT.fullmatch(out_val.strip())
-            if not match or match.group(1) not in select_step_ids:
-                continue
-            size = match.group(2).removeprefix("runner-")
-            labels = set()
-            for vis in visibilities:
-                if vis == 'public':
-                    labels.add('ubuntu-latest')
-                elif size == 'control':
-                    labels.add('sylphx-linux-control')
-                else:
-                    labels.add(f'sylphx-linux-{size}')
-            if labels:
-                resolved[f'needs.{job_id}.outputs.{out_key}'] = labels
-    return resolved
-
-
 def runner_evaluations(workflows, *, private=None, repository_present=True, only_events=None, org=None):
     """Evaluate each triggering event, inheriting it through local calls.
 
@@ -390,7 +346,7 @@ def runner_evaluations(workflows, *, private=None, repository_present=True, only
                'github.event.repository.private': ({private} if private is not None else {True, False}) if repository_present else {None},
                'github.repository_visibility': visibility,
                'github.repository_owner': {org or ''},
-               'github.ref': {'refs/heads/main', 'refs/heads/topic'},
+               'github.ref': {contract.MAIN, OTHER_REF},
                'github.ref_protected': {True, False}}
 
     def visit(name, inherited, ancestry):
@@ -403,7 +359,7 @@ def runner_evaluations(workflows, *, private=None, repository_present=True, only
             if isinstance(properties, dict):
                 value = properties.get('default', {'boolean': False, 'number': 0}.get(properties.get('type'), ''))
                 current.setdefault('inputs.' + key, expression(value, current))
-        current.update(_runner_select_outputs(document, current))
+        current.update(contract.runner_select_outputs(document, current))
         signature = (name, tuple(sorted((key, tuple(sorted((type(v).__name__, repr(v)) for v in values))) for key, values in current.items())))
         if signature in seen:
             return
@@ -424,23 +380,40 @@ def runner_evaluations(workflows, *, private=None, repository_present=True, only
                     continue
                 errors = []
                 values = runner_values(job['runs-on'], expanded, errors)
+                if any(isinstance(v, str) and v.strip().lower() == contract.CONTROL_MERGE for v in values):
+                    if not contract.control_allowed(expanded):
+                        errors.append(contract.CONTROL_MERGE + ' requires a served non-public owner and '
+                                      'merge_group or a protected refs/heads/main push or workflow_dispatch')
                 evaluations.append(RunnerEvaluation(name, marks.get(name, {}).get(job_id, 1),
                     job_id, next(iter(current['github.event_name'])), job['runs-on'],
                     frozenset(values), tuple(sorted(set(errors)))))
     for name, document in documents.items():
         for event in sorted(e for e in events(document) if isinstance(e, str) and e != 'workflow_call'):
             if event and (only_events is None or event in only_events):
-                visit(name, {**context, 'github.event_name': {event}}, set())
-    return evaluations
+                trigger = {**context, 'github.event_name': {event}}
+                if event in ('push', 'workflow_dispatch'):
+                    # Keep protection correlated with the ref through conditions,
+                    # planner outputs and calls. Do not accept a fallback reachable
+                    # on arbitrary pushes just because protected main is eligible.
+                    for ref, protected in itertools.product(context['github.ref'], context['github.ref_protected']):
+                        visit(name, {**trigger, 'github.ref': {ref}, 'github.ref_protected': {protected}}, set())
+                else:
+                    visit(name, trigger, set())
+    # The selector may itself be a list or map; compare the resolved routes.
+    return list({(e.file, e.job, e.event, e.values, e.errors): e for e in evaluations}.values())
 
 
 def merge_lane_findings(workflows, *, private=None, org=None, notes=None, evaluations=None,
                         check_all_events=False, canonical=False):
     """Check resolved labels. Workflow-lint enforces the canonical cut before fleet audit."""
     findings = {}
-    supported = _served_merge_for_org(org)
+    supported = contract.served_merge_for_org(org)
     for evaluated in runner_evaluations(workflows, private=private, org=org) if evaluations is None else evaluations:
         name, line, job_id, event, selector, values, errors = evaluated
+        violation = next((error for error in errors if error.startswith(contract.CONTROL_MERGE)), None)
+        if violation:
+            findings[(name, job_id, event)] = Finding(name, line, job_id, f'{event} runs-on: {violation}')
+            continue
         if event != 'merge_group' and not check_all_events:
             continue
         if UNKNOWN in values or not values or any(not isinstance(v, str) or not v for v in values):
