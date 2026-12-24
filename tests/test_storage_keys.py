@@ -60,13 +60,16 @@ class GitTest(unittest.TestCase):
             "deploy/lfs.yaml": "VCS_LFS_S3_ACCESS_KEY_ID\n",
             "deploy/backend.rs": "VCS_S3_SECRET_KEY\n",
             "deploy/job": "AWS_SECRET_ACCESS_KEY=redaction_marker\n",
+            "deploy/file": "VCS_S3_CREDENTIALS_FILE\n",
+            "deploy/voter": "FABRICD_S3_CREDENTIALS_FILE\n",
+            "deploy/platform": "SYLPHX_API_KEY\n",
             "deploy/registry": "registry.storage.s3.accesskey\n",
         })
         for name in ("infra", "sylphx-os", "sylphx-cell", "sylphx-fabric", "sylphx-vcs", "sylphx-data"):
             repo = "SylphxAI/" + name
             self.assertEqual([], sc.storage_keys.storage_errors(sc.Tree(self.repo, base), sc.Tree(self.repo, clean), repo))
             errors = sc.storage_keys.storage_errors(sc.Tree(self.repo, clean), sc.Tree(self.repo, head), repo)
-            self.assertEqual(6, len(errors))
+            self.assertEqual(9, len(errors))
             self.assertNotIn("redaction_marker", str(errors))
         self.assertEqual([], sc.storage_keys.storage_errors(sc.Tree(self.repo, clean), sc.Tree(self.repo, head), "other/infra"))
         rc, output = self.check(clean, head, "SylphxAI/infra")
