@@ -84,7 +84,7 @@ Once a pure domain module is protected by a Stage-B Lean 4 Differential Oracle, 
 - **Runner routing**:
   - Control/policy/verdict (`static-and-policy`, `ci-ok`): `sylphx-linux-control`
   - `push` to `main`: `sylphx-linux-large-main` (isolates trunk from PR contention)
-  - `merge_group`: canonical `sylphx-linux-large` (retired `-merge` aliases forbidden)
+  - `merge_group`: the shared workflow selects the same-size merge runner when [served for the caller organization](../../policy/merge-runner-labels.json), otherwise the ordinary pool. Callers must still use canonical sizes, never hard-code `-merge` labels.
   - Playwright / non-Rust / Gate 2 Lean checks: `sylphx-linux-standard`
   - `static-and-policy` gates every heavy build job (`needs: static-and-policy`).
 - **Coalesced `push` concurrency**: stable workflow-and-ref concurrency group (`${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}`) with `cancel-in-progress: ${{ github.event_name == 'pull_request' }}` so active trunk verification finishes while redundant queued pushes coalesce.

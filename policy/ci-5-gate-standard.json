@@ -498,6 +498,7 @@
     "control": "sylphx-linux-control",
     "main_push": "sylphx-linux-large-main",
     "merge_group": "sylphx-linux-large",
+    "merge_group_same_size_overrides": "policy/merge-runner-labels.json",
     "non_rust_or_playwright": "sylphx-linux-standard",
     "allowed_heavy_pools": [
       "sylphx-linux-standard",

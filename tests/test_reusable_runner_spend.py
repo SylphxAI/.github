@@ -1,4 +1,6 @@
 """Required CI refuses hosted reusable routes without affirmative visibility."""
+import itertools
+import json
 from pathlib import Path
 import sys
 import unittest
@@ -31,6 +33,33 @@ jobs:
 
 
 class ReusableRunnerSpend(unittest.TestCase):
+    def test_standard_ci_merge_routing_preserves_size_visibility_and_main(self):
+        import yaml
+        jobs = yaml.load(WORKFLOWS['standard-ci.yml'], Loader=yaml.BaseLoader)['jobs']
+        orgs = json.loads((ROOT / 'policy/merge-runner-labels.json').read_text())['orgs']
+        pools = json.loads((ROOT / 'policy/ci-5-gate-standard.json').read_text())['runner_routing']
+        cases = itertools.product((*orgs, 'unknown'), ('private', 'internal', 'public', None),
+                                  (*EVENTS, 'push-topic'), ('', *pools['allowed_heavy_pools']),
+                                  pools['allowed_e2e_pools'])
+        for owner, visibility, event, heavy, e2e in cases:
+            context = {
+                'github.repository_owner': {owner}, 'github.event.repository.visibility': {visibility},
+                'github.event_name': {'push' if event == 'push-topic' else event},
+                'github.ref': {'refs/heads/topic' if event == 'push-topic' else 'refs/heads/main'},
+                'inputs.heavy-pool': {heavy}, 'inputs.e2e-pool': {e2e},
+            }
+            heavy_label = ('sylphx-linux-standard' if heavy == 'sylphx-linux-standard' else
+                           'sylphx-linux-large-main' if event == 'push' else 'sylphx-linux-large')
+            labels = {'static-and-policy': pools['control'], 'gates-ok': pools['control'],
+                      'formal-proofs': 'sylphx-linux-standard', 'e2e-and-live-truth': e2e,
+                      'real-contracts': heavy_label, 'scale-and-chaos': heavy_label}
+            for name, label in labels.items():
+                if visibility == 'public':
+                    label = 'ubuntu-latest'
+                elif event == 'merge_group' and label + '-merge' in orgs.get(owner, []):
+                    label += '-merge'
+                self.assertEqual(expression(jobs[name]['runs-on'], context), {label}, (name, context))
+
     def test_entire_reusable_library_and_all_actions_match_spend_contract(self):
         # unittest discovery in Project control makes this a required CI check.
         self.assertEqual(library_findings(ROOT), [])
