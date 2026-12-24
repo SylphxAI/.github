@@ -30,7 +30,8 @@ from perf_gate import delivered, excludes_pre_merge, _strip_comment
 from expected_checks import DECLARATION, check_declaration
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts"))
-from merge_lane import WorkflowLoader, expression as eval_expr, merge_lane_findings, runner_evaluations
+from merge_lane import WorkflowLoader, expression, merge_lane_findings, runner_evaluations
+from trunk_verify import epiow_verify, unsafe_verify_push
 from audit_optimistic_merge import load_policy, exemption_for, waived_rows
 from workflow_ref_policy import ENTERPRISE_SOURCES, FULL_SHA, GITHUB_REF, valid_ref
 from artifact_retention import (
@@ -282,10 +283,10 @@ def _push_starts_on_main(push_node):
     )
 
 
-def scan_direct_trunk_concurrency(file, document, add):
+def scan_direct_trunk_concurrency(file, document, add, repository, text):
     stem = pathlib.PurePosixPath(file).stem
     wf_name = scalar(fields(document).get("name"))
-    if MUTATING_SHIP_LANE.search(stem) or MUTATING_SHIP_LANE.search(wf_name):
+    if not epiow_verify(repository, file) and (MUTATING_SHIP_LANE.search(stem) or MUTATING_SHIP_LANE.search(wf_name)):
         return
     if not (DIRECT_TRUNK_VERIFY_LANE.search(stem) or DIRECT_TRUNK_VERIFY_LANE.search(wf_name)):
         return
@@ -297,10 +298,7 @@ def scan_direct_trunk_concurrency(file, document, add):
     if not conc or "cancel-in-progress" not in conc:
         return
     cancel_node = conc["cancel-in-progress"]
-    cancel_raw = scalar(cancel_node).strip()
-    # R3: pending pushes can coalesce, but active main verification must finish.
-    ctx = {"github.event_name": {"push"}, "github.ref": {"refs/heads/main"}, "github.ref_name": {"main"}}
-    if cancel_raw.lower() == "true" or eval_expr(cancel_raw, ctx) == {True}:
+    if unsafe_verify_push(repository, file, text, scalar(cancel_node), expression):
         add(
             cancel_node,
             "trunk push workflow cancels active main verification; set cancel-in-progress: false "
@@ -365,7 +363,7 @@ def _is_blocking_runner_finding(problem):
     return "runs-on selects retired build runner aliases" not in problem
 
 
-def scan_workflow(file, text, evaluations=None, *, artifact_ci_caller=False):
+def scan_workflow(file, text, evaluations=None, *, artifact_ci_caller=False, repository=""):
     document = yaml.compose(text, Loader=WorkflowLoader)
     jobs = fields(fields(document).get("jobs"))
     required = required_jobs(jobs)
@@ -380,7 +378,7 @@ def scan_workflow(file, text, evaluations=None, *, artifact_ci_caller=False):
     def add(node, problem, *, blocking=False):
         findings.append(Finding(file, node.start_mark.line + 1, problem, blocking))
 
-    scan_direct_trunk_concurrency(file, document, add)
+    scan_direct_trunk_concurrency(file, document, add, repository, text)
     scan_concurrency_group(fields(document).get("concurrency"), "workflow", add)
 
     for name, node in jobs.items():
@@ -721,7 +719,7 @@ def scan_dir(root, rules="all"):
     evaluations = runner_evaluations(workflows, private=private, org=org)
     for name, text in workflows.items():
         findings.extend(scan_workflow('.github/workflows/' + name, text, evaluations,
-                                      artifact_ci_caller=name in artifact_ci))
+                                      artifact_ci_caller=name in artifact_ci, repository=repository))
     for rel, text in actions.items():
         findings.extend(Finding(rel, line, problem, True)
                         for line, problem in artifact_retention_action_problems(text))

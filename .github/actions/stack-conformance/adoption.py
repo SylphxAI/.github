@@ -93,9 +93,7 @@ def architecture_rules(source):
 
 def source_profile(tree):
     """Reviewable capability evidence from immutable git blobs, without execution."""
-    sources = {}
-    paths = set(tree.paths())
-
+    sources, paths = {}, set(tree.paths())
     def bind(path, parse=None, *, required=None):
         value = tree.read(path)
         if value is None and (required or path in paths):
@@ -142,6 +140,8 @@ def source_profile(tree):
                 bind(path, ast.parse, required="runner spend checker missing")
             bind("policy/runner-spend-pins.txt", required="runner spend pins missing")
         if PREFIX + "orphan_workspace.py" in paths: bind(PREFIX + "orphan_workspace.py", ast.parse)
+        if '_load_script("trunk_verify"' in line_sources["delivery_ratchets"]:
+            bind("scripts/trunk_verify.py", ast.parse, required="trunk verification policy missing")
         evaluator = bind("scripts/merge_lane.py", ast.parse, required="delivery workflow evaluator missing")
         if "runner_contract.py" in evaluator:
             bind("scripts/runner_contract.py", ast.parse, required="runner contract missing")
