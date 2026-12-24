@@ -130,10 +130,8 @@ def source_profile(tree):
             bind(path, parse, required="source-relocation checker dependency missing")
     if "staged_retirement" in stack:
         bind(PREFIX + "staged_retirement.py", ast.parse, required="staged-retirement checker dependency missing")
-    line_sources = {}
-    for name in ("deployment_ratchets", "ssr_flash"):
-        if name in architecture or name in stack:
-            line_sources[name] = bind(PREFIX + name + ".py", ast.parse, required="line ratchet checker dependency missing")
+    line_sources = {name: bind(PREFIX + name + ".py", ast.parse, required="line ratchet checker dependency missing")
+                    for name in ("deployment_ratchets", "ssr_flash") if name in architecture or name in stack}
     for name in ("web_ratchets", "platform_ratchets", "storage_keys"):
         if name in stack:
             missing = name + " checker dependency missing"
@@ -141,20 +139,23 @@ def source_profile(tree):
             line_sources[name] = bind(PREFIX + name + ".py", ast.parse, required=missing)
     if "delivery_ratchets" in stack:
         line_sources["delivery_ratchets"] = bind(PREFIX + "delivery_ratchets.py", ast.parse, required="delivery ratchet source missing")
+        if '_load_sibling("runner_spend")' in line_sources["delivery_ratchets"]:
+            for path in (PREFIX + "runner_spend.py", "scripts/private_runner_spend.py", "scripts/reusable_runner_spend.py"):
+                bind(path, ast.parse, required="runner spend checker missing")
+            bind("policy/runner-spend-pins.txt", required="runner spend pins missing")
         if PREFIX + "orphan_workspace.py" in paths: bind(PREFIX + "orphan_workspace.py", ast.parse)
         bind("scripts/merge_lane.py", ast.parse, required="delivery workflow evaluator missing")
         bind("policy/merge-runner-labels.json", json.loads, required="delivery runner policy missing")
     if "platform_ratchets" in line_sources:
         bind("policy/architecture-repositories.json", json.loads, required="product scope catalog missing")
         bind(portable_path, ast.parse, required="project portability checker source missing")
-    if texts["stack_conformance.py"] is None or "stack_conformance.py" not in (texts["action.yml"] or ""):
+    if texts["stack_conformance.py"] is None or "stack_conformance.py" not in action:
         raise ValueError("unrecognized stack checker entrypoint")
-    module = ast.parse(texts["stack_conformance.py"])
-    check = next(node for node in module.body if isinstance(node, ast.FunctionDef) and node.name == "cmd_check")
+    check = next(n for n in ast.parse(stack).body if isinstance(n, ast.FunctionDef) and n.name == "cmd_check")
     calls = {(node.func.value.id, node.func.attr) for node in ast.walk(check)
              if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
              and isinstance(node.func.value, ast.Name)}
-    rules = set()
+    rules = {"private-runner-spend"} if PREFIX + "runner_spend.py" in sources else set()
     if ("architecture", "evaluate") in calls:
         if texts["architecture.py"] is None:
             raise ValueError("architecture checker source missing")
@@ -173,11 +174,10 @@ def source_profile(tree):
         if force_path not in sources:
             raise ValueError("force-push checker source missing")
         rules.add("force-push")
-    if any(isinstance(node, ast.keyword) and node.arg == "allow_convergence_seed"
-           for node in ast.walk(check)):
+    if any(isinstance(n, ast.keyword) and n.arg == "allow_convergence_seed" for n in ast.walk(check)):
         rules.add(STACK_CONVERGENCE_RULE)
-    if any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-           and node.func.id == "new_line_findings" for node in ast.walk(check)):
+    functions = {n.func.id for n in ast.walk(check) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+    if "new_line_findings" in functions:
         for name, declarations in (("web_ratchets", {"CACHE_RULE", "CONVERSION_RULE"}),
                                     ("deployment_ratchets", {"CRONJOB_BOUNDS_RULE", "OPT_OUT_TTL_RULE"}),
                                     ("platform_ratchets", {"APP_RULE", "ENGINE_RULE", "CRATON_RULE", "CONTAMINATION_RULE",

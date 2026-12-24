@@ -94,6 +94,36 @@ class StackConformanceActionTest(unittest.TestCase):
         result, report = self.run_action("merge_group", pr_base=self.head, mq_base=self.base)
         self.assert_result(result, report, status=0, base=self.base)
 
+    def test_runner_spend_uses_committed_workflows_in_sparse_checkout(self):
+        workflow = self.repo / ".github/workflows/ci.yml"
+        workflow.parent.mkdir(parents=True)
+        workflow.write_text("on: workflow_dispatch\njobs:\n  build:\n    runs-on: sylphx-linux-control\n")
+        base = self.commit()
+        for selector in ("ubuntu-latest", "${{ vars.RUNNER }}"):
+            workflow.write_text("on: workflow_dispatch\njobs:\n  build:\n    runs-on: " + selector + "\n")
+            self.head = self.commit()
+            self.git("sparse-checkout", "set", "src")
+            self.assertFalse(workflow.exists())
+            for visibility in ("private", "internal", "", "public"):
+                with self.subTest(selector=selector, visibility=visibility):
+                    result, report = self.run_action("merge_group", mq_base=base, repository="Cubeage/game",
+                                                     visibility=visibility)
+                    self.assert_result(result, report, status=int(visibility != "public"), base=base)
+                    rules = [r["rule"] for r in report["new_line_ratchets"]]
+                    self.assertEqual(rules, [] if visibility == "public" else ["private-runner-spend"])
+            self.git("sparse-checkout", "disable")
+
+    def test_workflow_check_does_not_import_from_consumer(self):
+        workflow = self.repo / ".github/workflows/ci.yml"
+        workflow.parent.mkdir(parents=True)
+        workflow.write_text("on: push\njobs:\n  build:\n    runs-on: sylphx-linux-control\n")
+        for module in ("yaml", "private_runner_spend"):
+            (self.repo / f"{module}.py").write_text("from pathlib import Path\nPath('imported').touch()\n")
+        self.head = self.commit()
+        result, report = self.run_action("pull_request", pr_base=self.base, repository="SylphxAI/example")
+        self.assert_result(result, report, status=0, base=self.base)
+        self.assertFalse((self.repo / "imported").exists())
+
     def test_standalone_events_audit_the_full_head(self):
         for event in ("push", "workflow_dispatch", "schedule"):
             with self.subTest(event=event):
