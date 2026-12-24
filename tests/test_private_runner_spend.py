@@ -1,0 +1,60 @@
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+import private_runner_spend as policy
+
+
+def errors(job, **others):
+    return list(policy.findings({'ci.yml': yaml.safe_dump({'jobs': {'build': job, **others}})}))
+
+
+@pytest.mark.parametrize('selector', ['ubuntu-latest', 'windows-2025', 'macos-15', 'xcode-27',
+                                      ['ubuntu-24.04'], {'group': 'GitHub Actions', 'labels': 'ubuntu-latest'},
+                                      '${{ vars.RUNNER }}', '${{ inputs.runner || \'sylphx-linux-standard\' }}',
+                                      "${{ github.event.repository.private == false && 'ubuntu-latest' || 'sylphx-linux-large' }}",
+                                      "${{ fromJSON('\"ubuntu-latest\"') }}", "${{ format('ubuntu-{0}', 'latest') }}"])
+def test_private_rejects_even_conditional_hosted_capacity(selector):
+    assert errors({'runs-on': selector, 'if': 'false'})
+
+
+def test_shared_visibility_and_missing_payload():
+    job = yaml.load((ROOT / '.github/workflows/private-runner-spend.yml').read_text(), Loader=policy.Loader)['jobs']['verify']
+    assert not errors(job)
+    assert policy.expression(job['runs-on'], {'github.event.repository.visibility': {'public'}}) == {'ubuntu-latest'}
+    assert not errors({'runs-on': ['self-hosted', 'macos', 'standard']})
+    assert not errors({'runs-on': {'group': '${{ vars.GROUP }}', 'labels': ['self-hosted', '${{ vars.LABEL }}']}})
+
+
+def test_plan_output_and_matrix_must_be_proven():
+    step = {'id': 'r', 'uses': 'SylphxAI/.github/.github/actions/runner-select@main'}
+    plan = {'runs-on': 'sylphx-linux-control', 'outputs': {'runner': '${{ steps.r.outputs.standard }}'}, 'steps': [step]}
+    rows = [{'runner': '["self-hosted", "windows"]'}, {'runner': '${{ toJSON(needs.plan.outputs.runner) }}'}]
+    job = {'runs-on': '${{ fromJSON(matrix.runner) }}', 'strategy': {'matrix': {'include': rows}}}
+    assert not errors(job, plan=plan)
+    rows.append({'runner': '["macos-latest"]'})
+    assert errors(job, plan=plan)
+    rows.pop()
+    step['with'] = {'repository-visibility': 'public'}
+    assert errors(job, plan=plan)
+
+
+def test_calls_cannot_hide_hosted_jobs():
+    assert errors({'uses': 'third-party/library/.github/workflows/build.yml@' + 'a' * 40})
+    assert errors({'uses': './.github/workflows/missing.yml'})
+    assert errors({'uses': './.github/workflows/ci.yml', 'with': {'runs-on': 'macos-latest'}})
+    assert not errors({'uses': 'SylphxAI/.github/.github/workflows/changes.yml@main', 'with': {'runner': 'ubuntu-latest'}})
+
+
+def test_shadowed_jobs_and_symlinks_are_not_ignored(tmp_path):
+    with pytest.raises(ValueError):
+        list(policy.findings({'ci.yml': 'jobs: {}\nJobs: {}'}))
+    workflows = tmp_path / '.github/workflows'
+    workflows.mkdir(parents=True)
+    (workflows / 'ci.yaml').symlink_to(tmp_path / 'outside')
+    with pytest.raises(ValueError):
+        policy.read_tree(tmp_path)
