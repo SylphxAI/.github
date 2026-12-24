@@ -164,9 +164,13 @@ sys.stderr.write(os.environ.get('DOCKER_STDERR', ''))
 if os.environ.get('DOCKER_SIGNAL'):
     os.kill(os.getpid(), int(os.environ['DOCKER_SIGNAL']))
 if os.environ.get('DOCKER_WAIT'):
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(29))
+    # Queue SIGTERM before announcing readiness. Never hold the wrapper's
+    # pipes open indefinitely if forwarding fails and the test kills it.
+    signals = {signal.SIGTERM}
+    signal.pthread_sigmask(signal.SIG_BLOCK, signals)
     open(os.environ['DOCKER_WAIT'], 'w').write('ready')
-    signal.pause()
+    if signal.sigtimedwait(signals, 7) is not None:
+        sys.exit(29)
 sys.exit(int(os.environ.get('DOCKER_STATUS', '37')))
 """)
         self.fake.chmod(0o755)

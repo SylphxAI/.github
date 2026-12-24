@@ -51,6 +51,7 @@ class StackConformanceActionTest(unittest.TestCase):
                 "merge_group": {"base_sha": mq_base},
                 "repository": {"visibility": visibility},
                 "before": self.base,
+                "inputs": {"code-base": ""},
             }},
         }
 
@@ -71,11 +72,23 @@ class StackConformanceActionTest(unittest.TestCase):
             [step["shell"], "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
             cwd=repo or self.repo, env=env, capture_output=True, text=True, check=False,
         )
-        return result, json.loads((self.root / "stack-conformance-report.json").read_text())
+        report = self.root / "stack-conformance-report.json"
+        return result, json.loads(report.read_text()) if report.exists() else None
 
     def assert_result(self, result, report, *, status, base):
         self.assertEqual(result.returncode, status, result.stdout + result.stderr)
         self.assertEqual(report["base_commit"], base)
+
+    def test_portfolio_uses_event_base_and_checked_tree_even_with_caller_overrides(self):
+        (self.repo / "sylphx.toml").write_text('[env.VISZY_PROVIDER_GUARD]\nmodel = "meta/muse-ember-latest"\n')
+        self.head = self.commit()
+        for event, repo in (("pull_request", "SylphxAI/viszy.ai"), ("merge_group", "EpiowAI/epiow-minutes")):
+            with self.subTest(event=event):
+                result, _ = self.run_action(event, repository=repo, pr_base=self.base, mq_base=self.base,
+                                            base=self.head, head=self.base)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("sylphx.toml:1: storefront-switch", result.stdout)
+                self.assertIn("sylphx.toml:2: vendor-model", result.stdout)
 
     def test_explicit_base_wins(self):
         for event in ("pull_request", "pull_request_target", "merge_group", "push"):

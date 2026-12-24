@@ -302,6 +302,28 @@ Use a published commit when updating a pin. The shared source repository
 itself may keep its own `@main` references. Contribution metadata permission
 errors are still enforced by the contribution policy at runtime.
 
+## Portfolio capability slots (DEC-1252/1310)
+
+Tachyn, Luzzy, AnyAgents, Vozzy, Viszy, Growth and Epiow Minutes use Gateway
+capability slots resolved in the Control Plane, **not** the alias exception below.
+The stack action checks the committed PR or merge-group tree against its event
+base independently of caller range and baseline inputs. No new vendor model
+literals (including Muse and `-latest`) or `*_PROVIDER_GUARD` / `*_KILL_SWITCH`
+flags in product source, deployment config (`sylphx.toml`, env, Dockerfiles,
+YAML), workflows or SQL. Tests and fixtures are excluded. The budget is the
+previous count of each exact token at that path. Removing a use retires it;
+adding a copy or changing provider cannot spend another token's budget.
+This is a lexical check, not detection of computed or encoded names.
+
+From the shared repository, audit any product Git checkout without a baseline:
+
+```sh
+python3 -P .github/actions/stack-conformance/portfolio_models.py --root /path/to/app --full --head HEAD
+```
+
+Exit 1 lists debt by path, line and rule. Use `--base <commit>` instead of
+`--full` to reproduce the mandatory ratchet. Neither reads uncommitted changes.
+
 ## Model versions in product source
 
 Product code uses the organization's runtime default (omit the model id), or a
