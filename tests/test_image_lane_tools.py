@@ -201,32 +201,6 @@ class PullProbeWorkflowTests(unittest.TestCase):
         self.assert_route(*defaults, {"preflight", "publish"})
         self.assertEqual(self.jobs["publish"]["needs"], "preflight")
 
-    def test_image_jobs_reserve_merge_pool_for_nonpublic_merge_groups(self):
-        for requested, build in (
-                ("sylphx-linux-standard-merge", "sylphx-linux-standard"),
-                ("sylphx-linux-xlarge-merge", "sylphx-linux-standard"),
-                ("sylphx-linux-merge", "sylphx-linux-standard"),
-                ("sylphx-linux-small", "sylphx-linux-small"),
-                ("sylphx-linux-control", "sylphx-linux-small"),
-                ("sylphx-linux-standard", "sylphx-linux-standard"),
-                ("sylphx-linux-large", "sylphx-linux-large"),
-                ("sylphx-linux-large-main", "sylphx-linux-large"),
-                ("sylphx-linux-xlarge", "sylphx-linux-xlarge"),
-                ("sylphx-linux-2xlarge", "sylphx-linux-xlarge"),
-                ("ubuntu-latest", "sylphx-linux-standard")):
-            for event, visibility, merge in (("push", "private", False),
-                                             ("merge_group", "public", False),
-                                             ("merge_group", "private", True),
-                                             ("merge_group", "internal", True),
-                                             ("merge_group", None, True)):
-                with self.subTest(requested=requested, event=event, visibility=visibility):
-                    values = {"inputs.runner-class": {requested}, "github.event_name": {event},
-                              "github.event.repository.visibility": {visibility}}
-                    for job, ordinary in (("preflight", "sylphx-linux-small"),
-                                          ("publish", build), ("pull-probe", build)):
-                        self.assertEqual(expression(self.jobs[job]["runs-on"], values),
-                                         {"sylphx-linux-merge" if merge else ordinary}, job)
-
     def run_step(self, step, root, image=IMAGE, digest=DIGEST, tool_sha=SOURCE, **extra):
         # Run the actual YAML shell program, without caller credentials or a network.
         env = {"PATH": os.environ["PATH"], "IMAGE": image, "DIGEST": digest,

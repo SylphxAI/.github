@@ -1,6 +1,7 @@
 """Executable counterexamples for the one shared R8 implementation."""
 from pathlib import Path
 import sys
+import yaml
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,6 +18,33 @@ def workflow(runner=P, condition='', trigger='[pull_request, merge_group]'):
 
 
 class MergeLane(unittest.TestCase):
+    def test_image_jobs_reserve_merge_pool_for_nonpublic_merge_groups(self):
+        jobs = yaml.safe_load((ROOT / ".github/workflows/image-lane.yml").read_text())["jobs"]
+        for requested, build in (
+                ("sylphx-linux-standard-merge", "sylphx-linux-standard"),
+                ("sylphx-linux-xlarge-merge", "sylphx-linux-standard"),
+                ("sylphx-linux-merge", "sylphx-linux-standard"),
+                ("sylphx-linux-small", "sylphx-linux-small"),
+                ("sylphx-linux-control", "sylphx-linux-small"),
+                ("sylphx-linux-standard", "sylphx-linux-standard"),
+                ("sylphx-linux-large", "sylphx-linux-large"),
+                ("sylphx-linux-large-main", "sylphx-linux-large"),
+                ("sylphx-linux-xlarge", "sylphx-linux-xlarge"),
+                ("sylphx-linux-2xlarge", "sylphx-linux-xlarge"),
+                ("ubuntu-latest", "sylphx-linux-standard")):
+            for event, visibility, merge in (("push", "private", False),
+                                             ("merge_group", "public", False),
+                                             ("merge_group", "private", True),
+                                             ("merge_group", "internal", True),
+                                             ("merge_group", None, True)):
+                with self.subTest(requested=requested, event=event, visibility=visibility):
+                    values = {"inputs.runner-class": {requested}, "github.event_name": {event},
+                              "github.event.repository.visibility": {visibility}}
+                    for job, ordinary in (("preflight", "sylphx-linux-small"),
+                                          ("publish", build), ("pull-probe", build)):
+                        self.assertEqual(expression(jobs[job]["runs-on"], values),
+                                         {"sylphx-linux-merge" if merge else ordinary}, job)
+
     def test_all_shared_sizes_and_yaml_forms(self):
         for size in ('small', 'standard', 'large', 'xlarge'):
             pool = 'sylphx-linux-' + size

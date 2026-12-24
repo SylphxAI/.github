@@ -72,7 +72,7 @@ permissions:
 
 jobs:
   plan:
-    runs-on: sylphx-linux-control
+    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}
     timeout-minutes: 10
     outputs:
       base: ${{ steps.range.outputs.base }}
@@ -178,7 +178,7 @@ jobs:
   ci-ok:
     if: always() && !cancelled()
     needs: [plan, lint, test, migration-guard, stack, suite]
-    runs-on: sylphx-linux-control
+    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}
     timeout-minutes: 5
     steps:
       - uses: SylphxAI/.github/.github/actions/needs-pass@main
@@ -225,7 +225,7 @@ permissions:
 
 jobs:
   plan:
-    runs-on: sylphx-linux-control
+    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}
     timeout-minutes: 10
     outputs:
       base: ${{ steps.range.outputs.base }}
@@ -282,7 +282,7 @@ jobs:
     name: verified
     if: always() && !cancelled()
     needs: [plan, integration, e2e]
-    runs-on: sylphx-linux-control
+    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}
     timeout-minutes: 5
     steps:
       - uses: SylphxAI/.github/.github/actions/needs-pass@main
@@ -325,7 +325,7 @@ def conformant(org: str = "SylphxAI", name: str = "tool", branch: str = "main", 
     gate = starter("optimistic-gate.yml").replace("jobs:\n", f"""jobs:
   main-state:
     if: github.event_name == 'merge_group'
-    runs-on: sylphx-linux-standard
+    runs-on: sylphx-linux-merge
     steps:
       - uses: SylphxAI/.github/.github/actions/main-red-gate@{FLOOR}
 
@@ -577,7 +577,7 @@ class RowFailureTest(unittest.TestCase):
         facts["all_workflows"].update({
             "pr.yml": "on: [pull_request]\njobs:\n  a:\n    runs-on: sylphx-linux-standard\n",
             "push.yml": "# optimistic-merge: advisory\non:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: sylphx-linux-standard\n",
-            "ctl.yml": "on:\n  merge_group:\njobs:\n  ci-ok:\n    runs-on: sylphx-linux-control\n",
+            "ctl.yml": "on:\n  merge_group:\njobs:\n  ci-ok:\n    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}\n",
             "prjob.yml": "on:\n  pull_request:\n  merge_group:\njobs:\n  lint:\n"
                          "    if: github.event_name == 'pull_request'\n    runs-on: sylphx-linux-standard\n",
             "matrix.yml": "on:\n  merge_group:\njobs:\n  m:\n    runs-on: ${{ matrix.runner }}\n",
@@ -593,10 +593,10 @@ class RowFailureTest(unittest.TestCase):
 
     def test_r8_block_list_runs_on(self) -> None:
         facts = conformant('Cubeage', 'test')
-        wf = "on: merge_group\njobs:\n  a:\n    runs-on:\n      - self-hosted\n      - sylphx-linux-xlarge\n"
+        wf = "on: merge_group\njobs:\n  a:\n    runs-on:\n      - self-hosted\n      - sylphx-linux-merge\n"
         facts["all_workflows"]["lst.yml"] = wf
         self.assertEqual(run_rows(facts)["R8"]["status"], "PASS")
-        facts["all_workflows"]["lst.yml"] = wf.replace("xlarge", "xlarge-merge")
+        facts["all_workflows"]["lst.yml"] = wf.replace("linux-merge", "linux-xlarge-merge")
         row = run_rows(facts)["R8"]
         self.assertEqual(row["status"], "FAIL")
         self.assertIn("lst.yml (a)", row["detail"])
@@ -757,7 +757,7 @@ class RowFailureTest(unittest.TestCase):
         facts["all_workflows"]["extra.yml"] = "on: merge_group\njobs:\n  extra:\n    runs-on: x\n"
         direct = "needs: [main-state, plan, lint, test, migration-guard, stack, suite]"
         ci = facts["files"]["ci.yml"].replace(direct, "needs: source-verdict")
-        ci += ("\n  source-verdict:\n    runs-on: sylphx-linux-control\n    "
+        ci += ("\n  source-verdict:\n    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}\n    "
                + direct.replace("suite]", "suite, extra]")
                + "\n  extra:\n    uses: ./.github/workflows/extra.yml\n")
         facts["files"]["ci.yml"] = ci
