@@ -28,7 +28,7 @@ jobs:
          github.event.check_run.conclusion == 'success' &&
          startsWith(github.event.check_run.name, 'sylphx/deploy (') &&
          contains(github.event.check_run.name, '/Production · ')))
-    runs-on: sylphx-linux-control
+    runs-on: ${{ github.event_name == 'merge_group' && github.event.repository.visibility != 'public' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}
     timeout-minutes: 6
     permissions:
       contents: read

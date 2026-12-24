@@ -24,7 +24,7 @@ GOOD_MC = (
     "jobs:\n"
     "  production:\n"
     "    if: github.ref == 'refs/heads/main'\n"
-    "    runs-on: sylphx-linux-control\n"
+    "    runs-on: sylphx-linux-small\n"
     "    timeout-minutes: 10\n"
     "    env:\n"
     "      ACCESS_NAME: demo-money-catalogue-production\n"
@@ -165,10 +165,10 @@ class MoneyCatalogueWorkflowTests(unittest.TestCase):
             ("job_coe_true", GOOD_MC.replace("    timeout-minutes: 10", "    continue-on-error: true\n    timeout-minutes: 10"), "must not set continue-on-error"),
             ("job_coe_no", GOOD_MC.replace("    timeout-minutes: 10", "    continue-on-error: no\n    timeout-minutes: 10"), "must not set continue-on-error"),
             ("step_coe_off", GOOD_MC.replace("      - run: bash", "      - continue-on-error: off\n        run: bash"), "step #2 must not set continue-on-error"),
-            ("retired_merge", GOOD_MC.replace("sylphx-linux-control", "sylphx-linux-merge"), "retired '-merge' alias"),
+            ("retired_merge", GOOD_MC.replace("sylphx-linux-small", "sylphx-linux-merge"), "retired '-merge' alias"),
             ("dup_key", GOOD_MC + "  production:\n    steps:\n      - run: echo dup\n", "Duplicate YAML mapping key"),
-            ("yaml_anchor_alias", GOOD_MC.replace("  production:", "  base: &b\n    runs-on: sylphx-linux-control\n  production:"), "YAML anchors are forbidden"),
-            ("yaml_merge_key", GOOD_MC.replace("    runs-on: sylphx-linux-control", "    <<: {}\n    runs-on: sylphx-linux-control"), "YAML merge key"),
+            ("yaml_anchor_alias", GOOD_MC.replace("  production:", "  base: &b\n    runs-on: sylphx-linux-small\n  production:"), "YAML anchors are forbidden"),
+            ("yaml_merge_key", GOOD_MC.replace("    runs-on: sylphx-linux-small", "    <<: {}\n    runs-on: sylphx-linux-small"), "YAML merge key"),
             ("no_oidc_on_apply", GOOD_MC.replace("  id-token: write\n", ""), "must hold id-token: write"),
         )
         for label, body, expect in cases:

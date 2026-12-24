@@ -34,7 +34,7 @@ def bindings(job, refusal):
         return None
     if refusal and 'needs' in job:
         return None
-    if job.get('runs-on') not in ('ubuntu-latest', 'sylphx-linux-control') or not valid_steps(job.get('steps')):
+    if job.get('runs-on') not in ('ubuntu-latest', 'sylphx-linux-small') or not valid_steps(job.get('steps')):
         return None
     strategy = job.get('strategy')
     if not isinstance(strategy, dict) or set(strategy) != {'fail-fast', 'matrix'} or strategy['fail-fast'] is not False:

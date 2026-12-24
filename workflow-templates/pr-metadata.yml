@@ -26,7 +26,7 @@ jobs:
       contents: read
       pull-requests: read
       actions: write
-    runs-on: sylphx-linux-control
+    runs-on: ${{ github.event_name == 'merge_group' && github.event.repository.visibility != 'public' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}
     timeout-minutes: 5
     steps:
       # Only changes.base dispatches code; title/body edits make no write.

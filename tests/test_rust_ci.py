@@ -5,7 +5,6 @@ shell bodies, one organization-wide cache namespace, and a cache report."""
 from __future__ import annotations
 
 import itertools
-import json
 import os
 import pathlib
 import re
@@ -81,42 +80,35 @@ class RustCiWorkflow(unittest.TestCase):
 
     def test_hosted_override_is_explicit_public_and_standard_only(self) -> None:
         runs_on = job()["runs-on"]
-        self.assertIn("sylphx-linux-{0}", runs_on)
-        self.assertIn("inputs.runner-class == 'xlarge' && 'xlarge'", runs_on)
-        self.assertIn("inputs.runner-class == 'large-main' && 'large-main'", runs_on)
+        self.assertNotIn("github.repository_owner", runs_on)
+        self.assertNotIn("github.ref", runs_on)
         self.assertIn("github.event.repository.visibility == 'public' && inputs.runs-on == 'ubuntu-latest' && 'ubuntu-latest'", runs_on)
         spec = yaml.safe_load(self.text)[True]["workflow_call"]["inputs"]
         self.assertEqual(spec["runs-on"]["default"], "")
         self.assertNotRegex(self.text, r"(macos|windows)-(latest|\d)")
 
-    def test_runner_anchor_matches_served_merge_and_protected_main_capacity(self) -> None:
-        orgs = json.loads((ROOT / "policy/merge-runner-labels.json").read_text())["orgs"]
-        main_orgs = {"SylphxAI", "EpiowAI", "OzyrixLtd", "Cubeage"}
-        sizes = ("small", "standard", "large", "large-main", "xlarge", "2xlarge")
-        events = ("merge_group", "pull_request", "push", "workflow_dispatch", "release")
-        selector = job()["runs-on"]
+    def test_runner_anchor_is_event_first_before_size(self) -> None:
+        sizes = {"control": "small", "small": "small", "standard": "standard",
+                 "large": "large", "large-main": "large", "xlarge": "xlarge",
+                 "2xlarge": "xlarge", "merge": "standard", "large-merge": "standard"}
+        jobs = yaml.safe_load(self.text)["jobs"]
+        selector = jobs["rust"]["runs-on"]
+        for name in ("partition", "doctests"):
+            self.assertEqual(jobs[name]["runs-on"], selector)
         cases = itertools.product(
-            (*orgs, "unknown"), sizes, events,
-            ("private", "internal", "public"), ("", "ubuntu-latest"),
-            ("refs/heads/main", "refs/heads/topic"), (True, False),
+            sizes, ("merge_group", "pull_request", "push", "workflow_dispatch", "release"),
+            ("private", "internal", "public", None), ("", "ubuntu-latest", "sylphx-linux-merge"),
         )
-        for owner, size, event, visibility, override, ref, protected in cases:
-            with self.subTest(owner=owner, size=size, event=event, visibility=visibility,
-                              override=override, ref=ref, protected=protected):
-                label = f"sylphx-linux-{size}"
-                if visibility == "public":
-                    label = override or label
-                elif event == "merge_group" and label + "-merge" in orgs.get(owner, []):
-                    label += "-merge"
-                elif (event in ("push", "workflow_dispatch")
-                      and ref == "refs/heads/main" and protected
-                      and size == "large" and owner in main_orgs):
-                    label = "sylphx-linux-large-main"
+        for size, event, visibility, override in cases:
+            with self.subTest(size=size, event=event, visibility=visibility, override=override):
+                label = f"sylphx-linux-{sizes[size]}"
+                if visibility == "public" and override == "ubuntu-latest":
+                    label = override
+                elif visibility != "public" and event == "merge_group":
+                    label = "sylphx-linux-merge"
                 errors = []
                 actual = expression(selector, {
-                    "github.repository_owner": {owner}, "github.event_name": {event},
-                    "github.event.repository.visibility": {visibility},
-                    "github.ref": {ref}, "github.ref_protected": {protected},
+                    "github.event_name": {event}, "github.event.repository.visibility": {visibility},
                     "inputs.runs-on": {override}, "inputs.runner-class": {size},
                 }, errors=errors)
                 self.assertEqual(errors, [])
@@ -200,7 +192,7 @@ class RustCiWorkflow(unittest.TestCase):
     def test_never_uses_the_platform_key_or_a_ref_scoped_key(self) -> None:
         declaration = job()
         runs_on = declaration.pop('runs-on')
-        self.assertIn("github.ref == 'refs/heads/main' && github.ref_protected == true", runs_on)
+        self.assertNotIn("github.ref", runs_on)
         for banned in ("RGW_S3", "ci-sccache", "AWS_ACCESS_KEY_ID", "github.head_ref", "github.sha", "run_id"):
             self.assertNotIn(banned, runs_on)
         checkout = next(s for s in declaration['steps'] if s.get('name') == 'Checkout')
@@ -359,7 +351,11 @@ class Template(unittest.TestCase):
     def test_reaches_only_sylphx_runner_labels(self) -> None:
         jobs = yaml.safe_load(TEMPLATE.read_text())["jobs"]
         self.assertNotRegex(TEMPLATE.read_text(), r"(ubuntu|macos|windows)-(latest|\d)")
-        self.assertTrue(jobs["ci-ok"]["runs-on"].startswith("sylphx-"))
+        for event in ("pull_request", "merge_group", "push", "workflow_dispatch"):
+            label = "sylphx-linux-merge" if event == "merge_group" else "sylphx-linux-small"
+            self.assertEqual(expression(jobs["ci-ok"]["runs-on"], {
+                "github.event_name": {event}, "github.event.repository.visibility": {"private"},
+            }), {label})
 
     def test_main_push_warms_the_cache(self) -> None:
         on = yaml.safe_load(TEMPLATE.read_text())[True]
@@ -374,7 +370,7 @@ class Template(unittest.TestCase):
     def test_calls_the_reusable_workflow(self) -> None:
         jobs = yaml.safe_load(TEMPLATE.read_text())["jobs"]
         self.assertTrue(jobs["rust"]["uses"].startswith("SylphxAI/.github/.github/workflows/rust-ci.yml@"))
-        self.assertEqual(jobs["ci-ok"]["runs-on"], "sylphx-linux-control")
+        self.assertEqual(jobs["ci-ok"]["needs"], ["rust"])
 
 
 if __name__ == "__main__":

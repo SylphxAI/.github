@@ -2,7 +2,7 @@
 """Pre-merge `sylphx migrate lint` runner driven directly from `sylphx.toml`.
 
 Guarantees 1:1 parity between pre-merge CI and Release v2 deploy migrators with
-zero Node.js / npm runner dependency (works directly on `sylphx-linux-control`
+zero Node.js / npm runner dependency (works directly on `sylphx-linux-small`
 and `sylphx-linux-standard` in <1s):
 - Reads `[database.migrations].dir` and `[database.migrations].legacy_lint_baseline` from `sylphx.toml`.
 - Auto-detects the exact pinned `@sylphx/cli` version (and optional `cli.sha512`) from

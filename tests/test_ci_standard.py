@@ -42,33 +42,33 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   static-and-policy:
-    runs-on: sylphx-linux-control
+    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}
     timeout-minutes: 5
     steps: [{run: "echo ok"}]
   formal-proofs:
     needs: [static-and-policy]
-    runs-on: sylphx-linux-standard
+    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-standard' }}
     timeout-minutes: 5
     steps: [{run: "echo ok"}]
   real-contracts:
     needs: [static-and-policy]
-    runs-on: sylphx-linux-large
+    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-large' }}
     timeout-minutes: 8
     steps: [{run: "echo ok"}]
   scale-and-chaos:
     needs: [static-and-policy]
-    runs-on: sylphx-linux-large
+    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-large' }}
     timeout-minutes: 6
     steps: [{run: "echo ok"}]
   e2e-and-live-truth:
     needs: [static-and-policy, real-contracts]
-    runs-on: sylphx-linux-standard
+    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-standard' }}
     timeout-minutes: 8
     steps: [{run: "echo ok"}]
   ci-ok:
     if: always()
     needs: [static-and-policy, formal-proofs, real-contracts, scale-and-chaos, e2e-and-live-truth]
-    runs-on: sylphx-linux-control
+    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}
     timeout-minutes: 5
     steps: [{run: "echo ok"}]
 """
@@ -125,8 +125,8 @@ class CiStandardPolicyTests(unittest.TestCase):
 
         bad_ci = (
             VALID_CI.replace("on: [pull_request, merge_group, push]", "on: [pull_request]")
-            .replace("runs-on: sylphx-linux-large", "runs-on: sylphx-linux-large-merge", 1)
-            .replace("needs: [static-and-policy]\n    runs-on: sylphx-linux-standard", "continue-on-error: ${{ true }}\n    runs-on: sylphx-linux-standard", 1)
+            .replace("sylphx-linux-merge", "sylphx-linux-large-merge", 1)
+            .replace("needs: [static-and-policy]", "continue-on-error: ${{ true }}", 1)
         )
         bad = {
             ".github/workflows/ci.yml": bad_ci,
@@ -378,7 +378,7 @@ class CiStandardPolicyTests(unittest.TestCase):
             "permissions: {}\n"
             "jobs:\n"
             "  source:\n"
-            "    runs-on: sylphx-linux-control\n"
+            "    runs-on: sylphx-linux-small\n"
             "    permissions:\n      contents: read\n      actions: read\n"
             "    steps:\n      - run: echo check\n"
             "  cargo:\n"

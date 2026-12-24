@@ -305,7 +305,7 @@
       "order": 1,
       "budget_seconds": 60,
       "job_count": 1,
-      "runner": "sylphx-linux-control",
+      "runner": "sylphx-linux-small",
       "enforcement_plane": "mechanical",
       "checks": [
         "compile_or_typecheck",
@@ -506,15 +506,13 @@
     "gate_5_e2e_and_live_truth_seconds": 300
   },
   "runner_routing": {
-    "control": "sylphx-linux-control",
-    "main_push": "sylphx-linux-large-main",
-    "merge_group": "sylphx-linux-large",
-    "merge_group_same_size_overrides": "policy/merge-runner-labels.json",
+    "control": "sylphx-linux-small",
+    "main_push": "sylphx-linux-large",
+    "merge_group": "sylphx-linux-merge",
     "non_rust_or_playwright": "sylphx-linux-standard",
     "allowed_heavy_pools": [
       "sylphx-linux-standard",
-      "sylphx-linux-large",
-      "sylphx-linux-large-main"
+      "sylphx-linux-large"
     ],
     "allowed_e2e_pools": [
       "sylphx-linux-standard",

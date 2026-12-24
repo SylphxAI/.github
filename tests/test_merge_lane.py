@@ -1,15 +1,14 @@
 """Executable counterexamples for the one shared R8 implementation."""
-import importlib.util
 from pathlib import Path
 import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
-from merge_lane import UNKNOWN, expression, merge_lane_findings, merge_lane_misses, runner_evaluations
+from merge_lane import expression, merge_lane_findings, merge_lane_misses, runner_evaluations
 
 P = 'sylphx-linux-standard'
-M = P + '-merge'
+M = 'sylphx-linux-merge'
 SELECTOR = "${{ github.event_name == 'merge_group' && '" + M + "' || '" + P + "' }}"
 
 
@@ -19,22 +18,26 @@ def workflow(runner=P, condition='', trigger='[pull_request, merge_group]'):
 
 class MergeLane(unittest.TestCase):
     def test_all_shared_sizes_and_yaml_forms(self):
-        for size in ('small', 'standard', 'large', 'xlarge', '2xlarge'):
+        for size in ('small', 'standard', 'large', 'xlarge'):
             pool = 'sylphx-linux-' + size
-            for text in (workflow(pool), f"'on': [merge_group]\n'jobs': {{b: {{'runs-on': {pool}}}}}",
+            for text in (workflow(pool, trigger='merge_group'), f"'on': [merge_group]\n'jobs': {{b: {{'runs-on': {pool}}}}}",
                          f'on: merge_group\njobs:\n  b:\n    runs-on: [self-hosted, {pool}]\n',
                          f'on: merge_group\njobs:\n  b:\n    runs-on: {{group: owned, labels: {pool}}}\n'):
                 with self.subTest(size=size, text=text):
                     self.assertEqual(len(merge_lane_misses(text)), 1)
-                    self.assertEqual(merge_lane_misses(text.replace(pool, pool + '-merge')), [])
+                    self.assertEqual(merge_lane_misses(text.replace(pool, M)), [])
 
     def test_canonical_selection_and_public_fallback(self):
         self.assertEqual(merge_lane_misses(workflow(SELECTOR)), [])
         value = "${{ github.event.repository.private && 'sylphx-linux-standard' || 'ubuntu-latest' }}"
         self.assertEqual(merge_lane_misses(workflow(value), private=False), [])
         self.assertEqual(merge_lane_misses(workflow(value), private=True), ['build'])
-        # Public self-hosted jobs are NOT blanket exempt.
-        self.assertEqual(merge_lane_misses(workflow(P), private=False), ['build'])
+        # Public callers can opt into an ordinary self-hosted size, never the private queue.
+        self.assertEqual(merge_lane_misses(workflow(P), private=False), [])
+        self.assertEqual(merge_lane_misses(workflow(SELECTOR), private=False), ['build'])
+        guarded = "${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || " + SELECTOR[4:]
+        for private in (True, False, None):
+            self.assertEqual(merge_lane_misses(workflow(guarded), private=private), [])
 
     def test_comments_wrong_event_size_and_unknown_fallback_do_not_excuse(self):
         self.assertEqual(merge_lane_misses(workflow(P) + '# ' + M), ['build'])
@@ -82,26 +85,26 @@ class MergeLane(unittest.TestCase):
         self.assertEqual(merge_lane_findings(files), [])
 
     def test_matrix_values_resolve_instead_of_blanket_skip(self):
-        text = workflow('${{ matrix.runner }}') + f'    strategy:\n      matrix:\n        runner: [{P}, ubuntu-latest]\n'
+        text = workflow('${{ matrix.runner }}', trigger='merge_group') + f'    strategy:\n      matrix:\n        runner: [{P}, ubuntu-latest]\n'
         self.assertEqual(merge_lane_misses(text), ['build'])
         self.assertEqual(merge_lane_misses(text.replace(P, M)), [])
         text = workflow('${{ matrix.profile.runner }}') + f'    strategy:\n      matrix:\n        include:\n          - profile:\n              runner: {P}\n'
         self.assertEqual(merge_lane_misses(text), ['build'])
 
-    def test_org_serving_contract_blocks_unserved_twins_not_plain_capacity(self):
-        for org, served, unserved in (
-            ('Cubeage', 'standard', 'xlarge'), ('OzyrixLtd', 'large', 'standard'),
-            ('EpiowAI', 'xlarge', '2xlarge')):
-            with self.subTest(org=org):
-                notes = []
-                self.assertEqual(merge_lane_misses(workflow('sylphx-linux-' + served), org=org), ['build'])
-                self.assertEqual(merge_lane_misses(workflow('sylphx-linux-' + served + '-merge'), org=org), [])
-                self.assertEqual(merge_lane_misses(workflow('sylphx-linux-' + unserved), org=org, notes=notes), [])
-                self.assertEqual(len(notes), 1)
-                self.assertIn('no same-size merge twin is served', notes[0].problem)
-                self.assertEqual(merge_lane_misses(workflow('sylphx-linux-' + unserved + '-merge'), org=org), ['build'])
-        for size in ('small', 'standard', 'large', 'xlarge', '2xlarge'):
-            self.assertEqual(merge_lane_misses(workflow('sylphx-linux-' + size + '-merge'), org='SylphxAI'), [])
+    def test_single_queue_and_four_ordinary_sizes_for_every_owner(self):
+        for org in (None, 'new-owner'):
+            for event in ('merge_group', 'pull_request', 'push', 'schedule', 'release', 'workflow_dispatch'):
+                for label in ('small', 'standard', 'large', 'xlarge', 'merge', 'control', 'io', 'large-main',
+                              '2xlarge', 'small-merge', 'standard-merge', 'large-merge', 'xlarge-merge',
+                              '2xlarge-merge', 'custom', 'CONTROL'):
+                    with self.subTest(org=org, event=event, label=label):
+                        text = workflow('sylphx-linux-' + label, trigger=event)
+                        valid = ('merge',) if event == 'merge_group' else ('small', 'standard', 'large', 'xlarge')
+                        expected = [] if label in valid else ['build']
+                        self.assertEqual(merge_lane_misses(text, org=org, private=True), expected)
+                        lint = merge_lane_findings({'ci.yml': text}, private=True, org=org,
+                                                   check_all_events=True, canonical=True)
+                        self.assertEqual([finding.job for finding in lint], expected)
 
     def test_github_loose_equality_and_numeric_scalars(self):
         for condition in ("${{ '0' == false }}", "${{ '' == null }}", "${{ '1' == true }}",
@@ -118,36 +121,35 @@ class MergeLane(unittest.TestCase):
 
     def test_known_format_and_json_matrix_are_not_opaque(self):
         self.assertEqual(merge_lane_misses(workflow("${{ format('sylphx-linux-{0}', 'standard') }}")), ['build'])
-        self.assertEqual(merge_lane_misses(workflow("${{ format('sylphx-linux-{0}-merge', 'standard') }}")), [])
-        text = workflow('${{ matrix.runner }}') + '    strategy:\n      matrix: ${{ fromJSON(\'{"runner":["sylphx-linux-standard"]}\') }}\n'
+        self.assertEqual(merge_lane_misses(workflow("${{ format('sylphx-linux-{0}', 'merge') }}", trigger='merge_group')), [])
+        text = workflow('${{ matrix.runner }}', trigger='merge_group') + '    strategy:\n      matrix: ${{ fromJSON(\'{"runner":["sylphx-linux-standard"]}\') }}\n'
         self.assertEqual(merge_lane_misses(text), ['build'])
-        self.assertEqual(merge_lane_misses(text.replace('standard', 'standard-merge')), [])
-        text = workflow('${{ matrix.runner }}') + '    strategy:\n      matrix: ${{ fromJSON(inputs.matrix) }}\n'
+        self.assertEqual(merge_lane_misses(text.replace('standard', 'merge')), [])
+        text = workflow('${{ matrix.runner }}', trigger='merge_group') + '    strategy:\n      matrix: ${{ fromJSON(inputs.matrix) }}\n'
         caller = 'on: merge_group\njobs:\n  call:\n    uses: ./.github/workflows/reuse.yml\n    with:\n      matrix: \'{"runner":["sylphx-linux-standard"]}\'\n'
-        text = text.replace('on: [pull_request, merge_group]', 'on: workflow_call')
+        text = text.replace('on: merge_group', 'on: workflow_call')
         self.assertEqual(len(merge_lane_findings({'ci.yml': caller, 'reuse.yml': text})), 1)
 
-    def test_other_events_control_hosted_and_unresolved_labels(self):
-        for runner in ('ubuntu-latest', 'sylphx-linux-control'):
+    def test_preserves_device_lanes_and_hosted_fallbacks(self):
+        for runner in ('ubuntu-latest', 'sylphx-flint-private-proof'):
             self.assertEqual(merge_lane_misses(workflow(runner)), [])
         self.assertEqual(merge_lane_misses(workflow(trigger='[pull_request]')), [])
 
-    def test_cloud_guards_label_selector_in_each_triggering_event(self):
-        # Exact cloud ci.yml guards selector, read 2026-11-06 UTC.
-        selector = "${{ (github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'ci:priority') || contains(github.event.pull_request.labels.*.name, 'priority:revenue') || contains(github.event.pull_request.labels.*.name, 'priority:p0')) && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}"
+    def test_priority_labels_cannot_promote_an_ordinary_event(self):
+        selector = "${{ (github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'ci:priority') || contains(github.event.pull_request.labels.*.name, 'priority:revenue') || contains(github.event.pull_request.labels.*.name, 'priority:p0')) && 'sylphx-linux-merge' || 'sylphx-linux-standard' }}"
         text = workflow(selector, trigger='[pull_request, merge_group, workflow_run, push, workflow_dispatch]')
         evaluated = {e.event: e.values for e in runner_evaluations({'ci.yml': text})}
         self.assertEqual(evaluated['merge_group'], {M})
         self.assertEqual(evaluated['pull_request'], {P, M})
         for event in ('workflow_run', 'push', 'workflow_dispatch'):
             self.assertEqual(evaluated[event], {P})
-        self.assertEqual(merge_lane_misses(text), [])
+        self.assertEqual(merge_lane_misses(text), ['build'])
         self.assertEqual(merge_lane_misses(workflow(P, trigger='merge_group')), ['build'])
 
     def test_unknown_context_explores_both_label_outcomes(self):
-        selector = "${{ contains(github.event.merge_group.labels.*.name, 'priority') && 'sylphx-linux-standard' || 'sylphx-linux-standard-merge' }}"
+        selector = "${{ contains(github.event.merge_group.labels.*.name, 'priority') && 'sylphx-linux-standard' || 'sylphx-linux-merge' }}"
         self.assertEqual(merge_lane_misses(workflow(selector)), ['build'])
-        selector = "${{ inputs.priority && 'sylphx-linux-standard' || 'sylphx-linux-standard-merge' }}"
+        selector = "${{ inputs.priority && 'sylphx-linux-standard' || 'sylphx-linux-merge' }}"
         self.assertEqual(merge_lane_misses(workflow(selector)), ['build'])
 
     def test_unknown_or_unsupported_selector_fails_closed_with_reason(self):
@@ -166,33 +168,44 @@ class MergeLane(unittest.TestCase):
             self.assertEqual(expression('${{ ' + value + ' }}', {}), expected)
         self.assertEqual(expression("${{ false && inputs.unknown || 'ok' }}", {}), {'ok'})
 
-    def test_central_runner_select_action_resolves_statically_to_canonical_labels(self):
-        text = (
+    def planner(self, output='standard', override=''):
+        return (
             'on: [pull_request, merge_group, push, schedule]\n'
             'jobs:\n'
             '  plan:\n'
-            '    runs-on: sylphx-linux-control\n'
+            "    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || "
+            "github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}\n"
             '    outputs:\n'
-            '      runner-standard: ${{ steps.runners.outputs.standard }}\n'
-            '      runner-large: ${{ steps.runners.outputs.large }}\n'
+            '      runner: ${{ steps.runners.outputs.' + output + ' }}\n'
             '    steps:\n'
             '      - id: runners\n'
-            '        uses: SylphxAI/.github/.github/actions/runner-select@main\n'
+            '        uses: SylphxAI/.github/.github/actions/runner-select@main\n' + override +
             '  build:\n'
             '    needs: plan\n'
-            '    runs-on: ${{ needs.plan.outputs.runner-standard }}\n'
-            '  heavy:\n'
-            '    needs: plan\n'
-            '    runs-on: ${{ needs.plan.outputs.runner-large }}\n'
+            '    runs-on: ${{ needs.plan.outputs.runner }}\n'
         )
-        self.assertEqual(merge_lane_findings({'ci.yml': text}, private=True, org='SylphxAI', check_all_events=True, canonical=True), [])
-        self.assertEqual(merge_lane_findings({'ci.yml': text}, private=True, org='Cubeage', check_all_events=True, canonical=True), [])
-        self.assertEqual(merge_lane_findings({'ci.yml': text}, private=False, org='SylphxAI', check_all_events=True, canonical=True), [])
-        by_event = {(e.job, e.event): e.values for e in runner_evaluations({'ci.yml': text}, private=True, org='Cubeage')}
-        self.assertEqual(by_event[('build', 'merge_group')], {P})
-        self.assertEqual(by_event[('build', 'pull_request')], {P})
-        self.assertEqual(by_event[('build', 'schedule')], {P})
-        self.assertEqual(by_event[('heavy', 'merge_group')], {'sylphx-linux-large'})
+
+    def test_central_runner_select_resolves_each_size_by_event_and_visibility(self):
+        for size in ('small', 'standard', 'large', 'xlarge'):
+            files = {'ci.yml': self.planner(size)}
+            for private, present in ((True, True), (False, True), (True, False), (False, False)):
+                routes = runner_evaluations(files, private=private, repository_present=present)
+                self.assertEqual(merge_lane_findings({}, evaluations=routes, check_all_events=True), [])
+                by_event = {e.event: e.values for e in routes if e.job == 'build'}
+                self.assertEqual(set(by_event), {'pull_request', 'merge_group', 'push', 'schedule'})
+                for event, labels in by_event.items():
+                    expected = 'ubuntu-latest' if not private and present else (
+                        M if event == 'merge_group' else 'sylphx-linux-' + size)
+                    self.assertEqual(labels, {expected})
+
+    def test_planner_overrides_and_retired_outputs_do_not_prove_a_route(self):
+        for key in ('event-name', 'repository-visibility', 'repository-owner', 'ref', 'ref-protected'):
+            text = self.planner(override='        with:\n          ' + key + ': ${{ inputs.override }}\n')
+            self.assertEqual(merge_lane_misses(text), ['build'])
+        for name in ('control', 'priority', 'runner-2xlarge', 'runners'):
+            self.assertEqual(merge_lane_misses(self.planner(name)), ['build'])
+        forward = self.planner(override='        with:\n          event-name: ${{ github.event_name }}\n')
+        self.assertEqual(merge_lane_misses(forward), [])
 
 
 if __name__ == '__main__':

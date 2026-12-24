@@ -30,7 +30,7 @@ permissions:
 
 jobs:
   migration-guard:
-    runs-on: sylphx-linux-standard
+    runs-on: ${{ github.event_name == 'merge_group' && github.event.repository.visibility != 'public' && 'sylphx-linux-merge' || 'sylphx-linux-standard' }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:

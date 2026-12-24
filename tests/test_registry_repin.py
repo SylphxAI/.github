@@ -73,7 +73,7 @@ checksum = "{row['cksum']}"
         for key in ('id', 'head_sha', 'head_branch', 'event', 'path', 'run_attempt', 'conclusion'):
             with self.assertRaises(ValueError):
                 land.validate({**run, key: 'other'}, *args)
-        job = dict(name='verified', conclusion='success', head_sha='a', labels=['sylphx-linux-control'])
+        job = dict(name='verified', conclusion='success', head_sha='a', labels=['sylphx-linux-small'])
         land.aggregate([job], 'verified', 'a')
         for bad in ([], [job, job], [dict(job, labels=['hosted'])], [dict(job, conclusion='skipped')],
                     [job, dict(job, name='test', conclusion='failure')]):

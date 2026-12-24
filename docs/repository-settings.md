@@ -36,7 +36,7 @@ inherited or mixed-scope rule remains for its owning authority to resolve.
 
 ## Scheduled workflow
 
-Repository baseline runs a weekly dry-run on the self-hosted control runner.
+Repository baseline runs a weekly dry-run on the self-hosted `sylphx-linux-small` runner.
 An explicit `apply=true` dispatch from the default branch can write. Configure
 its protected `repository-baseline` Actions environment to admit only the
 default branch. Set these three environment secrets:

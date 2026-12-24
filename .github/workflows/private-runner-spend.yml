@@ -16,7 +16,7 @@ jobs:
   verify:
     name: private-runner-spend / verify
     if: github.event.repository.visibility != 'public'
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || github.repository_owner == 'TseFamily' && 'sylphx-linux-standard' || 'sylphx-linux-control' }}
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}
     timeout-minutes: 5
     steps:
       - name: Read the pinned verifier implementation from its own source commit

@@ -24,9 +24,9 @@ POLL = "fn run() {\n loop {\n  query();\n  sleep(1);\n }\n}\n"
 
 
 def workflow(pin=OLD, verdict=False, marker="main"):
-    return ("jobs:\n  stack:\n    runs-on: sylphx-linux-control\n    steps:\n      - uses: SylphxAI/.github/.github/actions/stack-conformance@"
+    return ("jobs:\n  stack:\n    runs-on: sylphx-linux-small\n    steps:\n      - uses: SylphxAI/.github/.github/actions/stack-conformance@"
             + pin + " # " + marker + "\n" +
-            ("  verdict:\n    runs-on: sylphx-linux-control\n    if: needs.test.result != 'failure'\n" if verdict else ""))
+            ("  verdict:\n    runs-on: sylphx-linux-small\n    if: needs.test.result != 'failure'\n" if verdict else ""))
 
 
 class Fixture:
@@ -230,6 +230,26 @@ class AdoptionTests(unittest.TestCase):
         with mock.patch.object(a, "source_profile", return_value={"sources": {}, "rules": []}):
             with self.assertRaisesRegex(ValueError, "provenance mismatch"):
                 a.old_checkers(sc.DictTree({WORKFLOW: workflow()}), shared_repo=str(ROOT))
+
+    def test_only_legacy_runner_evaluators_require_the_external_label_policy(self):
+        evaluator = "scripts/merge_lane.py"
+        policy = "policy/merge-runner-labels.json"
+        files = {
+            a.PREFIX + "action.yml": "python stack_conformance.py",
+            a.PREFIX + "stack_conformance.py": "import delivery_ratchets\ndef cmd_check(args): pass\n",
+            a.PREFIX + "delivery_ratchets.py": "",
+            evaluator: (ROOT / evaluator).read_text(),
+        }
+        current = a.source_profile(sc.DictTree(files))["sources"]
+        self.assertIn(evaluator, current)
+        self.assertNotIn(policy, current)
+        files[evaluator] = f"labels = open('{policy}').read()"
+        with self.assertRaisesRegex(ValueError, "delivery runner policy missing"):
+            a.source_profile(sc.DictTree(files))
+        files[policy] = "{}"
+        legacy = a.source_profile(sc.DictTree(files))["sources"]
+        self.assertIn(policy, legacy)
+        self.assertNotEqual(legacy[evaluator], current[evaluator])
 
     def test_capability_parser_does_not_execute_old_modules(self):
         tree = sc.DictTree({a.PREFIX + "action.yml": "python stack_conformance.py",

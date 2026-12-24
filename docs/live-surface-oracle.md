@@ -27,8 +27,9 @@ jobs:
       auth_negative: true
 ```
 
-The workflow runs on `ubuntu-latest` for public repositories and
-`sylphx-linux-control` for private or internal repositories. It checks out only
+The workflow runs on `ubuntu-latest` for public repositories. Otherwise it uses
+`sylphx-linux-merge` on `merge_group` and `sylphx-linux-small` on other events.
+It checks out only
 `scripts/` from `SylphxAI/.github` at `job.workflow_sha` and runs
 `python3 -I scripts/live_surface_oracle.py` with read-only permissions.
 

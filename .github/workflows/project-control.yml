@@ -38,7 +38,7 @@ jobs:
   # The native reporters still run in tests; ci-ok checks all four receipts.
   stack:
     # The shared check participates in this repository's real required verdict.
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}
     timeout-minutes: 5
     outputs:
       unit: ${{ steps.unit.outputs.unit }}
@@ -65,7 +65,7 @@ jobs:
         run: python -m scripts.project_unit "${GITHUB_JOB}"
 
   project-control:
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}
     outputs:
       unit: ${{ steps.unit.outputs.unit }}
     steps:
@@ -104,7 +104,7 @@ jobs:
         run: python -m scripts.project_unit "${GITHUB_JOB}"
 
   tests:
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-standard' }}
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-standard' }}
     timeout-minutes: 15
     outputs:
       unit: ${{ steps.unit.outputs.unit }}
@@ -272,7 +272,7 @@ jobs:
     # repository never publishes; pull requests and merge groups diff their
     # own base.
     if: github.event_name != 'push'
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}
     timeout-minutes: 10
     outputs:
       run: ${{ steps.range.outputs.run }}
@@ -346,7 +346,7 @@ jobs:
       checks: read
     needs: template-plan
     if: always() && !cancelled() && github.event_name != 'push'
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -366,7 +366,7 @@ jobs:
       id-token: write
     uses: ./.github/workflows/rust-ci.yml
     with:
-      runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-standard' }}
+      runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || '' }}
       workspace: tests/fixtures/rust-node-consumer
       # Tree reuse requires the same toolchain on PR and queue, not floating stable.
       toolchain: '1.100.0'
@@ -374,7 +374,7 @@ jobs:
       npm-ci: true
 
   ci-range-consumer:
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-standard' }}
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-standard' }}
     # Both independent selections may exhaust the bounded proof ancestor walk.
     # Budget for both walks plus the required final contract assertions.
     timeout-minutes: 10
@@ -457,7 +457,7 @@ jobs:
       checks: read
     needs: [stack, project-control, tests, template-plan, template-verdict, rust-node-consumer, ci-range-consumer]
     if: always()
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

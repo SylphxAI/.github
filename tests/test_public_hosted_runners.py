@@ -21,7 +21,7 @@ class PublicHostedRunners(unittest.TestCase):
             expected = 'sylphx-linux-standard'
         if (route.file, route.job) in {('repository-baseline.yml', 'reconcile'),
                                       ('circuit-breaker-audit.yml', 'audit')}:
-            expected = 'sylphx-linux-control'
+            expected = 'sylphx-linux-small'
         self.assertEqual(route.values, {expected})
 
     def test_all_reachable_own_jobs_are_hosted_only_when_public(self):
@@ -38,11 +38,15 @@ class PublicHostedRunners(unittest.TestCase):
             with self.subTest(file=route.file, job=route.job, event=route.event):
                 self.assertEqual(route.errors, ())
                 self.assertTrue(route.values)
-                self.assertTrue(all(label.startswith('sylphx-linux-') for label in route.values))
+                if route.event == 'merge_group':
+                    self.assertEqual(route.values, {'sylphx-linux-merge'})
+                else:
+                    self.assertLessEqual(route.values, {'sylphx-linux-small', 'sylphx-linux-standard',
+                                                       'sylphx-linux-large', 'sylphx-linux-xlarge'})
         self.assertEqual(merge_lane_findings(WORKFLOWS, private=False, org='SylphxAI',
                                             check_all_events=True), [])
 
-    def test_private_lightweight_guards_use_control_even_without_visibility_payload(self):
+    def test_private_lightweight_guards_use_small_or_merge_even_without_visibility_payload(self):
         guards = {('project-control.yml', job) for job in
                   ('stack', 'project-control', 'template-plan')}
         for payload in (True, False):
@@ -53,7 +57,8 @@ class PublicHostedRunners(unittest.TestCase):
             for route in routes:
                 with self.subTest(payload=payload, file=route.file, job=route.job, event=route.event):
                     self.assertEqual(route.errors, ())
-                    self.assertEqual(route.values, {'sylphx-linux-control'})
+                    expected = 'sylphx-linux-merge' if route.event == 'merge_group' else 'sylphx-linux-small'
+                    self.assertEqual(route.values, {expected})
 
     def test_public_policy_rejects_an_unconditional_self_hosted_consumer(self):
         workflow = yaml.load(WORKFLOWS['project-control.yml'], Loader=yaml.BaseLoader)
@@ -79,7 +84,8 @@ class PublicHostedRunners(unittest.TestCase):
             for route in routes:
                 with self.subTest(private=private, payload=payload, event=route.event):
                     self.assertEqual(route.errors, ())
-                    expected = ('ubuntu-latest' if not private else 'sylphx-linux-standard')
+                    expected = ('ubuntu-latest' if not private else
+                                'sylphx-linux-merge' if route.event == 'merge_group' else 'sylphx-linux-standard')
                     self.assertEqual(route.values, {expected})
 
     def test_cache_retention_always_uses_self_hosted_lane(self):
@@ -93,8 +99,22 @@ class PublicHostedRunners(unittest.TestCase):
                     self.assertEqual(route.errors, ())
                     self.assertEqual(route.values, {'sylphx-linux-standard'})
 
-    def test_rust_call_without_override_preserves_canonical_size_on_every_event(self):
-        # R8: merge_group must keep the requested size without a retired alias.
+    def test_starters_route_every_private_job_including_bootstrap_and_verdict(self):
+        templates = {p.name: p.read_text() for p in (ROOT / 'workflow-templates').glob('*.yml')}
+        routes = runner_evaluations(templates, private=True)
+        self.assertTrue(any(r.event == 'merge_group' and r.job == 'plan' for r in routes))
+        self.assertTrue(any(r.event == 'merge_group' and r.job == 'ci-ok' for r in routes))
+        for route in routes:
+            with self.subTest(file=route.file, job=route.job, event=route.event):
+                self.assertEqual(route.errors, ())
+                self.assertTrue(route.values)
+                if route.event == 'merge_group':
+                    self.assertEqual(route.values, {'sylphx-linux-merge'})
+                else:
+                    self.assertLessEqual(route.values, {'sylphx-linux-small', 'sylphx-linux-standard',
+                                                       'sylphx-linux-large', 'sylphx-linux-xlarge'})
+
+    def test_rust_call_without_override_preserves_size_outside_private_merge(self):
         for private in (False, True):
             for size in ('small', 'standard', 'large', 'large-main', 'xlarge', '2xlarge'):
                 for event in ('pull_request', 'merge_group', 'workflow_dispatch', 'push'):
@@ -109,7 +129,10 @@ jobs:
                                                  'rust-ci.yml': WORKFLOWS['rust-ci.yml']}, private=private)
                     self.assertEqual(route.event, event)
                     self.assertEqual(route.errors, ())
-                    self.assertEqual(route.values, {f'sylphx-linux-{size}'})
+                    expected = {'large-main': 'large', '2xlarge': 'xlarge'}.get(size, size)
+                    if private and event == 'merge_group':
+                        expected = 'merge'
+                    self.assertEqual(route.values, {f'sylphx-linux-{expected}'})
 
     def test_private_call_cannot_select_hosted_even_with_override(self):
         for private in (False, True):
@@ -124,7 +147,9 @@ jobs:
                 routes = runner_evaluations({'caller.yml': caller,
                                              'rust-ci.yml': WORKFLOWS['rust-ci.yml']}, private=private)
                 for route in routes:
-                    expected = 'ubuntu-latest' if not private and override == 'ubuntu-latest' else 'sylphx-linux-standard'
+                    expected = ('ubuntu-latest' if not private and override == 'ubuntu-latest' else
+                                'sylphx-linux-merge' if private and route.event == 'merge_group' else
+                                'sylphx-linux-standard')
                     self.assertEqual(route.errors, ())
                     self.assertEqual(route.values, {expected})
 

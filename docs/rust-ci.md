@@ -48,12 +48,12 @@ hosted label is accepted. This repository's own consumer passes:
 
 ```yaml
 with:
-  runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-standard' }}
+  runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || '' }}
 ```
 
-Omit `runs-on` to keep the existing `runner-class` selection, including its
-same-size `-merge` lane on merge groups. The input defaults to empty rather
-than a fixed label so both existing sizes and merge lanes stay unchanged.
+Omit `runs-on` (default: empty) for self-hosted capacity. Nonpublic
+`merge_group` jobs always use `sylphx-linux-merge`, regardless of size.
+Other self-hosted jobs use `runner-class`, including pushes to `main`.
 The guard requires `github.event.repository.visibility == 'public'` in the
 caller's context. Missing or unknown visibility stays self-hosted; an input
 cannot declare a caller public. It never reads a pull request fork or
@@ -128,7 +128,7 @@ Every input is optional. The contract the rollout repositories adopt:
 | `test-exceptions` | empty | Exact intentional-empty invocation declarations relative to `workspace` |
 | `locked` | `true` | `--locked` on clippy and test (needs a committed `Cargo.lock`) |
 | `workspace` | `.` | Cargo workspace directory, relative to the checkout |
-| `runner-class` | `standard` | `standard` or `xlarge` (only after a measured need). A merge group runs on the class's `-merge` lane. No other label is reachable |
+| `runner-class` | `standard` | Ordinary size: `small`, `standard`, `large` or `xlarge`. Legacy inputs `control`, `large-main` and `2xlarge` map to `small`, `large` and `xlarge` respectively. |
 | `apt-packages` | empty | Debian packages the build needs |
 | `node-version` | empty | Optional Node major/minor/patch (for example `22` or `22.14.0`). Empty leaves Node setup out of the job |
 | `npm-ci` | `false` | Install locked npm dependencies in `workspace` before clippy/tests; requires `node-version`. Runs `npm ci --ignore-scripts --include=dev --no-audit --no-fund` |

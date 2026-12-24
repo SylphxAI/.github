@@ -11,21 +11,18 @@ from __future__ import annotations
 import itertools
 import json
 import math
-from pathlib import Path
 import re
 from typing import NamedTuple
 
 import yaml
 
-# Recorded upstream contract, including per-organization provisioning scope.
-RUNNER_CONTRACT = json.loads((Path(__file__).resolve().parents[1] / 'policy/merge-runner-labels.json').read_text())
-MERGE_LABELS = {label for labels in RUNNER_CONTRACT['orgs'].values() for label in labels}
-SIZES = '|'.join(re.escape(label.removeprefix('sylphx-linux-').removesuffix('-merge')) for label in sorted(MERGE_LABELS))
-RETIRED_BUILD_ALIAS = re.compile(r'sylphx-linux-(?:small|standard|large|xlarge|2xlarge)-merge$', re.I)
-POOL = re.compile(r'sylphx-linux-(' + SIZES + r')(-merge)?$')
-RUNNER_SELECT_USE = re.compile(r'^(?:SylphxAI/\.github/|\./)\.github/actions/runner-select(?:@.+)?$')
+SIZES = ('small', 'standard', 'large', 'xlarge')
+SIZE_LABELS = frozenset('sylphx-linux-' + size for size in SIZES)
+DEVICE_LABELS = frozenset({'sylphx-linux-android-kvm', 'sylphx-linux-large-kvm'})
+MERGE_LABEL = 'sylphx-linux-merge'
+RUNNER_SELECT = 'SylphxAI/.github/.github/actions/runner-select@main'
 RUNNER_SELECT_OUTPUT = re.compile(
-    r'^\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.outputs\.(control|small|standard|large|xlarge|runner-2xlarge)\s*\}\}$'
+    r'^\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.outputs\.(' + '|'.join(SIZES) + r')\s*\}\}$'
 )
 TOKEN = re.compile(r"\s*(?:('(?:''|[^'])*')|(\&\&|\|\||==|!=|[!(),])|([A-Za-z_][\w-]*(?:\.(?:[\w-]+|\*))*)|(-?\d+(?:\.\d+)?(?:[eE][+-]?[0-9]+)?))")
 UNKNOWN = object()
@@ -61,6 +58,7 @@ class RunnerEvaluation(NamedTuple):
     selector: object
     values: frozenset
     errors: tuple[str, ...]
+    private: bool | None = None
 
 
 def truth(value):
@@ -221,7 +219,7 @@ class Expression:
             ('merge_group', {'merge_group'}), ('workflow_run', {'workflow_run'}),
             ('inputs', {'workflow_dispatch'}),
         ):
-            if token.startswith('github.event.' + payload + '.') and event and not event & applicable:
+            if token.startswith('github.event.' + payload + '.') and event and UNKNOWN not in event and not event & applicable:
                 return {None}
         self.errors.append('unresolved context: ' + token)
         return {UNKNOWN}
@@ -248,7 +246,7 @@ def expression(text, context, *, condition=False, errors=None):
             errors.append(str(error))
         # Retain all literal build labels on an unsupported selector. A comment
         # cannot reach here because YAML has already decoded the scalar.
-        literals = set(re.findall(r'sylphx-linux-(?:' + SIZES + r')(?:-merge)?\b', text))
+        literals = set(re.findall(r'sylphx-linux-[a-z0-9-]+', text, re.I))
         return {UNKNOWN, *literals}
 
 
@@ -319,50 +317,40 @@ def runner_values(value, context, errors=None):
     return set()
 
 
-def _served_merge_for_org(org):
-    if org is None:
-        return MERGE_LABELS
-    low = org.strip().lower()
-    for name, labels in RUNNER_CONTRACT['orgs'].items():
-        if name.lower() == low:
-            return set(labels)
-    return set()
-
-
-def _runner_select_outputs(document, current):
-    """Statically resolve `needs.<job>.outputs.<key>` wired to `.github/actions/runner-select`."""
+def runner_select_outputs(jobs, context, *, local=False):
+    """Prove only direct outputs of the current planner with authoritative inputs."""
+    actions = {RUNNER_SELECT}
+    # Reviewed immutable selector emits bare sizes, never the queue lane.
+    if not context['github.event_name'].intersection({'merge_group', UNKNOWN}):
+        actions.add(RUNNER_SELECT.removesuffix('main') + '1f467d009164ee4052106ddced749c745abb24da')
+    if local:
+        actions.add('./.github/actions/runner-select')
+    inputs = {
+        'event-name': r'\$\{\{\s*github\.event_name\s*\}\}',
+        'repository-visibility': r"\$\{\{\s*github\.event\.repository\.visibility(?:\s*\|\|\s*'private')?\s*\}\}",
+    }
     resolved = {}
-    jobs = document.get('jobs') or {}
-    visibilities = current.get('github.repository_visibility', {'private', 'public'})
     for job_id, job in jobs.items():
         if not isinstance(job, dict):
             continue
-        select_step_ids = {
-            step.get('id')
-            for step in (job.get('steps') or [])
-            if isinstance(step, dict) and isinstance(step.get('id'), str)
-            and isinstance(step.get('uses'), str) and RUNNER_SELECT_USE.fullmatch(step['uses'].strip())
-            and ('@' not in step['uses'] or step['uses'].strip().endswith('@main'))
-        }
-        if not select_step_ids:
-            continue
-        for out_key, out_val in (job.get('outputs') or {}).items():
-            if not isinstance(out_val, str):
+        planners = set()
+        for step in job.get('steps') or []:
+            if not isinstance(step, dict) or not isinstance(step.get('id'), str) or step.get('uses') not in actions:
                 continue
-            match = RUNNER_SELECT_OUTPUT.fullmatch(out_val.strip())
-            if not match or match.group(1) not in select_step_ids:
-                continue
-            size = match.group(2).removeprefix("runner-")
-            labels = set()
-            for vis in visibilities:
-                if vis == 'public':
-                    labels.add('ubuntu-latest')
-                elif size == 'control':
-                    labels.add('sylphx-linux-control')
-                else:
-                    labels.add(f'sylphx-linux-{size}')
-            if labels:
-                resolved[f'needs.{job_id}.outputs.{out_key}'] = labels
+            overrides = step.get('with', {})
+            if isinstance(overrides, dict) and all(
+                    key in inputs and isinstance(value, str) and re.fullmatch(inputs[key], value.strip())
+                    for key, value in overrides.items()):
+                planners.add(step['id'])
+        for key, value in (job.get('outputs') or {}).items():
+            match = RUNNER_SELECT_OUTPUT.fullmatch(value.strip()) if isinstance(value, str) else None
+            if match and match[1] in planners:
+                resolved[f'needs.{job_id}.outputs.{key}'] = {
+                    'ubuntu-latest' if visibility == 'public' else
+                    MERGE_LABEL if event == 'merge_group' else 'sylphx-linux-' + match[2]
+                    for visibility in context['github.event.repository.visibility']
+                    for event in context['github.event_name']
+                }
     return resolved
 
 
@@ -403,7 +391,7 @@ def runner_evaluations(workflows, *, private=None, repository_present=True, only
             if isinstance(properties, dict):
                 value = properties.get('default', {'boolean': False, 'number': 0}.get(properties.get('type'), ''))
                 current.setdefault('inputs.' + key, expression(value, current))
-        current.update(_runner_select_outputs(document, current))
+        current.update(runner_select_outputs(document.get('jobs') or {}, current, local=True))
         signature = (name, tuple(sorted((key, tuple(sorted((type(v).__name__, repr(v)) for v in values))) for key, values in current.items())))
         if signature in seen:
             return
@@ -426,7 +414,7 @@ def runner_evaluations(workflows, *, private=None, repository_present=True, only
                 values = runner_values(job['runs-on'], expanded, errors)
                 evaluations.append(RunnerEvaluation(name, marks.get(name, {}).get(job_id, 1),
                     job_id, next(iter(current['github.event_name'])), job['runs-on'],
-                    frozenset(values), tuple(sorted(set(errors)))))
+                    frozenset(values), tuple(sorted(set(errors))), private if repository_present else True))
     for name, document in documents.items():
         for event in sorted(e for e in events(document) if isinstance(e, str) and e != 'workflow_call'):
             if event and (only_events is None or event in only_events):
@@ -434,50 +422,34 @@ def runner_evaluations(workflows, *, private=None, repository_present=True, only
     return evaluations
 
 
+def linux_label_problem(values, event, private=None):
+    """Only the four ordinary sizes and the non-public queue lane are served."""
+    linux = {v for v in values if isinstance(v, str) and v.lower().startswith('sylphx-linux-')}
+    retired = linux - DEVICE_LABELS - SIZE_LABELS - {MERGE_LABEL}
+    if retired:
+        return f'{event} runs-on selects retired build runner aliases: ' + ', '.join(sorted(retired))
+    if MERGE_LABEL in linux and ((event is not UNKNOWN and event != 'merge_group') or private is False):
+        return f'{event} runs-on selects {MERGE_LABEL} outside a private merge_group'
+    if event == 'merge_group' and private is not False and linux & SIZE_LABELS:
+        return f'private merge_group runs-on must select {MERGE_LABEL}, not ' + ', '.join(sorted(linux & SIZE_LABELS))
+    return ''
+
+
 def merge_lane_findings(workflows, *, private=None, org=None, notes=None, evaluations=None,
                         check_all_events=False, canonical=False):
-    """Check resolved labels. Workflow-lint enforces the canonical cut before fleet audit."""
+    """All callers share one routing contract; check_all_events also requires full resolution."""
     findings = {}
-    supported = _served_merge_for_org(org)
-    for evaluated in runner_evaluations(workflows, private=private, org=org) if evaluations is None else evaluations:
-        name, line, job_id, event, selector, values, errors = evaluated
-        if event != 'merge_group' and not check_all_events:
-            continue
-        if UNKNOWN in values or not values or any(not isinstance(v, str) or not v for v in values):
-            detail = '; '.join(errors) or 'selector does not resolve to nonempty runner labels'
-            findings[(name, job_id, event)] = Finding(name, line, job_id,
-                f'{event} runs-on cannot be evaluated: {detail}; selector: {selector}')
-            continue
-        if canonical:
-            retired = sorted(value for value in values if RETIRED_BUILD_ALIAS.fullmatch(value))
-            if retired:
-                replacements = ', '.join(f'{label} → {label[:-6]}' for label in retired)
-                findings[(name, job_id, event)] = Finding(name, line, job_id,
-                    f'{event} runs-on selects retired build runner aliases; use {replacements}')
-            continue
-        if event != 'merge_group':
-            continue
-        plain = sorted(value for value in values if isinstance(value, str) and
-                       POOL.fullmatch(value) and not value.endswith('-merge'))
-        served_plain = [value for value in plain if value + '-merge' in supported]
-        unavailable_plain = [value for value in plain if value + '-merge' not in supported]
-        if unavailable_plain and notes is not None:
-            note = Finding(name, line, job_id,
-                'no same-size merge twin is served for ' + ', '.join(unavailable_plain) +
-                f' in {org}; keep the serving plain lane (capacity is a separate decision)')
-            if note not in notes:
-                notes.append(note)
-        unavailable_merge = sorted(value for value in values if isinstance(value, str) and
-            POOL.fullmatch(value) and value.endswith('-merge') and value not in supported)
-        problem = ('merge_group job selects an unserved twin: ' + ', '.join(unavailable_merge)) if unavailable_merge else (
-            'merge_group job selects the pull-request pool: ' + ', '.join(served_plain) if served_plain else '')
-        selector = str(selector)
-        classes = set(re.findall(r'sylphx-linux-(' + SIZES + r')(?![\w-])', selector))
-        selected = {POOL.fullmatch(v).group(1) for v in values if isinstance(v, str) and POOL.fullmatch(v) and v.endswith('-merge')}
-        if not problem and len(classes) == 1 and selected - classes:
-            problem = 'merge_group selector changes runner size instead of selecting the same-size -merge twin'
+    if evaluations is None:
+        evaluations = runner_evaluations(workflows, private=private, org=org)
+    for route in evaluations:
+        values = route.values
+        problem = linux_label_problem(values, route.event, route.private)
+        if (route.event == 'merge_group' or check_all_events) and (
+                not values or any(not isinstance(v, str) or not v for v in values)):
+            detail = '; '.join(route.errors) or 'selector does not resolve to nonempty runner labels'
+            problem = f'{route.event} runs-on cannot be evaluated: {detail}; selector: {route.selector}'
         if problem:
-            findings[(name, job_id, event)] = Finding(name, line, job_id, problem)
+            findings[(route.file, route.job, route.event)] = Finding(route.file, route.line, route.job, problem)
     return sorted(findings.values())
 
 

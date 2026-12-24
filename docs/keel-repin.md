@@ -9,7 +9,7 @@ mapping are available; the title resolves the tag itself.
 
 ## The flow
 
-The `keel-repin.yml` workflow uses `sylphx-linux-control` for API-only `poll`
+The `keel-repin.yml` workflow uses `sylphx-linux-small` for API-only `poll`
 and `settle` jobs and `sylphx-linux-standard` for `repin`. It calls the
 `keel-repin` action in three modes:
 

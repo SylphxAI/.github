@@ -23,13 +23,14 @@ class AppFastCiWorkflowTest(unittest.TestCase):
         inputs = call["inputs"]
         outputs = call["outputs"]
         self.assertEqual(inputs["global-patterns"]["default"], "")
-        self.assertEqual(inputs["runner"]["default"], "sylphx-linux-control")
+        self.assertEqual(inputs["runner"]["default"], "sylphx-linux-small")
         self.assertEqual(inputs["workflow-lint-mode"]["default"], "enforce")
         for out_key in ("short-circuit", "matched-commit", "tree-sha", "base", "run", "changed"):
             self.assertIn(out_key, outputs)
 
         plan = self.doc["jobs"]["plan"]
-        self.assertIn("sylphx-linux-control", plan["runs-on"])
+        self.assertIn("sylphx-linux-small", plan["runs-on"])
+        self.assertIn("sylphx-linux-merge", plan["runs-on"])
         self.assertNotIn("sylphx-linux-standard", plan["runs-on"])
         self.assertNotIn("sylphx-linux-large", plan["runs-on"])
         self.assertNotIn("sylphx-linux-xlarge", plan["runs-on"])

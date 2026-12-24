@@ -144,8 +144,9 @@ def source_profile(tree):
         if PREFIX + "orphan_workspace.py" in paths: bind(PREFIX + "orphan_workspace.py", ast.parse)
         if '_load_script("trunk_verify"' in line_sources["delivery_ratchets"]:
             bind("scripts/trunk_verify.py", ast.parse, required="trunk verification policy missing")
-        bind("scripts/merge_lane.py", ast.parse, required="delivery workflow evaluator missing")
-        bind("policy/merge-runner-labels.json", json.loads, required="delivery runner policy missing")
+        evaluator = bind("scripts/merge_lane.py", ast.parse, required="delivery workflow evaluator missing")
+        if "merge-runner-labels.json" in evaluator:
+            bind("policy/merge-runner-labels.json", json.loads, required="delivery runner policy missing")
     if "platform_ratchets" in line_sources:
         bind("policy/architecture-repositories.json", json.loads, required="product scope catalog missing")
         bind(portable_path, ast.parse, required="project portability checker source missing")

@@ -190,8 +190,8 @@ def _check_ci_yml_structure(text: str, policy: dict) -> list[dict]:
     for jid, job in jobs.items():
         if (coe := job.get("continue-on-error")) is not None and str(coe).strip().lower() != "false":
             hits.append(_row(path, RULE_STRUCTURE, f"Job '{jid}' must not set continue-on-error ({coe!r})."))
-        if "-merge" in json.dumps(job.get("runs-on", "")).lower():
-            hits.append(_row(path, RULE_STRUCTURE, f"Job '{jid}' uses retired '-merge' alias; use canonical sylphx-linux-large."))
+        if re.search(r"sylphx-linux-[\w-]+-merge", json.dumps(job.get("runs-on", "")).lower()):
+            hits.append(_row(path, RULE_STRUCTURE, f"Job '{jid}' uses retired '-merge' alias; use sylphx-linux-merge only for merge_group."))
     verdict = jobs.get(verdict_id)
     if verdict is None:
         return hits + [_row(path, RULE_STRUCTURE, f"Missing single top-level required verdict job '{verdict_id}'.")]

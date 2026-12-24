@@ -26,7 +26,7 @@ permissions:
   checks: read
 jobs:
   plan:
-    runs-on: sylphx-linux-control
+    runs-on: sylphx-linux-small
     timeout-minutes: 10
     outputs:
       run: ${{ steps.range.outputs.run }}
@@ -46,7 +46,7 @@ jobs:
   verified:
     needs: [plan, test]
     if: always() && !cancelled()
-    runs-on: sylphx-linux-control
+    runs-on: sylphx-linux-small
     timeout-minutes: 5
     steps:
       - uses: SylphxAI/.github/.github/actions/needs-pass@main

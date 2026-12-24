@@ -150,7 +150,7 @@ on:
         type: string
         default: "sylphx,identity"
       runner-class:
-        description: "Self-hosted sylphx-linux-* class for the compile job; other values use standard."
+        description: "Ordinary sylphx-linux-* size for the compile job (default standard); private merge groups use the merge pool."
         required: false
         type: string
         default: "sylphx-linux-standard"
@@ -222,7 +222,15 @@ on:
 jobs:
   pull-probe:
     if: ${{ inputs.pull-probe-image != '' || inputs.pull-probe-digest != '' }}
-    runs-on: ${{ startsWith(inputs.runner-class, 'sylphx-linux-') && inputs.runner-class || 'sylphx-linux-standard' }}
+    runs-on: &image-runner >-
+      ${{ github.event_name == 'merge_group' && github.event.repository.visibility != 'public' && 'sylphx-linux-merge' ||
+          inputs.runner-class == 'sylphx-linux-small' && 'sylphx-linux-small' ||
+          inputs.runner-class == 'sylphx-linux-control' && 'sylphx-linux-small' ||
+          inputs.runner-class == 'sylphx-linux-large' && 'sylphx-linux-large' ||
+          inputs.runner-class == 'sylphx-linux-large-main' && 'sylphx-linux-large' ||
+          inputs.runner-class == 'sylphx-linux-xlarge' && 'sylphx-linux-xlarge' ||
+          inputs.runner-class == 'sylphx-linux-2xlarge' && 'sylphx-linux-xlarge' ||
+          'sylphx-linux-standard' }}
     timeout-minutes: 6
     permissions:
       contents: read
@@ -299,7 +307,7 @@ jobs:
     if: ${{ inputs.pull-probe-image == '' && inputs.pull-probe-digest == '' }}
     name: preflight
     # Preflight runs only the lightweight OIDC registry credential probe; keep build tiers reserved for publish.
-    runs-on: sylphx-linux-control
+    runs-on: ${{ github.event_name == 'merge_group' && github.event.repository.visibility != 'public' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}
     timeout-minutes: 6
     permissions:
       contents: read
@@ -354,7 +362,7 @@ jobs:
     if: ${{ inputs.pull-probe-image == '' && inputs.pull-probe-digest == '' }}
     name: publish
     needs: preflight
-    runs-on: ${{ startsWith(inputs.runner-class, 'sylphx-linux-') && inputs.runner-class || 'sylphx-linux-standard' }}
+    runs-on: *image-runner
     timeout-minutes: 180
     permissions:
       contents: read

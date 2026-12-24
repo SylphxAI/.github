@@ -19,9 +19,9 @@ on:
         type: string
         default: '["**", "!**/*.md", "!LICENSE*", "!.github/ISSUE_TEMPLATE/**", "!.github/workflows/**", "!.github/actions/**"]'
       runner:
-        description: Self-hosted sylphx-linux-* label, or ubuntu-latest for an affirmatively public caller. Omitted or unsupported values use control.
+        description: Ordinary sylphx-linux-* size (default small), or ubuntu-latest for an affirmatively public caller. Private merge groups always use the merge pool.
         type: string
-        default: sylphx-linux-control
+        default: sylphx-linux-small
     outputs:
       migrations:
         description: '"false" only when the file list proves no migration SQL changed.'
@@ -42,7 +42,15 @@ permissions:
 
 jobs:
   changes:
-    runs-on: ${{ github.event.repository.visibility == 'public' && inputs.runner == 'ubuntu-latest' && 'ubuntu-latest' || startsWith(inputs.runner, 'sylphx-linux-') && inputs.runner || 'sylphx-linux-control' }}
+    runs-on: >-
+      ${{ github.event.repository.visibility == 'public' && inputs.runner == 'ubuntu-latest' && 'ubuntu-latest' ||
+          github.event_name == 'merge_group' && github.event.repository.visibility != 'public' && 'sylphx-linux-merge' ||
+          inputs.runner == 'sylphx-linux-standard' && 'sylphx-linux-standard' ||
+          inputs.runner == 'sylphx-linux-large' && 'sylphx-linux-large' ||
+          inputs.runner == 'sylphx-linux-large-main' && 'sylphx-linux-large' ||
+          inputs.runner == 'sylphx-linux-xlarge' && 'sylphx-linux-xlarge' ||
+          inputs.runner == 'sylphx-linux-2xlarge' && 'sylphx-linux-xlarge' ||
+          'sylphx-linux-small' }}
     timeout-minutes: 5
     outputs:
       migrations: ${{ steps.kinds.outcome == 'success' && (github.event_name == 'merge_group' || (github.event.pull_request.changed_files > 0 && github.event.pull_request.changed_files < 3000)) && steps.kinds.outputs.migrations || steps.all.outputs.value }}

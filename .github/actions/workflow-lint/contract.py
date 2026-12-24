@@ -107,7 +107,7 @@ def required_jobs(jobs):
 
 PRE_MERGE_EVENTS = frozenset({"pull_request", "pull_request_target", "merge_group"})
 HEAVY_BUILD_RUNNER = re.compile(
-    r"\bsylphx-linux-(?:small|standard|large|xlarge|2xlarge)(?:-merge)?\b"
+    r"\bsylphx-linux-(?:standard|large|xlarge|2xlarge)(?:-merge)?\b"
 )
 SYNC_VERIFY_CALL = re.compile(r"^\./\.github/workflows/verify\.ya?ml$", re.I)
 DOCKER_BUILD_CMD = re.compile(r"\bdocker(?:\s+buildx)?\s+build\b")
@@ -234,7 +234,7 @@ def scan_ci_theater(document, name, node, add):
     if runner_node is not None and HEAVY_BUILD_RUNNER.search(node_text(runner_node)) and _is_control_only_job(job):
         add(
             runner_node,
-            f"job {name}: control-only job runs on a build pool ({node_text(runner_node)}); move to sylphx-linux-control to avoid build-queue contention",
+            f"job {name}: control-only job runs on a build pool ({node_text(runner_node)}); move to sylphx-linux-small to avoid build-queue contention",
         )
 
     # 3. Forbid ungated docker build steps in pull_request/merge_group.

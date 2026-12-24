@@ -9,8 +9,8 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 import private_runner_spend as policy
 
 
-def errors(job, **others):
-    return list(policy.findings({'ci.yml': yaml.safe_dump({'jobs': {'build': job, **others}})}))
+def errors(job, trigger='push', **others):
+    return list(policy.findings({'ci.yml': yaml.safe_dump({'on': trigger, 'jobs': {'build': job, **others}})}))
 
 
 @pytest.mark.parametrize('selector', ['ubuntu-latest', 'windows-2025', 'macos-15', 'xcode-27',
@@ -32,7 +32,7 @@ def test_shared_visibility_and_missing_payload():
 
 def test_plan_output_and_matrix_must_be_proven():
     step = {'id': 'r', 'uses': 'SylphxAI/.github/.github/actions/runner-select@main'}
-    plan = {'runs-on': 'sylphx-linux-control', 'outputs': {'runner': '${{ steps.r.outputs.standard }}'}, 'steps': [step]}
+    plan = {'runs-on': 'sylphx-linux-small', 'outputs': {'runner': '${{ steps.r.outputs.standard }}'}, 'steps': [step]}
     rows = [{'runner': '["self-hosted", "windows"]'}, {'runner': '${{ toJSON(needs.plan.outputs.runner) }}'}]
     job = {'runs-on': '${{ fromJSON(matrix.runner) }}', 'strategy': {'matrix': {'include': rows}}}
     assert not errors(job, plan=plan)
@@ -41,6 +41,50 @@ def test_plan_output_and_matrix_must_be_proven():
     rows.pop()
     step['with'] = {'repository-visibility': 'public'}
     assert errors(job, plan=plan)
+
+
+@pytest.mark.parametrize('bad', ['control', 'io', 'large-main', '2xlarge', 'small-merge', 'standard-merge',
+                                 'large-merge', 'xlarge-merge', '2xlarge-merge', 'CUSTOM'])
+def test_retired_or_unknown_alias_is_not_a_proof_of_self_hosting(bad):
+    label = 'sylphx-linux-' + bad
+    for selector in (label, ['self-hosted', label], ['self-hosted', "${{ '" + label + "' }}"],
+                     {'labels': [label]}, "${{ fromJSON('[\"" + label + "\"]') }}"):
+        assert errors({'runs-on': selector})
+
+
+def test_private_queue_and_ordinary_lanes_do_not_overlap():
+    merge = 'sylphx-linux-merge'
+    for size in ('small', 'standard', 'large', 'xlarge'):
+        pool = 'sylphx-linux-' + size
+        route = "${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || '" + pool + "' }}"
+        assert not errors({'runs-on': pool})
+        assert not errors({'runs-on': merge}, trigger='merge_group')
+        assert not errors({'runs-on': route}, trigger=['pull_request', 'push', 'merge_group'])
+        assert not errors({'runs-on': route}, trigger='workflow_call')
+        assert errors({'runs-on': merge})
+        assert errors({'runs-on': pool}, trigger='merge_group')
+        assert errors({'runs-on': pool}, trigger='workflow_call')
+    hidden = "${{ github.event_name == 'push' && 'ubuntu-latest' || github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}"
+    assert errors({'runs-on': hidden}, trigger='workflow_call')
+    assert not errors({'runs-on': ['self-hosted', 'windows']}, trigger='merge_group')
+    assert not errors({'runs-on': 'sylphx-flint-private-proof'}, trigger='merge_group')
+
+
+def test_planner_cannot_override_event_or_visibility():
+    step = {'id': 'r', 'uses': 'SylphxAI/.github/.github/actions/runner-select@main'}
+    plan = {'runs-on': 'sylphx-linux-merge', 'steps': [step], 'outputs': {'runner': '${{ steps.r.outputs.xlarge }}'}}
+    job = {'runs-on': '${{ needs.plan.outputs.runner }}', 'needs': 'plan'}
+    assert not errors(job, trigger='merge_group', plan=plan)
+    step['with'] = {'event-name': '${{ github.event_name }}'}
+    assert not errors(job, trigger='merge_group', plan=plan)
+    for key, value in (('event-name', 'push'), ('event-name', '${{ inputs.event }}'),
+                       ('repository-visibility', 'public'), ('ref', 'refs/heads/main'), ('repository-owner', 'owner')):
+        step['with'] = {key: value}
+        assert errors(job, trigger='merge_group', plan=plan)
+    del step['with']
+    for output in ('control', 'runner-2xlarge', 'priority'):
+        plan['outputs']['runner'] = '${{ steps.r.outputs.' + output + ' }}'
+        assert errors(job, trigger='merge_group', plan=plan)
 
 
 def test_calls_cannot_hide_hosted_jobs():
@@ -95,3 +139,14 @@ def test_read_only_event_tree(monkeypatch):
     data['errors'] = [{'message': 'partial response'}]
     with pytest.raises(ValueError):
         read()
+
+
+def test_immutable_size_selector_and_required_devices():
+    step = {'id': 'r', 'uses': 'SylphxAI/.github/.github/actions/runner-select@1f467d009164ee4052106ddced749c745abb24da'}
+    plan = {'runs-on': 'sylphx-linux-small', 'steps': [step], 'outputs': {'runner': '${{ steps.r.outputs.xlarge }}'}}
+    job = {'runs-on': '${{ needs.plan.outputs.runner }}', 'needs': 'plan'}
+    assert not errors(job, trigger='workflow_dispatch', plan=plan)
+    plan['runs-on'] = 'sylphx-linux-merge'
+    assert errors(job, trigger='merge_group', plan=plan)
+    for device in ('android-kvm', 'large-kvm'):
+        assert not errors({'runs-on': 'sylphx-linux-' + device})

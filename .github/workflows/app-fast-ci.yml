@@ -2,9 +2,9 @@ name: App fast CI
 
 # Reusable control-plane CI entry point for application repositories:
 # runs exact-tree merge-queue short-circuiting, affected-only lane planning,
-# and lightweight repository policy/conformance gates in ONE sylphx-linux-control
-# job (<15s startup) so standard/large build runners stay dedicated to affected
-# build and test lanes (see docs/app-fast-ci.md).
+# and lightweight repository policy/conformance gates in ONE sylphx-linux-small
+# job (merge pool for private merge groups) to reserve ordinary build
+# runners for affected build and test lanes (see docs/app-fast-ci.md).
 
 on:
   workflow_call:
@@ -36,11 +36,11 @@ on:
         default: ci-ok
       runner:
         description: >
-          Self-hosted sylphx-linux-control (default), or ubuntu-latest for an
+          Self-hosted sylphx-linux-small (default), or ubuntu-latest for an
           affirmatively public repository.
         required: false
         type: string
-        default: sylphx-linux-control
+        default: sylphx-linux-small
       run-stack-conformance:
         description: Run stack-conformance@main inside the control-plane job.
         required: false
@@ -125,7 +125,9 @@ permissions:
 jobs:
   plan:
     name: Fast CI plan and policy
-    runs-on: ${{ github.event.repository.visibility == 'public' && inputs.runner == 'ubuntu-latest' && 'ubuntu-latest' || 'sylphx-linux-control' }}
+    runs-on: >-
+      ${{ github.event.repository.visibility == 'public' && inputs.runner == 'ubuntu-latest' && 'ubuntu-latest' ||
+          github.event_name == 'merge_group' && github.event.repository.visibility != 'public' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     outputs:
       short-circuit: ${{ steps.tree.outputs.short-circuit || 'false' }}

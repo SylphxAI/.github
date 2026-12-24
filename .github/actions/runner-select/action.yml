@@ -1,37 +1,6 @@
 name: runner-select
-description: >
-  Resolve canonical per-size runner labels in a lightweight plan job.
-  Priority remains a separate event-derived output and does not change the labels.
-
-inputs:
-  event-name:
-    description: Triggering GitHub event name.
-    required: false
-    default: ${{ github.event_name }}
-  repository-owner:
-    description: Calling organization used to look up served merge queue runners.
-    required: false
-    default: ${{ github.repository_owner }}
-  repository-visibility:
-    description: Calling repository visibility (public or private).
-    required: false
-    default: ${{ github.event.repository.visibility || 'private' }}
-  ref:
-    description: Triggering Git ref (used with ref-protected for protected main routing).
-    required: false
-    default: ${{ github.ref }}
-  ref-protected:
-    description: Whether the triggering Git ref is branch-protected.
-    required: false
-    default: ${{ github.ref_protected }}
-
+description: Select four compute sizes or the single GitHub merge queue lane.
 outputs:
-  priority:
-    description: "'true' when the run qualifies for priority dispatch, else 'false'."
-    value: ${{ steps.select.outputs.priority }}
-  control:
-    description: Lightweight control/plan runner label.
-    value: ${{ steps.select.outputs.control }}
   small:
     description: Selected small runner label.
     value: ${{ steps.select.outputs.small }}
@@ -44,9 +13,6 @@ outputs:
   xlarge:
     description: Selected xlarge runner label (trunk/verify only; forbidden on PR gates).
     value: ${{ steps.select.outputs.xlarge }}
-  runner-2xlarge:
-    description: Selected 2xlarge runner label (trunk/verify only; forbidden on PR gates).
-    value: ${{ steps.select.outputs.runner-2xlarge }}
   runners:
     description: JSON object mapping size class to selected runner label.
     value: ${{ steps.select.outputs.runners }}
@@ -57,9 +23,6 @@ runs:
     - id: select
       shell: bash
       env:
-        RUNNER_SELECT_EVENT: ${{ inputs.event-name }}
-        RUNNER_SELECT_OWNER: ${{ inputs.repository-owner }}
-        RUNNER_SELECT_VISIBILITY: ${{ inputs.repository-visibility }}
-        RUNNER_SELECT_REF: ${{ inputs.ref }}
-        RUNNER_SELECT_REF_PROTECTED: ${{ inputs.ref-protected }}
+        RUNNER_SELECT_EVENT: ${{ github.event_name }}
+        RUNNER_SELECT_VISIBILITY: ${{ github.event.repository.visibility }}
       run: python3 "$GITHUB_ACTION_PATH/runner_select.py"

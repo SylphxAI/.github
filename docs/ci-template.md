@@ -19,7 +19,8 @@ runners on light jobs. This page is the recipe; the starter is
 
 Public repositories without a Sylphx runner can pass `runner: ubuntu-latest` to `changes.yml`.
 The hosted runner is used only when the caller’s repository visibility is `public`.
-Private, internal and unknown visibility stay self-hosted; the default remains `sylphx-linux-control`.
+Private, internal and unknown visibility stay self-hosted: `sylphx-linux-merge`
+on `merge_group`, `sylphx-linux-small` by default otherwise.
 
 ## Concurrency
 
@@ -63,7 +64,7 @@ workflow never reports, which blocks the merge; a skipped job does report.
 
 ## Gating
 
-1. `changes` first (seconds, standard runner).
+1. `changes` first (seconds).
 2. Cheap gate - format, lint, typecheck, unit tests - `needs: changes`.
 3. Heavy jobs - release build, e2e, iOS, Android, matrices - `needs: [changes, gate]`, so a lint failure never pays for a build.
 4. `ci-ok`: `if: always() && !cancelled()`, `needs:` every job above, then
@@ -129,18 +130,19 @@ ownership, adoption and the `workflow-lint` guard.
 
 ## Runners
 
-- Light jobs (`changes`, lint, docs, scripts): `sylphx-linux-standard`.
-  Never `-xlarge` or `-2xlarge`.
+- On nonpublic `merge_group` events, every Linux job uses the single
+  `sylphx-linux-merge` pool, including plans and verdicts. For example:
+  `runs-on: ${{ github.event_name == 'merge_group' && github.event.repository.visibility != 'public' && 'sylphx-linux-merge' || 'sylphx-linux-standard' }}`.
+  See [merge-lane routing](merge-lane.md) for shared planner outputs.
+- On ordinary runs use `sylphx-linux-small` for `changes` and policy checks,
+  `sylphx-linux-standard` for lint, docs and scripts.
 - Every verdict job (`ci-ok`, `verified`, any `source-ci/pass` alias) uses
-  `if: always() && !cancelled()` and runs on `sylphx-linux-control`, the reserved
-  gate pool. `always()` preserves failure reporting; `!cancelled()` prevents a
+  `if: always() && !cancelled()` and defaults to `sylphx-linux-small`.
+  `always()` preserves failure reporting; `!cancelled()` prevents a
   superseded workflow from posting a stale red aggregate beside its replacement
   or holding the workflow's concurrency group while waiting for a verdict seat.
   Merge-group and trunk runs are never superseded by PR concurrency. Do not
   change needs-pass to treat cancelled dependencies as success.
-- Merge-group runs use the `-merge` lane (`sylphx-linux-standard-merge`,
-  `sylphx-linux-xlarge-merge`) so they never queue behind the pull-request
-  backlog: `runs-on: ${{ github.event_name == 'merge_group' && '...-merge' || '...' }}`.
 - xlarge only per job, after a measured need (a compile that is CPU-bound and
   more than 10 minutes on standard).
 - Set `timeout-minutes` on every job.
