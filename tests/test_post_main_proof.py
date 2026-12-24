@@ -100,12 +100,9 @@ class Forge:
 class ProofTest(unittest.TestCase):
     def test_handler_stages_the_single_canonical_post_main_source(self):
         self.assertFalse((ROOT / ".github/red_main/proof.py").exists())
-        workflow = yaml.safe_load((ROOT / ".github/workflows/red-main.yml").read_text())
-        jobs = workflow["jobs"]
-        programs = next(s for s in jobs["red-main"]["steps"] if s.get("id") == "programs")
-        self.assertIn(".github/actions/ci-range", programs["with"]["sparse-checkout"].splitlines())
-        helpers = next(s for s in jobs["red-main"]["steps"] if s.get("id") == "helpers")
-        self.assertIn("post_main.py", helpers["env"]["PROOF_SRC"])
+        action = yaml.safe_load((ROOT / ".github/actions/red-main/action.yml").read_text())
+        helpers = next(s for s in action["runs"]["steps"] if s.get("id") == "helpers")
+        self.assertEqual(helpers["env"]["PROOF_SRC"], "${{ github.action_path }}/../ci-range/post_main.py")
         self.assertIn('install -m 600 "$PROOF_SRC" "$RUNNER_TEMP/red-main/proof.py"', helpers["run"])
 
     def test_only_full_post_main_origin_is_proof(self):
@@ -356,9 +353,9 @@ class ProofTest(unittest.TestCase):
         done = self.fake_gh(jobs, run={"id": 9, "status": "in_progress"})
         self.assertEqual(done.returncode, 1)
         # The handler pages on any failed step: the confirm step has no continue-on-error.
-        workflow = yaml.safe_load((ROOT / ".github/workflows/red-main.yml").read_text())
-        steps = {step["name"]: step for step in workflow["jobs"]["red-main"]["steps"]}
-        self.assertEqual(steps["Alert that the red-main handler itself failed"]["if"], "failure()")
+        workflow = yaml.safe_load((ROOT / ".github/actions/red-main/action.yml").read_text())
+        steps = {step["name"]: step for step in workflow["runs"]["steps"]}
+        self.assertEqual(steps["Alert that the red-main handler itself failed"]["if"], "inputs.mode == 'repair' && failure()")
         self.assertNotIn("continue-on-error",
                          steps["Confirm the same unit failed on two consecutive completed runs"])
 
@@ -467,7 +464,7 @@ class ProofTest(unittest.TestCase):
         self.assertEqual(proof.latest_run(rows, SHA), rows[2])
 
     def test_auto_revert_uses_helper_for_event_green_guard_and_baseline(self):
-        text = (ROOT / ".github/workflows/red-main.yml").read_text()
+        text = (ROOT / ".github/actions/red-main/action.yml").read_text()
         self.assertIn('read_proof run "$REPO" "$TRUNK" "$VERIFY_WORKFLOW" "$run_id"', text)
         self.assertIn('read_proof sha "$REPO" "$TRUNK" "$VERIFY_WORKFLOW" "$HEAD_SHA"', text)
         self.assertIn('proof.py" remote-base "$REPO" "$TRUNK" "$VERIFY_WORKFLOW" "$HEAD_SHA"', text)

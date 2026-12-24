@@ -432,8 +432,8 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(self.api.issues[0]['state'], 'open')
 
     def test_lifecycle_actions_reads_use_read_only_caller_token(self):
-        text = (ROOT / '.github/workflows/red-main.yml').read_text()
-        lifecycle = text[text.index('  lifecycle:'):text.index('  red-main:')]
+        action = (ROOT / '.github/actions/red-main/action.yml').read_text()
+        lifecycle = action[action.index('      - name: Require explicit App'):action.index('      - name: Gate on')]
         program = (ROOT / '.github/red_main/lifecycle.py').read_text()
         self.assertIn('ACTIONS_TOKEN: ${{ github.token }}', lifecycle)
         self.assertIn("env['GH_TOKEN'] = os.environ['ACTIONS_TOKEN']", program)
@@ -446,7 +446,8 @@ class LifecycleTest(unittest.TestCase):
         self.assertTrue(all('/issues' in p for p, _, _ in self.api.writes))
         text = (ROOT / '.github/workflows/red-main.yml').read_text()
         self.assertIn("if: inputs.mode == 'repair'", text)
-        lifecycle = text[text.index('  lifecycle:'):text.index('  red-main:')]
+        action = (ROOT / '.github/actions/red-main/action.yml').read_text()
+        lifecycle = action[action.index('      - name: Require explicit App'):action.index('      - name: Gate on')]
         program = (ROOT / '.github/red_main/lifecycle.py').read_text()
         self.assertNotIn('workflow_dispatch', lifecycle + program)
         self.assertNotIn('rerun', lifecycle + program)

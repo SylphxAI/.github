@@ -646,7 +646,7 @@ class RedMainOnlyOnFailureTest(unittest.TestCase):
         self.assertEqual(caller[True]["workflow_run"]["workflows"], ["Verify"])  # yaml reads `on` as True
 
     def test_handler_quiets_only_authenticated_success_or_ineligible_producer(self) -> None:
-        handler = (ROOT / ".github" / "workflows" / "red-main.yml").read_text()
+        handler = (ROOT / ".github" / "actions" / "red-main" / "action.yml").read_text()
         self.assertIn('case "$proof" in', handler)
         self.assertIn('failure|timed_out|action_required|startup_failure)', handler)
         self.assertIn('success|ineligible) quiet "the authenticated post-main proof', handler)

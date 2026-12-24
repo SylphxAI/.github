@@ -16,6 +16,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/red-main.yml"
+ACTION = ROOT / ".github/actions/red-main/action.yml"
 STARTER = ROOT / "workflow-templates/red-main.yml"
 EXPRESSION = "${{ inputs.trunk || github.event.repository.default_branch || 'main' }}"
 
@@ -32,10 +33,12 @@ class TrunkWiringTest(unittest.TestCase):
     def test_both_jobs_resolve_the_trunk_the_same_way(self):
         for job in ("lifecycle", "red-main"):
             with self.subTest(job=job):
-                self.assertEqual(self.document["jobs"][job]["env"]["TRUNK"], EXPRESSION)
+                self.assertEqual(self.document["jobs"][job]["steps"][-1]["with"]["trunk"], "${{ inputs.trunk }}")
+        steps = yaml.safe_load(ACTION.read_text())["runs"]["steps"]
+        self.assertEqual({s["env"]["TRUNK"] for s in steps if "TRUNK" in s.get("env", {})}, {EXPRESSION})
 
     def test_no_branch_name_is_left_hardcoded(self):
-        code = "\n".join(line for line in WORKFLOW.read_text().splitlines()
+        code = "\n".join(line for line in ACTION.read_text().splitlines()
                          if not line.lstrip().startswith("#"))
         for literal in (r"branch=main", r"== 'main'", r'== "main"', r'" main "', r"-B main",
                         r"origin main", r'base: "main"', r"on_red.*\bmain\b.*conflicts"):

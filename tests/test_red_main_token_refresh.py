@@ -22,7 +22,7 @@ from pathlib import Path
 from tests.red_main_programs import program
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = ROOT / ".github/workflows/red-main.yml"
+WORKFLOW = ROOT / ".github/actions/red-main/action.yml"
 TEXT = WORKFLOW.read_text()
 
 

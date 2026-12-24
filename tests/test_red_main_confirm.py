@@ -76,8 +76,8 @@ class ConfirmTest(unittest.TestCase):
         answer = self.verdict("failure", previous, current)
         self.assertTrue(answer.startswith("yes "), answer)
         # The workflow starts the culprit trace only on confirmed=yes.
-        trace = next(s for s in yaml.safe_load((ROOT / ".github/workflows/red-main.yml").read_text())
-                     ["jobs"]["red-main"]["steps"] if s.get("id") == "trace")
+        trace = next(s for s in yaml.safe_load((ROOT / ".github/actions/red-main/action.yml").read_text())
+                     ["runs"]["steps"] if s.get("id") == "trace")
         self.assertIn("steps.confirm.outputs.confirmed == 'yes'", trace["if"])
 
     def test_a_one_off_failure_does_not_confirm(self):
@@ -215,8 +215,8 @@ class SameJobDifferentCauseTest(unittest.TestCase):
         # Nothing confirmed: the trace (and so any revert) never starts, and
         # the aggregate job that failed on both runs does not count.
         self.assertEqual(confirmed, [])
-        trace = next(s for s in yaml.safe_load((ROOT / ".github/workflows/red-main.yml").read_text())
-                     ["jobs"]["red-main"]["steps"] if s.get("id") == "trace")
+        trace = next(s for s in yaml.safe_load((ROOT / ".github/actions/red-main/action.yml").read_text())
+                     ["runs"]["steps"] if s.get("id") == "trace")
         self.assertIn("steps.confirm.outputs.confirmed == 'yes'", trace["if"])
 
     def test_the_same_step_and_error_on_consecutive_runs_confirms_that_unit(self):

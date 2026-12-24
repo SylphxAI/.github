@@ -194,10 +194,10 @@ class JunitDiscoveryTest(unittest.TestCase):
             self.assertEqual(covered, set(lanes.values()))
 
     def test_all_red_main_reads_use_trusted_run_store_helper(self):
-        text = (ROOT / '.github/workflows/red-main.yml').read_text()
+        text = (ROOT / '.github/actions/red-main/action.yml').read_text()
         self.assertNotIn('"run", "download"', text)
         self.assertNotIn('gha run download', text)
-        self.assertIn('ref: ${{ job.workflow_sha }}', text)
+        self.assertEqual(text.count('RUN_STORE_JUNIT: ${{ github.action_path }}/../run-store/get-junit.py'), 3)
         self.assertEqual(text.count('python3 "$RUN_STORE_JUNIT"'), 3)
         self.assertIn('env["RUN_STORE_JUNIT"]', (ROOT / '.github/red_main/window.py').read_text())
 
