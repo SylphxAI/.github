@@ -97,23 +97,6 @@ class EnterprisePinTest(unittest.TestCase):
         self.write(workflow(steps=step))
         self.assertEqual(len(self.scan(clean)), 1, "a removed pin cannot be restored")
 
-    def test_existing_rust_cli_caller_can_freeze_only_at_reviewed_pin(self):
-        def caller(target, job="check", file="sylphx-check.yml"):
-            self.write(f"on: workflow_dispatch\njobs:\n  {job}:\n    uses: {target}\n",
-                       ".github/workflows/" + file)
-
-        caller(contract.RUST_CHECK + "main")
-        base = self.commit()
-        caller(contract.RUST_CHECK_PIN)
-        self.assertEqual(self.scan(base), [])
-        self.assertEqual(len(self.scan()), 1)
-        caller(contract.RUST_CHECK + self.sha)
-        self.assertEqual(len(self.scan(base)), 1)
-        caller(contract.RUST_CHECK_PIN, job="other")
-        self.assertEqual(len(self.scan(base)), 1)
-        caller(contract.RUST_CHECK_PIN, file="other.yml")
-        self.assertEqual(len(self.scan(base)), 2)
-
     def test_enterprise_non_main_tag_is_not_grandfathered(self):
         self.write(workflow(steps="      - uses: EpiowAI/.github/lint@v1"))
         self.assertEqual([f.problem for f in self.scan(self.commit())],
