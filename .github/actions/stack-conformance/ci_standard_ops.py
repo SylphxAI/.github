@@ -160,10 +160,21 @@ def delivery_digest(text):
     return profile_digest(json.dumps(tree))
 
 
+# These two existing release graphs have no protected-ref job template. Bind
+# their original source as well as the parsed graph (including every command).
+MCP_RELEASE_SOURCES = {
+    'sylphxai/mcp-kit': '0af7f9b41b645ffc5cdbc0cd6d370d8984f837b582ec8383a29f02cb6840bc0a',
+    'sylphxai/anymd': '53667ba380f9ca5e30537b4f67227ebfc72bf17b8eba5920c2f3f68534b2e390',
+}
+
+
 def delivery_contract(text, expected, repository, name):
     """Apply common trust invariants before matching the complete reviewed caller."""
     if not expected:
         return 'No reviewed delivery contract for this repository and filename.'
+    if name == 'release.yml' and (source := MCP_RELEASE_SOURCES.get(repository.lower())):
+        if hashlib.sha256(text.encode()).hexdigest() != source:
+            return 'Release source differs from the reviewed MCP workflow; central review required.'
     error = delivery_shape(text, repository, name)
     if error:
         return error
@@ -178,24 +189,46 @@ def delivery_contract(text, expected, repository, name):
 def delivery_shape(text, repository='', name=''):
     try:
         doc = yaml.load(text, Loader=StrictSafeLoader)
-        if doc['permissions'] not in ({}, READ) or ('on' in doc and True in doc):
-            return 'Unexpected delivery permissions or ambiguous trigger.'
+        provider = name == 'release.yml' and repository.lower() == 'sylphxai/mcp-kit'
+        caller = name == 'release.yml' and repository.lower() == 'sylphxai/anymd'
+        if 'on' in doc and True in doc:
+            return 'Ambiguous delivery trigger.'
         events = doc.get('on', doc.get(True))
-        if not events or set(events) - {'push', 'workflow_dispatch', 'schedule', 'branch_protection_rule'}:
+        if provider:
+            if set(events) != {'workflow_call'} or 'permissions' in doc:
+                return 'MCP provider must be callable only, with no workflow-level grants.'
+        elif doc['permissions'] not in ({}, READ):
+            return 'Unexpected delivery permissions.'
+        elif caller:
+            release = doc['jobs']['release']
+            ref = release['with']['kit-ref']
+            if (set(events) != {'push', 'workflow_dispatch'} or events['push'] != {'branches': ['main']}
+                    or events['workflow_dispatch'] not in (None, '') or not re.fullmatch('[a-f0-9]{40}', ref)
+                    or release['uses'] != f'SylphxAI/mcp-kit/.github/workflows/release.yml@{ref}'):
+                return 'Require main push or dispatch and matching pinned MCP provider.'
+        elif not events or set(events) - {'push', 'workflow_dispatch', 'schedule', 'branch_protection_rule'}:
             return 'Delivery cannot be a PR, merge or upstream workflow verdict.'
         for key, job in doc['jobs'].items():
-            guard = job['if']
-            if 'github.ref_protected &&' not in guard or not any(ref in guard for ref in (
-                MAIN, "github.ref == 'refs/heads/master'", "startsWith(github.ref, 'refs/tags/v')",
-            )):
-                return f'{key}: require protected source ref.'
+            if caller and key != 'release':
+                if "github.repository_visibility == 'public'" not in job['if'] or not job['needs']:
+                    return f'{key}: require public release dependency.'
+            elif not provider and not caller:
+                guard = job['if']
+                if 'github.ref_protected &&' not in guard or not any(ref in guard for ref in (
+                    MAIN, "github.ref == 'refs/heads/master'", "startsWith(github.ref, 'refs/tags/v')",
+                )):
+                    return f'{key}: require protected source ref.'
             if key in {'ci-ok', 'gates-ok'} or 'continue-on-error' in job or 'secrets' in job:
                 return f'{key}: unexpected delivery authority.'
             for step in job.get('steps', []):
                 action = step.get('uses', '')
                 args = step.get('with', {})
-                if action.startswith('actions/checkout@') and args.get('persist-credentials') is not False:
-                    return f'{key}: require credential-free checkout.'
+                if action.startswith('actions/checkout@'):
+                    if provider:
+                        if 'persist-credentials' in args or not re.fullmatch('actions/checkout@[a-f0-9]{40}', action):
+                            return f'{key}: require reviewed pinned provider checkout.'
+                    elif args.get('persist-credentials') is not False:
+                        return f'{key}: require credential-free checkout.'
                 # Only the existing Craton publisher may propose index changes.
                 # The full job graph and script bodies must also match the reviewed digest.
                 if (repository.lower() == 'sylphxai/craton' and name == 'release.yml'

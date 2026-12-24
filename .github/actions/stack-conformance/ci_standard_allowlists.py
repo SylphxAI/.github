@@ -117,6 +117,12 @@ def check_declared_workflows(head, current, ci_cfg: dict, policy: dict, mode: st
         return []
     hits: list[dict] = []
     delivery = policy["delivery_profiles"]
+    # Staged mode grandfathers old filenames. Dropping the class must not
+    # turn an existing reviewed release into an unchecked legacy workflow.
+    if repository.lower() in _IP.OPS.MCP_RELEASE_SOURCES:
+        path = WORKFLOW_DIR + "release.yml"
+        if (path in current) != ("release.yml" in allowed):
+            hits.append(_row(path, RULE_WORKFLOW, "Release workflow and release class must be declared together."))
     operational = [f"{WORKFLOW_DIR}{name}" for name in sorted((_IP.OPS.CLASSES | delivery.keys()).intersection(allowed))
                    if f"{WORKFLOW_DIR}{name}" in current]
     if operational:

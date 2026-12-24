@@ -82,7 +82,7 @@ class CiStandardPolicyTests(unittest.TestCase):
         self.assertEqual(policy["inner_verdict_job"], "gates-ok")
         self.assertNotIn("org_control", policy["optional_class_workflows"])
         self.assertIn("org_control_workflows", policy)
-        self.assertEqual(len(policy["rollout"]["staged_repos"]), 11)
+        self.assertEqual(len(policy["rollout"]["staged_repos"]), 12)
         self.assertTrue(policy["enforcement_planes"]["semantic"]["builder_ne_judge"])
         self.assertTrue(policy["enforcement_planes"]["semantic"]["draft_until_pass"])
 

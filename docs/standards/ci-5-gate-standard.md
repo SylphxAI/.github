@@ -285,6 +285,20 @@ protected release tags restricted to approved producers, and environments
 restricted to those sources. The validator checks workflow declarations, not
 external repository or registry settings.
 
+The two MCP `release.yml` profiles are **source commitments**, not templates
+for new callers. Use the original Git blob at the fixture revision, not the
+renderer. Both the exact UTF-8 source SHA-256 and the parsed delivery profile
+must match. Any edit (even formatting) requires renewed central review.
+
+- `mcp-kit` (enforced): `workflow_call` only. Caller permissions bound the
+  reusable jobs. Its pinned checkouts use the existing credential defaults.
+- `anymd` (staged): main push or dispatch, pinned `mcp-kit` call and matching
+  `kit-ref`, then public-only dependent jobs. Existing unrelated filenames
+  remain staged; `release.yml` cannot opt out by dropping the release class.
+
+Neither source uses the general protected-ref job template. Their exact graphs
+are accepted only at the named repository and path, never as a shared pattern.
+
 | Adoption reference | Classes | Contract |
 | --- | --- | --- |
 | bgca#132 | `customer_delivery` | `deploy-customer.yml`: main push to UAT or dispatch UAT, production or both. Build once at event SHA, attest and verify the same archive and checksum before each host, sequential production and TLS smoke. No host rebuild or arbitrary SHA. At the recorded revision `deploy.yml` is duplicate CI, not a deployment; keep platform packaging separate and fold its checks into the shared gates. |

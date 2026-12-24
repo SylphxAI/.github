@@ -1,0 +1,761 @@
+{
+  "repository": "SylphxAI/anymd",
+  "revision": "57490c1edba0de7ae30ba1833e07f84dde75010a",
+  "filename": "release.yml",
+  "workflow": {
+    "name": "release",
+    "permissions": {
+      "contents": "read"
+    },
+    "concurrency": {
+      "group": "release",
+      "cancel-in-progress": false
+    },
+    "jobs": {
+      "release": {
+        "uses": "SylphxAI/mcp-kit/.github/workflows/release.yml@7486f80909ce35b4d54f5a39ccb2064ed93bedab",
+        "permissions": {
+          "actions": "write",
+          "contents": "write",
+          "id-token": "write",
+          "packages": "write"
+        },
+        "with": {
+          "kit-ref": "7486f80909ce35b4d54f5a39ccb2064ed93bedab",
+          "name": "anymd",
+          "cargo-package": "anymd",
+          "mcpb": true,
+          "mcpb-icon": "brand/app-icon/icon-512.png",
+          "npm-package": "@sylphx/anymd",
+          "mcp-name": "io.github.SylphxAI/anymd",
+          "alias-dirs": "packages/aliases/citra packages/aliases/pdf-reader-mcp",
+          "retired-mcp-names": "io.github.SylphxAI/citra io.github.SylphxAI/pdf-reader-mcp",
+          "retired-message": "Renamed to anymd. Use io.github.SylphxAI/anymd (npm @sylphx/anymd).",
+          "smoke": "npx -y \"@sylphx/anymd@$V\" version\nnpx -y \"@sylphx/anymd@$V\" \"$GITHUB_WORKSPACE/test/fixtures/sample.pdf\" | tee sample.md\ngrep -q '<!-- page 1 -->' sample.md\nnpx -y \"@sylphx/citra@$V\" version\nnpx -y \"@sylphx/pdf-reader-mcp@$V\" version\n"
+        }
+      },
+      "package-managers": {
+        "needs": "release",
+        "if": "github.repository_visibility == 'public' && github.ref == 'refs/heads/main'",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 40,
+        "permissions": {
+          "contents": "read",
+          "id-token": "write"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "persist-credentials": false
+            }
+          },
+          {
+            "id": "version",
+            "run": {
+              "source_step": 1,
+              "sha256": "3ce5e69d7ae3209668aa8fb311a340fb7567efa2a8a115350a11d28f3b8bba96"
+            }
+          },
+          {
+            "uses": "SylphxAI/mcp-kit/.github/actions/package-managers@7486f80909ce35b4d54f5a39ccb2064ed93bedab",
+            "with": {
+              "name": "anymd",
+              "version": "${{ steps.version.outputs.value }}",
+              "package-json": "packages/anymd/package.json",
+              "description": "Convert files to Markdown for AI agents",
+              "trust-policy": "orgs/org_fs01afbdccgn8xdk1ghj5y47w0vtph/trust_policies/anymd-package-managers",
+              "ci-name": "anymd-package-managers",
+              "homebrew-tap": "SylphxAI/homebrew-tap",
+              "scoop-bucket": "SylphxAI/scoop-bucket"
+            }
+          }
+        ]
+      },
+      "crates": {
+        "if": "${{ !cancelled() && github.repository_visibility == 'public' && github.ref == 'refs/heads/main' && needs.release.result == 'success' }}",
+        "needs": "release",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 45,
+        "environment": "crates-io",
+        "permissions": {
+          "contents": "read",
+          "id-token": "write"
+        },
+        "steps": [
+          {
+            "name": "Checkout repository",
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Set up Rust",
+            "uses": "dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca",
+            "with": {
+              "toolchain": "1.100.0"
+            }
+          },
+          {
+            "name": "Check for missing crates.io versions",
+            "id": "crates-plan",
+            "run": {
+              "source_step": 2,
+              "sha256": "9a27f344cf49d1fe4edaa669c54c8865960c5c8510a22980f497d707f007edea"
+            }
+          },
+          {
+            "name": "Authenticate to crates.io with OIDC",
+            "id": "crates-auth",
+            "if": "steps.crates-plan.outputs.needed == 'true'",
+            "uses": "rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9"
+          },
+          {
+            "name": "Publish to crates.io",
+            "if": "steps.crates-plan.outputs.needed == 'true'",
+            "env": {
+              "CARGO_REGISTRY_TOKEN": "${{ steps.crates-auth.outputs.token }}"
+            },
+            "run": {
+              "source_step": 4,
+              "sha256": "0419ef451eaecefeb3c1de93f71fe09f0ce2a11b9aeee39466750094c5a49438"
+            }
+          }
+        ]
+      },
+      "companion-plan": {
+        "needs": "release",
+        "if": "${{ github.repository_visibility == 'public' && (needs.release.result == 'success') }}",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 5,
+        "permissions": {
+          "contents": "read"
+        },
+        "outputs": {
+          "version": "${{ steps.plan.outputs.version }}",
+          "todo": "${{ steps.plan.outputs.todo }}"
+        },
+        "steps": [
+          {
+            "name": "Checkout repository",
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "persist-credentials": false
+            }
+          },
+          {
+            "id": "plan",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}"
+            },
+            "run": {
+              "source_step": 1,
+              "sha256": "3806dfd10778a6089e9926eb9efde7b31aa066be9e8a08a6b414c69abf194f88"
+            }
+          }
+        ]
+      },
+      "companion-build": {
+        "needs": "companion-plan",
+        "if": "${{ github.repository_visibility == 'public' && (needs.companion-plan.outputs.todo == 'true') }}",
+        "name": "companion ${{ matrix.key }}",
+        "runs-on": "${{ matrix.os }}",
+        "timeout-minutes": 60,
+        "permissions": {
+          "id-token": "write",
+          "contents": "read"
+        },
+        "strategy": {
+          "fail-fast": true,
+          "matrix": {
+            "include": [
+              {
+                "key": "darwin-arm64",
+                "os": "macos-latest",
+                "target": "aarch64-apple-darwin"
+              },
+              {
+                "key": "darwin-x64",
+                "os": "macos-latest",
+                "target": "x86_64-apple-darwin"
+              },
+              {
+                "key": "linux-x64-gnu",
+                "os": "ubuntu-latest",
+                "target": "x86_64-unknown-linux-gnu",
+                "zig": "2.17"
+              },
+              {
+                "key": "linux-arm64-gnu",
+                "os": "ubuntu-latest",
+                "target": "aarch64-unknown-linux-gnu",
+                "zig": "2.17"
+              },
+              {
+                "key": "win32-x64-msvc",
+                "os": "windows-latest",
+                "target": "x86_64-pc-windows-msvc",
+                "exe": ".exe"
+              }
+            ]
+          }
+        },
+        "steps": [
+          {
+            "name": "Checkout repository",
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Set up run-store on Windows",
+            "if": "runner.os == 'Windows'",
+            "uses": "./.github/actions/run-store-windows"
+          },
+          {
+            "uses": "dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca",
+            "with": {
+              "toolchain": "1.100.0",
+              "targets": "${{ matrix.target }}"
+            }
+          },
+          {
+            "uses": "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+            "with": {
+              "key": "companion-${{ matrix.target }}"
+            }
+          },
+          {
+            "if": "matrix.zig",
+            "uses": "mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29",
+            "with": {
+              "version": "0.17.1"
+            }
+          },
+          {
+            "if": "matrix.zig",
+            "run": {
+              "source_step": 5,
+              "sha256": "0bce54ddec4e81f0cb7384ac4cf1e3ae2317a6f7a3af581ce317d4d6eb7ae25b"
+            }
+          },
+          {
+            "name": "Build the companion",
+            "shell": "bash",
+            "env": {
+              "V": "${{ needs.companion-plan.outputs.version }}"
+            },
+            "run": {
+              "source_step": 6,
+              "sha256": "d2244abda1aab53b5cdc11145c14f365e0ab49b19c0eafccbb3220e21af08ef4"
+            }
+          },
+          {
+            "name": "Run it (native targets)",
+            "if": "matrix.key != 'linux-arm64-gnu' && matrix.key != 'darwin-x64'",
+            "shell": "bash",
+            "env": {
+              "V": "${{ needs.companion-plan.outputs.version }}"
+            },
+            "run": {
+              "source_step": 7,
+              "sha256": "c6c9e9be5a7c3a430275914d014cf1b5d05122e51edd0ffb8541613772dd0af6"
+            }
+          },
+          {
+            "uses": "SylphxAI/.github/.github/actions/run-store@main",
+            "with": {
+              "mode": "put",
+              "name": "companion-${{ matrix.key }}",
+              "path": "out/anymd-ocr-vlm-${{ matrix.key }}${{ matrix.exe }}",
+              "retention-days": 3
+            }
+          }
+        ]
+      },
+      "companion": {
+        "needs": [
+          "companion-plan",
+          "companion-build"
+        ],
+        "if": "${{ github.repository_visibility == 'public' && (always() && needs.companion-build.result == 'success') }}",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 15,
+        "environment": "companion-signing",
+        "permissions": {
+          "id-token": "write",
+          "contents": "write"
+        },
+        "steps": [
+          {
+            "name": "Checkout the signing script",
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "persist-credentials": false,
+              "sparse-checkout": ".github/actions/run-store-collect\nscripts/sign-companion-manifest.py\nscripts/sign-requirements.txt\ncrates/anymd/src/ocr_vlm.rs\n"
+            }
+          },
+          {
+            "name": "Set up Python",
+            "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+            "with": {
+              "python-version": "3.12"
+            }
+          },
+          {
+            "name": "Install the signing dependencies",
+            "run": {
+              "source_step": 2,
+              "sha256": "02c50ff591a9faeb3d1388bddb99651775b46e6ad446f025daf2d430743f7371"
+            }
+          },
+          {
+            "uses": "./.github/actions/run-store-collect",
+            "with": {
+              "names": "companion-darwin-arm64\ncompanion-darwin-x64\ncompanion-linux-x64-gnu\ncompanion-linux-arm64-gnu\ncompanion-win32-x64-msvc\n",
+              "path": "artifacts",
+              "merge": "true"
+            }
+          },
+          {
+            "name": "Build the manifest",
+            "run": {
+              "source_step": 4,
+              "sha256": "782022f5930470a08bc6d51786c295e70bbe71b0e89caa626b79cac1251a9c04"
+            }
+          },
+          {
+            "name": "Sign the manifest",
+            "env": {
+              "V": "${{ needs.companion-plan.outputs.version }}",
+              "ANYMD_COMPANION_SIGNING_KEY": "${{ secrets.ANYMD_COMPANION_SIGNING_KEY }}"
+            },
+            "run": {
+              "source_step": 5,
+              "sha256": "1ef63462b28bd5511902d1a3aa5e0a392c7bc6a4f2ac4491737af6aa16677144"
+            }
+          },
+          {
+            "name": "Attach the companions and the manifest to the release",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}",
+              "GH_REPO": "${{ github.repository }}",
+              "V": "${{ needs.companion-plan.outputs.version }}"
+            },
+            "run": {
+              "source_step": 6,
+              "sha256": "76fc5f4ad5fd2ee5126f0b9989a59809e2c018805048d68bdafc4ea1fcb66a06"
+            }
+          }
+        ]
+      },
+      "trust": {
+        "needs": [
+          "release",
+          "companion-plan",
+          "companion-build",
+          "companion"
+        ],
+        "if": "${{ github.repository_visibility == 'public' && (always() && !cancelled() && needs.release.result == 'success' && (needs.companion-build.result == 'success' || needs.companion-build.result == 'skipped') && (needs.companion.result == 'success' || needs.companion.result == 'skipped') && needs.companion-plan.result == 'success') }}",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 45,
+        "permissions": {
+          "contents": "write",
+          "id-token": "write",
+          "attestations": "write"
+        },
+        "steps": [
+          {
+            "name": "Checkout repository",
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Find the release to complete",
+            "id": "rel",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}"
+            },
+            "run": {
+              "source_step": 1,
+              "sha256": "f8be86b54da5c67e17985034df8cada1f97d20f50fafcf68843deb74249e124b"
+            }
+          },
+          {
+            "name": "Set up Rust",
+            "if": "steps.rel.outputs.todo == 'true'",
+            "uses": "dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca",
+            "with": {
+              "toolchain": "1.100.0"
+            }
+          },
+          {
+            "name": "Download the release assets",
+            "if": "steps.rel.outputs.todo == 'true'",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}",
+              "V": "${{ steps.rel.outputs.version }}"
+            },
+            "run": {
+              "source_step": 3,
+              "sha256": "e8be6863720e69a8f11da20ed608c844aac7e50e2467ac1ab733cd346480f0cf"
+            }
+          },
+          {
+            "name": "Build the SBOM (CycloneDX)",
+            "if": "steps.rel.outputs.todo == 'true'",
+            "env": {
+              "V": "${{ steps.rel.outputs.version }}"
+            },
+            "run": {
+              "source_step": 4,
+              "sha256": "e4052b291866b96661f9159434a9a02d8e35d0e40138189da63d890c5f7384e6"
+            }
+          },
+          {
+            "name": "Write SHA256SUMS",
+            "if": "steps.rel.outputs.todo == 'true'",
+            "run": {
+              "source_step": 5,
+              "sha256": "0d00d3ee0c8b89ca3c02386bbf1f92d754bac72f33e8d7b09f728e1ead44a172"
+            }
+          },
+          {
+            "name": "Attest build provenance",
+            "if": "steps.rel.outputs.todo == 'true'",
+            "uses": "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8",
+            "with": {
+              "subject-path": "assets/*"
+            }
+          },
+          {
+            "name": "Attach the SBOM and SHA256SUMS to the release",
+            "if": "steps.rel.outputs.todo == 'true'",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}",
+              "V": "${{ steps.rel.outputs.version }}"
+            },
+            "run": {
+              "source_step": 7,
+              "sha256": "3235cfdb154782efa2d68c2bebd47b07cad5569e3f39c1006370e986b465d317"
+            }
+          }
+        ]
+      },
+      "winget": {
+        "needs": "release",
+        "if": "${{ github.repository_visibility == 'public' && (needs.release.result == 'success') }}",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 15,
+        "permissions": {
+          "id-token": "write",
+          "contents": "read"
+        },
+        "outputs": {
+          "rendered": "${{ steps.rendered.outputs.rendered }}"
+        },
+        "steps": [
+          {
+            "name": "Checkout the manifest renderer",
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "persist-credentials": false,
+              "sparse-checkout": "scripts/winget-manifest.mjs\nscripts/winget-submit.sh\npackages/anymd/package.json\n"
+            }
+          },
+          {
+            "name": "Render the manifest",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}"
+            },
+            "run": {
+              "source_step": 1,
+              "sha256": "1fb1675842ee7ad53782e5ab2978015905b6f4e622dad3561323d068adae0933"
+            }
+          },
+          {
+            "id": "rendered",
+            "name": "Record whether a manifest was rendered",
+            "run": {
+              "source_step": 2,
+              "sha256": "ce79f04ac15561184f64ec9592bb91bd83aebdea3ec959022fd0ec86a86b897c"
+            }
+          },
+          {
+            "name": "Upload the manifest",
+            "if": "steps.rendered.outputs.rendered == 'true'",
+            "uses": "SylphxAI/.github/.github/actions/run-store@main",
+            "with": {
+              "mode": "put",
+              "name": "winget-manifest",
+              "path": "out/",
+              "retention-days": 1
+            }
+          }
+        ]
+      },
+      "winget-submit": {
+        "needs": "winget",
+        "if": "${{ github.repository_visibility == 'public' && (needs.winget.outputs.rendered == 'true') }}",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 15,
+        "permissions": {
+          "id-token": "write",
+          "contents": "read"
+        },
+        "steps": [
+          {
+            "name": "Checkout the submit script",
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "persist-credentials": false,
+              "sparse-checkout": "scripts/winget-submit.sh\npackages/anymd/package.json\n"
+            }
+          },
+          {
+            "name": "Download the manifest",
+            "uses": "SylphxAI/.github/.github/actions/run-store@main",
+            "with": {
+              "mode": "get",
+              "name": "winget-manifest",
+              "path": "out"
+            }
+          },
+          {
+            "name": "Open the pull request",
+            "env": {
+              "GH_TOKEN": "${{ secrets.WINGET_TOKEN }}"
+            },
+            "run": {
+              "source_step": 2,
+              "sha256": "52bd9e507460c347061ecb4d012d9c257643d94bbc7a22f07c6eb927740ed3e1"
+            }
+          }
+        ]
+      },
+      "wheels": {
+        "needs": [
+          "release",
+          "trust"
+        ],
+        "if": "${{ !cancelled() && github.repository_visibility == 'public' && github.ref == 'refs/heads/main' && needs.release.result == 'success' }}",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 15,
+        "permissions": {
+          "id-token": "write",
+          "contents": "read",
+          "attestations": "read"
+        },
+        "outputs": {
+          "built": "${{ steps.build.outputs.built }}"
+        },
+        "steps": [
+          {
+            "name": "Checkout repository",
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Build and smoke-test the tagged wheels",
+            "id": "build",
+            "uses": "SylphxAI/mcp-kit/.github/actions/pypi-wheels@7486f80909ce35b4d54f5a39ccb2064ed93bedab",
+            "with": {
+              "mode": "build",
+              "name": "anymd",
+              "package-json": "packages/anymd/package.json",
+              "summary": "Any file to clean Markdown for AI agents: PDF, Word, PowerPoint, Excel, EPUB, HTML, images (OCR), audio and video. A fast Rust CLI and MCP server.",
+              "homepage": "https://anymd.sylphx.com",
+              "source-url": "https://github.com/SylphxAI/anymd",
+              "readme": "packages/pypi/README.md",
+              "license-expression": "MIT",
+              "keywords": "markdown,pdf,mcp,model-context-protocol,document-conversion,ai-agents",
+              "classifiers": "Programming Language :: Rust\nTopic :: Text Processing :: Markup :: Markdown\n",
+              "python-package-dir": "packages/pypi",
+              "extras": "langchain=langchain-core>=0.3,<2\nllamaindex=llama-index-core>=0.12,<1\n",
+              "require-sha256sums": "true",
+              "attestation-workflow": ".github/workflows/release.yml",
+              "smoke-command": "git show FETCH_HEAD:Cargo.toml | python -c 'import os, sys, tomllib; assert tomllib.loads(sys.stdin.read())[\"workspace\"][\"package\"][\"version\"] == os.environ[\"WHEEL_VERSION\"]'\nanymd version | grep -Fx \"anymd $WHEEL_VERSION\"\nanymd test/fixtures/sample.pdf | grep -q '<!-- page 1 -->'\npython -c 'from anymd import convert; assert \"<!-- page 1 -->\" in convert(\"test/fixtures/sample.pdf\").text'\n"
+            }
+          },
+          {
+            "name": "Upload the wheels",
+            "if": "steps.build.outputs.built == 'true'",
+            "uses": "SylphxAI/.github/.github/actions/run-store@main",
+            "with": {
+              "mode": "put",
+              "name": "wheels",
+              "path": "dist",
+              "retention-days": 3
+            }
+          }
+        ]
+      },
+      "pypi": {
+        "needs": "wheels",
+        "if": "${{ !cancelled() && github.repository_visibility == 'public' && github.ref == 'refs/heads/main' && needs.wheels.result == 'success' && needs.wheels.outputs.built == 'true' }}",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 10,
+        "environment": "pypi",
+        "permissions": {
+          "contents": "read",
+          "id-token": "write"
+        },
+        "steps": [
+          {
+            "name": "Checkout the package version",
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "persist-credentials": false,
+              "sparse-checkout": "packages/anymd/package.json",
+              "sparse-checkout-cone-mode": false
+            }
+          },
+          {
+            "name": "Download the wheels",
+            "uses": "SylphxAI/.github/.github/actions/run-store@main",
+            "with": {
+              "mode": "get",
+              "name": "wheels",
+              "path": "dist"
+            }
+          },
+          {
+            "name": "Publish to PyPI",
+            "uses": "pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086",
+            "with": {
+              "packages-dir": "dist",
+              "skip-existing": true
+            }
+          },
+          {
+            "name": "Verify the published wheel set on PyPI",
+            "uses": "SylphxAI/mcp-kit/.github/actions/pypi-wheels@7486f80909ce35b4d54f5a39ccb2064ed93bedab",
+            "with": {
+              "mode": "verify",
+              "name": "anymd",
+              "package-json": "packages/anymd/package.json"
+            }
+          }
+        ]
+      },
+      "image": {
+        "needs": "release",
+        "if": "${{ github.repository_visibility == 'public' && (needs.release.result == 'success') }}",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 20,
+        "permissions": {
+          "contents": "read",
+          "packages": "write",
+          "id-token": "write",
+          "attestations": "write"
+        },
+        "env": {
+          "IMAGE": "ghcr.io/sylphxai/anymd"
+        },
+        "steps": [
+          {
+            "name": "Checkout repository",
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Stage the tagged Linux binaries",
+            "id": "stage",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}",
+              "EVENT_NAME": "${{ github.event_name }}"
+            },
+            "run": {
+              "source_step": 1,
+              "sha256": "e7ec9f06bc3e65aa21663036555a20fa08d86e9fb947fcfbd3d5c4b4bd9c9726"
+            }
+          },
+          {
+            "name": "Image tags and OCI labels",
+            "if": "steps.stage.outputs.build == 'true'",
+            "id": "meta",
+            "uses": "docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302",
+            "with": {
+              "images": "${{ env.IMAGE }}",
+              "tags": "type=raw,value=${{ steps.stage.outputs.version }}\ntype=raw,value=latest\n",
+              "labels": "org.opencontainers.image.title=anymd\norg.opencontainers.image.description=Any file to clean Markdown for AI agents. A fast Rust CLI and MCP server.\norg.opencontainers.image.licenses=MIT\norg.opencontainers.image.url=https://anymd.sylphx.com/\norg.opencontainers.image.documentation=https://anymd.sylphx.com/\norg.opencontainers.image.vendor=Sylphx\nio.modelcontextprotocol.server.name=io.github.SylphxAI/anymd\nio.sylphx.native.source=${{ steps.stage.outputs.source }}\nio.sylphx.packaging.source=${{ github.sha }}\n"
+            }
+          },
+          {
+            "if": "steps.stage.outputs.build == 'true'",
+            "uses": "docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1"
+          },
+          {
+            "if": "steps.stage.outputs.build == 'true'",
+            "uses": "docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069"
+          },
+          {
+            "if": "steps.stage.outputs.build == 'true'",
+            "uses": "docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550",
+            "with": {
+              "registry": "ghcr.io",
+              "username": "${{ github.actor }}",
+              "password": "${{ secrets.GITHUB_TOKEN }}"
+            }
+          },
+          {
+            "name": "Build and push",
+            "if": "steps.stage.outputs.build == 'true'",
+            "id": "push",
+            "env": {
+              "DOCKER_BUILD_RECORD_UPLOAD": "false"
+            },
+            "uses": "docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc",
+            "with": {
+              "context": ".",
+              "file": "Dockerfile.release",
+              "platforms": "linux/amd64,linux/arm64",
+              "push": true,
+              "tags": "${{ steps.meta.outputs.tags }}",
+              "labels": "${{ steps.meta.outputs.labels }}"
+            }
+          },
+          {
+            "name": "Attest the image",
+            "if": "steps.stage.outputs.build == 'true'",
+            "uses": "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8",
+            "with": {
+              "subject-name": "${{ env.IMAGE }}",
+              "subject-digest": "${{ steps.push.outputs.digest }}",
+              "push-to-registry": true
+            }
+          },
+          {
+            "name": "Read back the image",
+            "if": "steps.stage.outputs.build == 'true'",
+            "env": {
+              "V": "${{ steps.stage.outputs.version }}",
+              "NATIVE_SOURCE": "${{ steps.stage.outputs.source }}",
+              "PACKAGING_SOURCE": "${{ github.sha }}"
+            },
+            "run": {
+              "source_step": 8,
+              "sha256": "c3c627f2174cd43d23b472d5a64aecf4207aa186e0c7838767e909656648273f"
+            }
+          }
+        ]
+      }
+    },
+    "on": {
+      "push": {
+        "branches": [
+          "main"
+        ]
+      },
+      "workflow_dispatch": ""
+    }
+  }
+}

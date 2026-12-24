@@ -70,6 +70,43 @@ class Delivery(unittest.TestCase):
                  'sylphx.toml': '[ci]\nstandard="5-gate"\nformal="none"\nformal_reason="fixture"\nclasses=' + json.dumps(classes) + '\n'}
         return CS.full_tree_findings(_MemTree(files), set(files), repository=repo)
 
+    def test_mcp_release_scope_and_rollout(self):
+        path = '.github/workflows/release.yml'
+        extra = '.github/workflows/unreviewed.yml'
+        for project in ('mcp-kit', 'anymd'):
+            fixture = json.loads((ROOT / f'{project}-release.json').read_text())
+            repo, doc = fixture['repository'], fixture['workflow']
+            expected = CS.load_policy()['delivery_profiles']['release.yml'][repo]
+            # Same profile graph with committed script hashes, not the approved source.
+            for job in doc['jobs'].values():
+                for step in job.get('steps', []):
+                    if 'run' in step:
+                        step['run'] = step['run']['sha256']
+            text = yaml.safe_dump(doc)
+            self.assertEqual(OPS.profile_digest(text), expected)
+            self.assertIsNone(OPS.delivery_shape(text, repo, 'release.yml'))
+            self.assertTrue(OPS.delivery_shape(text, repo, 'other.yml'))
+            self.assertTrue(OPS.delivery_shape(text, 'SylphxAI/unrelated', 'release.yml'))
+            self.assertIn('source differs', OPS.delivery_contract(text, expected, repo, 'release.yml'))
+            if project == 'mcp-kit':
+                doc['jobs']['publish']['secrets'] = 'inherit'
+            else:
+                doc['jobs']['release']['with']['kit-ref'] = 'main'
+            self.assertTrue(OPS.delivery_shape(yaml.safe_dump(doc), repo, 'release.yml'))
+
+            # No standard opt-in: removal cannot disable the release contract.
+            files = {path: text, '.github/workflows/ci.yml': VALID_CI,
+                     'sylphx.toml': '[ci]\nclasses = ["release"]\nformal = "none"\nformal_reason = "fixture"\n'}
+            for change, target, reason in (
+                ({path: text + '# edit\n'}, path, 'source differs'),
+                ({'sylphx.toml': '[ci]\n'}, path, 'declared together'),
+                ({extra: text}, extra, 'allowlist'),
+            ):
+                with self.subTest(repo=repo, reason=reason):
+                    head = {**files, **change}
+                    rows = CS.findings(_MemTree(head), _MemTree(files), set(head), set(files), set(change), repository=repo)
+                    self.assertTrue(any(r['path'] == target and reason in r['reason'] for r in rows), rows)
+
     def test_vcs_release_trust(self):
         fixture = json.loads((ROOT / 'vcs-release.json').read_text())
         doc = fixture['workflow']
