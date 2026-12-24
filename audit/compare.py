@@ -2,6 +2,7 @@
 import argparse, csv, gzip, json, math, pathlib, random, re, statistics, subprocess, zipfile
 from collections import Counter, defaultdict
 from datetime import datetime
+from history import reference, history
 from harvest import frozen, rows, put, sha, check_zip, run_id
 
 root = pathlib.Path('audit/raw')
@@ -179,6 +180,8 @@ def summary(data):
 def main(partial):
     run=read('run.json'); assert run['id']==run_id and run['head_sha']==frozen and run['run_attempt']==1
     assert partial or run['status']=='completed'
+    oracle=json.loads(pathlib.Path('audit/oracle.json').read_text())
+    assert set(oracle)=={r['id'] for r in rows}
     jobs=json.loads(gzip.decompress((root/'jobs.json.gz').read_bytes()))
     grouped=defaultdict(dict); slots=[]; runners=[]
     for j in jobs:
@@ -197,6 +200,13 @@ def main(partial):
             key=q+'-'+a; js=grouped.get(key,{})
             if partial and (not js or not all(j['completed_at'] and key+'-'+k in archives for k,j in js.items()) or (a!='B' and agg not in js)): continue
             m,bag=sample(r,a,exp,js,archives,run); byarm[a]=bag
+            o=oracle[q]
+            match(o['input']==m['digests'].get('start') and o['after']==m['counts'].get('start'),m['problems'],'independent discovery mismatch')
+            match(not o['duplicates'] and o['after']==o['before']+3 and len(o['overlay'])==3 and all(k.startswith('test_project_unit.ProjectUnitTests.') and v==1 for k,v in o['overlay'].items()),m['problems'],'baseline overlay mismatch')
+            if q in history:
+                rec=reference(q)
+                match(sorted([case,tag,item,why[0]] for _,case,tag,item,why in m['reds'])==rec['expected'],m['problems'],'historical rejection reasons')
+                match(all(why[-1]==rec['exception_digest'] for *_,why in m['reds'] if why[0]=='KeyError'),m['problems'],'historical profile fingerprint')
             meta[key]=m; order.append(key)
             if m['start']<last: overlap.append(key)
             last=m['end']

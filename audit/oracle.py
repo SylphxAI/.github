@@ -29,11 +29,14 @@ def fingerprint(ids):
 
 def run():
     assert sys.version_info[:3]==(3,15,2)
-    summaries={}; seen={}
+    import concurrent.futures
+    summaries={}
+    refs=sorted({r[k] for r in rows for k in ("base","sha")})
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        seen=dict(zip(refs,pool.map(collect,refs)))
     for r in rows:
         q=r['id']; base=r['base']
-        if base not in seen: seen[base]=collect(base)
-        before=seen[base]; after=collect(r['sha']); delta=collections.Counter(after); delta.subtract(before)
+        before=seen[base]; after=seen[r["sha"]]; delta=collections.Counter(after); delta.subtract(before)
         summaries[q]=dict(before=len(before),after=len(after),base=fingerprint(before),input=fingerprint(after),
             overlay={k:v for k,v in delta.items() if v},duplicates={k:v for k,v in collections.Counter(after).items() if v!=1})
         print(q,len(before),len(after),flush=True)
