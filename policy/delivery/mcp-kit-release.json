@@ -1,0 +1,729 @@
+{
+  "repository": "SylphxAI/mcp-kit",
+  "revision": "bf2d78e17be7b762f401a9643b47657338aa0bbf",
+  "filename": "release.yml",
+  "workflow": {
+    "name": "release (reusable)",
+    "jobs": {
+      "check": {
+        "permissions": {
+          "contents": "read",
+          "packages": "read"
+        },
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 5,
+        "outputs": {
+          "matrix": "${{ steps.v.outputs.matrix }}",
+          "canonical": "${{ steps.v.outputs.canonical }}",
+          "version": "${{ steps.v.outputs.version }}",
+          "publish": "${{ steps.v.outputs.publish }}",
+          "cargo": "${{ steps.v.outputs.cargo }}",
+          "dir": "${{ steps.v.outputs.dir }}",
+          "npm-missing": "${{ steps.v.outputs.npm-missing }}",
+          "github-missing": "${{ steps.v.outputs.github-missing }}",
+          "registry-missing": "${{ steps.v.outputs.registry-missing }}",
+          "docker-missing": "${{ steps.v.outputs.docker-missing }}"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            "with": {
+              "ref": "${{ inputs.source-sha || github.sha }}"
+            }
+          },
+          {
+            "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            "with": {
+              "repository": "SylphxAI/mcp-kit",
+              "ref": "${{ inputs.kit-ref }}",
+              "path": ".mcp-kit",
+              "sparse-checkout": "scripts"
+            }
+          },
+          {
+            "uses": "dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87"
+          },
+          {
+            "id": "v",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}",
+              "NAME": "${{ inputs.name }}",
+              "PKG": "${{ inputs.npm-package }}",
+              "DIR": "${{ inputs.package-dir }}",
+              "CARGO": "${{ inputs.cargo-package }}",
+              "NATIVES": "${{ inputs.natives-dir }}",
+              "ALIASES": "${{ inputs.alias-dirs }}",
+              "MCP_NAME": "${{ inputs.mcp-name }}",
+              "VERSION_ARG": "${{ inputs.version-arg }}",
+              "IMAGE": "${{ inputs.docker-image }}",
+              "MCPB": "${{ inputs.mcpb }}",
+              "RELEASE_PLATFORMS": "${{ inputs.platforms }}",
+              "LINUX_GLIBC": "${{ inputs.linux-glibc }}",
+              "SOURCE_SHA": "${{ inputs.source-sha }}"
+            },
+            "run": {
+              "source_step": 3,
+              "sha256": "b1ff2d911d82da1d0ec1cafe28698fba92ce072a20289fc8661350b2d43dd189"
+            }
+          }
+        ]
+      },
+      "build": {
+        "needs": "check",
+        "if": "needs.check.outputs.publish == 'true'",
+        "name": "build ${{ matrix.key }}",
+        "permissions": {
+          "contents": "read"
+        },
+        "env": {
+          "CANONICAL_SHA": "${{ needs.check.outputs.canonical }}",
+          "GH_TOKEN": "${{ github.token }}",
+          "NAME": "${{ inputs.name }}",
+          "PKG": "${{ inputs.npm-package }}",
+          "DIR": "${{ inputs.package-dir }}",
+          "CARGO": "${{ inputs.cargo-package }}",
+          "NATIVES": "${{ inputs.natives-dir }}",
+          "ALIASES": "${{ inputs.alias-dirs }}",
+          "MCP_NAME": "${{ inputs.mcp-name }}",
+          "RELEASE_PLATFORMS": "${{ inputs.platforms }}",
+          "VERSION_ARG": "${{ inputs.version-arg }}"
+        },
+        "runs-on": "${{ matrix.os }}",
+        "timeout-minutes": 45,
+        "strategy": {
+          "fail-fast": true,
+          "matrix": "${{ fromJSON(needs.check.outputs.matrix) }}"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            "with": {
+              "ref": "${{ needs.check.outputs.canonical }}"
+            }
+          },
+          {
+            "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            "with": {
+              "repository": "SylphxAI/mcp-kit",
+              "ref": "${{ inputs.kit-ref }}",
+              "path": ".mcp-kit",
+              "sparse-checkout": "scripts"
+            }
+          },
+          {
+            "id": "recovery",
+            "shell": "bash",
+            "run": {
+              "source_step": 2,
+              "sha256": "8afe29b1f8e8bd47b7608ef369b417c4cb3a835ad9425cb1ad3e5753ebe1dc90"
+            }
+          },
+          {
+            "if": "steps.recovery.outputs.recovered != 'true'",
+            "uses": "dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87"
+          },
+          {
+            "name": "Install target on the active toolchain",
+            "if": "steps.recovery.outputs.recovered != 'true'",
+            "working-directory": "${{ github.workspace }}",
+            "shell": "bash",
+            "env": {
+              "RUST_TARGET": "${{ matrix.target }}"
+            },
+            "run": {
+              "source_step": 4,
+              "sha256": "5adbd601bdd823a2cd4ff91bc9ec8711934e9136c8e0d0e39519ef783b3ba099"
+            }
+          },
+          {
+            "if": "steps.recovery.outputs.recovered != 'true'",
+            "uses": "Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6",
+            "with": {
+              "key": "${{ matrix.target }}"
+            }
+          },
+          {
+            "if": "matrix.zig && steps.recovery.outputs.recovered != 'true'",
+            "uses": "mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29",
+            "with": {
+              "version": "0.14.1"
+            }
+          },
+          {
+            "if": "matrix.zig && steps.recovery.outputs.recovered != 'true'",
+            "run": {
+              "source_step": 7,
+              "sha256": "42c46f5cac235c109078640d6fc12df3abfdc3c15a571130eedec9c709e3e039"
+            }
+          },
+          {
+            "name": "Check for the Node.js version file",
+            "id": "node-version-file",
+            "if": "inputs.node-version-file != '' && steps.recovery.outputs.recovered == 'false'",
+            "working-directory": "${{ github.workspace }}",
+            "shell": "bash",
+            "env": {
+              "NODE_VERSION_FILE": "${{ inputs.node-version-file }}"
+            },
+            "run": {
+              "source_step": 8,
+              "sha256": "c5c93c70980dfef07c721967c54cfdb2a68eb32719f387d6a06f2cf507af3771"
+            }
+          },
+          {
+            "name": "Set up Node.js for the native build",
+            "if": "steps.recovery.outputs.recovered == 'false' && ((inputs.node-version-file == '' && inputs.node-version != '') || steps.node-version-file.outputs.present == 'true')",
+            "uses": "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+            "with": {
+              "node-version": "${{ inputs.node-version-file == '' && inputs.node-version || '' }}",
+              "node-version-file": "${{ inputs.node-version-file }}"
+            }
+          },
+          {
+            "name": "Run pre-build script",
+            "if": "inputs.pre-build != '' && steps.recovery.outputs.recovered == 'false'",
+            "working-directory": "${{ github.workspace }}",
+            "shell": "bash",
+            "env": {
+              "PRE_BUILD": "${{ inputs.pre-build }}"
+            },
+            "run": {
+              "source_step": 10,
+              "sha256": "7c1ac342c97beaf85e7e5c65856dd1e69c95bb0f0a7d68c1d4901d3a5f85b9bb"
+            }
+          },
+          {
+            "name": "Build missing native",
+            "if": "steps.recovery.outputs.recovered != 'true'",
+            "shell": "bash",
+            "env": {
+              "CARGO_PKG": "${{ needs.check.outputs.cargo }}",
+              "BIN": "${{ inputs.name }}${{ matrix.exe }}"
+            },
+            "run": {
+              "source_step": 11,
+              "sha256": "d9ead58ea5abdb244c5641255f56a959d7bb5cb9b24f77ecfff2590015f8a63c"
+            }
+          },
+          {
+            "name": "Verify Intel macOS binary (Apple Silicon runner)",
+            "if": "matrix.key == 'darwin-x64' && runner.arch == 'ARM64'",
+            "shell": "bash",
+            "env": {
+              "BIN": "${{ inputs.name }}"
+            },
+            "run": {
+              "source_step": 12,
+              "sha256": "6e80dcae89009a5e983a0ff443cab4a4e626ac78660ecd41d60bcbd336a78463"
+            }
+          },
+          {
+            "name": "Run it (native targets)",
+            "if": "matrix.key != 'linux-arm64-gnu' && (matrix.key != 'darwin-x64' || runner.arch == 'X64')",
+            "shell": "bash",
+            "run": {
+              "source_step": 13,
+              "sha256": "9296185aa8ca158e96ffaae1cd50a1a2e768d733c0333b6cac03fe25e1b42d86"
+            }
+          },
+          {
+            "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+            "with": {
+              "name": "native-${{ needs.check.outputs.canonical }}-${{ matrix.key }}",
+              "path": "out/*",
+              "if-no-files-found": "error",
+              "retention-days": 1
+            }
+          }
+        ]
+      },
+      "publish": {
+        "needs": [
+          "check",
+          "build"
+        ],
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 30,
+        "env": {
+          "CANONICAL_SHA": "${{ needs.check.outputs.canonical }}",
+          "GH_TOKEN": "${{ github.token }}",
+          "MCP_NAME": "${{ inputs.mcp-name }}",
+          "RELEASE_PLATFORMS": "${{ inputs.platforms }}",
+          "VERSION_ARG": "${{ inputs.version-arg }}",
+          "V": "${{ needs.check.outputs.version }}",
+          "NAME": "${{ inputs.name }}",
+          "PKG": "${{ inputs.npm-package }}",
+          "DIR": "${{ needs.check.outputs.dir }}",
+          "NATIVES": "${{ inputs.natives-dir }}",
+          "ALIASES": "${{ inputs.alias-dirs }}"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            "with": {
+              "ref": "${{ needs.check.outputs.canonical }}"
+            }
+          },
+          {
+            "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            "with": {
+              "repository": "SylphxAI/mcp-kit",
+              "ref": "${{ inputs.kit-ref }}",
+              "path": ".mcp-kit",
+              "sparse-checkout": "scripts"
+            }
+          },
+          {
+            "uses": "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+            "with": {
+              "node-version": "24",
+              "registry-url": "https://registry.npmjs.org"
+            }
+          },
+          {
+            "run": {
+              "source_step": 3,
+              "sha256": "eac322b2d0b96863741b81f8111688da589fd5042c3f526a4df4c0c3de3aaa8b"
+            }
+          },
+          {
+            "uses": "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+            "with": {
+              "pattern": "native-${{ needs.check.outputs.canonical }}-*",
+              "path": "artifacts"
+            }
+          },
+          {
+            "name": "Stage natives",
+            "run": {
+              "source_step": 5,
+              "sha256": "02c764b855a8b8f9aa714d66fa6008903cdb9056d7962a423a69dfdc4e4049fb"
+            }
+          },
+          {
+            "name": "Publish missing npm packages",
+            "if": "needs.check.outputs.npm-missing == 'true'",
+            "run": {
+              "source_step": 6,
+              "sha256": "659074a3a7a8f52f84d066f7dbef317f26057b29cb385403fb228bde375457fe"
+            }
+          },
+          {
+            "name": "Verify npm package readiness",
+            "env": {
+              "NPM_MISSING": "${{ needs.check.outputs.npm-missing }}"
+            },
+            "run": {
+              "source_step": 7,
+              "sha256": "cdff9bbd99b44710f9e92b04e00d9d84efa9b5690b28a2546326b2244be2db4f"
+            }
+          },
+          {
+            "name": "Smoke the published package",
+            "env": {
+              "SMOKE": "${{ inputs.smoke }}"
+            },
+            "run": {
+              "source_step": 8,
+              "sha256": "88daff30f60aeba580cd3e0955375fdb82624038fa25089a96bbc4728af9d8a2"
+            }
+          },
+          {
+            "name": "MCP Bundles",
+            "if": "inputs.mcpb && needs.check.outputs.github-missing == 'true'",
+            "env": {
+              "ICON": "${{ inputs.mcpb-icon }}"
+            },
+            "run": {
+              "source_step": 9,
+              "sha256": "afd5d236a18b43d5668607dae505db7e22b92fe93a97560cc661f072bad4bb47"
+            }
+          },
+          {
+            "name": "Complete the GitHub release",
+            "if": "needs.check.outputs.github-missing == 'true'",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}"
+            },
+            "run": {
+              "source_step": 10,
+              "sha256": "49d8d8e365b39ad6740c12a6a1790c8b24664aab92f48bcd8bec71b8459b3810"
+            }
+          },
+          {
+            "name": "Move the major tag",
+            "if": "inputs.major-tag",
+            "run": {
+              "source_step": 11,
+              "sha256": "eef0bca1f541d7c424f44065090330518f0478f2a017c74a19fee7d713be0b10"
+            }
+          },
+          {
+            "name": "Complete the MCP Registry entry",
+            "if": "needs.check.outputs.registry-missing == 'true'",
+            "env": {
+              "MCP_NAME": "${{ inputs.mcp-name }}",
+              "VERSION_ARG": "${{ inputs.version-arg }}"
+            },
+            "run": {
+              "source_step": 12,
+              "sha256": "e8d4a0eab4f617f8b38a294e413cc634b176da713eb8f9fbf7f25942bad61f05"
+            }
+          },
+          {
+            "name": "Delete intermediate native artifacts",
+            "if": "always()",
+            "env": {
+              "KEEP_LINUX": "${{ inputs.docker-image != '' && needs.check.outputs.docker-missing == 'true' }}"
+            },
+            "run": {
+              "source_step": 13,
+              "sha256": "2572fa8544209800c3a2c623b056fff766829646b3e123b022a54473279919e4"
+            }
+          }
+        ]
+      },
+      "docker": {
+        "needs": [
+          "check",
+          "build"
+        ],
+        "if": "inputs.docker-image != '' && needs.check.outputs.docker-missing == 'true'",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 20,
+        "permissions": {
+          "contents": "read",
+          "packages": "write"
+        },
+        "env": {
+          "CANONICAL_SHA": "${{ needs.check.outputs.canonical }}",
+          "GH_TOKEN": "${{ github.token }}",
+          "MCP_NAME": "${{ inputs.mcp-name }}",
+          "RELEASE_PLATFORMS": "${{ inputs.platforms }}",
+          "VERSION_ARG": "${{ inputs.version-arg }}",
+          "V": "${{ needs.check.outputs.version }}",
+          "NAME": "${{ inputs.name }}",
+          "IMAGE": "${{ inputs.docker-image }}",
+          "PKG": "${{ inputs.npm-package }}",
+          "DIR": "${{ inputs.package-dir }}",
+          "NATIVES": "${{ inputs.natives-dir }}",
+          "ALIASES": "${{ inputs.alias-dirs }}"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            "with": {
+              "ref": "${{ needs.check.outputs.canonical }}"
+            }
+          },
+          {
+            "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            "with": {
+              "repository": "SylphxAI/mcp-kit",
+              "ref": "${{ inputs.kit-ref }}",
+              "path": ".mcp-kit",
+              "sparse-checkout": "scripts"
+            }
+          },
+          {
+            "uses": "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+            "with": {
+              "pattern": "native-${{ needs.check.outputs.canonical }}-linux-*",
+              "path": "artifacts"
+            }
+          },
+          {
+            "name": "Stage prebuilt linux binaries",
+            "run": {
+              "source_step": 3,
+              "sha256": "7fb1474e4eaf2427bc4daee99b5fa2d895c78656a5bc56cd89d7f7f703b461e1"
+            }
+          },
+          {
+            "id": "identity",
+            "run": {
+              "source_step": 4,
+              "sha256": "ceb02931bdf7c095635701c589e0387c05e89e77a8c6cb1af8155dd3bbb41d34"
+            }
+          },
+          {
+            "uses": "docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130"
+          },
+          {
+            "uses": "docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f"
+          },
+          {
+            "uses": "docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9",
+            "with": {
+              "registry": "ghcr.io",
+              "username": "${{ github.actor }}",
+              "password": "${{ secrets.GITHUB_TOKEN }}"
+            }
+          },
+          {
+            "uses": "docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8",
+            "with": {
+              "context": ".",
+              "file": "Dockerfile.release",
+              "platforms": "linux/amd64,linux/arm64",
+              "push": true,
+              "tags": "${{ env.IMAGE }}:${{ env.V }},${{ env.IMAGE }}:latest",
+              "labels": "org.opencontainers.image.version=${{ env.V }}\norg.opencontainers.image.revision=${{ needs.check.outputs.canonical }}\norg.opencontainers.image.source=https://github.com/${{ github.repository }}\nio.sylphx.native.linux-x64-gnu.sha256=${{ steps.identity.outputs.amd64 }}\nio.sylphx.native.linux-arm64-gnu.sha256=${{ steps.identity.outputs.arm64 }}\n"
+            }
+          },
+          {
+            "name": "Read back the image",
+            "run": {
+              "source_step": 9,
+              "sha256": "cdc20c73c1df2184b04f013eacfa9bd89f9a71f19b20c791abdbcdb5d4a80317"
+            }
+          }
+        ]
+      },
+      "cleanup-docker-artifacts": {
+        "needs": [
+          "check",
+          "build",
+          "publish",
+          "docker"
+        ],
+        "if": "always() && inputs.docker-image != '' && needs.check.outputs.docker-missing == 'true' && needs.build.result == 'success'",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 5,
+        "env": {
+          "CANONICAL_SHA": "${{ needs.check.outputs.canonical }}",
+          "GH_TOKEN": "${{ github.token }}"
+        },
+        "steps": [
+          {
+            "name": "Delete remaining intermediate native artifacts",
+            "run": {
+              "source_step": 0,
+              "sha256": "49e03b0d3154c31ace21f5fa62b1b1fd5fd193e6f2e39a12a87c6018ca358101"
+            }
+          }
+        ]
+      },
+      "package-managers": {
+        "needs": [
+          "check",
+          "build",
+          "publish"
+        ],
+        "if": "${{ !cancelled() && (inputs.homebrew || inputs.scoop) && needs.check.result == 'success' && (needs.publish.result == 'success' || (needs.check.outputs.publish == 'false' && needs.build.result == 'skipped' && needs.publish.result == 'skipped')) }}",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 5,
+        "permissions": {
+          "contents": "read"
+        },
+        "steps": [
+          {
+            "name": "Require caller-owned package-manager authorization",
+            "run": {
+              "source_step": 0,
+              "sha256": "5dc69c62a9770b939df04dfecf8bb45de3895bad1e6e9707f8cc51412d0ebd96"
+            }
+          }
+        ]
+      },
+      "registry-retired": {
+        "needs": [
+          "check",
+          "build",
+          "publish"
+        ],
+        "if": "${{ !cancelled() && inputs.retired-mcp-names != '' && needs.check.result == 'success' && (needs.publish.result == 'success' || (needs.check.outputs.publish == 'false' && needs.build.result == 'skipped' && needs.publish.result == 'skipped')) }}",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 10,
+        "permissions": {
+          "contents": "read",
+          "id-token": "write"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            "with": {
+              "repository": "SylphxAI/mcp-kit",
+              "ref": "${{ inputs.kit-ref }}",
+              "path": ".mcp-kit",
+              "sparse-checkout": "scripts"
+            }
+          },
+          {
+            "name": "Deprecate retired MCP Registry names",
+            "env": {
+              "MCP_NAME": "${{ inputs.mcp-name }}",
+              "VERSION_ARG": "${{ inputs.version-arg }}",
+              "V": "${{ needs.check.outputs.version }}",
+              "RETIRED": "${{ inputs.retired-mcp-names }}",
+              "MESSAGE": "${{ inputs.retired-message }}"
+            },
+            "run": {
+              "source_step": 1,
+              "sha256": "8e0271df0761ef2fd3665a3092cb6ce08faacd53a630a61b0a9116c97eeca4b8"
+            }
+          }
+        ]
+      }
+    },
+    "on": {
+      "workflow_call": {
+        "inputs": {
+          "name": {
+            "description": "Binary name (also the cargo package unless cargo-package is set).",
+            "type": "string",
+            "required": true
+          },
+          "npm-package": {
+            "description": "Main npm package, e.g. @sylphx/repomap.",
+            "type": "string",
+            "required": true
+          },
+          "mcp-name": {
+            "description": "Optional MCP Registry name; omit for a plain CLI release.",
+            "type": "string",
+            "default": ""
+          },
+          "source-sha": {
+            "description": "Optional exact lowercase 40-hex source commit; empty preserves event-source and existing-release recovery.",
+            "type": "string",
+            "default": ""
+          },
+          "platforms": {
+            "description": "Space-separated native platform keys; empty selects all five supported targets.",
+            "type": "string",
+            "default": ""
+          },
+          "linux-glibc": {
+            "description": "Minimum glibc version for Linux native builds (2.17 or newer).",
+            "type": "string",
+            "default": "2.17"
+          },
+          "version-arg": {
+            "description": "Version command argument (version or --version).",
+            "type": "string",
+            "default": "version"
+          },
+          "cargo-package": {
+            "type": "string",
+            "default": ""
+          },
+          "node-version": {
+            "description": "Optional Node.js version to set up before compiling missing native binaries.",
+            "type": "string",
+            "default": ""
+          },
+          "node-version-file": {
+            "description": "Optional Node.js version file relative to the source root. Overrides node-version; skip Node.js setup if the file is absent from the canonical source.",
+            "type": "string",
+            "default": ""
+          },
+          "pre-build": {
+            "description": "Optional Bash script to run from the source root before compiling missing native binaries.",
+            "type": "string",
+            "default": ""
+          },
+          "package-dir": {
+            "description": "Directory of the main npm package. Default packages/<name>.",
+            "type": "string",
+            "default": ""
+          },
+          "natives-dir": {
+            "description": "Directory holding one npm package per platform (darwin-arm64, …).",
+            "type": "string",
+            "default": "packages/npm"
+          },
+          "alias-dirs": {
+            "description": "Space-separated npm alias package directories published after the main package.",
+            "type": "string",
+            "default": ""
+          },
+          "smoke": {
+            "description": "Shell run after publishing, with $V set; default `npx -y <npm-package>@$V version`.",
+            "type": "string",
+            "default": ""
+          },
+          "docker-image": {
+            "description": "Optional GHCR image (e.g. ghcr.io/sylphxai/repomap), built from Dockerfile.release.",
+            "type": "string",
+            "default": ""
+          },
+          "retired-mcp-names": {
+            "description": "Space-separated MCP Registry names to mark deprecated.",
+            "type": "string",
+            "default": ""
+          },
+          "retired-message": {
+            "type": "string",
+            "default": ""
+          },
+          "major-tag": {
+            "description": "Move the vN tag to each release (for `uses: owner/repo@vN` actions).",
+            "type": "boolean",
+            "default": false
+          },
+          "mcpb": {
+            "description": "Attach MCP Bundles (.mcpb) to the GitHub release. An optional mcpb.json at the repo root is merged into each manifest.",
+            "type": "boolean",
+            "default": false
+          },
+          "mcpb-icon": {
+            "description": "PNG icon for the bundles (512×512), e.g. docs/public/icon.png.",
+            "type": "string",
+            "default": ""
+          },
+          "kit-ref": {
+            "description": "mcp-kit ref for release helpers and MCP Bundles; pin with the reusable workflow.",
+            "type": "string",
+            "default": "v0"
+          },
+          "homebrew": {
+            "description": "Update a Homebrew formula (Formula/<name>.rb) in the tap from the release archives.",
+            "type": "boolean",
+            "default": false
+          },
+          "homebrew-tap": {
+            "description": "Tap repository (owner/name).",
+            "type": "string",
+            "default": "SylphxAI/homebrew-tap"
+          },
+          "scoop": {
+            "description": "Update a Scoop manifest (bucket/<name>.json) in the bucket from the release archives.",
+            "type": "boolean",
+            "default": false
+          },
+          "scoop-bucket": {
+            "description": "Scoop bucket repository (owner/name).",
+            "type": "string",
+            "default": "SylphxAI/scoop-bucket"
+          },
+          "description": {
+            "description": "Formula/manifest description. Default: the main npm package description.",
+            "type": "string",
+            "default": ""
+          },
+          "homepage": {
+            "description": "Formula/manifest homepage. Default: the main npm package homepage, else the GitHub repository.",
+            "type": "string",
+            "default": ""
+          },
+          "license": {
+            "description": "SPDX licence for the formula/manifest. Default: the main npm package licence.",
+            "type": "string",
+            "default": ""
+          }
+        },
+        "secrets": {
+          "TAP_APP_ID": {
+            "description": "Deprecated, ignored. Use the caller-owned package-managers composite action.",
+            "required": false
+          },
+          "TAP_APP_PRIVATE_KEY": {
+            "description": "Deprecated, ignored. The App key stays in the Broker.",
+            "required": false
+          }
+        }
+      }
+    }
+  }
+}
