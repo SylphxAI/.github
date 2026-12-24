@@ -2,8 +2,10 @@
 """Check the proposed workflow tree as data, outside the evaluated repository."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 import yaml
@@ -123,7 +125,50 @@ def read_tree(root):
     return files
 
 
+def commit_workflows(repo, sha):
+    """One read at the event SHA; no consumer checkout or submodule handling."""
+    owner, name = repo.split('/')
+    query = """query($owner: String!, $name: String!, $sha: GitObjectID!,
+                     $github: String!, $workflows: String!) {
+      repository(owner: $owner, name: $name) {
+        object(oid: $sha) { ... on Commit { oid } }
+        github: object(expression: $github) { __typename }
+        workflows: object(expression: $workflows) {
+          ... on Tree { entries { name mode object { ... on Blob { isTruncated text } } } }
+        }
+      }
+    }"""
+    data = json.loads(subprocess.check_output([
+        'gh', 'api', 'graphql', '-f', 'query=' + query, '-f', 'owner=' + owner, '-f', 'name=' + name,
+        '-f', 'sha=' + sha, '-f', 'github=' + sha + ':.github', '-f', 'workflows=' + sha + ':.github/workflows',
+    ], timeout=60))
+    source = data['data']['repository']
+    if data.get('errors') or source['object']['oid'] != sha:
+        raise ValueError('cannot confirm evaluated commit')
+    if source['github'] is not None and source['github']['__typename'] != 'Tree':
+        raise ValueError('.github must be a directory')
+    if source['workflows'] is None:
+        return {}
+    entries = source['workflows']['entries']
+    if len(entries) >= 1000:
+        raise ValueError('cannot confirm complete workflow listing')
+    files = {}
+    for entry in entries:
+        name = entry['name']
+        if name.lower().endswith(('.yml', '.yaml')):
+            blob = entry['object']
+            if (entry['mode'] not in (0o100644, 0o100755) or name in files or
+                    blob['isTruncated'] or blob['text'] is None):
+                raise ValueError('expected complete regular workflow files')
+            files[name] = blob['text']
+    return files
+
+
 if __name__ == '__main__':
-    errors = list(findings(read_tree(Path(sys.argv[1]))))
+    if sys.argv[1] == '--event-commit':
+        tree = commit_workflows(os.environ['GITHUB_REPOSITORY'], os.environ['GITHUB_SHA'])
+    else:
+        tree = read_tree(Path(sys.argv[1]))
+    errors = list(findings(tree))
     print('\n'.join(errors) if errors else 'Private runner spend: PASS')
     sys.exit(bool(errors))
