@@ -73,6 +73,7 @@ runs:
               --asset-id 671951070 --sha256 "$SHA256" --destination "$dir/sccache.tgz.part"
             echo "$SHA256  $dir/sccache.tgz.part" | sha256sum -c --quiet
             mv "$dir/sccache.tgz.part" "$dir/sccache.tgz"
+            echo "downloaded=true" >> "$GITHUB_OUTPUT"
           else
             echo "sccache release archive from cache"
           fi
@@ -88,7 +89,7 @@ runs:
         echo "SCCACHE_IDLE_TIMEOUT=0" >> "$GITHUB_ENV"
         . "$GITHUB_ACTION_PATH/start.sh"
     - name: Save sccache release archive
-      if: runner.os == 'Linux' && runner.arch == 'X64' && steps.restore-binary.outputs.cache-hit != 'true'
+      if: runner.os == 'Linux' && runner.arch == 'X64' && steps.sccache.outputs.downloaded == 'true' && steps.restore-binary.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/pinned-tools/sccache-aa73c7270c997894038c0d8f0d297865f57569e1687883322bc431713d4bb9dd
