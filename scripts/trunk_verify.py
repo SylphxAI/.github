@@ -2,12 +2,12 @@
 import hashlib
 import re
 
-# R3: EpiowAI/epiow verify.yml blob b116dcb65419f059715b7f8d969090bf48ca7660.
+# R3: EpiowAI/epiow verify.yml blob 5a03ef2affcfc44ce217386f0511354ebb4e3c49.
 # Build-once graph, push-only preemption and required selected producers.
 # Bind the entire reviewed plan, commands, permissions and verified fan-in:
 # a ci-range step alone proves neither coverage nor absence of side effects.
 VERIFY_PATH = '.github/workflows/verify.yml'
-CUMULATIVE_VERIFY_SHA256 = '6045a73809f2d57dbff4bb92c867e7d3febd2b0162e86cb64e0ce48bd6cfb247'
+CUMULATIVE_VERIFY_SHA256 = '8b75865a729ebfb444146d0af62a018add0c9fa2e8db218d767da69370c1e1a2'
 
 
 def epiow_verify(repository, path):
