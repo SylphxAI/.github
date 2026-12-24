@@ -4,7 +4,6 @@ import unittest
 
 from tests.test_ci_standard import CS, VALID_CI, _MemTree
 from tests.test_ci_standard_money_access import CONFIG
-from tests.test_ci_standard_money_catalogue import READ_SUFFIX
 from tests.test_workflow_contract import contract
 
 FIXTURE = Path(__file__).parent / "fixtures/lockdocs-334"
@@ -29,9 +28,6 @@ class MoneyPinAgreement(unittest.TestCase):
     def test_each_call_independently(self):
         workflows = {p.name: p.read_text() for p in FIXTURE.glob("*.yml")}
         self.assertEqual(sum(text.count(PIN) for text in workflows.values()), 6)
-        # Preserve the captured fixture and all six pins; migrate only the unsafe lock.
-        name = "money-catalogue.yml"
-        workflows[name] = workflows[name].replace("group: money-catalogue", "group: money-catalogue" + READ_SUFFIX)
         self.check_both(workflows, True)
         for name, text in workflows.items():
             parts = text.split(PIN)

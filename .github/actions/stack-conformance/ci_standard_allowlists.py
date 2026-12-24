@@ -134,7 +134,7 @@ def check_declared_workflows(head, current, ci_cfg: dict, policy: dict, mode: st
                 for repo, cfg in policy["rollout"]["staged_repos"].items()
             ):
                 continue
-            problem = _IP.OPS.delivery_contract(text, expected)
+            problem = _IP.OPS.delivery_contract(text, expected, repository, name)
             if problem:
                 hits.append(_row(wp, RULE_WORKFLOW, problem))
         else:

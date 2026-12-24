@@ -2,7 +2,7 @@
 import unittest
 
 from tests.test_ci_standard import CS, VALID_CI, _MemTree
-from tests.test_ci_standard_money_catalogue import GOOD_MC, READ_SUFFIX
+from tests.test_ci_standard_money_catalogue import GOOD_MC
 
 PIN = "8a12a51cba9de9703f9b328256d6dbd94dcc1217"
 BASE = "SylphxAI/.github/.github/actions/"
@@ -92,7 +92,6 @@ class MoneyAccessTests(unittest.TestCase):
         cat = CATALOGUE.split("  verify:")[0].replace("main", "master")
         cat = (cat.replace("  workflow_dispatch:", "  workflow_dispatch:\n    inputs:\n"
                            "      verify_only: {type: boolean, default: true}")
-               .replace("group: money-catalogue", "group: money-catalogue" + READ_SUFFIX)
                .replace("master'", "master' && inputs.verify_only != true"))
         for stage, own, other in (("preview", "p", "q"), ("production", "q", "p")):
             cat += f"""  verify-{stage}:
@@ -117,11 +116,10 @@ class MoneyAccessTests(unittest.TestCase):
     def test_verify_only_lane(self):
         cat = (CATALOGUE.replace("  workflow_dispatch:", "  workflow_dispatch:\n    inputs:\n"
                                  "      verify_only: {type: boolean, default: true}")
-               .replace("group: money-catalogue", "group: money-catalogue" + READ_SUFFIX)
                .replace(MAIN + "\n", MAIN + " && inputs.verify_only != true\n")
                .replace(MAIN + " && github.event_name", MAIN + " && inputs.verify_only == true && github.event_name"))
         self.assertEqual(findings(cat), [])
-        for bad in (cat.replace("verify_only:", "Verify_Only:"), cat.replace(READ_SUFFIX, ""), cat.replace("'-read'", "''"), cat.replace("boolean", "string"),
+        for bad in (cat.replace("verify_only:", "Verify_Only:"), cat.replace("boolean", "string"),
                     cat.replace("!= true", "== true"), cat.replace("cancel-in-progress: false", "cancel-in-progress: true")):
             self.assertTrue(findings(bad))
 

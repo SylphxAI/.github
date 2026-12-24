@@ -7,8 +7,6 @@ import unittest
 from tests.test_ci_standard import CS, VALID_CI, _MemTree
 
 
-READ_SUFFIX = "${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.verify_only == true)) && '-read' || '' }}"
-
 GOOD_MC = (
     "name: Money catalogue\n"
     "on:\n"
@@ -55,7 +53,7 @@ class MoneyCatalogueWorkflowTests(unittest.TestCase):
         pr_ok = (
             "on:\n  push:\n    branches: [master]\n  pull_request:\n  workflow_dispatch:\n"
             "permissions:\n  contents: read\n  id-token: write\n"
-            "concurrency:\n  group: money-catalogue" + READ_SUFFIX + "\n  cancel-in-progress: false\n"
+            "concurrency:\n  group: money-catalogue\n  cancel-in-progress: false\n"
             "jobs:\n"
             "  test:\n    permissions:\n      contents: read\n    steps:\n      - run: bun test\n"
             "  preview:\n"

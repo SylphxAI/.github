@@ -194,11 +194,11 @@ def delivery_digest(text):
     return profile_digest(json.dumps(tree))
 
 
-def delivery_contract(text, expected):
+def delivery_contract(text, expected, repository, name):
     """Apply common trust invariants before matching the complete reviewed caller."""
     if not expected:
         return 'No reviewed delivery contract for this repository and filename.'
-    error = delivery_shape(text)
+    error = delivery_shape(text, repository, name)
     if error:
         return error
     try:
@@ -209,7 +209,7 @@ def delivery_contract(text, expected):
     return None
 
 
-def delivery_shape(text):
+def delivery_shape(text, repository='', name=''):
     try:
         doc = yaml.load(text, Loader=StrictSafeLoader)
         if doc['permissions'] not in ({}, READ) or ('on' in doc and True in doc):
@@ -230,6 +230,18 @@ def delivery_shape(text):
                 args = step.get('with', {})
                 if action.startswith('actions/checkout@') and args.get('persist-credentials') is not False:
                     return f'{key}: require credential-free checkout.'
+                # Only the existing Craton publisher may propose index changes.
+                # The full job graph and script bodies must also match the reviewed digest.
+                if (repository.lower() == 'sylphxai/craton' and name == 'release.yml'
+                        and key == 'package' and action == BROKER + 'main'
+                        and step.get('if') == '!inputs.dry-run' and args == {
+                            'access-org': 'org_fs01afbdccgn8xdk1ghj5y47w0vtph',
+                            'trust-policy': 'orgs/org_fs01afbdccgn8xdk1ghj5y47w0vtph/trust_policies/cargo-index-craton-publish',
+                            'ci-name': 'cargo-index-craton-publish',
+                            'repository': 'SylphxAI/cargo-index',
+                            'permissions': '{"contents":"write","pull_requests":"write"}',
+                        }):
+                    continue
                 if action.startswith(BROKER) and (args['read-only'] != 'true' or args['repository'] != 'SylphxAI/cargo-index'
                                                   or args['permissions'] != '{"contents":"read"}'):
                     return f'{key}: only read-only Cargo access permitted.'

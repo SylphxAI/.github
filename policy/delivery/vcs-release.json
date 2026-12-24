@@ -1,0 +1,536 @@
+{
+  "repository": "SylphxAI/sylphx-vcs",
+  "revision": "cdf71d47ef678c50d5afc5a0b947abc9e663c2c8",
+  "filename": "release.yml",
+  "workflow": {
+    "name": "Release binaries",
+    "permissions": {},
+    "concurrency": {
+      "group": "release-${{ github.event.inputs.mode || github.ref }}",
+      "cancel-in-progress": false
+    },
+    "jobs": {
+      "validate-release": {
+        "if": "github.ref_protected && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))",
+        "permissions": {},
+        "runs-on": "sylphx-linux-control",
+        "timeout-minutes": 5,
+        "steps": [
+          {
+            "name": "Validate exact source and shadow authorization before acquiring credentials",
+            "shell": "bash",
+            "env": {
+              "EXPECTED_SHA": "${{ inputs.expected_sha }}",
+              "AUTHORIZED": "${{ inputs.release_authorized }}",
+              "VISIBILITY": "${{ github.event.repository.visibility }}",
+              "MODE": "${{ inputs.mode }}"
+            },
+            "run": "set -euo pipefail\nreject() { echo \"::error::$1\"; exit 1; }\ncase $GITHUB_EVENT_NAME:$GITHUB_REF in\n  push:refs/tags/v*) exit 0 ;;\n  workflow_dispatch:refs/heads/main) ;;\n  *) reject 'Unexpected release source' ;;\nesac\ncase $MODE in\n  binaries|qualify-verifier|competitor-arena) exit 0 ;;\n  shadow-oci) ;;\n  *) reject 'Unknown release mode' ;;\nesac\n[[ $GITHUB_REPOSITORY_ID == 1473073602 && $VISIBILITY == private ]] || reject 'Private sylphx-vcs required'\n[[ $GITHUB_RUN_ATTEMPT == 1 ]] || reject 'Start a new shadow-oci dispatch instead of rerunning'\n[[ $AUTHORIZED == true ]] || reject 'Explicit release_authorized confirmation required'\n[[ $EXPECTED_SHA =~ ^[0-9a-f]{40}$ && $EXPECTED_SHA == \"$GITHUB_SHA\" ]] || reject 'expected_sha must be the full lowercase dispatch SHA'\n"
+          }
+        ]
+      },
+      "craton": {
+        "if": "github.ref_protected && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.mode == 'binaries' || inputs.mode == 'qualify-verifier' || inputs.mode == 'competitor-arena' || (inputs.mode == 'shadow-oci' && github.repository_id == '1473073602' && github.event.repository.visibility == 'private' && github.run_attempt == '1' && inputs.release_authorized && inputs.expected_sha == github.sha))))",
+        "permissions": {
+          "contents": "read",
+          "id-token": "write"
+        },
+        "uses": "SylphxAI/sylphx-vcs/.github/workflows/release.yml@2022cec466db17936268227133dcb5dbb0395880",
+        "with": {
+          "release": true
+        },
+        "needs": "validate-release"
+      },
+      "build": {
+        "needs": "craton",
+        "if": "github.ref_protected && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.mode == 'binaries' || (inputs.mode == 'shadow-oci' && github.repository_id == '1473073602' && github.event.repository.visibility == 'private' && github.run_attempt == '1' && inputs.release_authorized && inputs.expected_sha == github.sha))))",
+        "permissions": {
+          "contents": "read"
+        },
+        "runs-on": "sylphx-linux-standard",
+        "timeout-minutes": 20,
+        "outputs": {
+          "archive_sha256": "${{ steps.bundle.outputs.archive_sha256 }}",
+          "artifact_id": "${{ matrix.target == 'x86_64-unknown-linux-musl' && steps.upload.outputs.artifact-id || '' }}",
+          "artifact_digest": "${{ matrix.target == 'x86_64-unknown-linux-musl' && steps.upload.outputs.artifact-digest || '' }}"
+        },
+        "strategy": {
+          "fail-fast": false,
+          "matrix": {
+            "target": [
+              "x86_64-unknown-linux-musl",
+              "x86_64-unknown-linux-gnu"
+            ]
+          }
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "with": {
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Select pinned Rust toolchain",
+            "run": {
+              "source_step": 1,
+              "sha256": "b597b88cdb4b6d0ed629936581af81ecb256e66c068da6fa631dd05aea0297b7"
+            }
+          },
+          {
+            "name": "Install musl C toolchain for the bundled grammar parsers",
+            "if": "matrix.target == 'x86_64-unknown-linux-musl'",
+            "shell": "bash",
+            "run": {
+              "source_step": 2,
+              "sha256": "1dfe690973560d6328564ee95017782a8ed664961b8fa9302d98422a88d32202"
+            }
+          },
+          {
+            "name": "Prepare pinned Craton input",
+            "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+            "with": {
+              "name": "locked-craton",
+              "path": ".build-input/craton"
+            }
+          },
+          {
+            "name": "Build and package x86_64 Linux binaries",
+            "id": "bundle",
+            "shell": "bash",
+            "env": {
+              "TARGET": "${{ matrix.target }}"
+            },
+            "run": {
+              "source_step": 4,
+              "sha256": "a7f8a662470ac945bd40fdcc9a4638cd339cccfa824019766b7e53f64d3e217f",
+              "edits": [
+                [
+                  30,
+                  30,
+                  "if [[ $target == x86_64-unknown-linux-musl ]]; then\n  printf 'archive_sha256=%s\\n' \"$(cut -d' ' -f1 dist/SHA256SUMS)\" >> \"$GITHUB_OUTPUT\"\nfi\n"
+                ]
+              ],
+              "output": "f7d65b551d63d29ab551d852b3b51a8769fd46046c85ebc4cdd86f0731e38681"
+            }
+          },
+          {
+            "name": "Upload release bundle",
+            "id": "upload",
+            "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+            "with": {
+              "name": "vcs-${{ matrix.target }}",
+              "retention-days": 7,
+              "path": "dist/vcs-${{ matrix.target }}.tar.gz\ndist/SHA256SUMS\n",
+              "if-no-files-found": "error",
+              "compression-level": 0
+            }
+          }
+        ]
+      },
+      "shadow-oci": {
+        "needs": "build",
+        "if": "github.ref_protected && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'shadow-oci' && github.repository_id == '1473073602' && github.event.repository.visibility == 'private' && github.run_attempt == '1' && inputs.release_authorized && inputs.expected_sha == github.sha && needs.build.result == 'success'",
+        "runs-on": "sylphx-linux-standard",
+        "timeout-minutes": 15,
+        "permissions": {
+          "actions": "read",
+          "checks": "read",
+          "contents": "read",
+          "pull-requests": "read",
+          "id-token": "write",
+          "attestations": "write"
+        },
+        "env": {
+          "IMAGE": "registry.sylphx.com/sylphx/sylphx-vcs",
+          "PREDICATE_TYPE": "https://sylphx.com/attestations/vcs-release-archive/v2"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "with": {
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Verify and package this attempt’s musl release",
+            "id": "prepare",
+            "shell": "bash",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}",
+              "EXPECTED_SHA": "${{ inputs.expected_sha }}",
+              "ARCHIVE_SHA256": "${{ needs.build.outputs.archive_sha256 }}",
+              "ARTIFACT_ID": "${{ needs.build.outputs.artifact_id }}",
+              "ARTIFACT_DIGEST": "${{ needs.build.outputs.artifact_digest }}"
+            },
+            "run": {
+              "source_step": 1,
+              "sha256": "a0f8e5f8a5f3b56cd0124f520066fc5689c69e5bbbf0789b56afc2651f5c9589"
+            }
+          },
+          {
+            "name": "Qualify the exact release archive on disposable loopback",
+            "shell": "bash",
+            "env": {
+              "WORK": "${{ steps.prepare.outputs.work }}"
+            },
+            "run": {
+              "source_step": 2,
+              "sha256": "8b1a660b861f1a6fccb575d2fb54e5e48c7eb4cde90ade9d2f0f3ecd51c8670b"
+            }
+          },
+          {
+            "name": "Upload loopback release receipts",
+            "if": "steps.prepare.outcome == 'success'",
+            "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+            "with": {
+              "name": "shadow-release-core-receipts",
+              "retention-days": 3,
+              "path": "${{ steps.prepare.outputs.work }}/core-receipts/",
+              "if-no-files-found": "warn"
+            }
+          },
+          {
+            "name": "Upload loopback release receipts on failure",
+            "if": "failure()",
+            "continue-on-error": true,
+            "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+            "with": {
+              "name": "shadow-release-core-receipts",
+              "retention-days": 3,
+              "path": "${{ steps.prepare.outputs.work }}/core-receipts/",
+              "if-no-files-found": "ignore"
+            }
+          },
+          {
+            "name": "Publish a new tag and compare the pull-by-digest bytes",
+            "id": "publish",
+            "shell": "bash",
+            "env": {
+              "WORK": "${{ steps.prepare.outputs.work }}"
+            },
+            "run": {
+              "source_step": 5,
+              "sha256": "7858ca25221029f9b8ebcbbb89dae0f9d3d911e40a51f0c8c07d8c570048af57"
+            }
+          },
+          {
+            "name": "Sign the registry-read digest and exact release input",
+            "id": "attest",
+            "uses": "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6",
+            "with": {
+              "subject-name": "${{ env.IMAGE }}",
+              "subject-digest": "${{ steps.publish.outputs.digest }}",
+              "predicate-type": "${{ env.PREDICATE_TYPE }}",
+              "predicate-path": "${{ steps.prepare.outputs.work }}/predicate.json",
+              "push-to-registry": false
+            }
+          },
+          {
+            "name": "Verify private signature against registry-read manifest bytes",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}",
+              "WORK": "${{ steps.prepare.outputs.work }}",
+              "DIGEST": "${{ steps.publish.outputs.digest }}",
+              "ATTESTATION_URL": "${{ steps.attest.outputs.attestation-url }}"
+            },
+            "shell": "bash",
+            "run": {
+              "source_step": 7,
+              "sha256": "a5220332e4900bd0c215ff07d8af82352aaf062eb6449ded02b5d6ee26e0ac29"
+            }
+          },
+          {
+            "name": "Remove run-owned scratch",
+            "if": "always() && steps.prepare.outputs.work != ''",
+            "env": {
+              "WORK": "${{ steps.prepare.outputs.work }}"
+            },
+            "shell": "bash",
+            "run": {
+              "source_step": 8,
+              "sha256": "ab419e3afdeceaaa84d15df85774aa666efa0704600420b871f6da9fb6e4c893"
+            }
+          }
+        ]
+      },
+      "shadow-result": {
+        "needs": "shadow-oci",
+        "if": "github.ref_protected && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'shadow-oci' && !cancelled()",
+        "permissions": {},
+        "runs-on": "sylphx-linux-control",
+        "timeout-minutes": 5,
+        "steps": [
+          {
+            "name": "Require first-attempt shadow publication",
+            "shell": "bash",
+            "env": {
+              "RESULT": "${{ needs.shadow-oci.result }}"
+            },
+            "run": "if [[ $GITHUB_RUN_ATTEMPT != 1 || $RESULT != success ]]; then\n  echo '::error::Shadow publication requires a successful first attempt. Start a new dispatch.'\n  exit 1\nfi\n"
+          }
+        ]
+      },
+      "qualify-verifier": {
+        "needs": "craton",
+        "if": "github.ref_protected && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'qualify-verifier'",
+        "runs-on": "sylphx-linux-standard",
+        "timeout-minutes": 20,
+        "permissions": {
+          "contents": "read"
+        },
+        "env": {
+          "CARGO_BUILD_JOBS": 1,
+          "CARGO_PROFILE_TEST_DEBUG": "0",
+          "RUSTFLAGS": "-C debuginfo=0",
+          "CARGO_TARGET_DIR": "${{ github.workspace }}/target"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "with": {
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Build trusted launcher and ensure jq is available",
+            "shell": "bash",
+            "run": {
+              "source_step": 1,
+              "sha256": "b4ce5f033747b1099cf2786fc02774aab8fc131167a6178afb8f22f4258d6172"
+            }
+          },
+          {
+            "name": "Select pinned Rust toolchain",
+            "run": {
+              "source_step": 2,
+              "sha256": "b597b88cdb4b6d0ed629936581af81ecb256e66c068da6fa631dd05aea0297b7"
+            }
+          },
+          {
+            "name": "Prepare pinned Craton input",
+            "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+            "with": {
+              "name": "locked-craton",
+              "path": ".build-input/craton"
+            }
+          },
+          {
+            "name": "Require live kernel namespace isolation",
+            "run": {
+              "source_step": 4,
+              "sha256": "07d4b8b2737e3acbee937951215ec1bea0c24a8c03a9e411a11c4ffbb5d2280c"
+            }
+          },
+          {
+            "name": "Build locked verifier binaries",
+            "run": {
+              "source_step": 5,
+              "sha256": "5d7eb561eebf1d070e867a71ba394be84e8d247c61bb67c4ea867d2d848762f3"
+            }
+          },
+          {
+            "name": "Qualify the isolated verifier and validate the receipt",
+            "id": "qualification",
+            "shell": "bash",
+            "run": {
+              "source_step": 6,
+              "sha256": "3cc8fae052520d77d5d1f0817d1e0a432a581f1fa862e600748f014f9f92eda9"
+            }
+          },
+          {
+            "name": "Upload sanitized verifier qualification receipt",
+            "if": "${{ !cancelled() && steps.qualification.outputs.receipt_created == 'true' }}",
+            "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+            "with": {
+              "name": "verify-qualification",
+              "retention-days": 3,
+              "path": "${{ runner.temp }}/verify-qualification.json",
+              "if-no-files-found": "error"
+            }
+          }
+        ]
+      },
+      "qualify-self-ci": {
+        "needs": "craton",
+        "if": "github.ref_protected && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'qualify-verifier'",
+        "runs-on": "sylphx-linux-standard",
+        "timeout-minutes": 30,
+        "permissions": {
+          "contents": "read"
+        },
+        "env": {
+          "CARGO_BUILD_JOBS": 1,
+          "CARGO_PROFILE_TEST_DEBUG": "0",
+          "RUSTFLAGS": "-C debuginfo=0",
+          "CARGO_TARGET_DIR": "${{ github.workspace }}/target"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "with": {
+              "persist-credentials": false,
+              "fetch-depth": 0
+            }
+          },
+          {
+            "name": "Build trusted launcher and ensure jq is available",
+            "shell": "bash",
+            "run": {
+              "source_step": 1,
+              "sha256": "b4ce5f033747b1099cf2786fc02774aab8fc131167a6178afb8f22f4258d6172"
+            }
+          },
+          {
+            "name": "Select pinned Rust toolchain",
+            "shell": "bash",
+            "run": {
+              "source_step": 2,
+              "sha256": "93dfc267f5aff56b81e44036e307a6f0eab77cbb50a09384b1566451f4455b94"
+            }
+          },
+          {
+            "name": "Prepare pinned Craton input",
+            "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+            "with": {
+              "name": "locked-craton",
+              "path": ".build-input/craton"
+            }
+          },
+          {
+            "name": "Build locked verifier and bridge binaries",
+            "run": {
+              "source_step": 4,
+              "sha256": "822d1759ec8fe28c076a1f1a749c8dac96de769ae3c724f543e4e1a74fcff01d"
+            }
+          },
+          {
+            "name": "Qualify real offline repository CI and validate the receipt",
+            "id": "self-ci",
+            "shell": "bash",
+            "run": {
+              "source_step": 5,
+              "sha256": "6ca0992b69fbe6e414ab10ecd9e1d69530a2040a715de90f4a8265cd9d1c65d5"
+            }
+          },
+          {
+            "name": "Upload sanitized self-CI qualification receipt",
+            "if": "${{ !cancelled() && steps.self-ci.outputs.receipt_created == 'true' }}",
+            "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+            "with": {
+              "name": "self-ci-qualification",
+              "retention-days": 3,
+              "path": "${{ runner.temp }}/self-ci-qualification.json",
+              "if-no-files-found": "error"
+            }
+          }
+        ]
+      },
+      "competitor-arena": {
+        "needs": "craton",
+        "if": "github.ref_protected && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'competitor-arena'",
+        "runs-on": "${{ inputs.runner_label == 'sylphx-linux-large' && 'sylphx-linux-large' || inputs.runner_label == 'sylphx-linux-android-kvm' && 'sylphx-linux-android-kvm' || 'sylphx-linux-standard' }}",
+        "timeout-minutes": 45,
+        "permissions": {
+          "contents": "read"
+        },
+        "env": {
+          "ARENA_RUNNER_LABEL": "${{ inputs.runner_label }}"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "with": {
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Install build dependencies if missing",
+            "shell": "bash",
+            "run": {
+              "source_step": 1,
+              "sha256": "10c12449bbd8e369a7ccbd06442eaedc378a5ab20dc3604c9860fcb6ca248417"
+            }
+          },
+          {
+            "name": "Prepare pinned Craton input",
+            "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+            "with": {
+              "name": "locked-craton",
+              "path": ".build-input/craton"
+            }
+          },
+          {
+            "name": "Build pinned competitors and Sylphx VCS",
+            "shell": "bash",
+            "run": {
+              "source_step": 3,
+              "sha256": "2f6ce4c77d9ed79277dc32dabe42f8365152d82252a1718d77e6c17ed50d3a69"
+            }
+          },
+          {
+            "name": "Run same-host arena",
+            "shell": "bash",
+            "run": {
+              "source_step": 4,
+              "sha256": "d36bb09ab7f547b304620835432bb6ab8a9810896a410ac4ab306979943f9d9c"
+            }
+          },
+          {
+            "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+            "with": {
+              "name": "vcs-competitor-scorecard",
+              "retention-days": 3,
+              "path": "${{ runner.temp }}/vcs-arena-report/scorecard.*",
+              "if-no-files-found": "error"
+            }
+          }
+        ]
+      }
+    },
+    "on": {
+      "push": {
+        "tags": [
+          "v*"
+        ]
+      },
+      "workflow_dispatch": {
+        "inputs": {
+          "mode": {
+            "description": "Release action (binaries, shadow-oci, qualify-verifier, or competitor-arena)",
+            "type": "choice",
+            "default": "binaries",
+            "options": [
+              "binaries",
+              "shadow-oci",
+              "qualify-verifier",
+              "competitor-arena"
+            ]
+          },
+          "runner_label": {
+            "description": "Runner pool (competitor-arena only)",
+            "required": false,
+            "type": "choice",
+            "options": [
+              "sylphx-linux-standard",
+              "sylphx-linux-large",
+              "sylphx-linux-android-kvm"
+            ],
+            "default": "sylphx-linux-standard"
+          },
+          "expected_sha": {
+            "description": "Full current main commit SHA (required for shadow-oci)",
+            "required": false,
+            "type": "string"
+          },
+          "release_authorized": {
+            "description": "Confirm scoped registry grant, pull policy, and private signer are approved (shadow-oci only)",
+            "required": false,
+            "type": "boolean",
+            "default": false
+          }
+        }
+      }
+    }
+  }
+}

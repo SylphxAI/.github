@@ -100,28 +100,6 @@ def _check_concurrency(conc: object, path: str) -> list[dict]:
     return hits
 
 
-# Job-level locking is only effective if unrelated checks fail the caller's
-# condition before GitHub schedules the reusable workflow.
-def _production_filter(terms, dispatch):
-    if dispatch:
-        terms = [_MC._norm_term(term) for term in terms]
-        prefix = "(github.event_name == 'workflow_dispatch' || ("
-        branches = [term[len(prefix):-2] for term in terms if term.startswith(prefix) and term.endswith("))")]
-        if len(branches) != 1:
-            return False
-        terms = _MC._split_top_and(branches[0])
-    return (
-        "github.event_name == 'check_run'" in terms
-        and "github.event.check_run.conclusion == 'success'" in terms
-        and ("github.event.check_run.app.id == 1299545" in terms
-             or "github.event.check_run.app.slug == 'sylphx-ai'" in terms)
-        and (("startsWith(github.event.check_run.name, 'sylphx/deploy (')" in terms
-              and "contains(github.event.check_run.name, '/Production · ')" in terms)
-             or any(re.fullmatch(r"startsWith\(github\.event\.check_run\.name, 'sylphx/deploy \([a-z0-9-]+/Production · '\)", t)
-                    for t in terms))
-    )
-
-
 def check_indexnow_workflow(path: str, text: str, policy: dict) -> list[dict]:
     pol, pol_errs = _policy_or_error(policy, path)
     if pol is None:
@@ -150,6 +128,11 @@ def check_indexnow_workflow(path: str, text: str, policy: dict) -> list[dict]:
             hits.append(_row(path, f"{path} top-level 'name' must be a static literal (got {nm!r})."))
     if doc.get("permissions") != allowed_top_perms:
         hits.append(_row(path, f"{path} top-level permissions must be strictly {allowed_top_perms} (got {doc.get('permissions')!r})."))
+    if "concurrency" not in doc:
+        hits.append(_row(path, f"{path} must declare top-level 'concurrency' with static group and cancel-in-progress: false."))
+    else:
+        hits.extend(_check_concurrency(doc["concurrency"], path))
+
     on_map, trig_errs = _IP._extract_triggers(doc, path)
     hits.extend(trig_errs)
     if not on_map:
@@ -180,7 +163,6 @@ def check_indexnow_workflow(path: str, text: str, policy: dict) -> list[dict]:
     if not isinstance(raw_jobs, dict) or set(raw_jobs) != {"submit"} or not isinstance(raw_jobs.get("submit"), dict):
         return hits + [_row(path, f"{path} must declare strictly one job named 'submit'.")]
     job = raw_jobs["submit"]
-    hits.extend(_check_concurrency(job.get("concurrency"), path))
     if extra_jk := sorted(set(job) - allowed_job_keys, key=str):
         hits.append(_row(path, f"Job 'submit' has disallowed key(s): {', '.join(map(str, extra_jk))}."))
     if "name" in job and (not isinstance(job["name"], str) or not _STATIC_NAME_RE.fullmatch(job["name"])):
@@ -194,8 +176,6 @@ def check_indexnow_workflow(path: str, text: str, policy: dict) -> list[dict]:
     terms = _MC._split_top_and(job_if)
     if job_if is False or not _MC._is_ref_guard(terms, allowed_refs):
         hits.append(_row(path, f"Job 'submit' must guard if: with github.ref == 'refs/heads/main'|'master' at top-level && (no mixed ${{{{ }}}} or top-level ||)."))
-    if has_cr and not _production_filter(terms, has_wd):
-        hits.append(_row(path, "Job 'submit' must filter successful Sylphx Production checks before locking."))
     want_with = {"sha": _expected_sha_with(has_cr, has_wd)}
     if job.get("with") != want_with:
         hits.append(_row(path, f"Job 'submit' with must be strictly {want_with!r} (got {job.get('with')!r})."))

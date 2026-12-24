@@ -153,21 +153,11 @@ def _valid_push(push_cfg: object, allowed_branches: set[str]) -> bool:
     return isinstance(branches, list) and bool(branches) and all(isinstance(b, str) and b in allowed_branches for b in branches)
 
 
-# Keep one workflow-wide lock across preview and production. GitHub replaces
-# pending runs even when cancel-in-progress is false; isolate PRs and reads.
-_READ_SUFFIX = "${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.verify_only == true)) && '-read' || '' }}"
-
-
-def _check_concurrency(conc: object, label: str, path: str, *, split=False) -> list[dict]:
+def _check_concurrency(conc: object, label: str, path: str) -> list[dict]:
     if not isinstance(conc, dict) or set(conc) != {"group", "cancel-in-progress"}:
         return [_row(path, f"{label} concurrency must be a mapping with strictly 'group' and 'cancel-in-progress: false'.")]
     hits: list[dict] = []
     grp = conc["group"]
-    if split:
-        if not isinstance(grp, str) or not grp.endswith(_READ_SUFFIX):
-            hits.append(_row(path, f"{label} concurrency.group must isolate reads with suffix {_READ_SUFFIX}."))
-        else:
-            grp = grp[:-len(_READ_SUFFIX)]
     if not isinstance(grp, str) or not _STATIC_GROUP_RE.fullmatch(grp):
         hits.append(_row(path, f"{label} concurrency.group must be a static literal matching {_STATIC_GROUP_RE.pattern!r} (got {grp!r})."))
     if conc["cancel-in-progress"] is not False:
@@ -323,11 +313,10 @@ def check_money_catalogue_workflow(path: str, text: str, policy: dict, *, bindin
         spec = inputs["verify_only"]
         if not isinstance(spec, dict) or spec.get("type") != "boolean" or spec.get("default") is not True:
             hits.append(_row(path, "verify_only must be boolean with default: true."))
-    split = has_pr or verify_only
     if "concurrency" not in doc:
         hits.append(_row(path, f"{path} must declare top-level 'concurrency' with static group and cancel-in-progress: false."))
     else:
-        hits.extend(_check_concurrency(doc["concurrency"], path, path, split=split))
+        hits.extend(_check_concurrency(doc["concurrency"], path, path))
 
     raw_jobs = doc.get("jobs")
     if not isinstance(raw_jobs, dict) or not raw_jobs:
@@ -345,8 +334,6 @@ def check_money_catalogue_workflow(path: str, text: str, policy: dict, *, bindin
             hits.append(_row(path, f"Job '{jid}' must not set continue-on-error ({coe!r})."))
         if "-merge" in json.dumps(job.get("runs-on", ""), default=str).lower():
             hits.append(_row(path, f"Job '{jid}' uses retired '-merge' alias; use canonical sylphx-linux-large."))
-        if split and "concurrency" in job:
-            hits.append(_row(path, "Do not share job locks across Money read and apply lanes."))
         if "concurrency" in job:
             hits.extend(_check_concurrency(job["concurrency"], f"Job '{jid}'", path))
 
