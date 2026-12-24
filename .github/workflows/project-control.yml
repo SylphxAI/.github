@@ -8,6 +8,8 @@ on:
       - main
   pull_request:
     types: [opened, synchronize, reopened]
+  schedule:
+    - cron: '37 3 * * *'
   workflow_dispatch:
     inputs:
       code-merge:
@@ -23,6 +25,14 @@ on:
         type: string
       code-base-ref:
         type: string
+      prune:
+        description: Run cache retention instead of project checks
+        type: boolean
+        default: false
+      apply:
+        description: Delete eligible caches (default is a read-only dry run)
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ (github.event.pull_request.number || github.event.inputs.code-pr) && format('pr-{0}', github.event.pull_request.number || github.event.inputs.code-pr) || format('{0}-{1}', github.event_name, github.ref) }}
@@ -473,3 +483,46 @@ jobs:
         with:
           needs: ${{ toJSON(needs) }}
           required: stack,project-control,tests,ci-range-consumer,${{ !(github.event_name == 'merge_group' && needs.template-plan.result == 'success' && needs.template-plan.outputs.pr-reused == 'true') && 'rust-node-consumer' || '' }},${{ github.event_name != 'push' && 'template-plan,template-verdict' || '' }}
+
+  prune:
+    if: >-
+      github.repository == 'SylphxAI/.github' &&
+      github.ref_type == 'branch' &&
+      github.ref_name == github.event.repository.default_branch &&
+      ((github.event_name == 'schedule' && github.event.schedule == '37 3 * * *') ||
+       (github.event_name == 'workflow_dispatch' && inputs.prune == true))
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    concurrency:
+      group: actions-cache-retention-${{ github.repository_id }}
+      cancel-in-progress: false
+    runs-on: sylphx-linux-standard
+    timeout-minutes: 17
+    steps:
+      - name: Require the policy revision
+        shell: bash
+        env:
+          POLICY_SHA: ${{ github.workflow_sha }}
+        run: |
+          if [[ ! "$POLICY_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::Cannot resolve the immutable revision of this workflow.'
+            exit 1
+          fi
+      - name: Check out the policy at the workflow revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: SylphxAI/.github
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Prune repository cache entries
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_REPOSITORY: ${{ github.repository }}
+          APPLY_POLICY: ${{ github.event_name == 'schedule' || inputs.apply == true }}
+        run: |
+          args=()
+          if [[ "$APPLY_POLICY" == true ]]; then args+=(--apply); fi
+          python3 -I scripts/prune_actions_caches.py "$TARGET_REPOSITORY" "${args[@]}"

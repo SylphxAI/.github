@@ -70,9 +70,9 @@ at least one matched path. A commit touching multiple policy files counts once
 in that share. This is a commit metric, not a count of pull requests.
 
 The default operation is `audit`, including calls from other workflows regardless
-of their schedule. Select `prune` for [cache retention](docs/actions-cache-retention.md)
-or `oracle` for [live checks](docs/live-surface-oracle.md). Direct dispatches can
-also select `baseline` for a [settings dry run](docs/repository-settings.md) or
+of their schedule. Select `oracle` for [live checks](docs/live-surface-oracle.md).
+Direct dispatches can also select `baseline` for a
+[settings dry run](docs/repository-settings.md) or
 `consumers` for the [public repository sweep](docs/public-repo-consumers.md).
 
 Call the workflow from a scheduled workflow or a CI job:
@@ -112,4 +112,6 @@ Under the [fleet delivery policy](docs/build-once-ci-policy.md), every change
 here goes through a PR and the squash merge queue. Project control reports
 `ci-ok` on both `pull_request` and `merge_group`, then verifies the landed
 revision on `push` to `main`. PR metadata runs separately.
+Project control also runs [cache retention](docs/actions-cache-retention.md)
+nightly or on manual dispatch with `prune` selected.
 Check active branch rules for enforced gates.

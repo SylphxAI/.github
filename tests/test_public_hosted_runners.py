@@ -17,7 +17,7 @@ class PublicHostedRunners(unittest.TestCase):
         self.assertEqual(route.errors, ())
         expected = 'ubuntu-latest'
         # Maintenance jobs with an explicit self-hosted-only requirement.
-        if (route.file, route.job) == ('circuit-breaker-audit.yml', 'prune'):
+        if (route.file, route.job) == ('project-control.yml', 'prune'):
             expected = 'sylphx-linux-standard'
         if route.file == 'circuit-breaker-audit.yml' and route.job in {'reconcile', 'audit'}:
             expected = 'sylphx-linux-control'
@@ -82,7 +82,7 @@ class PublicHostedRunners(unittest.TestCase):
                     self.assertEqual(route.values, {expected})
 
     def test_cache_retention_always_uses_self_hosted_lane(self):
-        workflow = 'circuit-breaker-audit.yml'
+        workflow = 'project-control.yml'
         for private in (False, True):
             routes = [route for route in runner_evaluations(WORKFLOWS, private=private, org='SylphxAI')
                       if route.file == workflow and route.job == 'prune']

@@ -38,8 +38,7 @@ inherited or mixed-scope rule remains for its owning authority to resolve.
 
 `circuit-breaker-audit.yml` runs the baseline weekly and on dispatch with
 `operation: baseline` on the self-hosted control runner. Both paths are
-default-branch dry runs. The `apply` input is for cache retention only. Configure
-its protected `repository-baseline` Actions environment to admit only the
+default-branch dry runs. Configure the protected `repository-baseline` Actions environment to admit only the
 default branch. Set these three environment secrets:
 
 - `REPO_BASELINE_ORGS`: the space-separated owner list from `policy/optimistic-merge.json`.

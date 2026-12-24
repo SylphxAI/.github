@@ -9,8 +9,11 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import urlencode
 
+import yaml
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import prune_actions_caches as prune
+from merge_lane import expression
 
 NOW = datetime(2026, 11, 24, tzinfo=timezone.utc)
 OLD = '2026-11-20T00:00:00Z'
@@ -19,6 +22,57 @@ BOUNDARY = '2026-11-21T00:00:00Z'
 ROOT = '/repos/SylphxAI/example'
 META = dict(full_name='SylphxAI/example', id=42, default_branch='trunk')
 QUERY = dict(per_page=100, sort='created_at', direction='asc')
+
+
+class RetentionWorkflow(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        path = Path(__file__).resolve().parents[1] / '.github/workflows/project-control.yml'
+        cls.workflow = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
+        cls.job = cls.workflow['jobs']['prune']
+        cls.env = cls.job['steps'][-1]['env']
+
+    def test_job_scoped_authority(self):
+        self.assertNotIn('workflow_call', self.workflow['on'])
+        self.assertNotEqual(self.workflow['permissions'].get('actions'), 'write')
+        self.assertEqual(self.job['permissions'], {'actions': 'write', 'contents': 'read', 'pull-requests': 'read'})
+        self.assertNotIn('environment', self.job)
+        self.assertNotIn('secrets.', str(self.job))
+        self.assertEqual(self.env['GH_TOKEN'], '${{ github.token }}')
+        self.assertEqual(self.env['TARGET_REPOSITORY'], '${{ github.repository }}')
+        self.assertEqual(self.job['concurrency'], {
+            'group': 'actions-cache-retention-${{ github.repository_id }}', 'cancel-in-progress': 'false'})
+
+    def test_nightly_apply_or_explicit_manual_opt_in(self):
+        triggers = self.workflow['on']
+        cron = '37 3 * * *'
+        self.assertIn({'cron': cron}, triggers['schedule'])
+        for name in ('prune', 'apply'):
+            option = triggers['workflow_dispatch']['inputs'][name]
+            self.assertEqual((option['type'], option['default']), ('boolean', 'false'))
+
+        def mode(event='workflow_dispatch', *, schedule='', repo='SylphxAI/.github', branch='main',
+                 ref_type='branch', prune=False, apply=False):
+            context = {
+                'github.repository': {repo}, 'github.event_name': {event}, 'github.event.schedule': {schedule},
+                'github.ref_type': {ref_type}, 'github.ref_name': {branch},
+                'github.event.repository.default_branch': {'main'}, 'inputs.prune': {prune}, 'inputs.apply': {apply},
+            }
+            allowed = expression(self.job['if'], context, condition=True)
+            self.assertIn(allowed, ({False}, {True}))
+            return expression(self.env['APPLY_POLICY'], context) if allowed == {True} else None
+
+        self.assertEqual(mode('schedule', schedule=cron), {True})
+        self.assertIsNone(mode('schedule', schedule='0 * * * *'))
+        self.assertIsNone(mode())
+        self.assertIsNone(mode(apply=True))
+        self.assertEqual(mode(prune=True), {False})
+        self.assertEqual(mode(prune=True, apply=True), {True})
+        for event in ('pull_request', 'merge_group', 'push'):
+            self.assertIsNone(mode(event, prune=True, apply=True))
+        self.assertIsNone(mode(prune=True, branch='topic'))
+        self.assertIsNone(mode(prune=True, ref_type='tag'))
+        self.assertIsNone(mode('schedule', schedule=cron, repo='other/.github'))
 
 
 def cache(i, ref, at=OLD):

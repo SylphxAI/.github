@@ -3,22 +3,17 @@ name: 3-Patch Circuit Breaker
 on:
   schedule:
     - cron: '41 6 * * 1' # audit
-    - cron: '37 3 * * *' # prune
     - cron: '23 4 * * 1' # baseline
     - cron: '17 3 * * 1' # consumers
   workflow_dispatch:
     inputs:
       operation:
-        description: Run one operation. Only prune accepts apply; oracle requires url.
+        description: Run one operation. Oracle requires url.
         type: choice
-        options: [audit, prune, baseline, consumers, oracle]
+        options: [audit, baseline, consumers, oracle]
         default: audit
       fail-on-trip:
         description: Fail on a policy path trip or policy share breach; false reports only.
-        type: boolean
-        default: false
-      apply:
-        description: Delete eligible caches (default is a read-only dry run)
         type: boolean
         default: false
       url:
@@ -78,7 +73,7 @@ on:
   workflow_call:
     inputs:
       operation:
-        description: audit (default), prune (scheduled or manual callers only), or oracle (requires url).
+        description: audit (default) or oracle (requires url).
         type: string
         default: audit
       days:
@@ -117,10 +112,6 @@ on:
         description: Optional target name; defaults to the audit window and repository.
         type: string
         default: ''
-      apply:
-        description: Opt in to deletion; otherwise dry-run
-        type: boolean
-        default: false
       url:
         description: Required for oracle only. Target base URL (HTTPS, or loopback HTTP for local tests).
         required: false
@@ -246,10 +237,6 @@ on:
         required: false
       # The maintenance jobs read these from their own environments or repo.
       # None is needed by callers; baseline and consumers are direct-only.
-      CACHE_RETENTION_APP_ID:
-        required: false
-      CACHE_RETENTION_APP_PRIVATE_KEY:
-        required: false
       REPO_BASELINE_ORGS:
         required: false
       REPO_BASELINE_APP_ID:
@@ -260,12 +247,12 @@ on:
         required: false
 
 # GitHub checks the permission ceiling of even skipped jobs on reusable calls.
-# Fleet audit callers grant contents: read only. Cache writes use a scoped App.
+# Fleet audit callers grant contents: read only.
 permissions:
   contents: read
 
 # Calls inherit the caller's event, including cron and dispatch. Only this
-# workflow's own schedules may select a job by cron or authorize deletion.
+# workflow's own schedules may select a job by cron.
 jobs:
   audit:
     if: >-
@@ -304,62 +291,6 @@ jobs:
           target-project: ${{ inputs.target-project }}
           target-key: ${{ inputs.target-key }}
           target-name: ${{ inputs.target-name }}
-
-  prune:
-    if: >-
-      github.repository_owner == 'SylphxAI' &&
-      github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch &&
-      ((github.event_name == 'schedule' && github.event.schedule == '37 3 * * *' &&
-        startsWith(github.workflow_ref, 'SylphxAI/.github/.github/workflows/circuit-breaker-audit.yml@')) ||
-       (inputs.operation == 'prune' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')))
-    concurrency:
-      group: actions-cache-retention-${{ github.repository_id }}
-      cancel-in-progress: false
-    environment: actions-cache-retention
-    env:
-      # An external caller (including a scheduled wrapper) must opt in.
-      APPLY_POLICY: >-
-        ${{ inputs.apply == true || (github.event_name == 'schedule' && github.event.schedule == '37 3 * * *' &&
-            startsWith(github.workflow_ref, 'SylphxAI/.github/.github/workflows/circuit-breaker-audit.yml@')) }}
-    runs-on: sylphx-linux-standard
-    timeout-minutes: 17
-    steps:
-      # job.workflow_sha refers to the callee; github.workflow_sha refers to the
-      # caller. Never let a missing identity fall back to caller code on checkout.
-      - name: Require the shared policy revision
-        shell: bash
-        env:
-          POLICY_SHA: ${{ job.workflow_sha }}
-        run: |
-          if [[ ! "$POLICY_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo '::error::Cannot resolve the immutable revision of this workflow.'
-            exit 1
-          fi
-      - name: Check out the policy at the workflow revision (not the caller's code)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: SylphxAI/.github
-          ref: ${{ job.workflow_sha }}
-          persist-credentials: false
-      - name: Mint a cache token for this repository only
-        id: cache-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
-        with:
-          app-id: ${{ secrets.CACHE_RETENTION_APP_ID }}
-          private-key: ${{ secrets.CACHE_RETENTION_APP_PRIVATE_KEY }}
-          # Omitting owner and repositories scopes the token to this repo.
-          permission-actions: ${{ env.APPLY_POLICY == 'true' && 'write' || 'read' }}
-          permission-contents: read
-          permission-pull-requests: read
-      - name: Prune repository cache entries
-        shell: bash
-        env:
-          GH_TOKEN: ${{ steps.cache-token.outputs.token }}
-          TARGET_REPOSITORY: ${{ github.repository }}
-        run: |
-          args=()
-          if [[ "$APPLY_POLICY" == true ]]; then args+=(--apply); fi
-          python3 -I scripts/prune_actions_caches.py "$TARGET_REPOSITORY" "${args[@]}"
 
   reconcile:
     # Require the dedicated environment to also allow only the default branch.
