@@ -1,0 +1,29 @@
+{
+  "repository": "SylphxAI/pixzy",
+  "revision": "e68fd9965b49c6b028d4f1e4037fbb8bdd123296",
+  "filename": "canary.yml",
+  "workflow": {
+    "name": "Selector drift canary",
+    "permissions": {},
+    "concurrency": {"group": "selector-drift-canary", "cancel-in-progress": false},
+    "jobs": {
+      "canary": {
+        "name": "Selector drift canary",
+        "runs-on": "sylphx-linux-standard",
+        "timeout-minutes": 15,
+        "steps": [
+          {"name": "Check for a canary session", "id": "gate", "run": {"source_step": 0, "sha256": "418ff0a25a9477178bfa8e0f0fe80239e26bf2b1c1352f059bbc3305966eb671", "prefix": ""}, "env": {"GPDT_CANARY_STORAGE_STATE": "${{ secrets.GPDT_CANARY_STORAGE_STATE }}"}},
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "if": "steps.gate.outputs.run == 'true'", "with": {"persist-credentials": false}},
+          {"uses": "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6", "if": "steps.gate.outputs.run == 'true'", "with": {"bun-version-file": ".bun-version"}},
+          {"name": "Install dependencies", "if": "steps.gate.outputs.run == 'true'", "run": {"source_step": 3, "sha256": "ed6ae2ba19763eb56c4691c7113c556bc1dc78a2b5868187f418bcb53ecd3ffd", "prefix": ""}},
+          {"uses": "./.github/actions/setup-chromium", "if": "steps.gate.outputs.run == 'true'"},
+          {"name": "Run canary", "id": "canary", "if": "steps.gate.outputs.run == 'true'", "env": {"GPDT_CANARY_SUMMARY_FILE": "${{ runner.temp }}/canary-summary.json", "GPDT_CANARY_STORAGE_STATE": "${{ secrets.GPDT_CANARY_STORAGE_STATE }}"}, "run": {"source_step": 5, "sha256": "c8f1c37a79537419ee2e934c8c4ae3d196da0c30ed7ce8ea8e04b2724dbac549", "prefix": ""}},
+          {"name": "Open or update the drift issue", "if": "steps.gate.outputs.run == 'true' && steps.canary.outputs.rc == '1'", "env": {"SUMMARY_FILE": "${{ runner.temp }}/canary-summary.json", "GH_TOKEN": "${{ github.token }}"}, "run": {"source_step": 6, "sha256": "f52de43135d5060066be47cf6bd0cec7667737ecfc708e3b3b8d40698c6a05e6", "prefix": ""}}
+        ],
+        "if": "github.ref_protected && github.ref == 'refs/heads/master'",
+        "permissions": {"contents": "read", "issues": "write"}
+      }
+    },
+    "on": {"workflow_dispatch": null, "schedule": [{"cron": "17 5 * * *"}]}
+  }
+}

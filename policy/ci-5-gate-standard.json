@@ -11,6 +11,13 @@
     "red-main.yml"
   ],
   "optional_class_workflows": {
+    "customer_delivery": ["deploy-customer.yml"],
+    "session_capture": ["first-session-captures.yml"],
+    "browser_store": ["store-publish.yml", "bootstrap-amo.yml", "cws-status.yml", "canary.yml"],
+    "desktop_release": ["vault-release.yml"],
+    "production_smoke": ["production-smoke.yml"],
+    "scorecard": ["scorecard.yml"],
+    "publisher_setup": ["ensure-trusted-publishers.yml"],
     "hosting": ["deploy.yml"],
     "mobile_ci": ["mobile.yml", "mobile-build.yml"],
     "live_canary": ["live-canary.yml"],
@@ -23,6 +30,21 @@
       "keel-pin-check.yml",
       "keel-repin.yml"
     ]
+  },
+  "delivery_profiles": {
+    "bootstrap-amo.yml": {"SylphxAI/pixzy": "60bc4ce25fe29b83f22f61e457cb23b434b5b8987e2094c6935b196b2e8be7c4"},
+    "canary.yml": {"SylphxAI/pixzy": "2bb1ab3259df02fc78e5128b76981937b782b574eaf1abac1fc647fd72cd050a"},
+    "cws-status.yml": {"SylphxAI/pixzy": "43643c118ca19e52164a9edd5dd9c09e4300584e0b719494e40e83262dbce498"},
+    "deploy-customer.yml": {"SylphxAI/bgca": "f12311475e0d97e2bdedc6e23cc24fd79c627b28830dba213df209b6e6b42895"},
+    "ensure-trusted-publishers.yml": {"SylphxAI/repomap": "3fa948bf7c9e98e58720870ce60b61827c95f0296e49d0946a577f146dc290dd"},
+    "first-session-captures.yml": {"SylphxAI/tryit": "f29787e4a8ac16ff1160c052464bd769242352494f69e6dee7792bdd65a222dc"},
+    "mobile-build.yml": {"SylphxAI/tryit": "8956e4782869f295f46eb9a83304a265a977d688624653e3962678c7f933052a"},
+    "mobile.yml": {"SylphxAI/tryit": "54560fcbeab35c9fb036cd89bbe40c68b2506b055e0b89c51e53b8bdd37a2097"},
+    "release.yml": {"SylphxAI/sylphx-cell": "99924e3c46b367a7579f439df9ad7b3048a58122c17c39f625b0f8b9f7ce8c6d", "SylphxAI/craton": "a915f12d75a7b3399f842b1493f2adc3f4e712edee4679539d1328bac7cca221", "SylphxAI/sylphx-data": "f89fceba30ddc545194cba7b63c91d2d8db854ca37158013425cb249d0d23583", "SylphxAI/pixzy": "91f24e11c890005e10e6e57f6db3759a8d4b9d0c762a3aae00fd8b5ebe7158f4", "SylphxAI/repomap": "fe6cdaf55cc9909e4eb901d40dea2b2d4b9821fa4da8bbeca05a5355686ca539", "SylphxAI/sylphx-vcs": "beef011cffeb744e3741f341a260872ef6de1779b1b544d67e44d71a73721b3c"},
+    "production-smoke.yml": {"SylphxAI/luzzy": "4b8368b980995c462b4dd595383ec59cf5f8b4dbdb4f41cfbe2c6f9de89fed12"},
+    "scorecard.yml": {"SylphxAI/anymd": "0349a1cff2e31f8ba7069e8c395237872df5b37738f89f1a0c90aac742378a0d"},
+    "store-publish.yml": {"SylphxAI/pixzy": "7642544f4adfa26dbef5e12b478d34a1e140ed22536da7f8cac4d277cb75c1f3"},
+    "vault-release.yml": {"SylphxAI/pixzy": "e010b699cb0403e3dc2039d322ee2d63a43b076cb3cf55a28d840ddc89775795"}
   },
   "operational_profiles": {
     "deploy.yml": {

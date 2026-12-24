@@ -35,6 +35,8 @@ class Fanout(unittest.TestCase):
         self.assertIn('always()', shard['Stop PostgreSQL']['if'])
         put = steps('rust')['Publish archive and runtime binaries']
         self.assertEqual(put['env'], shard['Restore test bundle']['env'])
+        self.assertEqual(put['env']['RUN_STORE_PART_BYTES'],
+                         "${{ inputs.retain-archive && '16777216' || '67108864' }}")
         self.assertGreater(int(put['env']['RUN_STORE_MAX_BYTES']), 2**30)
         self.assertIn('--archive-file', shard['Run partition without compiling']['run'])
 

@@ -1,0 +1,34 @@
+{
+  "repository": "SylphxAI/tryit",
+  "revision": "54cad580be8a0c03b5490f6d4f6768ebd4255d61",
+  "filename": "mobile.yml",
+  "workflow": {
+    "name": "Tryit iOS internal release",
+    "permissions": {},
+    "concurrency": {"group": "tryit-ios-internal", "cancel-in-progress": false},
+    "jobs": {
+      "ios": {
+        "if": "github.ref_protected && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'",
+        "runs-on": ["self-hosted", "macos", "sylphx", "standard"],
+        "permissions": {"contents": "read", "id-token": "write"},
+        "timeout-minutes": 100,
+        "env": {"CARGO_BUILD_JOBS": "2", "CARGO_INCREMENTAL": "0", "TRYIT_AUTH_PUBLISHABLE_KEY": "${{ vars.TRYIT_AUTH_PUBLISHABLE_KEY }}"},
+        "steps": [
+          {"name": "Verify the runner's selected Xcode", "shell": "bash", "run": {"source_step": 0, "sha256": "208c20223926ea17100f0916ea4806b185ab3518bac74acd183e34e3d3235022", "prefix": ""}},
+          {"name": "Require the expected main revision", "env": {"EXPECTED_SHA": "${{ inputs.candidate_sha || github.sha }}", "GH_TOKEN": "${{ github.token }}"}, "shell": "bash", "run": {"source_step": 1, "sha256": "71de88141a84d3da98b1db138c5e58a7b1762fbede710e580959c36f2f1cade1", "prefix": ""}},
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": false}},
+          {"uses": "dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec", "with": {"targets": "aarch64-apple-ios"}},
+          {"name": "Authenticate private Keel registry", "id": "keel-registry", "uses": "SylphxAI/.github/.github/actions/broker-write-token@main", "with": {"access-org": "org_fs01afbdccgn8xdk1ghj5y47w0vtph", "trust-policy": "orgs/org_fs01afbdccgn8xdk1ghj5y47w0vtph/trust_policies/cargo-index-tryit-read", "ci-name": "cargo-index-tryit-mobile-ios-main", "repository": "SylphxAI/cargo-index", "read-only": "true", "permissions": "{\"contents\":\"read\"}"}},
+          {"name": "Install pinned Keel CLI", "env": {"TRYIT_KEEL_INDEX_TOKEN": "${{ steps.keel-registry.outputs.token }}"}, "shell": "bash", "run": {"source_step": 5, "sha256": "c435bf27a424ee4f499be12bc9d8003b01b2a73f1c1912ed0c61e8dce0246ff1", "prefix": ""}},
+          {"name": "Bind release configuration and check title sources", "env": {"TRYIT_KEEL_INDEX_TOKEN": "${{ steps.keel-registry.outputs.token }}", "IOS_PROFILE": "${{ secrets.IOS_PARENT_PROFILE_BASE64 }}", "ASC_KEY": "${{ secrets.ASC_API_PRIVATE_KEY_BASE64 }}", "KEEL_ASC_KEY_ID": "${{ secrets.ASC_API_KEY_ID }}", "KEEL_ASC_ISSUER_ID": "${{ secrets.ASC_API_ISSUER_ID }}"}, "shell": "bash", "run": {"source_step": 6, "sha256": "d4dd8286ed20d4cbdfe3f00cebc65278b453110c85c4181927eff5f64de31f9e", "prefix": ""}},
+          {"name": "Build App Store signed IPA", "env": {"IOS_P12": "${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}", "TRYIT_KEEL_INDEX_TOKEN": "${{ steps.keel-registry.outputs.token }}", "IOS_PROFILE": "${{ secrets.IOS_PARENT_PROFILE_BASE64 }}", "KEEL_IOS_CERTIFICATE_PASSWORD": "${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}"}, "shell": "bash", "run": {"source_step": 7, "sha256": "5bd57158d6e3175cdae59c5c2a1a98305d5eeaf6dee67dc7af348e1d58fd90a9", "prefix": ""}},
+          {"name": "Verify the signed IPA and export declaration", "shell": "bash", "run": {"source_step": 8, "sha256": "ed5b76072cd833c5fa447b07657199c14504e9546bac751ee69bee95a57f6022", "prefix": ""}},
+          {"name": "Upload to TestFlight Internal and verify App Store Connect status", "env": {"ASC_KEY": "${{ secrets.ASC_API_PRIVATE_KEY_BASE64 }}", "KEEL_ASC_KEY_ID": "${{ secrets.ASC_API_KEY_ID }}", "KEEL_ASC_ISSUER_ID": "${{ secrets.ASC_API_ISSUER_ID }}", "GH_TOKEN": "${{ github.token }}"}, "shell": "bash", "run": {"source_step": 9, "sha256": "d14d969d2a920478fbe1a02347285828bb2c9c0d178aec83b20ca05b654dc57b", "prefix": ""}},
+          {"name": "Remove release output", "if": "always()", "run": {"source_step": 10, "sha256": "41d5e2ee79c2455873b3c8cdfd960257dfc45ca755b801c827a6aa0587a3e51e", "prefix": ""}}
+        ],
+        "environment": "mobile-release"
+      }
+    },
+    "on": {"push": {"branches": ["main"], "paths": ["crates/puzzled-mobile/**", "crates/puzzled-core/**", "apps/mobile/**", "brand/app-icon/**", ".github/workflows/mobile.yml"]}, "workflow_dispatch": {"inputs": {"candidate_sha": {"description": "Expected main revision (set by the mobile push workflow)", "type": "string", "required": false}}}}
+  }
+}

@@ -149,3 +149,70 @@ def validate(name, text, policy, repository, loader):
     except (yaml.YAMLError, ValueError, TypeError, AttributeError, IndexError, KeyError, RecursionError, OverflowError):
         return f"{name}: malformed or disallowed operational workflow."
     return None
+
+
+def delivery_digest(text):
+    tree = yaml.load(text, Loader=yaml.BaseLoader)
+    for job in tree['jobs'].values():
+        for step in job.get('steps', []):
+            if 'run' in step:
+                step['run'] = hashlib.sha256(step['run'].encode()).hexdigest()
+    return profile_digest(json.dumps(tree))
+
+
+def delivery_contract(text, expected, repository, name):
+    """Apply common trust invariants before matching the complete reviewed caller."""
+    if not expected:
+        return 'No reviewed delivery contract for this repository and filename.'
+    error = delivery_shape(text, repository, name)
+    if error:
+        return error
+    try:
+        if delivery_digest(text) != expected:
+            return 'Delivery workflow differs from reviewed caller; see policy/delivery.'
+    except (yaml.YAMLError, ValueError, TypeError, AttributeError, RecursionError, KeyError):
+        return 'Malformed delivery profile.'
+    return None
+
+
+def delivery_shape(text, repository='', name=''):
+    try:
+        doc = yaml.load(text, Loader=StrictSafeLoader)
+        if doc['permissions'] not in ({}, READ) or ('on' in doc and True in doc):
+            return 'Unexpected delivery permissions or ambiguous trigger.'
+        events = doc.get('on', doc.get(True))
+        if not events or set(events) - {'push', 'workflow_dispatch', 'schedule', 'branch_protection_rule'}:
+            return 'Delivery cannot be a PR, merge or upstream workflow verdict.'
+        for key, job in doc['jobs'].items():
+            guard = job['if']
+            if 'github.ref_protected &&' not in guard or not any(ref in guard for ref in (
+                MAIN, "github.ref == 'refs/heads/master'", "startsWith(github.ref, 'refs/tags/v')",
+            )):
+                return f'{key}: require protected source ref.'
+            if key in {'ci-ok', 'gates-ok'} or 'continue-on-error' in job or 'secrets' in job:
+                return f'{key}: unexpected delivery authority.'
+            for step in job.get('steps', []):
+                action = step.get('uses', '')
+                args = step.get('with', {})
+                if action.startswith('actions/checkout@') and args.get('persist-credentials') is not False:
+                    return f'{key}: require credential-free checkout.'
+                # Only the existing Craton publisher may propose index changes.
+                # The full job graph and script bodies must also match the reviewed digest.
+                if (repository.lower() == 'sylphxai/craton' and name == 'release.yml'
+                        and key == 'package' and action == BROKER + 'main'
+                        and step.get('if') == '!inputs.dry-run' and args == {
+                            'access-org': 'org_fs01afbdccgn8xdk1ghj5y47w0vtph',
+                            'trust-policy': 'orgs/org_fs01afbdccgn8xdk1ghj5y47w0vtph/trust_policies/cargo-index-craton-publish',
+                            'ci-name': 'cargo-index-craton-publish',
+                            'repository': 'SylphxAI/cargo-index',
+                            'permissions': '{"contents":"write","pull_requests":"write"}',
+                        }):
+                    continue
+                if action.startswith(BROKER) and (args['read-only'] != 'true' or args['repository'] != 'SylphxAI/cargo-index'
+                                                  or args['permissions'] != '{"contents":"read"}'):
+                    return f'{key}: only read-only Cargo access permitted.'
+                if action.endswith('/run-store@main') and ('run-id' in args or 'required' in args):
+                    return f'{key}: require same-run artifact.'
+    except (yaml.YAMLError, ValueError, TypeError, AttributeError, IndexError, KeyError, RecursionError, OverflowError):
+        return 'Malformed delivery workflow.'
+    return None

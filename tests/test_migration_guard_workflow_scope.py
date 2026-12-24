@@ -50,6 +50,24 @@ class WorkflowScopeGuardTests(unittest.TestCase):
         # Case-insensitive job lookup matches GitHub Actions OrdinalIgnoreCase.
         self.assertTrue(WSG.guard_job_unchanged(BASE_WF, new_wf, "Static-And-Policy"))
 
+    def test_only_final_post_guard_inline_script_can_change(self) -> None:
+        base = BASE_WF.replace("  formal-proofs:", "      - run: lint old\n  formal-proofs:")
+        head = base.replace("lint old", "lint new")
+        self.assertTrue(WSG.guard_job_unchanged(base, head, "static-and-policy"))
+        for bad in (
+            head.replace("lint new", "${{ secrets.KEY }}"),
+            head.replace("lint new", "lint new\n        if: false"),
+            head.replace("lint new", "lint new\n      - run: extra"),
+            head.replace("actions/checkout@abc", "actions/checkout@def"),
+            head.replace("dialect: postgres", "dialect: mysql"),
+            head.replace("echo prep", "echo other"),
+            head.replace("migration-directories: migrations", "migration-directories: other"),
+        ):
+            self.assertFalse(WSG.guard_job_unchanged(base, bad, "static-and-policy"))
+        for suffix in ("\n        id: outputs", "\n      - run: later"):
+            wf = base.replace("lint old", "lint old" + suffix)
+            self.assertFalse(WSG.guard_job_unchanged(wf, wf.replace("lint old", "lint new"), "static-and-policy"))
+
     def test_rejects_guard_job_and_needs_closure_edits(self) -> None:
         no_if = BASE_WF.replace("      - if: github.event_name == 'pull_request'\n        uses:", "      - uses:")
         self.assertFalse(WSG.guard_job_unchanged(BASE_WF, no_if, "static-and-policy"))

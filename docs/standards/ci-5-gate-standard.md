@@ -258,3 +258,39 @@ access can reconstruct the initial profiles from Desk abbccd9, Minutes 268e4ce
 and core 59dffad: move contents read to jobs, expand anchors, use main guards,
 remove Desk PR execution and select the main Cargo lane and github.sha. Replace
 the canary alert step and optional demo input/argument with summary-only probes. Keep Desk CI's name stable for hosting.
+
+### Enforced delivery callers (T-177, T-178, T-179)
+
+Keep `standard = "5-gate"`, the canonical `ci.yml` and all proof declarations. Add
+only the applicable `[ci].classes` entries. These are operational jobs, never
+additional required checks. `policy/delivery/*.json` records the exact source
+revision, filename, job graph, guards, permissions, action inputs and commands.
+For private scripts the source step is zero-based; the input and transformed
+body are SHA-256 commitments, not patterns. To produce the exact caller from a
+consumer checkout, with `shared` pointing to the standard checkout:
+
+```sh
+profile=deploy-customer
+spec="$shared/policy/delivery/$profile.json"
+file=.github/workflows/$(jq -r .filename "$spec")
+git show "$(jq -r .revision "$spec"):$file" >original.yml &&
+python3 "$shared/.github/actions/stack-conformance/delivery.py" "$profile" original.yml >candidate.yml
+```
+
+Review before replacing the named caller. Find `release.yml` recipes in
+`policy/delivery/*-release.json`. Changes need central profile review.
+No alternate triggers, job names, additional steps, cross-run downloads or
+credential persistence. Require protected default branches (master for Pixzy),
+protected release tags restricted to approved producers, and environments
+restricted to those sources. The validator checks workflow declarations, not
+external repository or registry settings.
+
+| Adoption reference | Classes | Contract |
+| --- | --- | --- |
+| bgca#132 | `customer_delivery` | `deploy-customer.yml`: main push to UAT or dispatch UAT, production or both. Build once at event SHA, attest and verify the same archive and checksum before each host, sequential production and TLS smoke. No host rebuild or arbitrary SHA. At the recorded revision `deploy.yml` is duplicate CI, not a deployment; keep platform packaging separate and fold its checks into the shared gates. |
+| tryit#1036 | `mobile_ci`, `session_capture` | Signed mobile and TestFlight lanes, read-only Cargo broker, `first-session-captures.yml` with run-specific output. |
+| pixzy#556 | `release`, `browser_store`, `desktop_release` | Protected v-tag extension build and provenance; store-publish and bootstrap-amo consume verified ZIPs. Staged submission binds current SHA and content digest; promotion uses existing revision. Preserve cws-status, canary and vault-release. |
+| luzzy#1013 | `production_smoke` | Main push paths, schedule or dispatch, production-smoke receipt even on failure. |
+| anymd#1259 | `scorecard` | Public main Scorecard OIDC attestation and SARIF upload only. |
+| repomap#219 | `publisher_setup`, `release` | Public main `ensure-trusted-publishers.yml` manual bootstrap in separate environment. Crates publication requires enablement, package checks and crates-io OIDC. Pinned release kit; publish only same-run wheels in pypi. |
+| sylphx-vcs (T-205) | `release` | `vcs-release`: protected v-tag pushes build binaries; protected main dispatch also supports verifier qualification and competitor arena. Pinned Craton input, same-run artifacts only. Private protected main `shadow-oci` requires current full lowercase `expected_sha`, `release_authorized` and attempt 1. Permissionless validation fails before Craton on rejected requests; a permissionless final check rejects skipped publication and partial reruns. Both binary jobs must succeed; the publisher consumes the musl job’s archive SHA, immutable artifact ID and ZIP digest, qualifies on loopback and signs the registry readback. Adopt together with the matching same-run `scripts/shadow-oci.sh` and v2 predicate; never install the rendered caller over the prior-run script alone. |
