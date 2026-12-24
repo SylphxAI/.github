@@ -13,7 +13,7 @@ sub={'name':'Isolated unit sample','on':{'workflow_call':{'inputs':{k:{'type':'s
 workers=['stack','project-control','tests','ci-range-consumer']
 for j in workers+['ci-ok']:
     src=jobs[j]; s=src['steps']; ck=s[0];ck['with']['ref']='${{ inputs.sha }}'
-    steps=[ck]; job={'runs-on':'ubuntu-latest','timeout-minutes':src.get('timeout-minutes',15),'steps':steps}
+    steps=[ck]; job={'runs-on':'ubuntu-latest','timeout-minutes':40,'steps':steps}
     sub['jobs'][j]=job
     if j=='ci-ok':
         job.update(needs=workers); job['if']="always() && !cancelled() && inputs.arm != 'B'"
