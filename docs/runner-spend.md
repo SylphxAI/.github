@@ -84,7 +84,8 @@ not run this spend check. The delivered-customer skip is unchanged.
 
 `private-runner-spend.yml` is a ruleset workflow for private repositories,
 not a workflow to copy into each caller. Pin the source revision in the rule.
-It reads the PR merge result or queue commit with read-only permissions. It
+It reads workflow blobs at the exact PR merge or queue commit with one
+read-only GraphQL query. Unrelated Git links cannot break checkout. It
 never runs a consumer script or uses the consumer's checkout as the verifier.
 Public repos are outside the rule; the workflow also skips public events.
 

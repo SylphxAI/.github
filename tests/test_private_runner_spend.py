@@ -58,3 +58,40 @@ def test_shadowed_jobs_and_symlinks_are_not_ignored(tmp_path):
     (workflows / 'ci.yaml').symlink_to(tmp_path / 'outside')
     with pytest.raises(ValueError):
         policy.read_tree(tmp_path)
+
+
+def test_read_only_event_tree(monkeypatch):
+    sha = 'a' * 40
+    text = 'jobs: {build: {runs-on: macos-latest}}'
+    entry = {'name': 'ci.YAML', 'mode': 0o100644, 'object': {'isTruncated': False, 'text': text}}
+    source = {'object': {'oid': sha}, 'github': {'__typename': 'Tree'}, 'workflows': {'entries': [entry]}}
+    data = {'data': {'repository': source}}
+
+    def query(args, timeout):
+        assert args[:3] == ['gh', 'api', 'graphql']
+        assert 'workflows=' + sha + ':.github/workflows' in args
+        assert 'sha=' + sha in args
+        return policy.json.dumps(data)
+
+    monkeypatch.setattr(policy.subprocess, 'check_output', query)
+
+    def read():
+        return policy.commit_workflows('org/project', sha)
+
+    assert list(policy.findings(read())) == list(policy.findings({'ci.YAML': text}))
+    entry['mode'] = 0o120000
+    with pytest.raises(ValueError):
+        read()
+    entry['mode'] = 0o100644
+    entry['object']['isTruncated'] = True
+    with pytest.raises(ValueError):
+        read()
+    source['workflows'] = None
+    assert read() == {}
+    source['object']['oid'] = 'b' * 40
+    with pytest.raises(ValueError):
+        read()
+    source['object']['oid'] = sha
+    data['errors'] = [{'message': 'partial response'}]
+    with pytest.raises(ValueError):
+        read()
