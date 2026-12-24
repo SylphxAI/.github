@@ -103,11 +103,12 @@ class MetadataEvents(unittest.TestCase):
                     expected = 'sylphx-linux-control'
                     if visibility == 'public':
                         expected = 'ubuntu-latest'
-                    elif event == 'merge_group' and owner in served:
+                    elif event in ('merge_group', 'push', 'workflow_dispatch') and owner in served:
                         expected += '-merge'
                     self.assertEqual(expression(selector, {
                         'github.event_name': {event},
                         'github.event.repository.visibility': {visibility},
+                        'github.ref': {'refs/heads/main'}, 'github.ref_protected': {True},
                         'github.repository_owner': {owner},
                     }), {expected})
 

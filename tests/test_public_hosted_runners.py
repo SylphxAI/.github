@@ -119,10 +119,7 @@ class PublicHostedRunners(unittest.TestCase):
                 with self.subTest(private=private, payload=payload, event=route.event):
                     self.assertEqual(route.errors, ())
                     expected = ('ubuntu-latest' if not private else 'sylphx-linux-standard')
-                    possible = {expected}
-                    if route.event in ('push', 'workflow_dispatch'):
-                        possible.add('sylphx-linux-control-merge')
-                    self.assertEqual(route.values, possible)
+                    self.assertEqual(route.values, {expected})
 
     def test_cache_retention_always_uses_self_hosted_lane(self):
         workflow = 'actions-cache-prune.yml'
@@ -168,10 +165,7 @@ jobs:
                 for route in routes:
                     expected = 'ubuntu-latest' if not private and override == 'ubuntu-latest' else 'sylphx-linux-standard'
                     self.assertEqual(route.errors, ())
-                    possible = {expected}
-                    if route.event in ('push', 'workflow_dispatch'):
-                        possible.add('sylphx-linux-control-merge')
-                    self.assertEqual(route.values, possible)
+                    self.assertEqual(route.values, {expected})
 
 
 if __name__ == '__main__':
