@@ -2,12 +2,17 @@
 import hashlib
 import re
 
-# R3: EpiowAI/epiow verify.yml blob 5a03ef2affcfc44ce217386f0511354ebb4e3c49.
+# R3: EpiowAI/epiow verify.yml.
 # Build-once graph, push-only preemption and required selected producers.
 # Bind the entire reviewed plan, commands, permissions and verified fan-in:
 # a ci-range step alone proves neither coverage nor absence of side effects.
 VERIFY_PATH = '.github/workflows/verify.yml'
-CUMULATIVE_VERIFY_SHA256 = '8b75865a729ebfb444146d0af62a018add0c9fa2e8db218d767da69370c1e1a2'
+CUMULATIVE_VERIFY_DIGESTS = frozenset({
+    # Current main (5a03ef2affcfc44ce217386f0511354ebb4e3c49) until cutover.
+    '8b75865a729ebfb444146d0af62a018add0c9fa2e8db218d767da69370c1e1a2',
+    # Only the verdict action changes to ci-ok (ab825aeb7b60b529b674ad4320c0fa07f8804ea7).
+    '71c696a4f520f9128efa15706e9d970d633cde05288598cafb2a3824b5e79fde',
+})
 
 
 def epiow_verify(repository, path):
@@ -19,7 +24,7 @@ def supersedable_verify(repository, path, text):
         return False
     # Allow updates to the introductory comment only, never script contents.
     source = re.sub(r'\Aname: Verify\n(?:#[^\n]*\n|\n)*', 'name: Verify\n', text)
-    return hashlib.sha256(source.encode()).hexdigest() == CUMULATIVE_VERIFY_SHA256
+    return hashlib.sha256(source.encode()).hexdigest() in CUMULATIVE_VERIFY_DIGESTS
 
 
 def unsafe_verify_push(repository, path, text, cancel, expression):
