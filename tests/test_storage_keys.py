@@ -63,13 +63,19 @@ class GitTest(unittest.TestCase):
             "deploy/file": "VCS_S3_CREDENTIALS_FILE\n",
             "deploy/voter": "FABRICD_S3_CREDENTIALS_FILE\n",
             "deploy/platform": "SYLPHX_API_KEY\n",
+            "deploy/delegate": 'secret = "ACCESS_DELEGATE_KEY"\n',
+            "deploy/money": "MONEY_SECRET_KEY\n",
+            "deploy/billing": "SYLPHX_MONEY_API_KEY\n",
+            "deploy/godsmith": "GODSMITH_AI_KEY\n",
+            "deploy/lootling": "LOOTLING_AI_KEY\n",
+            "deploy/profiles": "SPIRON_PROFILES_KEY\n",
             "deploy/registry": "registry.storage.s3.accesskey\n",
         })
         for name in ("infra", "sylphx-os", "sylphx-cell", "sylphx-fabric", "sylphx-vcs", "sylphx-data"):
             repo = "SylphxAI/" + name
             self.assertEqual([], sc.storage_keys.storage_errors(sc.Tree(self.repo, base), sc.Tree(self.repo, clean), repo))
             errors = sc.storage_keys.storage_errors(sc.Tree(self.repo, clean), sc.Tree(self.repo, head), repo)
-            self.assertEqual(9, len(errors))
+            self.assertEqual(15, len(errors))
             self.assertNotIn("redaction_marker", str(errors))
         self.assertEqual([], sc.storage_keys.storage_errors(sc.Tree(self.repo, clean), sc.Tree(self.repo, head), "other/infra"))
         rc, output = self.check(clean, head, "SylphxAI/infra")
