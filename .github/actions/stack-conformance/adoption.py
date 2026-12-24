@@ -1,8 +1,6 @@
 """Offline, rule-scoped adoption of inherited debt during a shared checker bump.
 
-Old code is parsed as data, never imported. The checked-in registry binds each
-published checker commit to its source hashes and enforced rule capabilities.
-Only adoption needs this registry; ordinary shrinking ratchets do not.
+Parse old code as data, never import it. Only adoption needs the commit-to-capability registry.
 """
 from __future__ import annotations
 
