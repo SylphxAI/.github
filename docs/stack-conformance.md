@@ -170,6 +170,21 @@ architecture, SQL and other guards are unchanged and cannot be waived by this
 record. An exact source relocation carries a committed binding through its
 prefix-rooted view; it does not create permission to seed a new binding.
 
+## Zero-Config Hosting
+
+In group product repositories and those with a `sylphx.toml` at base or head,
+the check rejects new Dockerfile paths (including `Dockerfile.*` and
+`*.Dockerfile`, excluding `.dockerignore`) and new custom recipe references in
+Hosting manifests. Renaming or reintroducing a removed path counts as new.
+`hosted_dockerfiles` in the check report inventories the head even without a
+base. Existing paths may be edited or retired; local baselines cannot grant
+exceptions. Delivered customer repositories remain outside this check.
+
+Use Hosting runtime detection for standard web and API services. Retire a
+recipe and its references together only after verifying the replacement live.
+For a genuinely new native or OS image, propose the narrow exception and its
+runtime requirement in shared policy, not an app-local opt-out.
+
 ## Repository-local agent instructions
 
 The required stack check rejects new tracked `AGENTS.md` and `CLAUDE.md` paths,

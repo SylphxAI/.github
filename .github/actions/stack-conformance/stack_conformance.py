@@ -51,6 +51,7 @@ BASELINE = ".github/stack-departures.txt"
 STACK_STANDARD = "org:standards/universal-application-engineering-standard"
 CLEAN_CUT = "org:rulings/de-glue-clean-cut-mandate"
 CONVERGENCE_CATEGORIES = frozenset({"migration-config", "migration-package", "sqlite-runtime", "web-runtime"})
+HOSTED_RECIPE = "hosted-dockerfile"
 SHADOW_INSTRUCTION_CATEGORY = "shadow-instruction-file"
 SHADOW_INSTRUCTION_NAMES = {"agents.md", "claude.md"}; MAX_ROOT_AGENTS_MD_LINES = 120
 SHADOW_INSTRUCTION_FIXTURE_DIRS = {"fixtures", "__fixtures__", "testdata"}
@@ -65,7 +66,7 @@ ZK_PLUMBING = "zk-internal-api-plumbing-leak"
 ZK_DOCS = "zk-public-docs-split-brain-leak"
 ZK_WHITELABEL = "zk-cross-entity-whitelabel-leak"
 ZK_LEGAL = "zk-public-legal-vendor-leak"
-TREE_RATCHET_CATEGORIES = {SHADOW_INSTRUCTION_CATEGORY, RETIRED_HOST_CATEGORY, RLS_CATEGORY, WHOLESALE_CATEGORY,
+TREE_RATCHET_CATEGORIES = {HOSTED_RECIPE, SHADOW_INSTRUCTION_CATEGORY, RETIRED_HOST_CATEGORY, RLS_CATEGORY, WHOLESALE_CATEGORY,
                           ZK_PLUMBING, ZK_DOCS, ZK_WHITELABEL, ZK_LEGAL,
                           "strict-env-isolation-required", "ha-no-public-max-instances-one",
                           "ha-tier1-min-instances-floor", "ha-no-unwaived-recreate", "k8s-job-ttl-required",
@@ -952,6 +953,37 @@ def departures(tree) -> list[str]:
     return sorted(found)
 
 
+def dockerfile_path(path: str) -> bool:
+    parts = posixpath.basename(path).lower().split(".")
+    return parts[-1] != "dockerignore" and "dockerfile" in (parts[0], parts[-1])
+
+
+def hosted_recipes(tree) -> set[tuple[str, str]]:
+    # Count implicit inputs too. Never fetch recipe blobs just for this check.
+    recipes = {("", path) for path in tree.entries() if dockerfile_path(path)}
+    for path in named(tree, "sylphx.toml"):
+        for ref in dockerfiles(parse_toml(tree.read(path) or "")):
+            if ref and not dockerfile_path(ref):
+                recipes.add((path, posixpath.normpath(ref)))
+    return recipes
+
+
+def check_hosted_recipes(head, base, repository, errors):
+    repo = repository.lower()
+    if repo.partition("/")[0] not in platform_ratchets.GROUP_ORGS:
+        return []
+    if not (platform_ratchets.product_repository(repo, architecture.CATALOG_DATA)
+            or named(head, "sylphx.toml") or (base and named(base, "sylphx.toml"))):
+        return []
+    current = hosted_recipes(head)
+    if base is not None:
+        for manifest, path in sorted(current - hosted_recipes(base)):
+            via = f" via {manifest!r}" if manifest else ""
+            errors.append(f"new {HOSTED_RECIPE} {path!r}{via}. Use Zero-Config Hosting; "
+                          "justify exceptional native images in shared policy before adoption.")
+    return [{"manifest": manifest or None, "path": path} for manifest, path in sorted(current)]
+
+
 def shadow_instruction_paths(tree) -> set[str]:
     return {
         path for path in tree.entries()
@@ -1576,6 +1608,7 @@ def cmd_check(args) -> int:
         errors += adoption.baseline_validation(head_text, base_text if args.base else head_text, architecture)
         # Compare absolute Git paths before source relocation or baseline rules
         # can reclassify them. A rename to a path absent at base is new debt.
+        recipes = check_hosted_recipes(head, base_tree, args.repository, errors)
         shadow_paths = shadow_instruction_paths(head)
         base_shadow_paths = shadow_instruction_paths(base_tree) if base_tree is not None else shadow_paths
         remedy = "Put durable instructions in Workspace instructions and Org/Domain knowledge, not in repository files."
@@ -1729,6 +1762,7 @@ def cmd_check(args) -> int:
                        "force_pushes": force_pushes,
                        "legacy_departures": found, "legacy_errors": errors.copy(),
                        "keel_departures": sorted(label for _, label in keel),
+                       "hosted_dockerfiles": recipes,
                        "shadow_instruction_files": sorted(shadow_paths),
                        "notices": notices, "shared_pin_errors": pin_errors})
         for row in report["findings"]:
