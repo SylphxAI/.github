@@ -52,13 +52,48 @@ class Fanout(unittest.TestCase):
 
             self.assertEqual(run('Plan partitions'), 0)
             self.assertIn('shards=[1,2,3]', path.read_text())
-            for changes in [{'COUNT': '65'}, {'COUNT': '-1'}, {'COUNT': '1.5'},
+            self.assertEqual(run('Plan partitions', IN_LOCAL='true', IN_ISOLATED='false'), 0)
+            self.assertNotEqual(run('Plan partitions', IN_LOCAL='true', IN_ISOLATED='true'), 0)
+            for changes in [{'COUNT': '0'}, {'COUNT': '65'}, {'COUNT': '-1'}, {'COUNT': '1.5'},
                             {'BINS': '--help'}, {'FIXTURE': '../setup.sh'}]:
                 self.assertNotEqual(run('Plan partitions', **changes), 0)
             for values in [{'GITHUB_PATH': 'x'}, {'APP_MODE': 'x\nBAD=y'}, {'NODE_OPTIONS': '-e'}]:
                 self.assertNotEqual(run('Build and test environment', EXTRA=json.dumps(values)), 0)
             self.assertEqual(run('Build and test environment', EXTRA='{"APP_MODE":"test"}'), 0)
             self.assertIn('APP_MODE=test', path.read_text())
+
+    def test_local_requires_every_partition(self):
+        rust = steps('rust')
+        self.assertFalse(FLOW[True]['workflow_call']['inputs']['local-partitions']['default'])
+        for gate in (rust['Publish archive and runtime binaries'], FLOW['jobs']['partition']):
+            self.assertIn('!inputs.local-partitions', gate['if'])
+        run = rust['Run local partitions without compiling']['run']
+        self.assertEqual(run, steps('partition')['Run partition without compiling']['run'])
+        for option in ('--no-tests=fail', '--no-fail-fast', '--binaries-metadata'):
+            self.assertIn(option, run)
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / 'cargo-nextest'
+            exe.write_text('#!/bin/bash\necho "${!#}" >> "$RUNNER_TEMP/ran"\n[[ "${!#}" != "$FAIL" ]]\n')
+            exe.chmod(0o755)
+            outputs = Path(tmp) / 'outputs'
+            ran = Path(tmp) / 'ran'
+            shards = ['hash:1/3', 'hash:2/3', 'hash:3/3']
+            for fail in ['', *shards]:
+                env = dict(os.environ, GITHUB_OUTPUT=str(outputs), RUNNER_TEMP=tmp, IN_LOCAL='true',
+                           COUNT='3', FILTERSET='all()', PROFILE='default', FAIL=fail)
+                result = subprocess.run(['bash', '-ec', run], env=env, capture_output=True)
+                self.assertEqual(result.returncode == 0, not fail)
+                self.assertCountEqual(ran.read_text().splitlines(), shards)
+                ran.unlink()
+                if fail:
+                    self.assertFalse(outputs.exists())
+                else:
+                    self.assertEqual(outputs.read_text().strip(), 'passed=[1,2,3]')
+                    outputs.unlink()
+        check = rust['Verify all ${{ inputs.partitions }} local partition receipts']['run']
+        for passed in ('', '[1,3]', '[1,2,2]', '[1,2,3]'):
+            result = subprocess.run(['bash', '-ec', check], env=dict(EXPECTED='[1,2,3]', PASSED=passed))
+            self.assertEqual(result.returncode == 0, passed == '[1,2,3]')
 
     def test_grant_revoked_even_when_download_or_fetch_fails(self):
         url = 'https://raw.githubusercontent.com/example/index/main/'
