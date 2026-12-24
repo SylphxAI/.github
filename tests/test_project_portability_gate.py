@@ -279,15 +279,17 @@ class ProjectPortabilityGateTests(unittest.TestCase):
         self.assertIn(RULE, sc.adoption.current_rules())
         portable = sc.adoption.PREFIX + 'project_portability.py'
         rust = sc.adoption.PREFIX + 'rust_reachability.py'
+        portfolio = sc.adoption.PREFIX + 'portfolio_models.py'
         auth = '.github/actions/auth-surface-guard/check.py'
         with sc.Tree(str(ROOT), "HEAD") as tree:
             profile = sc.adoption.source_profile(tree)
             self.assertEqual(sc.adoption.load_registry()['profiles'][sc.adoption.profile_id(profile)], profile)
             self.assertIn(RULE, profile['rules'])
-            self.assertTrue({portable, rust, auth} <= profile['sources'].keys())
+            self.assertTrue({portable, portfolio, rust, auth} <= profile['sources'].keys())
             self.assertNotIn('auth-surface', profile['rules'])
             for path, error in ((portable, 'project portability checker source missing'),
                                 (rust, 'Rust reachability checker source missing'),
+                                (portfolio, 'portfolio checker source missing'),
                                 (auth, 'auth surface checker source missing')):
                 with self.subTest(path=path), self.assertRaisesRegex(ValueError, error):
                     sc.adoption.source_profile(WithoutSources(tree, path))

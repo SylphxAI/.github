@@ -118,6 +118,8 @@ def source_profile(tree):
             bind(path, json.loads if path == domain_path else ast.parse)
 
     action, stack, architecture = (texts[name] or "" for name in ("action.yml", "stack_conformance.py", "architecture.py"))
+    if "portfolio_models.py" in action:
+        bind(PREFIX + "portfolio_models.py", ast.parse, required="portfolio checker source missing")
     if "rust_reachability.py" in action:
         bind(PREFIX + "rust_reachability.py", ast.parse, required="Rust reachability checker source missing")
     if "../auth-surface-guard/check.py" in action:
