@@ -1370,8 +1370,7 @@ class ActionContractTest(unittest.TestCase):
 
     def test_template_runs_only_on_keel_release_or_manual_dispatch(self):
         import yaml
-        wf = yaml.safe_load((ROOT / "workflow-templates" / "keel-repin.yml").read_text())
-        triggers = wf[True]
+        triggers = yaml.safe_load((ROOT / "workflow-templates" / "keel-repin.yml").read_text())[True]
         self.assertEqual(set(triggers), {"repository_dispatch", "workflow_dispatch"})
         self.assertEqual(triggers["repository_dispatch"], {"types": ["keel-release"]})
         self.assertEqual(set(triggers["workflow_dispatch"]["inputs"]), {"tag", "dry_run"})
