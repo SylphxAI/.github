@@ -1,0 +1,129 @@
+{
+  "repository": "SylphxAI/solid-web",
+  "revision": "9d0065436bd4c4e95400450b9b794873a71a6842",
+  "filename": "release.yml",
+  "workflow": {
+    "name": "Release",
+    "permissions": {},
+    "defaults": {
+      "run": {
+        "shell": "bash"
+      }
+    },
+    "concurrency": {
+      "group": "npm-release",
+      "cancel-in-progress": false
+    },
+    "env": {
+      "RELEASE_SHA": "${{ inputs.source_sha }}",
+      "RELEASE_VERSION": "${{ inputs.version }}"
+    },
+    "jobs": {
+      "prepare": {
+        "if": "${{ github.event_name == 'workflow_dispatch' && github.repository_id == '1473701321' && github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main' && github.ref_protected && inputs.source_sha != '' && github.sha == inputs.source_sha }}",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 12,
+        "permissions": {
+          "contents": "read",
+          "actions": "read"
+        },
+        "outputs": {
+          "artifact": "${{ steps.upload.outputs.artifact-id }}",
+          "sha256": "${{ steps.pack.outputs.sha256 }}"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd",
+            "with": {
+              "ref": "${{ github.sha }}",
+              "persist-credentials": false
+            }
+          },
+          {
+            "uses": "actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e",
+            "with": {
+              "node-version": "24.22.3",
+              "package-manager-cache": false
+            }
+          },
+          {
+            "name": "Verify source and required CI receipt",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}"
+            },
+            "run": "test \"$(git rev-parse HEAD)\" = \"$RELEASE_SHA\"\ngh api \"repos/$GITHUB_REPOSITORY/branches/main\" | jq -e --arg sha \"$RELEASE_SHA\" '.protected == true and .commit.sha == $sha'\nrun_id=$(gh api \"repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=push&branch=main&status=success&head_sha=$RELEASE_SHA\" |\n  jq -er --arg sha \"$RELEASE_SHA\" '[.workflow_runs[] | select(.head_sha == $sha and .event == \"push\" and .head_branch == \"main\" and .conclusion == \"success\" and .path == \".github/workflows/ci.yml\")][0].id // empty')\ngh api \"repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?per_page=100\" |\n  jq -e --arg sha \"$RELEASE_SHA\" '\n    def job($name): [.jobs[] | select(.name == $name)];\n    def one_ok($name): (job($name) | length) == 1 and job($name)[0].head_sha == $sha and job($name)[0].conclusion == \"success\";\n    def step_is($name; $step; $c):\n      ([job($name)[0].steps[] | select(.name == $step)] | length) == 1\n      and ([job($name)[0].steps[] | select(.name == $step)][0].conclusion == $c);\n    (.total_count | type == \"number\")\n    and .total_count <= (.jobs | length)\n    and one_ok(\"ci-ok\")\n    and one_ok(\"gates / static-and-policy\")\n    and one_ok(\"gates / real-contracts\")\n    and one_ok(\"gates / e2e-and-live-truth\")\n    and (\n      (\n        step_is(\"gates / real-contracts\"; \"Run Gate 3 real-dependency contracts\"; \"success\")\n        and step_is(\"gates / e2e-and-live-truth\"; \"Run Gate 5 built-artifact black-box E2E\"; \"success\")\n      )\n      or (\n        step_is(\"gates / static-and-policy\"; \"Run SylphxAI/.github/.github/actions/tree-verified-check@main\"; \"success\")\n        and step_is(\"gates / static-and-policy\"; \"Validate caller pool inputs against canonical allowlist\"; \"skipped\")\n        and step_is(\"gates / real-contracts\"; \"Run Gate 3 real-dependency contracts\"; \"skipped\")\n        and step_is(\"gates / e2e-and-live-truth\"; \"Run Gate 5 built-artifact black-box E2E\"; \"skipped\")\n      )\n    )\n  '\nnode --input-type=commonjs -e '\n  const p = require(\"./package.json\");\n  if (p.name !== \"@sylphx/solid-web\" || p.license !== \"MIT\" ||\n      p.version !== process.env.RELEASE_VERSION || !/^\\d+\\.\\d+\\.\\d+$/.test(p.version)) process.exit(1);\n'\n"
+          },
+          {
+            "run": "npm ci --ignore-scripts"
+          },
+          {
+            "run": "node node_modules/@playwright/test/cli.js install --with-deps --only-shell chromium"
+          },
+          {
+            "name": "Verify the exact release tarball",
+            "id": "pack",
+            "run": "dir=\"$RUNNER_TEMP/release\"\ntarball=\"$dir/sylphx-solid-web-$RELEASE_VERSION.tgz\"\nmkdir -- \"$dir\"\nnpm run build\nnpm run types\nnpm pack --ignore-scripts --pack-destination \"$dir\"\ndigest=$(sha256sum -- \"$tarball\" | cut -d ' ' -f 1)\nSOLID_WEB_TARBALL=\"$tarball\" npm test\necho \"$digest  $tarball\" | sha256sum --check --strict\necho \"sha256=$digest\" >> \"$GITHUB_OUTPUT\"\n"
+          },
+          {
+            "id": "upload",
+            "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+            "with": {
+              "name": "verified-npm-tarball-${{ github.run_attempt }}",
+              "path": "${{ runner.temp }}/release/*.tgz",
+              "retention-days": 7,
+              "if-no-files-found": "error"
+            }
+          }
+        ]
+      },
+      "publish": {
+        "if": "${{ github.event_name == 'workflow_dispatch' && github.repository_id == '1473701321' && github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main' && github.ref_protected && inputs.source_sha != '' && github.sha == inputs.source_sha && needs.prepare.result == 'success' && needs.prepare.outputs.artifact != '' && needs.prepare.outputs.sha256 != '' }}",
+        "needs": "prepare",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 5,
+        "permissions": {
+          "id-token": "write"
+        },
+        "steps": [
+          {
+            "uses": "actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e",
+            "with": {
+              "node-version": "24.22.3",
+              "package-manager-cache": false
+            }
+          },
+          {
+            "uses": "actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131",
+            "with": {
+              "artifact-ids": "${{ needs.prepare.outputs.artifact }}",
+              "path": "${{ runner.temp }}/publish"
+            }
+          },
+          {
+            "name": "Verify and publish the same bytes with npm OIDC",
+            "env": {
+              "EXPECTED_SHA256": "${{ needs.prepare.outputs.sha256 }}"
+            },
+            "run": "[[ \"$EXPECTED_SHA256\" =~ ^[0-9a-f]{64}$ ]]\n[[ \"$RELEASE_VERSION\" =~ ^[0-9]+\\.[0-9]+\\.[0-9]+$ ]]\ntarball=\"$RUNNER_TEMP/publish/sylphx-solid-web-$RELEASE_VERSION.tgz\"\ntest -f \"$tarball\"\ntest ! -L \"$tarball\"\necho \"$EXPECTED_SHA256  $tarball\" | sha256sum --check --strict\nstatus=$(curl --silent --show-error --max-time 20 --output /dev/null --write-out '%{http_code}' \\\n  \"https://registry.npmjs.org/@sylphx%2fsolid-web/$RELEASE_VERSION\")\ntest \"$status\" = 404\ntest \"$(git ls-remote --exit-code https://github.com/SylphxAI/solid-web.git refs/heads/main | cut -f 1)\" = \"$RELEASE_SHA\"\nnpm publish \"$tarball\" --ignore-scripts --access public --provenance --registry=https://registry.npmjs.org\n"
+          }
+        ]
+      }
+    },
+    "on": {
+      "workflow_dispatch": {
+        "inputs": {
+          "source_sha": {
+            "description": "Exact green commit on protected main",
+            "required": true,
+            "type": "string"
+          },
+          "version": {
+            "description": "Exact version from that commit's package.json",
+            "required": true,
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
