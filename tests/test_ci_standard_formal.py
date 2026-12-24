@@ -165,5 +165,39 @@ class FormalDifferentialStandardTests(unittest.TestCase):
         self.assertTrue(any(r["rule"] == CS.RULE_FORMAL and "does not exist" in r["reason"] for r in rows), rows)
 
 
+def production_manifest_fixture(*, staged=False):
+    files = _lean_tree('formal_oracle = "formal/kernel/Main.lean"\n'
+                      'formal_differential_test = "crates/engine/tests/diff_oracle.rs"\n'
+                      'formal_kani = "src/kani.rs"\n', {"src/kani.rs": ""})
+    if staged:
+        files.pop(".github/workflows/ci.yml")
+        files["sylphx.toml"] = files["sylphx.toml"].replace('standard = "5-gate"', "")
+    return files
+
+
+class ProductionProofFloor(unittest.TestCase):
+    def test_no_manifest_downgrade(self):
+        fields = ['formal_oracle = "formal/kernel/Main.lean"',
+                  'formal_differential_test = "crates/engine/tests/diff_oracle.rs"',
+                  'formal_kani = "src/kani.rs"']
+        tree = _lean_tree("\n".join(fields), {"src/kani.rs": ""})
+        repos = CS.load_policy()["rollout"]["production_proof_repos"]
+        self.assertEqual(len(set(repos)), 10)
+        for repo in repos:
+            for mode in ("enforce", "staged"):
+                def check(files):
+                    return CS._evaluate(_MemTree(files), None, set(files), set(), set(),
+                                        repository=repo.lower(), mode_override=mode)
+                with self.subTest(repository=repo, mode=mode):
+                    self.assertEqual(check(tree), [])
+                    for field in fields + ['formal = "lean4"']:
+                        bad = dict(tree)
+                        bad["sylphx.toml"] = bad["sylphx.toml"].replace(field, "")
+                        self.assertTrue(check(bad))
+                    for path in ("sylphx.toml", "src/kani.rs", "formal/kernel/Main.lean",
+                                 "crates/engine/tests/diff_oracle.rs"):
+                        self.assertTrue(check({k: v for k, v in tree.items() if k != path}))
+
+
 if __name__ == "__main__":
     unittest.main()

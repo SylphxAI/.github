@@ -37,6 +37,11 @@ A static script cannot tell whether a test asserts meaningful behavior or whethe
 
 Standalone shadow-model Lean 4 proofs suffer from **Model-Code Drift**: a bug or refactor in production Rust or TypeScript will not fail a disconnected proof. Randomized differential fuzzing alone can also miss needle-in-a-haystack branches (such as `if a == 7777777`). To close both gaps without proof theater, `formal = "lean4"` is standardized into three stages:
 
+For `rollout.production_proof_repos`, Stage B and Kani declarations below are
+mandatory even during staged workflow migration. Removing the manifest or
+changing its mode cannot opt out. Checking these files is only a prerequisite:
+release evidence must show actual proof execution against production code.
+
 ### Stage A — Mathematical Proof (`formal/verify.sh` or `formal/*/verify.sh`)
 
 - Toolchain: `leanprover/lean4:v4.37.1`, `Init`/`Std` only, `0 sorry`, and standard axioms only (`{propext, Classical.choice, Quot.sound}`).
@@ -56,7 +61,7 @@ Standalone shadow-model Lean 4 proofs suffer from **Model-Code Drift**: a bug or
   - Inside the differential test harness, **always fail closed (`panic!` / `.expect(...)`)** if the compiled Lean 4 oracle binary is missing (never silently `return;` green with `0` verified transitions).
   - Inside `verify.sh`, run `lake build <oracle>` first, then invoke the differential test harness directly (e.g., `cargo test --locked -p <crate> --features lean-oracle --test <harness>`) so every `verify.sh` run proves **both** Stage A theorems and Stage B production-code conformance atomically. Only an explicit `--lean-only` flag may skip the harness; unknown arguments exit non-zero.
 - **Mutation-kill discipline**: verify uncheatability by mutating one guard or operator (`<` -> `<=` or dropping a boundary check) in the **real production code** and confirming the differential test fails immediately.
-- **Optional manifest opt-in (`sylphx.toml`)**: repositories that wire a Stage-B bridge declare both keys together (`[ci] formal_oracle` under `formal/` excluding `/.lake/`, and `[ci] formal_differential_test` outside `formal/`); omitting both keys preserves full backward compatibility for existing `formal = "lean4"` and `formal = "none"` repositories.
+- **Manifest (optional outside the production proof cohort)**: repositories that wire a Stage-B bridge declare both keys together (`[ci] formal_oracle` under `formal/` excluding `/.lake/`, and `[ci] formal_differential_test` outside `formal/`); omitting both keys preserves full backward compatibility for existing `formal = "lean4"` and `formal = "none"` repositories.
 - Plane 1 (`ci_standard.py`) validates manifest pairing, safe normalized repo-relative paths, non-`none` formal mode, that `formal_oracle` sits inside a suite with its own `lean-toolchain`, and file existence in the committed Git tree (it reads Git blobs and never follows symlinks; runtime symlink rejection is Stage A `verify.sh`'s job); Plane 2 (independent zero-context red-team review) checks that the oracle and harness are non-vacuous and kill real mutations.
 
 ### Stage C — White-Box Real-Rust Symbolic Verification (AWS Kani + Charon/Aeneas)
@@ -66,7 +71,7 @@ Standalone shadow-model Lean 4 proofs suffer from **Model-Code Drift**: a bug or
 - **What Kani must prove**: absence of hidden/divergent branches, panic-freedom (`unwrap`/`expect`/indexing), integer overflow/underflow freedom, and bounds safety on real production Rust entrypoints.
 - **Fail-closed & mutation-kill discipline**: never silently skip Kani harnesses when `cargo-kani` is absent; verify uncheatability by injecting a hidden branch (e.g., `if a == 7777777`) or boundary flip and confirming Kani produces a counterexample and fails immediately.
 - **Zero-duplication extraction track (`Charon + Aeneas`)**: for pure, zero-I/O Rust modules, prefer evaluating **Charon + Aeneas** extraction to translate real Rust directly into Lean 4 — eliminating manual spec translation and keeping one single source of truth.
-- **Optional manifest opt-in (`sylphx.toml`)**: repositories declaring a Stage-C Kani harness set `[ci] formal_kani = "<path-to-harness.rs>"` (normalized repo-relative `.rs` path outside `formal/`, committed in the Git tree, forbidden when `[ci] formal = "none"`). Omitting `formal_kani` keeps full backward compatibility for existing repos.
+- **Manifest (optional outside the production proof cohort)**: repositories declaring a Stage-C Kani harness set `[ci] formal_kani = "<path-to-harness.rs>"` (normalized repo-relative `.rs` path outside `formal/`, committed in the Git tree, forbidden when `[ci] formal = "none"`). Omitting `formal_kani` keeps full backward compatibility for existing repos.
 
 ### Test Pruning Rule (Zero Duplication)
 

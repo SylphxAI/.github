@@ -1,8 +1,9 @@
 """Exact Money workflows from SylphxAI/lockdocs#334 at a513c9b0af4914f91d1b21f777717971c791fd9f."""
 from pathlib import Path
+from tests.test_ci_standard_formal import production_manifest_fixture
 import unittest
 
-from tests.test_ci_standard import CS, VALID_CI, _MemTree
+from tests.test_ci_standard import CS, _MemTree
 from tests.test_ci_standard_money_access import CONFIG
 from tests.test_workflow_contract import contract
 
@@ -13,7 +14,8 @@ PIN = "@bcf083895f84b2ea69947511c9790698a6b4892b"
 class MoneyPinAgreement(unittest.TestCase):
     def check_both(self, workflows, valid):
         lint = list(contract.enterprise_pin_findings(FIXTURE, workflows, {}, ""))
-        tree = {"sylphx.toml": CONFIG, ".github/workflows/ci.yml": VALID_CI}
+        tree = production_manifest_fixture()
+        tree["sylphx.toml"] += "\n".join(line for line in CONFIG.splitlines() if line.startswith("money_"))
         tree.update({f".github/workflows/{name}": text for name, text in workflows.items()})
         standard = CS._evaluate(_MemTree(tree), None, set(tree), set(), set(),
                                 repository="SylphxAI/lockdocs", mode_override="enforce")

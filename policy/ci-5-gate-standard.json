@@ -522,6 +522,18 @@
       "SylphxAI/.github"
     ],
     "enforced_repos": [],
+    "production_proof_repos": [
+      "SylphxAI/anymd",
+      "SylphxAI/lockdocs",
+      "SylphxAI/luzzy",
+      "SylphxAI/nutri",
+      "SylphxAI/pixzy",
+      "SylphxAI/repomap",
+      "SylphxAI/suite",
+      "SylphxAI/tachyn",
+      "SylphxAI/tryit",
+      "SylphxAI/viszy.ai"
+    ],
     "core_formal_required_repos": [
       "SylphxAI/sylphx",
       "SylphxAI/anyagents",
