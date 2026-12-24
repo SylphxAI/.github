@@ -24,7 +24,7 @@ VIOLATIONS = {
     'C4': ('src/settings.py', 'DEFAULT_PORT = 80\nDEFAULT_PORT = 81\n'),
     'C5': ('src/tasks.rs', 'async fn tasks() {\n loop {\n query();\n sleep(1);\n }\n}\n'),
     'C6': ('src/module.rs', 'fn register() { router.route("/old", handler); }\n'),
-    'C7': ('.github/workflows/ci.yml', 'jobs:\n  verdict:\n    if: needs.test.result != \'failure\'\n'),
+    'C7': ('.github/workflows/ci.yml', 'jobs:\n  verdict:\n    runs-on: sylphx-linux-control\n    if: needs.test.result != \'failure\'\n'),
 }
 CLEAN = {
     'C1': ('src/auth.rs', 'fn auth() { if is_internal { authorize(grant)?; return Ok(()); } }\n'),
@@ -33,7 +33,7 @@ CLEAN = {
     'C4': ('src/settings.py', 'DEFAULT_PORT = 80\n'),
     'C5': ('src/tasks.rs', 'async fn tasks() {\n for attempt in 0..3 {\n fetch();\n sleep(1);\n }\n}\n'),
     'C6': ('src/module.rs', 'fn register() { router.route("/new", handler); }\n'),
-    'C7': ('.github/workflows/ci.yml', 'jobs:\n  verdict:\n    if: needs.test.result != \'failure\' && needs.test.result != \'cancelled\'\n'),
+    'C7': ('.github/workflows/ci.yml', 'jobs:\n  verdict:\n    runs-on: sylphx-linux-control\n    if: needs.test.result != \'failure\' && needs.test.result != \'cancelled\'\n'),
 }
 
 
