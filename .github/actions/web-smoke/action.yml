@@ -54,6 +54,11 @@ inputs:
       CORS block, a panic or an uncaught exception fails the check. A request the smoke cannot make
       belongs in offline-dependencies, which skips only its network or CORS failure.
     default: ""
+  offline-endpoint:
+    description: >
+      HTTPS URL for Keel to abort locally during live boot (requires --offline-endpoint support).
+      Use an exact path without a trailing slash. Does not allow a host or ignore console errors.
+    default: ""
   offline-dependencies:
     description: >
       Endpoints the title calls at boot that the smoke cannot reach, one regular expression per line,
@@ -182,6 +187,7 @@ runs:
         VIEWPORT: ${{ inputs.viewport }}
         BUDGET_S: ${{ inputs.budget-s }}
         IGNORE_CONSOLE: ${{ inputs.ignore-console }}
+        OFFLINE_ENDPOINT: ${{ inputs.offline-endpoint }}
         OFFLINE_DEPENDENCIES: ${{ inputs.offline-dependencies }}
         MAX_SERVED_RATIO: ${{ inputs.max-served-ratio }}
         REQUIRE_PRECOMPRESSED: ${{ inputs.require-precompressed }}
@@ -206,6 +212,7 @@ runs:
         while IFS= read -r host; do
           if [ -n "$host" ]; then args+=(--allow-host "$host"); fi
         done <<< "$ALLOW_HOST"
+        if [ -n "$OFFLINE_ENDPOINT" ]; then args+=(--offline-endpoint="$OFFLINE_ENDPOINT"); fi
         # Always pass the flag, even for an empty input, so an empty list is "none" and not "the default".
         args+=(--offline-dependency "")
         while IFS= read -r pattern; do
