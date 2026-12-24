@@ -49,20 +49,19 @@ def select_runners(
         runners = {"control": "ubuntu-latest", **{size: "ubuntu-latest" for size in SIZES}}
         return priority, runners
 
-    served = served_merge_labels(owner) if event == "merge_group" else set()
-    use_large_main = (
+    protected_main = (
         event in MAIN_EVENTS
         and (ref or "").strip() == "refs/heads/main"
         and bool(ref_protected)
-        and serves_large_main(owner)
     )
-    runners = {"control": "sylphx-linux-control"}
-    for size in SIZES:
+    served = served_merge_labels(owner) if event == "merge_group" or protected_main else set()
+    runners = {}
+    for size in ("control", *SIZES):
         bare = f"sylphx-linux-{size}"
         merge = f"{bare}-merge"
-        if merge in served:
+        if merge in served and (event == "merge_group" or size == "control"):
             runners[size] = merge
-        elif size == "large" and use_large_main:
+        elif size == "large" and protected_main and serves_large_main(owner):
             runners[size] = f"{bare}-main"
         else:
             runners[size] = bare

@@ -359,7 +359,11 @@ class Template(unittest.TestCase):
     def test_reaches_only_sylphx_runner_labels(self) -> None:
         jobs = yaml.safe_load(TEMPLATE.read_text())["jobs"]
         self.assertNotRegex(TEMPLATE.read_text(), r"(ubuntu|macos|windows)-(latest|\d)")
-        self.assertTrue(jobs["ci-ok"]["runs-on"].startswith("sylphx-"))
+        selector = jobs["ci-ok"]["runs-on"]
+        for event in ("pull_request", "merge_group", "push", "workflow_dispatch"):
+            with self.subTest(event=event):
+                expected = "sylphx-linux-control-merge" if event == "merge_group" else "sylphx-linux-control"
+                self.assertEqual(expression(selector, {"github.event_name": {event}, "github.ref_protected": {False}}), {expected})
 
     def test_main_push_warms_the_cache(self) -> None:
         on = yaml.safe_load(TEMPLATE.read_text())[True]
@@ -374,7 +378,6 @@ class Template(unittest.TestCase):
     def test_calls_the_reusable_workflow(self) -> None:
         jobs = yaml.safe_load(TEMPLATE.read_text())["jobs"]
         self.assertTrue(jobs["rust"]["uses"].startswith("SylphxAI/.github/.github/workflows/rust-ci.yml@"))
-        self.assertEqual(jobs["ci-ok"]["runs-on"], "sylphx-linux-control")
 
 
 if __name__ == "__main__":

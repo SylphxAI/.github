@@ -32,7 +32,7 @@ permissions:
 
 jobs:
   plan:
-    runs-on: sylphx-linux-control
+    runs-on: ${{ (github.event_name == 'merge_group' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.ref_protected)) && 'sylphx-linux-control-merge' || 'sylphx-linux-control' }}
     timeout-minutes: 5
     outputs:
       run: ${{ steps.range.outputs.run }}
@@ -112,7 +112,7 @@ jobs:
     needs: [plan, gate, migration-guard, console]
     # The current workflow's verdict has a reserved seat; superseded workflows
     # must not publish a stale red aggregate beside their replacement.
-    runs-on: sylphx-linux-control
+    runs-on: ${{ (github.event_name == 'merge_group' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.ref_protected)) && 'sylphx-linux-control-merge' || 'sylphx-linux-control' }}
     timeout-minutes: 5
     steps:
       - uses: SylphxAI/.github/.github/actions/needs-pass@main

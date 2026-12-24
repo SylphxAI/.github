@@ -222,7 +222,14 @@ on:
 jobs:
   pull-probe:
     if: ${{ inputs.pull-probe-image != '' || inputs.pull-probe-digest != '' }}
-    runs-on: ${{ startsWith(inputs.runner-class, 'sylphx-linux-') && inputs.runner-class || 'sylphx-linux-standard' }}
+    runs-on: &image-runner >-
+      ${{ ((inputs.runner-class == 'sylphx-linux-control' || inputs.runner-class == 'sylphx-linux-control-merge') &&
+           (github.event_name == 'merge_group' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.ref_protected)) && github.event.repository.visibility != 'public' && (
+            github.repository_owner == 'SylphxAI' || github.repository_owner == 'Cubeage' ||
+            github.repository_owner == 'EpiowAI' || github.repository_owner == 'OzyrixLtd'
+          )) && 'sylphx-linux-control-merge' ||
+          ((inputs.runner-class == 'sylphx-linux-control-merge') && 'sylphx-linux-control' ||
+           (startsWith(inputs.runner-class, 'sylphx-linux-') && inputs.runner-class || 'sylphx-linux-standard')) }}
     timeout-minutes: 6
     permissions:
       contents: read
@@ -299,7 +306,11 @@ jobs:
     if: ${{ inputs.pull-probe-image == '' && inputs.pull-probe-digest == '' }}
     name: preflight
     # Preflight runs only the lightweight OIDC registry credential probe; keep build tiers reserved for publish.
-    runs-on: sylphx-linux-control
+    runs-on: >-
+      ${{ ((github.event_name == 'merge_group' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.ref_protected)) && github.event.repository.visibility != 'public' && (
+            github.repository_owner == 'SylphxAI' || github.repository_owner == 'Cubeage' ||
+            github.repository_owner == 'EpiowAI' || github.repository_owner == 'OzyrixLtd'
+          )) && 'sylphx-linux-control-merge' || 'sylphx-linux-control' }}
     timeout-minutes: 6
     permissions:
       contents: read
@@ -354,7 +365,7 @@ jobs:
     if: ${{ inputs.pull-probe-image == '' && inputs.pull-probe-digest == '' }}
     name: publish
     needs: preflight
-    runs-on: ${{ startsWith(inputs.runner-class, 'sylphx-linux-') && inputs.runner-class || 'sylphx-linux-standard' }}
+    runs-on: *image-runner
     timeout-minutes: 180
     permissions:
       contents: read

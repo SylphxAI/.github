@@ -23,6 +23,7 @@ self-hosted-runner:
     - sylphx-linux-large-kvm
     - sylphx-linux-2xlarge
     - sylphx-linux-control
+    - sylphx-linux-control-merge
     - sylphx-linux-xlarge
     - sylphx-linux-standard-merge
     - sylphx-linux-xlarge-merge

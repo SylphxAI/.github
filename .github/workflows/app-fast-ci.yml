@@ -125,7 +125,12 @@ permissions:
 jobs:
   plan:
     name: Fast CI plan and policy
-    runs-on: ${{ github.event.repository.visibility == 'public' && inputs.runner == 'ubuntu-latest' && 'ubuntu-latest' || 'sylphx-linux-control' }}
+    runs-on: >-
+      ${{ github.event.repository.visibility == 'public' && inputs.runner == 'ubuntu-latest' && 'ubuntu-latest' ||
+          ((github.event_name == 'merge_group' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.ref_protected)) && github.event.repository.visibility != 'public' && (
+            github.repository_owner == 'SylphxAI' || github.repository_owner == 'Cubeage' ||
+            github.repository_owner == 'EpiowAI' || github.repository_owner == 'OzyrixLtd'
+          )) && 'sylphx-linux-control-merge' || 'sylphx-linux-control' }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     outputs:
       short-circuit: ${{ steps.tree.outputs.short-circuit || 'false' }}

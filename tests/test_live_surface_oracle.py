@@ -858,12 +858,9 @@ class LiveSurfaceOracleTest(unittest.TestCase):
             self.assertEqual(extra_ev["actuator_hint"], "auto_rollback")
             self.assertTrue(any(i["code"] == "zk_body" for i in extra_ev["issues"]))
 
+    # test_public_hosted_runners covers the oracle runner selector across caller contexts.
     def test_reusable_workflow_step_executes_cleanly_end_to_end(self):
         workflow_text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn(
-            "runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}",
-            workflow_text,
-        )
         self.assertIn("timeout-minutes: 5", workflow_text)
         self.assertIn("persist-credentials: false", workflow_text)
         self.assertIn("check_metrics:", workflow_text)

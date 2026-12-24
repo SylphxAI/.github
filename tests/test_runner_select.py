@@ -35,15 +35,23 @@ class RunnerSelectTest(unittest.TestCase):
                     self.assertEqual(runners, {tier: "ubuntu-latest" if visibility == "public"
                                               else f"sylphx-linux-{tier}" for tier in ("control", *tiers)})
 
+    def test_control_merge_capacity_is_limited_to_served_owners(self):
+        orgs = RS.load_contract()["orgs"]
+        self.assertEqual(
+            {owner for owner, labels in orgs.items() if "sylphx-linux-control-merge" in labels},
+            {"SylphxAI", "Cubeage", "EpiowAI", "OzyrixLtd"},
+        )
+
     def test_only_merge_groups_use_served_same_size_labels(self):
         orgs = json.loads((ROOT / "policy/merge-runner-labels.json").read_text())["orgs"]
         for owner, labels in orgs.items():
-            for event in ("merge_group", "pull_request", "push", "release", "workflow_dispatch"):
+            for event in ("merge_group", "pull_request", "pull_request_target", "schedule",
+                          "push", "release", "workflow_dispatch"):
                 for visibility in ("private", "internal", "public"):
                     with self.subTest(owner=owner, event=event, visibility=visibility):
                         priority, runners = RS.select_runners(
                             owner=owner.lower(), event_name=event, visibility=visibility)
-                        self.assertEqual(priority, event != "pull_request")
+                        self.assertEqual(priority, event in ("merge_group", "push", "release", "workflow_dispatch"))
                         for size in ("control", *RS.SIZES):
                             label = f"sylphx-linux-{size}"
                             if visibility == "public":
@@ -72,6 +80,7 @@ class RunnerSelectTest(unittest.TestCase):
             ("merge_group", "private", "true", "sylphx-linux"),
             ("pull_request", "private", "false", "sylphx-linux"),
             ("push", "public", "true", "ubuntu-latest"),
+            ("merge_group", "public", "true", "ubuntu-latest"),
         ]
         for event_name, visibility, expected_priority, expected_prefix in cases:
             with self.subTest(event=event_name, visibility=visibility):
@@ -101,7 +110,7 @@ class RunnerSelectTest(unittest.TestCase):
                     self.assertEqual(set(runners), {"control", *RS.SIZES})
                     for size, label in runners.items():
                         key = "runner-2xlarge" if size == "2xlarge" else size
-                        suffix = "-merge" if event_name == "merge_group" and size != "control" else ""
+                        suffix = "-merge" if event_name == "merge_group" else ""
                         expected = "ubuntu-latest" if visibility == "public" else f"{expected_prefix}-{size}{suffix}"
                         self.assertEqual(label, expected)
                         self.assertEqual(lines[key], label)
@@ -124,6 +133,11 @@ class RunnerSelectTest(unittest.TestCase):
                                     ref=ref,
                                     ref_protected=protected,
                                 )
+                                fast = event == "merge_group" or (event in ("push", "workflow_dispatch")
+                                        and ref == "refs/heads/main" and protected)
+                                self.assertEqual(runners["control"], "ubuntu-latest" if visibility == "public" else
+                                                 "sylphx-linux-control-merge" if fast and owner in served_main else
+                                                 "sylphx-linux-control")
                                 if visibility == "public":
                                     self.assertEqual(runners["large"], "ubuntu-latest")
                                 elif event == "merge_group" and "sylphx-linux-large-merge" in RS.served_merge_labels(owner):

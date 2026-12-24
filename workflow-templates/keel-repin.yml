@@ -33,7 +33,7 @@ permissions: {}
 
 jobs:
   poll:
-    runs-on: sylphx-linux-control
+    runs-on: ${{ (github.event_name == 'merge_group' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.ref_protected)) && 'sylphx-linux-control-merge' || 'sylphx-linux-control' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -77,7 +77,7 @@ jobs:
           ci-workflows: pr-metadata.yml ci.yml
 
   settle:
-    runs-on: sylphx-linux-control
+    runs-on: ${{ (github.event_name == 'merge_group' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.ref_protected)) && 'sylphx-linux-control-merge' || 'sylphx-linux-control' }}
     timeout-minutes: 10
     permissions:
       contents: write

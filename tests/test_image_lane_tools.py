@@ -202,17 +202,16 @@ class PullProbeWorkflowTests(unittest.TestCase):
         self.assertEqual(self.jobs["publish"]["needs"], "preflight")
 
     def test_credential_preflight_always_uses_control_runners(self):
-        for requested, build in (
-                ("sylphx-linux-standard-merge", "sylphx-linux-standard-merge"),
-                ("sylphx-linux-xlarge-merge", "sylphx-linux-xlarge-merge"),
-                ("sylphx-linux-standard", "sylphx-linux-standard"),
-                ("sylphx-linux-xlarge", "sylphx-linux-xlarge"),
-                ("sylphx-linux-2xlarge", "sylphx-linux-2xlarge"),
-                ("ubuntu-latest", "sylphx-linux-standard")):
-            with self.subTest(requested=requested):
-                values = {"inputs.runner-class": {requested}}
-                self.assertEqual(expression(self.jobs["preflight"]["runs-on"], values), {"sylphx-linux-control"})
-                self.assertEqual(expression(self.jobs["publish"]["runs-on"], values), {build})
+        for event, control in (("pull_request", "sylphx-linux-control"), ("merge_group", "sylphx-linux-control-merge")):
+            for size in ("standard-merge", "xlarge-merge", "standard", "large", "xlarge", "2xlarge", None):
+                requested = f"sylphx-linux-{size}" if size else "ubuntu-latest"
+                with self.subTest(event=event, requested=requested):
+                    values = {"inputs.runner-class": {requested}, "github.event_name": {event},
+                              "github.repository_owner": {"SylphxAI"}, "github.event.repository.visibility": {"private"}}
+                    self.assertEqual(expression(self.jobs["preflight"]["runs-on"], values), {control})
+                    build = requested if size else "sylphx-linux-standard"
+                    for job in ("publish", "pull-probe"):
+                        self.assertEqual(expression(self.jobs[job]["runs-on"], values), {build})
 
     def run_step(self, step, root, image=IMAGE, digest=DIGEST, tool_sha=SOURCE, **extra):
         # Run the actual YAML shell program, without caller credentials or a network.

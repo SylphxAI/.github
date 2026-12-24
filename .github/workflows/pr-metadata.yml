@@ -23,7 +23,12 @@ jobs:
       contents: read
       pull-requests: read
       actions: write
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
+    runs-on: >-
+      ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' ||
+          ((github.event_name == 'merge_group' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.ref_protected)) && github.event.repository.visibility != 'public' && (
+            github.repository_owner == 'SylphxAI' || github.repository_owner == 'Cubeage' ||
+            github.repository_owner == 'EpiowAI' || github.repository_owner == 'OzyrixLtd'
+          )) && 'sylphx-linux-control-merge' || 'sylphx-linux-control' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

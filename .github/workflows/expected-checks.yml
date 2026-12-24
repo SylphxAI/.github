@@ -20,7 +20,12 @@ jobs:
     # This condition is constant true for every enrolled target; target PRs
     # cannot replace this workflow or the implementation checked out below.
     if: github.repository != 'SylphxAI/.github'
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
+    runs-on: >-
+      ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' ||
+          ((github.event_name == 'merge_group' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.ref_protected)) && github.event.repository.visibility != 'public' && (
+            github.repository_owner == 'SylphxAI' || github.repository_owner == 'Cubeage' ||
+            github.repository_owner == 'EpiowAI' || github.repository_owner == 'OzyrixLtd'
+          )) && 'sylphx-linux-control-merge' || 'sylphx-linux-control' }}
     timeout-minutes: 5
     steps:
       - name: Read the evaluated consumer commit without running consumer code

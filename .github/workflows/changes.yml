@@ -42,7 +42,16 @@ permissions:
 
 jobs:
   changes:
-    runs-on: ${{ github.event.repository.visibility == 'public' && inputs.runner == 'ubuntu-latest' && 'ubuntu-latest' || startsWith(inputs.runner, 'sylphx-linux-') && inputs.runner || 'sylphx-linux-control' }}
+    runs-on: >-
+      ${{ github.event.repository.visibility == 'public' && inputs.runner == 'ubuntu-latest' && 'ubuntu-latest' ||
+          ((inputs.runner == 'sylphx-linux-control' || inputs.runner == 'sylphx-linux-control-merge' ||
+            !startsWith(inputs.runner, 'sylphx-linux-')) &&
+           (github.event_name == 'merge_group' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.ref_protected)) && github.event.repository.visibility != 'public' && (
+            github.repository_owner == 'SylphxAI' || github.repository_owner == 'Cubeage' ||
+            github.repository_owner == 'EpiowAI' || github.repository_owner == 'OzyrixLtd'
+          )) && 'sylphx-linux-control-merge' ||
+          ((inputs.runner == 'sylphx-linux-control-merge') && 'sylphx-linux-control' ||
+           (startsWith(inputs.runner, 'sylphx-linux-') && inputs.runner || 'sylphx-linux-control')) }}
     timeout-minutes: 5
     outputs:
       migrations: ${{ steps.kinds.outcome == 'success' && (github.event_name == 'merge_group' || (github.event.pull_request.changed_files > 0 && github.event.pull_request.changed_files < 3000)) && steps.kinds.outputs.migrations || steps.all.outputs.value }}

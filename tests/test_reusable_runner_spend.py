@@ -46,6 +46,7 @@ class ReusableRunnerSpend(unittest.TestCase):
                 'github.repository_owner': {owner}, 'github.event.repository.visibility': {visibility},
                 'github.event_name': {'push' if event == 'push-topic' else event},
                 'github.ref': {'refs/heads/topic' if event == 'push-topic' else 'refs/heads/main'},
+                'github.ref_protected': {True},
                 'inputs.heavy-pool': {heavy}, 'inputs.e2e-pool': {e2e},
             }
             heavy_label = ('sylphx-linux-standard' if heavy == 'sylphx-linux-standard' else
@@ -56,7 +57,7 @@ class ReusableRunnerSpend(unittest.TestCase):
             for name, label in labels.items():
                 if visibility == 'public':
                     label = 'ubuntu-latest'
-                elif event == 'merge_group' and label + '-merge' in orgs.get(owner, []):
+                elif (event == 'merge_group' or (event in ('push', 'workflow_dispatch') and label == pools['control'])) and label + '-merge' in orgs.get(owner, []):
                     label += '-merge'
                 self.assertEqual(expression(jobs[name]['runs-on'], context), {label}, (name, context))
 
@@ -114,6 +115,7 @@ class ReusableRunnerSpend(unittest.TestCase):
                               'sylphx-linux-large-merge', 'sylphx-linux-xlarge',
                               'ubuntu-latest', 'macos-latest', 'ubuntu-24.04-16core', ''):
                     result = expression(job['runs-on'], {
+                        'github.event_name': {'pull_request'}, 'github.repository_owner': {'SylphxAI'},
                         'inputs.' + key: {value}, 'github.event.repository.visibility': {None},
                     })
                     expected = value if value.startswith('sylphx-linux-') else fallback
@@ -134,6 +136,7 @@ class ReusableRunnerSpend(unittest.TestCase):
                         expected = label
                     self.assertEqual(expression(selector, {
                         'github.event.repository.visibility': {visibility},
+                        'github.event_name': {'pull_request'}, 'github.repository_owner': {'SylphxAI'},
                         'inputs.runner': {label},
                     }), {expected})
 

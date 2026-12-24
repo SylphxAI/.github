@@ -2,12 +2,17 @@
 from pathlib import Path
 import copy
 import importlib.util
+from itertools import product
+import sys
 import unittest
 from unittest import mock
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+from merge_lane import expression
+
 STARTERS = ROOT / 'workflow-templates'
 CODE = [ROOT / '.github/workflows/project-control.yml'] + [
     STARTERS / (name + '.yml') for name in ('ci-fast-path', 'rust-ci')]
@@ -79,6 +84,33 @@ class MetadataEvents(unittest.TestCase):
             self.assertEqual(concurrency['cancel-in-progress'],
                              "${{ github.event_name == 'pull_request' }}")
 
+    def test_private_starters_route_bootstrap_and_verdict_without_plan_outputs(self):
+        expected = "${{ (github.event_name == 'merge_group' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.ref_protected)) && 'sylphx-linux-control-merge' || 'sylphx-linux-control' }}"
+        for name, jobs in (('pr-metadata', ('pr-metadata',)), ('ci-fast-path', ('plan', 'ci-ok'))):
+            workflow = document(STARTERS / (name + '.yml'))
+            for job in jobs:
+                with self.subTest(workflow=name, job=job):
+                    self.assertEqual(workflow['jobs'][job]['runs-on'], expected)
+
+    def test_mixed_control_routes_keep_public_hosted_and_only_promote_served_merge_groups(self):
+        served = ('SylphxAI', 'Cubeage', 'EpiowAI', 'OzyrixLtd')
+        for path, job in ((METADATA[0], 'pr-metadata'), (STARTERS / 'standard-ci.yml', 'ci-ok')):
+            workflow = document(path)
+            selector = workflow['jobs'][job]['runs-on']
+            cases = product((*served, 'TseFamily', 'unknown'), workflow[True], ('private', 'internal', 'public'))
+            for owner, event, visibility in cases:
+                with self.subTest(workflow=path, owner=owner, event=event, visibility=visibility):
+                    expected = 'sylphx-linux-control'
+                    if visibility == 'public':
+                        expected = 'ubuntu-latest'
+                    elif event == 'merge_group' and owner in served:
+                        expected += '-merge'
+                    self.assertEqual(expression(selector, {
+                        'github.event_name': {event},
+                        'github.event.repository.visibility': {visibility},
+                        'github.repository_owner': {owner},
+                    }), {expected})
+
     def test_metadata_has_no_code_jobs_or_code_verdict(self):
         for path in METADATA:
             workflow = document(path)
@@ -87,9 +119,6 @@ class MetadataEvents(unittest.TestCase):
                 self.assertTrue(accepts(workflow, 'workflow_dispatch'))
                 self.assertEqual(set(workflow['jobs']), {'pr-metadata'})
                 job = workflow['jobs']['pr-metadata']
-                self.assertEqual(job['runs-on'],
-                                 "${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}"
-                                 if path == ROOT / '.github/workflows/pr-metadata.yml' else 'sylphx-linux-control')
                 self.assertNotIn('if', job)
                 self.assertNotIn('continue-on-error', job)
                 for step in job['steps']:
