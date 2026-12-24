@@ -427,7 +427,7 @@ class PlatformGitTest(unittest.TestCase):
                                  hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE, hq.CONFLICT_SWALLOW_RULE,
                                  hq.MIGRATION_STATE_RULE, hq.INFRA_WORKLOAD_RULE, hq.BROWSER_FLAGS_RULE,
                                  hq.NO_NEW_RSA_RULE, hq.KEEL_PROPRIETARY_RULE,
-                                 hq.LEGACY_AI_COMPLETIONS_RULE, hq.CELL_SYMMETRY_RULE,
+                                 "no-direct-fal-key", hq.LEGACY_AI_COMPLETIONS_RULE, hq.CELL_SYMMETRY_RULE,
                                  hq.RETRY_STRING_WHITELIST_RULE, hq.PUBLIC_SAAS_PLUMBING_RULE}]
         return status, output, [(r["path"], r["line"], r["rule"]) for r in rows]
 
