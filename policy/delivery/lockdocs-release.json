@@ -1,0 +1,253 @@
+{
+  "repository": "SylphxAI/lockdocs",
+  "revision": "5dcd55e3633d06ae3ba48fb33090a6ce5772aa45",
+  "filename": "release.yml",
+  "workflow": {
+    "name": "release",
+    "permissions": {
+      "contents": "read"
+    },
+    "concurrency": {
+      "group": "release",
+      "cancel-in-progress": false
+    },
+    "jobs": {
+      "trusted-ci": {
+        "if": "github.ref_protected && github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 45,
+        "permissions": {
+          "actions": "read",
+          "contents": "read"
+        },
+        "outputs": {
+          "publish": "${{ steps.plan.outputs.publish }}"
+        },
+        "steps": [
+          {
+            "name": "Require CI and its exact ci-ok job for this main push",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}"
+            },
+            "run": "set -euo pipefail\napi=\"repos/$GITHUB_REPOSITORY/actions\"\n# Dispatch can retry publication, but cannot supply its own CI evidence.\nwhile true; do\n  run=$(gh api \"$api/workflows/ci.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA&per_page=1\" --jq '.workflow_runs[0]')\n  if [[ -z \"$run\" || \"$run\" == null ]]; then sleep 20; continue; fi\n  jq -e --arg sha \"$GITHUB_SHA\" --arg repo \"$GITHUB_REPOSITORY\" '\n    .path == \".github/workflows/ci.yml\" and .event == \"push\" and\n    .head_branch == \"main\" and .head_sha == $sha and .head_repository.full_name == $repo\n  ' <<< \"$run\"\n  if [[ $(jq -r .status <<< \"$run\") == completed ]]; then break; fi\n  sleep 20\ndone\njq -e '.conclusion == \"success\"' <<< \"$run\"\nattempt=$(jq -r '\"\\(.id)/attempts/\\(.run_attempt)\"' <<< \"$run\")\ngh api --paginate --slurp \"$api/runs/$attempt/jobs?per_page=100\" |\n  jq -e --arg sha \"$GITHUB_SHA\" '\n    [.[].jobs[] | select(.name == \"ci-ok\")] |\n    length == 1 and .[0].head_sha == $sha and\n    .[0].status == \"completed\" and .[0].conclusion == \"success\"\n  '\n"
+          },
+          {
+            "name": "Skip npm versions already published from another commit",
+            "id": "plan",
+            "env": {
+              "GH_TOKEN": "${{ github.token }}"
+            },
+            "run": "set -euo pipefail\npublish=true\nif [[ \"$GITHUB_EVENT_NAME\" == push ]]; then\n  version=$(gh api \"repos/$GITHUB_REPOSITORY/contents/packages/lockdocs/package.json?ref=$GITHUB_SHA\" \\\n    -H 'Accept: application/vnd.github.raw+json' | jq -er '.version | strings | select(length > 0)')\n  publish=$(curl -fsS --retry 3 https://registry.npmjs.org/@sylphx%2flockdocs |\n    jq -r --arg v \"$version\" --arg sha \"$GITHUB_SHA\" '\n      if .name != \"@sylphx/lockdocs\" or (.versions | type) != \"object\" then error(\"invalid npm metadata\")\n      else (.versions | has($v) | not) or .versions[$v].gitHead == $sha end')\n  [[ \"$publish\" == true || \"$publish\" == false ]]\nfi\necho \"publish=$publish\" >> \"$GITHUB_OUTPUT\"\n"
+          }
+        ]
+      },
+      "crates": {
+        "needs": "trusted-ci",
+        "if": "github.ref_protected && github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public' && vars.CRATES_IO_PUBLISH_ENABLED == 'true'",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 30,
+        "environment": "crates-io",
+        "permissions": {
+          "contents": "read",
+          "id-token": "write"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "persist-credentials": false
+            }
+          },
+          {
+            "uses": "dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec"
+          },
+          {
+            "name": "Skip versions that are already on crates.io",
+            "id": "plan",
+            "run": "set -euo pipefail\nV=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p[\"version\"] for p in json.load(sys.stdin)[\"packages\"] if p[\"name\"] == \"lockdocs\"))')\ncurl -fsS --retry 3 https://index.crates.io/lo/ck/lockdocs |\n  jq -ser --arg version \"$V\" '\n    if length > 0 and all(.[]; .name == \"lockdocs\" and (.vers | type == \"string\"))\n    then \"publish=\\(all(.[]; .vers != $version))\"\n    else error(\"invalid crates.io metadata\") end' >> \"$GITHUB_OUTPUT\"\n"
+          },
+          {
+            "id": "auth",
+            "if": "steps.plan.outputs.publish == 'true'",
+            "uses": "rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9"
+          },
+          {
+            "name": "Publish lockdocs-core before lockdocs",
+            "if": "steps.plan.outputs.publish == 'true'",
+            "env": {
+              "CARGO_REGISTRY_TOKEN": "${{ steps.auth.outputs.token }}"
+            },
+            "run": "cargo publish --locked --workspace"
+          }
+        ]
+      },
+      "release": {
+        "needs": "trusted-ci",
+        "if": "github.ref_protected && github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public' && needs.trusted-ci.outputs.publish == 'true'",
+        "uses": "SylphxAI/mcp-kit/.github/workflows/release.yml@7486f80909ce35b4d54f5a39ccb2064ed93bedab",
+        "permissions": {
+          "actions": "write",
+          "contents": "write",
+          "id-token": "write",
+          "packages": "write"
+        },
+        "with": {
+          "source-sha": "${{ github.sha }}",
+          "kit-ref": "ee5d7e5d9fd51422171e35c99c0c7a27ef2bb51f",
+          "name": "lockdocs",
+          "npm-package": "@sylphx/lockdocs",
+          "mcp-name": "io.github.SylphxAI/lockdocs",
+          "mcpb": true,
+          "smoke": "export LOCKDOCS_OFFLINE=1 LOCKDOCS_EMBED=0\nexport LOCKDOCS_CACHE=\"$(mktemp -d)\"\nnpm init -y >/dev/null\nnpm install --silent zod@3.23.8\nnpx -y \"@sylphx/lockdocs@$V\" version\nnpx -y \"@sylphx/lockdocs@$V\" resolve | tee resolve.out\ngrep -q 'zod@3.23.8' resolve.out\nnpx -y \"@sylphx/lockdocs@$V\" zod \"reject unknown keys\" | tee docs.out\ngrep -q 'zod@3.23.8 README.md' docs.out\nnpx -y \"@sylphx/lockdocs@$V\" api z.object | grep -q 'ZodObject'\nfor ZOD in 3.25.76 4.1.5 4.6.7; do\n  npm install --silent --ignore-scripts --no-audit --no-fund \"zod@$ZOD\"\n  npx -y \"@sylphx/lockdocs@$V\" docs 'reject unknown keys' --pkg zod --json > docs.json\n  python3 - \"$ZOD\" <<'PY'\nimport json, sys\nversion = sys.argv[1]\nanswer = json.load(open('docs.json'))\nhits = [h for h in answer['hits'] if h['kind'] != 'doc']\nassert answer['packages'] == ['zod@' + version], answer\nassert hits and all(h['file'].startswith('v' + version[0] + '/') for h in hits), answer\nassert any('strict' in h['path'].lower() for h in hits[:5]), answer\nPY\n  npx -y \"@sylphx/lockdocs@$V\" api z.strictObject --pkg zod | grep -q 'strictObject'\ndone\nnpm install --silent --ignore-scripts --no-audit --no-fund next@14.2.35 react@18.3.1 react-dom@18.3.1\nnpx -y \"@sylphx/lockdocs@$V\" api cookies --pkg next/headers | grep -q 'cookies(): ReadonlyRequestCookies'\nnpx -y \"@sylphx/lockdocs@$V\" docs cookies --pkg next --tokens 4000 --json > legacy-docs.json\npython3 - <<'PY'\nimport json\nanswer = json.load(open('legacy-docs.json'))\nassert answer['packages'] == ['next@14.2.35'], answer\nassert any(h['path'] == 'cookies' and h['file'] == 'dist/client/components/headers.d.ts' for h in answer['hits']), answer\nPY\n"
+        }
+      },
+      "package-managers": {
+        "needs": [
+          "trusted-ci",
+          "release"
+        ],
+        "if": "github.ref_protected && github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 40,
+        "permissions": {
+          "contents": "read",
+          "id-token": "write"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "persist-credentials": false
+            }
+          },
+          {
+            "id": "version",
+            "run": "echo \"value=$(node -p 'require(\"./packages/lockdocs/package.json\").version')\" >> \"$GITHUB_OUTPUT\"\n"
+          },
+          {
+            "uses": "SylphxAI/mcp-kit/.github/actions/package-managers@7486f80909ce35b4d54f5a39ccb2064ed93bedab",
+            "with": {
+              "name": "lockdocs",
+              "version": "${{ steps.version.outputs.value }}",
+              "package-json": "packages/lockdocs/package.json",
+              "trust-policy": "orgs/org_fs01afbdccgn8xdk1ghj5y47w0vtph/trust_policies/lockdocs-package-managers",
+              "ci-name": "lockdocs-package-managers",
+              "homebrew-tap": "SylphxAI/homebrew-tap",
+              "scoop-bucket": "SylphxAI/scoop-bucket"
+            }
+          }
+        ]
+      },
+      "wheels": {
+        "needs": [
+          "trusted-ci",
+          "release"
+        ],
+        "if": "${{ !cancelled() && needs.trusted-ci.result == 'success' && github.ref_protected && github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public' && needs.release.result == 'success' }}",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 15,
+        "permissions": {
+          "contents": "read",
+          "id-token": "write"
+        },
+        "outputs": {
+          "built": "${{ steps.build.outputs.built }}"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "persist-credentials": false,
+              "sparse-checkout": "packages/lockdocs/package.json",
+              "sparse-checkout-cone-mode": false
+            }
+          },
+          {
+            "name": "Build wheels from the tagged release",
+            "id": "build",
+            "uses": "SylphxAI/mcp-kit/.github/actions/pypi-wheels@7486f80909ce35b4d54f5a39ccb2064ed93bedab",
+            "with": {
+              "mode": "build",
+              "name": "lockdocs",
+              "package-json": "packages/lockdocs/package.json",
+              "summary": "Exact-version library docs from your lockfile.",
+              "homepage": "https://lockdocs.sylphx.com",
+              "source-url": "https://github.com/SylphxAI/lockdocs",
+              "license-expression": "MIT",
+              "smoke-command": "lockdocs --version"
+            }
+          },
+          {
+            "name": "Store the wheels for publishing",
+            "if": "steps.build.outputs.built == 'true'",
+            "uses": "SylphxAI/.github/.github/actions/run-store@main",
+            "with": {
+              "mode": "put",
+              "name": "wheels",
+              "path": "dist",
+              "retention-days": 3
+            }
+          }
+        ]
+      },
+      "pypi": {
+        "needs": [
+          "trusted-ci",
+          "wheels"
+        ],
+        "if": "${{ !cancelled() && needs.trusted-ci.result == 'success' && github.ref_protected && github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public' && needs.wheels.result == 'success' && needs.wheels.outputs.built == 'true' }}",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 10,
+        "environment": "pypi",
+        "permissions": {
+          "contents": "read",
+          "id-token": "write"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "persist-credentials": false,
+              "sparse-checkout": "packages/lockdocs/package.json",
+              "sparse-checkout-cone-mode": false
+            }
+          },
+          {
+            "name": "Retrieve the wheels",
+            "uses": "SylphxAI/.github/.github/actions/run-store@main",
+            "with": {
+              "mode": "get",
+              "name": "wheels",
+              "path": "dist"
+            }
+          },
+          {
+            "name": "Publish to PyPI",
+            "uses": "pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086",
+            "with": {
+              "packages-dir": "dist",
+              "skip-existing": true
+            }
+          },
+          {
+            "name": "Verify the published wheels on PyPI",
+            "uses": "SylphxAI/mcp-kit/.github/actions/pypi-wheels@7486f80909ce35b4d54f5a39ccb2064ed93bedab",
+            "with": {
+              "mode": "verify",
+              "name": "lockdocs",
+              "package-json": "packages/lockdocs/package.json"
+            }
+          }
+        ]
+      }
+    },
+    "on": {
+      "push": {
+        "branches": [
+          "main"
+        ]
+      },
+      "workflow_dispatch": {}
+    }
+  }
+}
