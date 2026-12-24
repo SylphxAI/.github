@@ -346,6 +346,8 @@ def smoke_commands(keel: str, chrome: str, url: str, opts) -> list[tuple[str, li
         live += ["--ignore-console", pattern]
     for host in getattr(opts, "allow_host", []):
         live += ["--allow-host", host]
+    if opts.offline_endpoint:
+        live.append(f"--offline-endpoint={opts.offline_endpoint}")
     if opts.report:
         live += ["--report", opts.report]
     commands.append(("boot", live + [url]))
@@ -552,6 +554,7 @@ def main(argv=None) -> int:
     u.add_argument("--slow-3g-splash", type=lambda v: v.lower() != "false", default=True)
     u.add_argument("--ignore-console", action="append", default=[])
     u.add_argument("--allow-host", action="append", default=[])
+    u.add_argument("--offline-endpoint", default="")
     u.add_argument("--offline-dependency", action="append", default=None)
     u.add_argument("--report", default="")
     u.add_argument("--first-load-baseline", default="")

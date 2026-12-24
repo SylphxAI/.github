@@ -118,7 +118,7 @@ def make_pack(base: pathlib.Path, body: str) -> pathlib.Path:
 class Options:
     def __init__(self, **kw):
         self.__dict__.update(dict(tap="", viewport="390x844,touch", budget_s=10.0, splash_budget_ms=1000.0,
-                                  slow_3g_splash=True, ignore_console=[], offline_dependency=list(web_smoke.DEFAULT_OFFLINE),
+                                  slow_3g_splash=True, ignore_console=[], offline_endpoint="", offline_dependency=list(web_smoke.DEFAULT_OFFLINE),
                                   report="", timeout_s=60, ref=SHA, chrome="/chrome",
                                   max_served_ratio=1.03, require_precompressed=False))
         self.__dict__.update(kw)
@@ -186,12 +186,24 @@ class Commands(unittest.TestCase):
         self.assertIn("/boot.json.touch.json", cmds["touch"])
         self.assertIn("api.example.com", cmds["boot"])
 
+    def test_offline_endpoint_is_local_to_live_checks_without_granting_access(self):
+        url = "https://api.example.com/auth/Guest"
+        opts = Options(offline_endpoint=url, offline_dependency=[], tap="begin", first_load_baseline="baseline.json")
+        cmds = dict(web_smoke.smoke_commands("/k", "/c", "http://h/index.html", opts))
+        flag = "--offline-endpoint=" + url
+        self.assertNotIn(flag, cmds["slow-3g-splash"])
+        for live in (cmds["boot"], cmds["touch"]):
+            self.assertIn(flag, live)
+            self.assertNotIn("--allow-host", live)
+            self.assertNotIn("--ignore-console", live)
+
     def test_both_checks_with_the_options(self):
         cmds = dict(web_smoke.smoke_commands("/k", "/c", "http://h/index.html",
                                              Options(tap="begin", report="/r.json")))
         slow, live = cmds["slow-3g-splash"], cmds["boot"]
         self.assertIn("--slow-3g-splash", slow)
         self.assertEqual(slow[slow.index("--splash-budget-ms") + 1], "1000.0")
+        self.assertFalse(any(arg.startswith("--offline-endpoint") for arg in live))
         self.assertIn("--live", live)
         self.assertEqual(live[live.index("--tap") + 1], "begin")
         # Nothing is ignored by default but the network or CORS failure of the known offline dependency.
