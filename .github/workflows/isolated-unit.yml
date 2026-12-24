@@ -1,0 +1,239 @@
+name: Isolated unit sample
+'on':
+  workflow_call:
+    inputs:
+      q:
+        type: string
+        required: true
+      sha:
+        type: string
+        required: true
+      arm:
+        type: string
+        required: true
+permissions:
+  contents: read
+env:
+  ARM: ${{ inputs.arm }}
+  Q: ${{ inputs.q }}
+  TARGET: ${{ inputs.sha }}
+jobs:
+  stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Set up Python for unit tests
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: 3.15.2
+    - name: Install test dependencies
+      run: python -m pip install --quiet pyyaml pytest
+    - name: Stock package
+      if: inputs.arm == 'M' || inputs.arm == 'F'
+      run: python -m pip install --quiet unittest-parallel==1.9.0
+    - name: Identify inputs
+      run: "mkdir \"$RUNNER_TEMP/raw\"\ngit show \"$GITHUB_SHA:audit/observe.py\" > \"$RUNNER_TEMP/observe.py\"\n{\n  git rev-parse HEAD HEAD^{tree}\n  sha256sum \"$RUNNER_TEMP/observe.py\"\
+        \ scripts/project_unit.py \"$(which python)\"\n  python -V\n  python -m pip freeze\n  nproc\n  grep -m1 'model name' /proc/cpuinfo\n  cat /sys/fs/cgroup/cpu.max || true\n  git\
+        \ ls-files -s tests | sha256sum\n} > \"$RUNNER_TEMP/raw/environment\""
+    - name: Unit tests
+      id: unit
+      env:
+        CI_TEST_REQUIRE_RUNNERS: '1'
+      run: 'export RAW="$RUNNER_TEMP/raw"
+
+        python "$RUNNER_TEMP/observe.py"'
+    - name: Preserve observation
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ${{ inputs.q }}-${{ inputs.arm }}-${{ github.job }}
+        path: ${{ runner.temp }}/raw
+        if-no-files-found: error
+        retention-days: 3
+    outputs:
+      unit: ${{ steps.unit.outputs.unit }}
+    if: inputs.arm != 'B'
+  project-control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Set up Node.js
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      with:
+        node-version: 26.13.1
+    - name: Set up Python for unit tests
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: 3.15.2
+    - name: Install test dependencies
+      run: python -m pip install --quiet pyyaml pytest
+    - name: Stock package
+      if: inputs.arm == 'M' || inputs.arm == 'F'
+      run: python -m pip install --quiet unittest-parallel==1.9.0
+    - name: Identify inputs
+      run: "mkdir \"$RUNNER_TEMP/raw\"\ngit show \"$GITHUB_SHA:audit/observe.py\" > \"$RUNNER_TEMP/observe.py\"\n{\n  git rev-parse HEAD HEAD^{tree}\n  sha256sum \"$RUNNER_TEMP/observe.py\"\
+        \ scripts/project_unit.py \"$(which python)\"\n  python -V\n  python -m pip freeze\n  nproc\n  grep -m1 'model name' /proc/cpuinfo\n  cat /sys/fs/cgroup/cpu.max || true\n  git\
+        \ ls-files -s tests | sha256sum\n} > \"$RUNNER_TEMP/raw/environment\""
+    - name: Unit tests
+      id: unit
+      env:
+        CI_TEST_REQUIRE_RUNNERS: '1'
+      run: 'export RAW="$RUNNER_TEMP/raw"
+
+        python "$RUNNER_TEMP/observe.py"'
+    - name: Preserve observation
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ${{ inputs.q }}-${{ inputs.arm }}-${{ github.job }}
+        path: ${{ runner.temp }}/raw
+        if-no-files-found: error
+        retention-days: 3
+    outputs:
+      unit: ${{ steps.unit.outputs.unit }}
+    if: inputs.arm != 'B'
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: 3.15.2
+    - name: Install test dependencies
+      run: python -m pip install --quiet pyyaml pytest
+    - name: Set up Rust for native consumer fixtures
+      run: rustup default stable
+    - name: Set up native report consumer
+      id: ci-test
+      uses: ./.github/actions/setup-ci-test
+    - name: Set up Node for the Vitest consumer
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      with:
+        node-version: 26.13.1
+    - name: Install native Vitest reporter
+      run: 'npm install --prefix "$RUNNER_TEMP/ci-test-runners" --include=optional --ignore-scripts --no-audit --no-fund vitest@4.0.18
+
+        # npm can silently omit Rollup''s optional native dependency.
+
+        rollup_version=$(node -p ''require(process.env.RUNNER_TEMP + "/ci-test-runners/node_modules/rollup/package.json").version'')
+
+        rollup_arch=$(node -p ''process.arch'')
+
+        npm install --prefix "$RUNNER_TEMP/ci-test-runners" --ignore-scripts --no-audit --no-fund "@rollup/rollup-linux-${rollup_arch}-gnu@${rollup_version}"
+
+        '
+    - name: Stock package
+      if: inputs.arm == 'M' || inputs.arm == 'F'
+      run: python -m pip install --quiet unittest-parallel==1.9.0
+    - name: Identify inputs
+      run: "mkdir \"$RUNNER_TEMP/raw\"\ngit show \"$GITHUB_SHA:audit/observe.py\" > \"$RUNNER_TEMP/observe.py\"\n{\n  git rev-parse HEAD HEAD^{tree}\n  sha256sum \"$RUNNER_TEMP/observe.py\"\
+        \ scripts/project_unit.py \"$(which python)\"\n  python -V\n  python -m pip freeze\n  nproc\n  grep -m1 'model name' /proc/cpuinfo\n  cat /sys/fs/cgroup/cpu.max || true\n  git\
+        \ ls-files -s tests | sha256sum\n} > \"$RUNNER_TEMP/raw/environment\"\n{\n  rustc -Vv; node -v\n  sha256sum \"$(rustup which rustc)\" \"$(which node)\" \"${{ steps.ci-test.outputs.script\
+        \ }}\" \"$RUNNER_TEMP/ci-test-runners/node_modules/.bin/vitest\" \"$RUNNER_TEMP/ci-test-runners/package-lock.json\"\n  python -c 'import pytest, yaml; print(pytest.__version__,yaml.__version__)'\n\
+        } >> \"$RUNNER_TEMP/raw/environment\""
+    - name: Unit tests
+      id: unit
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        CI_TEST_SCRIPT: ${{ steps.ci-test.outputs.script }}
+        CI_TEST_VITEST_BIN: ${{ runner.temp }}/ci-test-runners/node_modules/.bin/vitest
+        CI_TEST_REQUIRE_RUNNERS: '1'
+        CARGO_TARGET_DIR: ${{ runner.temp }}/consumer-target
+      run: 'export RAW="$RUNNER_TEMP/raw"
+
+        python "$RUNNER_TEMP/observe.py"'
+    - name: Preserve observation
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ${{ inputs.q }}-${{ inputs.arm }}-${{ github.job }}
+        path: ${{ runner.temp }}/raw
+        if-no-files-found: error
+        retention-days: 3
+    outputs:
+      unit: ${{ steps.unit.outputs.unit }}
+  ci-range-consumer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Set up Python for unit tests
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: 3.15.2
+    - name: Install test dependencies
+      run: python -m pip install --quiet pyyaml pytest
+    - name: Stock package
+      if: inputs.arm == 'M' || inputs.arm == 'F'
+      run: python -m pip install --quiet unittest-parallel==1.9.0
+    - name: Identify inputs
+      run: "mkdir \"$RUNNER_TEMP/raw\"\ngit show \"$GITHUB_SHA:audit/observe.py\" > \"$RUNNER_TEMP/observe.py\"\n{\n  git rev-parse HEAD HEAD^{tree}\n  sha256sum \"$RUNNER_TEMP/observe.py\"\
+        \ scripts/project_unit.py \"$(which python)\"\n  python -V\n  python -m pip freeze\n  nproc\n  grep -m1 'model name' /proc/cpuinfo\n  cat /sys/fs/cgroup/cpu.max || true\n  git\
+        \ ls-files -s tests | sha256sum\n} > \"$RUNNER_TEMP/raw/environment\""
+    - name: Unit tests
+      id: unit
+      env:
+        CI_TEST_REQUIRE_RUNNERS: '1'
+      run: 'export RAW="$RUNNER_TEMP/raw"
+
+        python "$RUNNER_TEMP/observe.py"'
+    - name: Preserve observation
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ${{ inputs.q }}-${{ inputs.arm }}-${{ github.job }}
+        path: ${{ runner.temp }}/raw
+        if-no-files-found: error
+        retention-days: 3
+    outputs:
+      unit: ${{ steps.unit.outputs.unit }}
+    if: inputs.arm != 'B'
+  ci-ok:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.sha }}
+        persist-credentials: false
+    - name: Save receipt inputs
+      env: &id001
+        NEEDS: ${{ toJSON(needs) }}
+      run: mkdir -p "$RUNNER_TEMP/raw"; printf "%s" "$NEEDS" > "$RUNNER_TEMP/raw/needs.json"; git rev-parse HEAD
+    - name: Require this attempt's complete unit plan
+      env: *id001
+      run: python3 -m scripts.project_unit verify
+    - name: Preserve observation
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ${{ inputs.q }}-${{ inputs.arm }}-${{ github.job }}
+        path: ${{ runner.temp }}/raw
+        if-no-files-found: error
+        retention-days: 3
+    needs:
+    - stack
+    - project-control
+    - tests
+    - ci-range-consumer
+    if: always() && !cancelled() && inputs.arm != 'B'

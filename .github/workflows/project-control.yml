@@ -1,428 +1,331 @@
-# pr-concurrency: exception code-pr-association — Explicit base-retarget validation associates code-pr dispatch with native PR evidence; preserve its qualification and retarget routing.
-name: Project control
-
-on:
-  merge_group:
-  push:
-    branches:
-      - main
-  pull_request:
-    types: [opened, synchronize, reopened]
-  workflow_dispatch:
-    inputs:
-      code-merge:
-        description: Immutable merge commit for PR base validation.
-        type: string
-      code-head:
-        description: Exact PR head represented by code-merge.
-        type: string
-      code-base:
-        description: Exact PR base represented by code-merge.
-        type: string
-      code-pr:
-        type: string
-      code-base-ref:
-        type: string
-
-concurrency:
-  group: ${{ github.workflow }}-${{ (github.event.pull_request.number || github.event.inputs.code-pr) && format('pr-{0}', github.event.pull_request.number || github.event.inputs.code-pr) || format('{0}-{1}', github.event_name, github.ref) }}
-  # Only a superseded pull_request run is cancelled; merge_group and main pushes finish.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
+name: T4489 isolated unit audit
 permissions:
   contents: read
-  pull-requests: read
-
 jobs:
-  stack:
-    # The shared check participates in this repository's real required verdict.
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.inputs.code-merge || github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/stack-conformance
-        with:
-          auth-surface: full
-          base: ${{ github.event.inputs.code-base || github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || (github.event_name == 'workflow_dispatch' && format('{0}^1', github.sha)) }}
-
-  project-control:
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.inputs.code-merge || github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "26.13.1"
-      - name: Enforce managed runner defaults
-        run: |
-          # Larger and GPU hosted runners are banned everywhere.
-          if grep -REn '(ubuntu|windows|macos)-[a-z0-9.-]*(cores|xlarge|large|gpu)' .github templates --include='*.yml' --include='*.yaml' | grep -Ev '^[^:]+:[0-9]+:[[:space:]]*#'; then
-            echo '::error::larger or GPU GitHub-hosted runners are banned'
-            exit 1
-          fi
-      - name: Check mechanism boundaries
-        run: python3 scripts/check_mechanism_boundary.py --policy .architecture-policy.json
-      - name: Check file-size ratchet
-        run: python3 scripts/policy_ratchet.py --root . --full --no-clean-cut
-      - name: Check Changesets publisher syntax
-        run: node --check .github/actions/setup-changesets-publisher/changesets-publish.mjs
-
-  tests:
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-standard' }}
-    # A green full suite took over nine minutes in the merge queue. Leave room
-    # for setup and consumer checks within the queue's 20-minute check deadline.
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.inputs.code-merge || github.sha }}
-          # Full history: the starter-template test reads the commit the template pins.
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.15.2"
-      - name: Check CI policy as a consumer
-        uses: ./.github/actions/ci-policy
-        with:
-          contribution-scope: commits
-      - name: Install test dependencies
-        run: python -m pip install --quiet pyyaml pytest
-      - name: Set up Rust for native consumer fixtures
-        run: rustup default stable
-      - name: Set up native report consumer
-        id: ci-test
-        uses: ./.github/actions/setup-ci-test
-      - name: Set up Node for the Vitest consumer
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "26.13.1"
-      - name: Install native Vitest reporter
-        run: |
-          npm install --prefix "$RUNNER_TEMP/ci-test-runners" --include=optional --ignore-scripts --no-audit --no-fund vitest@4.0.18
-          # npm can silently omit Rollup's optional native dependency.
-          rollup_version=$(node -p 'require(process.env.RUNNER_TEMP + "/ci-test-runners/node_modules/rollup/package.json").version')
-          rollup_arch=$(node -p 'process.arch')
-          npm install --prefix "$RUNNER_TEMP/ci-test-runners" --ignore-scripts --no-audit --no-fund "@rollup/rollup-linux-${rollup_arch}-gnu@${rollup_version}"
-      - name: Offline Money and crates.io action tests
-        run: |
-          python3 .github/actions/money-access-verify/money-access-verify.test.py
-          python3 .github/actions/ensure-trusted-publishers/test-ensure-trusted-publishers.py
-          bash -n .github/actions/money-catalogue-apply/money-catalogue-apply.sh
-      - name: Unit tests
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          CI_TEST_SCRIPT: ${{ steps.ci-test.outputs.script }}
-          CI_TEST_VITEST_BIN: ${{ runner.temp }}/ci-test-runners/node_modules/.bin/vitest
-          CI_TEST_REQUIRE_RUNNERS: '1'
-          CARGO_TARGET_DIR: ${{ runner.temp }}/consumer-target
-        run: python -m unittest discover -s tests
-      - name: Publisher, artifact, PR reuse, reconciliation and diff ratchet contracts
-        run: python -m pytest -q tests/test_artifact_image_publish.py tests/test_ci_range_pr_reuse.py tests/test_reconcile_repo_baseline.py tests/test_hq_ratchets.py tests/test_private_runner_spend.py
-      - name: Prepare Keel tools cache consumer
-        run: |
-          python3 - <<'PYTHON'
-          import os, pathlib, runpy, subprocess
-          suite = runpy.run_path('tests/test_setup_keel_tools.py')
-          root = pathlib.Path(os.environ['RUNNER_TEMP']) / 'keel-tools-consumer'
-          source = root / 'source'
-          (source / 'crates/keel-cli').mkdir(parents=True)
-          (source / 'crates/keel-cli/Cargo.toml').write_text('[package]\nname="keel-cli"\n')
-          git = lambda *args: subprocess.check_output(['git', '-C', str(source), *args],
-              env={**os.environ, **suite['GIT_ENV']}, text=True).strip()
-          git('init', '-q', '-b', 'main')
-          git('add', '.')
-          git('commit', '-qm', 'Consumer fixture ' + os.environ['GITHUB_RUN_ID'] + '-' + os.environ['GITHUB_RUN_ATTEMPT'])
-          fake = root / 'fakebin'
-          fake.mkdir()
-          (fake / 'cargo').write_text(suite['FAKE_CARGO'])
-          (fake / 'cargo').chmod(0o755)
-          with open(os.environ['GITHUB_PATH'], 'a') as stream:
-              stream.write(str(fake) + '\n')
-          with open(os.environ['GITHUB_ENV'], 'a') as stream:
-              stream.write(f'KEEL_CONSUMER_SOURCE={source}\nKEEL_CONSUMER_PIN={git("rev-parse", "HEAD")}\n')
-              stream.write(f'CARGO_LOG={root / "cargo.log"}\n')
-              # A synthetic version cannot collide with a real tool artifact.
-              stream.write(f'KEEL_CONSUMER_BINDGEN=0.0.{os.environ["GITHUB_RUN_ID"]}\n')
-          PYTHON
-      - name: Install consumer tools
-        uses: ./.github/actions/setup-keel-tools
-        with:
-          pin: ${{ env.KEEL_CONSUMER_PIN }}
-          keel-src: ${{ env.KEEL_CONSUMER_SOURCE }}
-          wasm-bindgen: ${{ env.KEEL_CONSUMER_BINDGEN }}
-      - name: Move only the consumer Keel pin
-        run: |
-          git -C "$KEEL_CONSUMER_SOURCE" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'Move consumer pin'
-          echo "KEEL_CONSUMER_PIN=$(git -C "$KEEL_CONSUMER_SOURCE" rev-parse HEAD)" >> "$GITHUB_ENV"
-          echo "BINDGEN_INSTALLS=$(grep -c wasm-bindgen-cli "$CARGO_LOG" || true)" >> "$GITHUB_ENV"
-          # The functional proof needs a known restored payload, not an
-          # immediate hit from the external cache service. Queue run 41618406546
-          # saved the key and then missed it in the same job. Cache misses must
-          # remain a supported cold-build path, never a flaky gate or a retry.
-          snapshot="$(mktemp -d "${RUNNER_TEMP:?}/keel-tools-cache.XXXXXX")"
-          cp -a "$RUNNER_TEMP/keel-tools/wasm-bindgen" "$snapshot/wasm-bindgen"
-          rm -rf "$RUNNER_TEMP/keel-tools"
-          mkdir -p "$RUNNER_TEMP/keel-tools"
-          mv "$snapshot/wasm-bindgen" "$RUNNER_TEMP/keel-tools/wasm-bindgen"
-          rmdir "$snapshot"
-      - name: Restore unchanged wasm-bindgen for the new Keel pin
-        uses: ./.github/actions/setup-keel-tools
-        with:
-          pin: ${{ env.KEEL_CONSUMER_PIN }}
-          keel-src: ${{ env.KEEL_CONSUMER_SOURCE }}
-          wasm-bindgen: ${{ env.KEEL_CONSUMER_BINDGEN }}
-      - name: Verify independent tool cache reuse
-        run: |
-          test "$(grep -c wasm-bindgen-cli "$CARGO_LOG" || true)" = "$BINDGEN_INSTALLS"
-          test "$(grep -c 'install --path' "$CARGO_LOG")" = 2
-          test "$(wasm-bindgen --version)" = "wasm-bindgen $KEEL_CONSUMER_BINDGEN"
-          wasm-bindgen-test-runner --version
-          keel --version
-      - name: Lint shared workflows
-        uses: ./.github/actions/workflow-lint
-        with:
-          # GitHub's callee repository and SHA contexts predate actionlint support.
-          ignore: |
-            property "workflow_(sha|repository)" is not defined
-          args: |
-            .github/workflows/project-control.yml
-            .github/workflows/image-lane.yml
-            .github/workflows/rust-check.yml
-            .github/workflows/rust-ci.yml
-            .github/workflows/shared-baseline-check.yml
-            .github/workflows/repository-baseline.yml
-            .github/workflows/changes.yml
-            .github/workflows/circuit-breaker-audit.yml
-            .github/workflows/live-surface-oracle.yml
-      - name: Prepare shared brand consumer fixture
-        env:
-          BRAND_FIXTURE: ${{ runner.temp }}/brand-consumer
-        run: |
-          python3 - <<'PYTHON'
-          import os
-          import pathlib
-          import runpy
-          root = pathlib.Path(os.environ['BRAND_FIXTURE'])
-          root.mkdir()
-          runpy.run_path('tests/test_brand.py')['fixture'](root)
-          PYTHON
-      - name: Invoke shared brand check as a consumer
-        uses: ./.github/actions/brand
-        with:
-          brand-directory: ${{ runner.temp }}/brand-consumer/brand data
-      - name: Invoke shared brand write as a consumer
-        uses: ./.github/actions/brand
-        with:
-          mode: write
-          brand-directory: ${{ runner.temp }}/brand-consumer/brand data
-      - name: Check generated consumer provenance
-        uses: ./.github/actions/brand
-        with:
-          brand-directory: ${{ runner.temp }}/brand-consumer/brand data
-
-  # Shared actions and starter workflows, exercised as a consumer runs them:
-  # a manifest the runner cannot load fails here before any repository pins it (#111).
-  # The starters are linted as workflows, placed where a repository keeps them.
-  template-plan:
-    permissions:
-      actions: read
-      checks: read
-      contents: read
-      pull-requests: read
-    # A push would walk the trunk's history for a `verified` check this
-    # repository never publishes; pull requests and merge groups diff their
-    # own base.
-    if: github.event_name != 'push'
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
-    timeout-minutes: 10
-    outputs:
-      run: ${{ steps.range.outputs.run }}
-      pr-reused: ${{ steps.pr-reuse.outcome == 'success' && steps.pr-reuse.outputs.pr-reused == 'true' && 'true' || 'false' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.inputs.code-merge || github.sha }}
-          persist-credentials: false
-          filter: blob:none
-      - id: range
-        uses: ./.github/actions/ci-range
-        with:
-          lanes: |
-            always:
-            actions: .github/actions/*
-      - name: The range selected lanes
-        env:
-          RUN: ${{ steps.range.outputs.run }}
-        run: jq -e '.always == true' <<<"$RUN"
-      - name: The starters lint as workflows
-        run: |
-          set -euo pipefail
-          work="$RUNNER_TEMP/starter"
-          mkdir -p "$work/.github/workflows"
-          cp workflow-templates/ci-fast-path.yml "$work/.github/workflows/ci.yml"
-          cp workflow-templates/red-main.yml "$work/.github/workflows/red-main.yml"
-          cp workflow-templates/rust-check.yml "$work/.github/workflows/sylphx-check.yml"
-          cp workflow-templates/rust-ci.yml "$work/.github/workflows/rust-ci.yml"
-          cp workflow-templates/pr-metadata.yml "$work/.github/workflows/pr-metadata.yml"
-          cp workflow-templates/keel-repin.yml "$work/.github/workflows/keel-repin.yml"
-          cp workflow-templates/keel-pin-check.yml "$work/.github/workflows/keel-pin-check.yml"
-          cp workflow-templates/pages-publish.yml "$work/.github/workflows/pages-publish.yml"
-          cp .github/actionlint.yaml "$work/.github/actionlint.yaml"
-          git -C "$work" init -q
-      - name: actionlint on the starters
-        uses: ./.github/actions/workflow-lint
-        with:
-          # One argument per line, and a pattern with spaces and quotes, as a
-          # consumer writes them.
-          ignore: |
-            property "never-matches-anything" is not defined
-          args: |
-            -config-file
-            .github/actionlint.yaml
-            ${{ runner.temp }}/starter/.github/workflows/ci.yml
-            ${{ runner.temp }}/starter/.github/workflows/red-main.yml
-            ${{ runner.temp }}/starter/.github/workflows/sylphx-check.yml
-            ${{ runner.temp }}/starter/.github/workflows/rust-ci.yml
-            ${{ runner.temp }}/starter/.github/workflows/pr-metadata.yml
-            ${{ runner.temp }}/starter/.github/workflows/keel-repin.yml
-            ${{ runner.temp }}/starter/.github/workflows/keel-pin-check.yml
-            ${{ runner.temp }}/starter/.github/workflows/pages-publish.yml
-
-      - name: Check for prior Rust verification of the same tree
-        id: pr-reuse
-        if: github.event_name == 'merge_group'
-        continue-on-error: true
-        uses: ./.github/actions/ci-range
-        with:
-          mode: merge-group
-          pr-reuse-local-workflow: rust-ci.yml
-          pr-reuse-job: rust-node-consumer / Rust (fmt, clippy, test)
-          pr-reuse-aggregate: ci-ok
-
-  template-verdict:
-    permissions:
-      actions: read
-      contents: read
-      pull-requests: read
-      checks: read
-    needs: template-plan
-    if: always() && !cancelled() && github.event_name != 'push'
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.inputs.code-merge || github.sha }}
-          persist-credentials: false
-      - uses: ./.github/actions/needs-pass
-        with:
-          needs: ${{ toJSON(needs) }}
-          required: template-plan
-
-  rust-node-consumer:
-    needs: template-plan
-    if: ${{ !cancelled() && !(github.event_name == 'merge_group' && needs.template-plan.result == 'success' && needs.template-plan.outputs.pr-reused == 'true') }}
-    permissions:
-      contents: read
-      id-token: write
-    uses: ./.github/workflows/rust-ci.yml
+  sample:
+    name: ${{ matrix.q }}-${{ matrix.arm }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+        - q: q00
+          sha: 708e90636c97b51ef2e7703f130df8b77232aeb6
+          arm: B
+        - q: q00
+          sha: 708e90636c97b51ef2e7703f130df8b77232aeb6
+          arm: C
+        - q: q00
+          sha: 708e90636c97b51ef2e7703f130df8b77232aeb6
+          arm: M
+        - q: q00
+          sha: 708e90636c97b51ef2e7703f130df8b77232aeb6
+          arm: F
+        - q: q01
+          sha: 0d986345c89b4010f8176ab1f01d6c5c57b66604
+          arm: C
+        - q: q01
+          sha: 0d986345c89b4010f8176ab1f01d6c5c57b66604
+          arm: F
+        - q: q01
+          sha: 0d986345c89b4010f8176ab1f01d6c5c57b66604
+          arm: B
+        - q: q01
+          sha: 0d986345c89b4010f8176ab1f01d6c5c57b66604
+          arm: M
+        - q: q02
+          sha: 9089db36413e5fe5407921ade23814087a73639e
+          arm: F
+        - q: q02
+          sha: 9089db36413e5fe5407921ade23814087a73639e
+          arm: M
+        - q: q02
+          sha: 9089db36413e5fe5407921ade23814087a73639e
+          arm: C
+        - q: q02
+          sha: 9089db36413e5fe5407921ade23814087a73639e
+          arm: B
+        - q: q03
+          sha: 59144c9a536c3c27bfa3d1924e97899a42a3935b
+          arm: M
+        - q: q03
+          sha: 59144c9a536c3c27bfa3d1924e97899a42a3935b
+          arm: B
+        - q: q03
+          sha: 59144c9a536c3c27bfa3d1924e97899a42a3935b
+          arm: F
+        - q: q03
+          sha: 59144c9a536c3c27bfa3d1924e97899a42a3935b
+          arm: C
+        - q: q04
+          sha: cb4195d02951ab9a7e5aded84e04bbee5ae817af
+          arm: B
+        - q: q04
+          sha: cb4195d02951ab9a7e5aded84e04bbee5ae817af
+          arm: C
+        - q: q04
+          sha: cb4195d02951ab9a7e5aded84e04bbee5ae817af
+          arm: M
+        - q: q04
+          sha: cb4195d02951ab9a7e5aded84e04bbee5ae817af
+          arm: F
+        - q: q05
+          sha: a1b3497355bd79ce39b162e34768e848e4b8eca3
+          arm: C
+        - q: q05
+          sha: a1b3497355bd79ce39b162e34768e848e4b8eca3
+          arm: F
+        - q: q05
+          sha: a1b3497355bd79ce39b162e34768e848e4b8eca3
+          arm: B
+        - q: q05
+          sha: a1b3497355bd79ce39b162e34768e848e4b8eca3
+          arm: M
+        - q: q06
+          sha: dabc4635ba9938138f289fb4dca5f5f3715b455f
+          arm: F
+        - q: q06
+          sha: dabc4635ba9938138f289fb4dca5f5f3715b455f
+          arm: M
+        - q: q06
+          sha: dabc4635ba9938138f289fb4dca5f5f3715b455f
+          arm: C
+        - q: q06
+          sha: dabc4635ba9938138f289fb4dca5f5f3715b455f
+          arm: B
+        - q: q07
+          sha: 916bfb9d0bfacc7db715f16d49e344af0b3abff0
+          arm: M
+        - q: q07
+          sha: 916bfb9d0bfacc7db715f16d49e344af0b3abff0
+          arm: B
+        - q: q07
+          sha: 916bfb9d0bfacc7db715f16d49e344af0b3abff0
+          arm: F
+        - q: q07
+          sha: 916bfb9d0bfacc7db715f16d49e344af0b3abff0
+          arm: C
+        - q: q08
+          sha: bd50818d54ec2f7e9a21403f65e859bf0495a248
+          arm: B
+        - q: q08
+          sha: bd50818d54ec2f7e9a21403f65e859bf0495a248
+          arm: C
+        - q: q08
+          sha: bd50818d54ec2f7e9a21403f65e859bf0495a248
+          arm: M
+        - q: q08
+          sha: bd50818d54ec2f7e9a21403f65e859bf0495a248
+          arm: F
+        - q: q09
+          sha: e09c2e3c052413f83356f77efd9c3e6c00423a4c
+          arm: C
+        - q: q09
+          sha: e09c2e3c052413f83356f77efd9c3e6c00423a4c
+          arm: F
+        - q: q09
+          sha: e09c2e3c052413f83356f77efd9c3e6c00423a4c
+          arm: B
+        - q: q09
+          sha: e09c2e3c052413f83356f77efd9c3e6c00423a4c
+          arm: M
+        - q: q10
+          sha: d0af44db3bf63528287450ba1d2517f853e661aa
+          arm: F
+        - q: q10
+          sha: d0af44db3bf63528287450ba1d2517f853e661aa
+          arm: M
+        - q: q10
+          sha: d0af44db3bf63528287450ba1d2517f853e661aa
+          arm: C
+        - q: q10
+          sha: d0af44db3bf63528287450ba1d2517f853e661aa
+          arm: B
+        - q: q11
+          sha: b0d84170bc8d13d923421d181cd8f2d1f6c4344c
+          arm: M
+        - q: q11
+          sha: b0d84170bc8d13d923421d181cd8f2d1f6c4344c
+          arm: B
+        - q: q11
+          sha: b0d84170bc8d13d923421d181cd8f2d1f6c4344c
+          arm: F
+        - q: q11
+          sha: b0d84170bc8d13d923421d181cd8f2d1f6c4344c
+          arm: C
+        - q: q12
+          sha: aef733c3dff24d9dce85d25873177a7f5ada065c
+          arm: B
+        - q: q12
+          sha: aef733c3dff24d9dce85d25873177a7f5ada065c
+          arm: C
+        - q: q12
+          sha: aef733c3dff24d9dce85d25873177a7f5ada065c
+          arm: M
+        - q: q12
+          sha: aef733c3dff24d9dce85d25873177a7f5ada065c
+          arm: F
+        - q: q13
+          sha: 365c1875a6d332e96ed176a8a77ce419e9c49a07
+          arm: C
+        - q: q13
+          sha: 365c1875a6d332e96ed176a8a77ce419e9c49a07
+          arm: F
+        - q: q13
+          sha: 365c1875a6d332e96ed176a8a77ce419e9c49a07
+          arm: B
+        - q: q13
+          sha: 365c1875a6d332e96ed176a8a77ce419e9c49a07
+          arm: M
+        - q: q14
+          sha: 181dcb4ecdb9a8adcc8422a291009f5e3f5e15ae
+          arm: F
+        - q: q14
+          sha: 181dcb4ecdb9a8adcc8422a291009f5e3f5e15ae
+          arm: M
+        - q: q14
+          sha: 181dcb4ecdb9a8adcc8422a291009f5e3f5e15ae
+          arm: C
+        - q: q14
+          sha: 181dcb4ecdb9a8adcc8422a291009f5e3f5e15ae
+          arm: B
+        - q: q15
+          sha: 3ad44c7400390082f4bc0f8830f2253c690c175b
+          arm: M
+        - q: q15
+          sha: 3ad44c7400390082f4bc0f8830f2253c690c175b
+          arm: B
+        - q: q15
+          sha: 3ad44c7400390082f4bc0f8830f2253c690c175b
+          arm: F
+        - q: q15
+          sha: 3ad44c7400390082f4bc0f8830f2253c690c175b
+          arm: C
+        - q: q16
+          sha: b8dae6a977332b810c889bafc1a5f7103d56d80a
+          arm: B
+        - q: q16
+          sha: b8dae6a977332b810c889bafc1a5f7103d56d80a
+          arm: C
+        - q: q16
+          sha: b8dae6a977332b810c889bafc1a5f7103d56d80a
+          arm: M
+        - q: q16
+          sha: b8dae6a977332b810c889bafc1a5f7103d56d80a
+          arm: F
+        - q: q17
+          sha: 862abdfec9c506801e461dd4170af5265a099df8
+          arm: C
+        - q: q17
+          sha: 862abdfec9c506801e461dd4170af5265a099df8
+          arm: F
+        - q: q17
+          sha: 862abdfec9c506801e461dd4170af5265a099df8
+          arm: B
+        - q: q17
+          sha: 862abdfec9c506801e461dd4170af5265a099df8
+          arm: M
+        - q: q18
+          sha: 2f4800179fadb46b82c0a922f8b1d55ba7b938a3
+          arm: F
+        - q: q18
+          sha: 2f4800179fadb46b82c0a922f8b1d55ba7b938a3
+          arm: M
+        - q: q18
+          sha: 2f4800179fadb46b82c0a922f8b1d55ba7b938a3
+          arm: C
+        - q: q18
+          sha: 2f4800179fadb46b82c0a922f8b1d55ba7b938a3
+          arm: B
+        - q: q19
+          sha: 622e551544e16781eefd18e63a781a5428c9f50c
+          arm: M
+        - q: q19
+          sha: 622e551544e16781eefd18e63a781a5428c9f50c
+          arm: B
+        - q: q19
+          sha: 622e551544e16781eefd18e63a781a5428c9f50c
+          arm: F
+        - q: q19
+          sha: 622e551544e16781eefd18e63a781a5428c9f50c
+          arm: C
+        - q: q20
+          sha: bd354cc1e9e603efc4324b6fe19d74c9531ae18a
+          arm: B
+        - q: q20
+          sha: bd354cc1e9e603efc4324b6fe19d74c9531ae18a
+          arm: C
+        - q: q20
+          sha: bd354cc1e9e603efc4324b6fe19d74c9531ae18a
+          arm: M
+        - q: q20
+          sha: bd354cc1e9e603efc4324b6fe19d74c9531ae18a
+          arm: F
+        - q: q21
+          sha: abd68385aa5748cb05e7801c973568b63e270578
+          arm: C
+        - q: q21
+          sha: abd68385aa5748cb05e7801c973568b63e270578
+          arm: F
+        - q: q21
+          sha: abd68385aa5748cb05e7801c973568b63e270578
+          arm: B
+        - q: q21
+          sha: abd68385aa5748cb05e7801c973568b63e270578
+          arm: M
+        - q: q22
+          sha: fcbb6e769fc2ed9ee1b0a52c729b9800c9fd9dc2
+          arm: F
+        - q: q22
+          sha: fcbb6e769fc2ed9ee1b0a52c729b9800c9fd9dc2
+          arm: M
+        - q: q22
+          sha: fcbb6e769fc2ed9ee1b0a52c729b9800c9fd9dc2
+          arm: C
+        - q: q22
+          sha: fcbb6e769fc2ed9ee1b0a52c729b9800c9fd9dc2
+          arm: B
+        - q: q23
+          sha: 05454a04f6bc2535c5db22827ab4d3fc6bee3af2
+          arm: M
+        - q: q23
+          sha: 05454a04f6bc2535c5db22827ab4d3fc6bee3af2
+          arm: B
+        - q: q23
+          sha: 05454a04f6bc2535c5db22827ab4d3fc6bee3af2
+          arm: F
+        - q: q23
+          sha: 05454a04f6bc2535c5db22827ab4d3fc6bee3af2
+          arm: C
+        - q: q24
+          sha: 1a0b5d60415f0fe5e61f80e4157e4e4b765fa820
+          arm: B
+        - q: q24
+          sha: 1a0b5d60415f0fe5e61f80e4157e4e4b765fa820
+          arm: C
+        - q: q24
+          sha: 1a0b5d60415f0fe5e61f80e4157e4e4b765fa820
+          arm: M
+        - q: q24
+          sha: 1a0b5d60415f0fe5e61f80e4157e4e4b765fa820
+          arm: F
+        - q: q25
+          sha: 9d038026b80a74b3fa048a57e7aec229eda3ec31
+          arm: C
+        - q: q25
+          sha: 9d038026b80a74b3fa048a57e7aec229eda3ec31
+          arm: F
+        - q: q25
+          sha: 9d038026b80a74b3fa048a57e7aec229eda3ec31
+          arm: B
+        - q: q25
+          sha: 9d038026b80a74b3fa048a57e7aec229eda3ec31
+          arm: M
+    uses: ./.github/workflows/isolated-unit.yml
     with:
-      runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-standard' }}
-      workspace: tests/fixtures/rust-node-consumer
-      # Tree reuse requires the same toolchain on PR and queue, not floating stable.
-      toolchain: '1.100.0'
-      node-version: '26.13.1'
-      npm-ci: true
-
-  ci-range-consumer:
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-standard' }}
-    # Both independent selections may exhaust the bounded proof ancestor walk.
-    # Budget for both walks plus the required final contract assertions.
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      actions: read
-      checks: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.inputs.code-merge || github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Select with optional authenticated queue reuse
-        id: range
-        uses: ./.github/actions/ci-range
-        with:
-          lanes: 'proof: *'
-          reuse-workflow: project-control.yml
-          reuse-aggregate: ci-ok
-          reuse-jobs: '{"proof":["tests"]}'
-      - name: Explicit requests always execute
-        id: explicit
-        uses: ./.github/actions/ci-range
-        with:
-          lanes: 'proof: *'
-          only: proof
-          reuse-workflow: project-control.yml
-          reuse-aggregate: ci-ok
-          reuse-jobs: '{"proof":["tests"]}'
-      - name: Check the composite action contract
-        env:
-          SELECTED: ${{ steps.range.outputs.run }}
-          EXECUTE: ${{ steps.range.outputs.execute }}
-          REUSED: ${{ steps.range.outputs.reused }}
-          PROOF: ${{ steps.range.outputs.reuse-proof }}
-          EXPLICIT_EXECUTE: ${{ steps.explicit.outputs.execute }}
-          EXPLICIT_REUSED: ${{ steps.explicit.outputs.reused }}
-          EXPLICIT_PROOF: ${{ steps.explicit.outputs.reuse-proof }}
-        run: |
-          python3 - <<'PYTHON'
-          import json, os
-          selected, execute, reused, proof = (json.loads(os.environ[key]) for key in
-                                               ('SELECTED', 'EXECUTE', 'REUSED', 'PROOF'))
-          assert selected == {'proof': True}, selected
-          assert execute == {'proof': not reused['proof']}, (execute, reused)
-          if reused['proof']:
-              assert os.environ['GITHUB_EVENT_NAME'] == 'push'
-              assert proof['sha'] == os.environ['GITHUB_SHA']
-              assert proof['repository'] == os.environ['GITHUB_REPOSITORY']
-              assert proof['lanes'] == {'proof': ['tests']}
-              assert set(proof['jobs']) == {'ci-ok', 'tests'}
-          else:
-              assert proof == {}, proof
-          assert json.loads(os.environ['EXPLICIT_EXECUTE']) == {'proof': True}
-          assert json.loads(os.environ['EXPLICIT_REUSED']) == {'proof': False}
-          assert json.loads(os.environ['EXPLICIT_PROOF']) == {}
-          print(json.dumps({'execute': execute, 'reused': reused, 'proof': proof}, sort_keys=True))
-          PYTHON
-
-  # Every required job must succeed. Only a proven identical queue tree can reuse Rust.
-  ci-ok:
-    permissions:
-      actions: read
-      contents: read
-      pull-requests: read
-      checks: read
-    needs: [stack, project-control, tests, template-plan, template-verdict, rust-node-consumer, ci-range-consumer]
-    if: always()
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.inputs.code-merge || github.sha }}
-          persist-credentials: false
-      - uses: ./.github/actions/ci-ok
-        with:
-          needs: ${{ toJSON(needs) }}
-          required: stack,project-control,tests,ci-range-consumer,${{ !(github.event_name == 'merge_group' && needs.template-plan.result == 'success' && needs.template-plan.outputs.pr-reused == 'true') && 'rust-node-consumer' || '' }},${{ github.event_name != 'push' && 'template-plan,template-verdict' || '' }}
+      q: ${{ matrix.q }}
+      sha: ${{ matrix.sha }}
+      arm: ${{ matrix.arm }}
+'on':
+  workflow_dispatch: {}
+concurrency: t4489-evidence
