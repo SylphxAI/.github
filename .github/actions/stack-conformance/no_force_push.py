@@ -232,10 +232,24 @@ def workflow_scripts(text):
                 i += 1
             yield "".join(body), at + 1
             continue
-        if value.startswith("'") and value.endswith("'"):
-            value = value[1:-1].replace("''", "'")
-        elif value.startswith('"') and value.endswith('"'):
-            value = json.loads(value)
+        if value.startswith(("'", '"')):
+            # Decode exactly one quoted scalar, including YAML folding, doubled
+            # quotes and escaped newlines. Files may also be templated YAML.
+            import yaml
+            try:
+                source = lines[i][match.start(2):] + "".join(lines[i + 1:])
+                tokens = yaml.scan(source, Loader=yaml.BaseLoader)
+                next(tokens)  # StreamStartToken
+                scalar = next(tokens)
+                if not isinstance(scalar, yaml.ScalarToken):
+                    raise ValueError("expected quoted run script")
+                tail = source[scalar.end_mark.index:].partition("\n")[0]
+                if tail.strip() and not re.fullmatch(r"[ \t]+#.*", tail):
+                    raise ValueError("unexpected text after quoted run script")
+                value = scalar.value
+                i += scalar.end_mark.line
+            except yaml.YAMLError as exc:
+                raise ValueError("invalid quoted run script") from exc
         yield value, at
         i += 1
 

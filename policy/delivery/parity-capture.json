@@ -1,0 +1,93 @@
+{
+  "repository": "SylphxAI/luzzy",
+  "revision": "c15d1464152aef0c16cd5035e47ed56b8a739da8",
+  "filename": "parity-capture.yml",
+  "workflow": {
+    "name": "Public parity frames",
+    "permissions": {
+      "contents": "read"
+    },
+    "concurrency": {
+      "group": "parity-capture-${{ github.ref }}",
+      "cancel-in-progress": false
+    },
+    "jobs": {
+      "capture": {
+        "runs-on": "sylphx-linux-standard",
+        "timeout-minutes": 15,
+        "env": {
+          "CI": "true"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "with": {
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Install job-local Bun",
+            "run": "set -euo pipefail\nexport BUN_INSTALL=\"$(mktemp -d \"$RUNNER_TEMP/bun.XXXXXXXX\")\"\ncd \"$BUN_INSTALL\"\ncurl -fsSL --retry 3 https://registry.npmjs.org/@oven/bun-linux-x64/-/bun-linux-x64-1.4.4.tgz -o bun.tgz\ntest \"$(openssl dgst -sha512 -binary bun.tgz | openssl base64 -A)\" = 'CHbbkmHVM28T1GFq+6GL4Ao4ujwwYwj1CxFFwEFzLanPfNsId9AhbIP0Q4reWuWBkGimUkoQygrK7Rgjtj3vog=='\ntar xzf bun.tgz --strip-components=1 package/bin/bun\n\"$BUN_INSTALL/bin/bun\" --version\necho \"$BUN_INSTALL/bin\" >> \"$GITHUB_PATH\"\necho \"BUN_INSTALL=$BUN_INSTALL\" >> \"$GITHUB_ENV\"\n"
+          },
+          {
+            "name": "Set up job-local Node",
+            "uses": "actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38",
+            "with": {
+              "node-version": "24"
+            }
+          },
+          {
+            "name": "Check Node runtime",
+            "run": {
+              "source_step": 3,
+              "sha256": "3313497c6720969a3633cdb6a2175cfa22475fd513760c003dff40751c23c3c7"
+            }
+          },
+          {
+            "name": "Install locked dependencies",
+            "run": {
+              "source_step": 4,
+              "sha256": "ed6ae2ba19763eb56c4691c7113c556bc1dc78a2b5868187f418bcb53ecd3ffd"
+            }
+          },
+          {
+            "name": "Resolve browser without changing the runner",
+            "run": {
+              "source_step": 5,
+              "sha256": "5f2c52a3f024f1eac0d0f078741e2947fa030a883104ffbb42585998e8a6f488"
+            }
+          },
+          {
+            "name": "Capture public pages only",
+            "run": {
+              "source_step": 6,
+              "sha256": "c4b05848e7d97187cbb9abb9c36a0a8878a4def5718bd9406823b8e5a1c18733"
+            }
+          },
+          {
+            "name": "Evidence scope",
+            "if": "always()",
+            "run": {
+              "source_step": 7,
+              "sha256": "cdd049e926077e03cafb5ac27f45d747e49df09fe88a06bd06e9b5547315a329"
+            }
+          }
+        ],
+        "if": "github.ref_protected && github.ref == 'refs/heads/main'"
+      }
+    },
+    "on": {
+      "workflow_dispatch": null,
+      "push": {
+        "branches": [
+          "main"
+        ],
+        "paths": [
+          ".github/workflows/parity-capture.yml",
+          "playwright.capture.config.ts",
+          "e2e/capture/**"
+        ]
+      }
+    }
+  }
+}

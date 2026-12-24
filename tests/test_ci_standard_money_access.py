@@ -49,15 +49,80 @@ CATALOGUE = (SHARED + PRODUCTION.replace("production", "preview")
              + REFUSAL.split("jobs:\n")[1].replace("      EXPECT_REFUSAL: 'true'\n", ""))
 
 
-def findings(catalogue=CATALOGUE, refusal=REFUSAL, config=CONFIG):
+def findings(catalogue=CATALOGUE, refusal=REFUSAL, config=CONFIG, repository="SylphxAI/demo"):
     tree = {"sylphx.toml": config, ".github/workflows/ci.yml": VALID_CI}
     for key, text in (("money-catalogue", catalogue), ("money-access-refusal", refusal)):
         if text is not None:
             tree[f".github/workflows/{key}.yml"] = text
-    return CS.full_tree_findings(_MemTree(tree), set(tree), repository="SylphxAI/demo")
+    return CS.full_tree_findings(_MemTree(tree), set(tree), repository=repository)
 
 
 class MoneyAccessTests(unittest.TestCase):
+    def test_repomap_exact_scopes(self):
+        repo = "SylphxAI/repomap"
+        scopes = "billing:read,billing:write"
+        approval = scopes + ",billing:licence_keys.approve"
+
+        def matrix(text):
+            return (text.replace(approval, "${{ matrix.scopes }}")
+                    .replace("            other_environment:", f"            scopes: {scopes}\n            other_environment:"))
+
+        cat, refusal = matrix(CATALOGUE), matrix(REFUSAL)
+        self.assertEqual(findings(cat, refusal, repository=repo), [])
+        self.assertTrue(findings(cat, refusal))
+        self.assertTrue(findings(repository=repo))
+        for bad in (approval, "billing:read", scopes + ",billing:read", scopes + ",admin"):
+            self.assertTrue(findings(cat.replace(scopes, bad, 1), refusal, repository=repo))
+            self.assertTrue(findings(cat, refusal.replace(scopes, bad), repository=repo))
+
+    def test_pixzy_master_is_repo_bound(self):
+        repo = "SylphxAI/pixzy"
+        cat, refusal = (text.replace("main", "master")
+                        for text in (CATALOGUE, REFUSAL))
+        self.assertEqual(findings(cat, refusal, repository=repo), [])
+        self.assertTrue(findings(cat, refusal.replace("ubuntu-latest", "sylphx-linux-standard"), repository=repo))
+        self.assertTrue(findings(cat, refusal))
+        for bad in (refusal.replace("master", "main", 1), refusal.replace("master", "main"),
+                    refusal.replace("EXPECTED_REF: refs/heads/master", "EXPECTED_REF: refs/heads/main"),
+                    refusal.replace("uses: " + VERIFY, "run: python3 scripts/money-access-verify.py")):
+            self.assertTrue(findings(cat, bad, repository=repo))
+
+    def test_pixzy_wallet_jobs_match_refusal(self):
+        refusal = REFUSAL.replace("main", "master")
+        cat = CATALOGUE.split("  verify:")[0].replace("main", "master")
+        cat = (cat.replace("  workflow_dispatch:", "  workflow_dispatch:\n    inputs:\n"
+                           "      verify_only: {type: boolean, default: true}")
+               .replace("master'", "master' && inputs.verify_only != true"))
+        for stage, own, other in (("preview", "p", "q"), ("production", "q", "p")):
+            cat += f"""  verify-{stage}:
+    runs-on: sylphx-linux-standard
+    if: github.ref == 'refs/heads/master' && github.event_name == 'workflow_dispatch' && inputs.verify_only == true
+    env:
+      ACCESS_NAME: demo-money-catalogue-{stage}
+      EXPECTED_ENVIRONMENT: orgs/org_a/projects/prj_b/envs/env_{own}
+      OTHER_ENVIRONMENT: orgs/org_a/projects/prj_b/envs/env_{other}
+      EXPECTED_SCOPES: billing:read,billing:write,billing:licence_keys.approve
+      EXPECTED_REF: refs/heads/master
+      OTHER_REPOSITORY_DECLARATION: other-money-catalogue-preview
+    steps:
+      - run: python3 scripts/money-access-verify.py
+"""
+        repo = "SylphxAI/pixzy"
+        self.assertEqual(findings(cat, refusal, repository=repo), [])
+        for bad in (cat.replace("env_p", "env_z"), cat.replace("env_q", "env_z", 1),
+                    cat.replace(",billing:licence_keys.approve", ""), cat.split("  verify-production:")[0]):
+            self.assertTrue(findings(bad, refusal, repository=repo))
+
+    def test_verify_only_lane(self):
+        cat = (CATALOGUE.replace("  workflow_dispatch:", "  workflow_dispatch:\n    inputs:\n"
+                                 "      verify_only: {type: boolean, default: true}")
+               .replace(MAIN + "\n", MAIN + " && inputs.verify_only != true\n")
+               .replace(MAIN + " && github.event_name", MAIN + " && inputs.verify_only == true && github.event_name"))
+        self.assertEqual(findings(cat), [])
+        for bad in (cat.replace("verify_only:", "Verify_Only:"), cat.replace("boolean", "string"),
+                    cat.replace("!= true", "== true"), cat.replace("cancel-in-progress: false", "cancel-in-progress: true")):
+            self.assertTrue(findings(bad))
+
     def test_paired_and_independent_opt_in(self):
         self.assertEqual(findings(), [])
         catalogue_only = CONFIG.split("money_access_refusal")[0]

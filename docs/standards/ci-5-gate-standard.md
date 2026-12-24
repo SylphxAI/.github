@@ -95,6 +95,7 @@ Standard consumer repositories may only contain:
 - Universal: `ci.yml`, `red-main.yml`
 - Optional declared classes (set in `policy/ci-5-gate-standard.json` or `sylphx.toml` `[ci] classes = [...]`):
   - `release`: `release.yml`
+  - `post_merge_verify`: `verify.yml` and `parity_capture`: `parity-capture.yml` (reviewed Luzzy and Tryit Verify profiles; parity only for Luzzy)
   - `pages`: `pages-publish.yml`
   - `npm`: `publish-npm.yml`
   - `keel_consumer`: `keel-pin-check.yml`, `keel-repin.yml`
@@ -116,9 +117,11 @@ Standard consumer repositories may only contain:
   - Exact filename `money-catalogue.yml` (no wildcards or duplicates)
   - Allowed triggers: `push` (strictly `branches: [main]` or `[master]`, no bare/wildcard push), `pull_request` (only when every OIDC job explicitly guards `github.event_name != 'pull_request'`), and `workflow_dispatch`
   - Explicit top-level `permissions` strictly subset of `{contents: read, id-token: write}` (or read/none); zero top-level `env`/`defaults`, strict YAML 1.2 loader (unquoted lowercase `true`/`false` only, incl. explicit `!!bool` tags; no anchors/aliases/merge keys/duplicate keys), no reusable `uses:`/`secrets:` jobs, zero job/step `continue-on-error` (strictly `false`), zero retired `-merge` aliases, and required top-level `concurrency` (plus any job-level `concurrency`) with static literal `group` (`^[A-Za-z0-9._:/-]+$`) and `cancel-in-progress: false`
+  - If declared, `verify_only` must be a boolean defaulting to true. Guard applies with `inputs.verify_only != true` and paired verification with dispatch and `inputs.verify_only == true`.
   - Every OIDC job (`id-token: write`) uses pure allowlists: job keys limited to `{name,if,needs,permissions,runs-on,timeout-minutes,concurrency,env,steps}`; `job.env` limited to policy `allowed_job_env_keys` (`ACCESS_NAME` validated on every OIDC job that sets it); step keys limited to `{name,id,uses,with,run,timeout-minutes,continue-on-error}` (no `step.env`/`step.if`/`working-directory`/`shell`); `step.uses` limited to 40-hex SHA-pinned `allowed_oidc_actions` with per-action `with:` allowlists (`actions/checkout` requires explicit `with.persist-credentials: false`); `step.run` limited strictly to `apply_script_pattern` or `verify_script_pattern` (never mixed in one job); `if:` guarded at top-level `&&` (no top-level `||`, no mixed `${{ ... }}`, never literal `false`) with `github.ref == 'refs/heads/main'|'master'`; cross-declaring `money-catalogue.yml` in other publish allowlists is forbidden.
-  - A full 40-hex SHA pin on SylphxAI/.github/.github/actions/money-catalogue-apply or money-access-verify can replace the respective script. Offline test-only calls require read-only jobs and never count as apply. The shared verify matrix requires dispatch and main guards and must match both apply declarations.
-- Opt in separately with [ci] money_access_refusal_workflows = ["money-access-refusal.yml"]. Only workflow_dispatch, a main-guarded verify job, EXPECT_REFUSAL: 'true', optional pinned checkout without persisted credentials and the pinned shared verify action are allowed. The preview and production rows must reverse two distinct environments in one project. When both workflows are declared, their prefixes, environments and other-repository declaration must match.
+  - A full 40-hex SHA pin on SylphxAI/.github/.github/actions/money-catalogue-apply or money-access-verify can replace the respective script. Offline test-only calls require read-only jobs and never count as apply. The shared verify matrix requires dispatch and protected-ref guards and must match both apply declarations.
+- Opt in separately with [ci] money_access_refusal_workflows = ["money-access-refusal.yml"]. Only workflow_dispatch, a protected-ref-guarded verify job, EXPECT_REFUSAL: 'true', optional pinned checkout without persisted credentials and the pinned shared verify action are allowed. The preview and production rows must reverse two distinct environments in one project. When both workflows are declared, their prefixes, environments and other-repository declaration must match.
+  - The trusted repository identity selects exact `EXPECTED_REF` and `EXPECTED_SCOPES` for both matrices (same value in both rows): `refs/heads/main` and `billing:read,billing:write,billing:licence_keys.approve` except `SylphxAI/repomap` requires only `billing:read,billing:write` and `SylphxAI/pixzy` requires `refs/heads/master`. Pixzy can retain the catalogue’s `verify-preview` and `verify-production` wallet checks with reciprocal literal bindings and `sylphx-linux-standard`. Its refusal workflow requires `sylphx-linux-control` or `ubuntu-latest` and the pinned shared action, not local code.
 - Distinct remote `cargo check` caller workflows (declared explicitly in `sylphx.toml` `[ci] rust_check_workflows = ["sylphx-check.yml"]` per `docs/rust-check.md`, dispatched by `sylphx build check`):
   - Exact filename `sylphx-check.yml` (no wildcards, duplicates, or cross-declaration in other allowlists)
   - Strict YAML 1.2 loader; top-level keys limited to `{name,run-name,on,permissions,jobs}`; `run-name` static or `sylphx-check ${{ inputs.request }}`; `permissions` strictly `{contents: read}`; trigger strictly `workflow_dispatch` with allowlisted `string|boolean` inputs `{ref,packages,tests,workspace,request}`
@@ -259,6 +262,30 @@ and core 59dffad: move contents read to jobs, expand anchors, use main guards,
 remove Desk PR execution and select the main Cargo lane and github.sha. Replace
 the canary alert step and optional demo input/argument with summary-only probes. Keep Desk CI's name stable for hosting.
 
+### Pixzy verification identities (T-178)
+
+`SylphxAI/pixzy` only: append `extended_verification` to
+`[ci].classes` alongside the three delivery classes. This exact operational
+profile supplements, never replaces, the shared gates. Do not grant the shared
+caller OIDC. Keep the release and store recipes unchanged: the branch-update
+scanner decodes YAML-quoted multiline commands before shell analysis.
+
+To reproduce the reviewed profile start with
+`verify-extended.yml` at `9d2ed35db780eaed93930f2cdc89baa74687b8a7`.
+Set workflow `permissions: {}`, add `permissions: {contents: read}`
+to jobs lacking permissions, preserve all explicit job permissions, and set
+`persist-credentials: false` on every checkout. Preserve scalar spellings,
+including empty triggers, step order and run bodies. Then:
+
+* `vault.yml` remains denied. Separate credential-free PR verification from
+  trusted private registry verification without dropping proof obligations.
+* `verify-extended.yml`: no other changes. Keep master push, schedules and
+  dispatch, benchmark SHA check, all three planned lanes and final verdict.
+  Only the planner needs actions/checks read. No OIDC, publication or PR trigger.
+
+Verify with `profile_digest` against `operational_profiles` as above. Changes
+require central review, not an additional filename exemption.
+
 ### Enforced delivery callers (T-177, T-178, T-179)
 
 Keep `standard = "5-gate"`, the canonical `ci.yml` and all proof declarations. Add
@@ -288,9 +315,59 @@ external repository or registry settings.
 | Adoption reference | Classes | Contract |
 | --- | --- | --- |
 | bgca#132 | `customer_delivery` | `deploy-customer.yml`: main push to UAT or dispatch UAT, production or both. Build once at event SHA, attest and verify the same archive and checksum before each host, sequential production and TLS smoke. No host rebuild or arbitrary SHA. At the recorded revision `deploy.yml` is duplicate CI, not a deployment; keep platform packaging separate and fold its checks into the shared gates. |
-| tryit#1036 | `mobile_ci`, `session_capture` | Signed mobile and TestFlight lanes, read-only Cargo broker, `first-session-captures.yml` with run-specific output. |
+| tryit#1036 | `mobile_ci`, `session_capture`, `post_merge_verify` | Protected main Verify, signed Android and TestFlight after read-only native iOS checks, read-only Cargo broker, `first-session-captures.yml` with run-specific output. |
 | pixzy#556 | `release`, `browser_store`, `desktop_release` | Protected v-tag extension build and provenance; store-publish and bootstrap-amo consume verified ZIPs. Staged submission binds current SHA and content digest; promotion uses existing revision. Preserve cws-status, canary and vault-release. |
+| luzzy#1013 | `post_merge_verify`, `parity_capture` | Render `verify` and `parity-capture` separately from `c15d1464152aef0c16cd5035e47ed56b8a739da8`. Keep `production_smoke`. |
 | luzzy#1013 | `production_smoke` | Main push paths, schedule or dispatch, production-smoke receipt even on failure. |
 | anymd#1259 | `scorecard` | Public main Scorecard OIDC attestation and SARIF upload only. |
 | repomap#219 | `publisher_setup`, `release` | Public main `ensure-trusted-publishers.yml` manual bootstrap in separate environment. Crates publication requires enablement, package checks and crates-io OIDC. Pinned release kit; publish only same-run wheels in pypi. |
 | sylphx-vcs (T-205) | `release` | `vcs-release`: protected v-tag pushes build binaries; protected main dispatch also supports verifier qualification and competitor arena. Pinned Craton input, same-run artifacts only. Private protected main `shadow-oci` requires current full lowercase `expected_sha`, `release_authorized` and attempt 1. Permissionless validation fails before Craton on rejected requests; a permissionless final check rejects skipped publication and partial reruns. Both binary jobs must succeed; the publisher consumes the musl job’s archive SHA, immutable artifact ID and ZIP digest, qualifies on loopback and signs the registry readback. Adopt together with the matching same-run `scripts/shadow-oci.sh` and v2 predicate; never install the rendered caller over the prior-run script alone. |
+
+#### Consumer migration checks
+
+- **Luzzy:** Render both files before opting in. The original callers are not
+  approved. Each job requires protected main. Verify retains push, dispatch,
+  nightly, lane selection, the `verified` verdict and red-main identity, not a
+  second `ci-ok`. Only Rust and e2e get job-wide OIDC for `rust-sccache`;
+  restrict external trust to BuildCache, not publishing. Parity is read-only
+  and checks 64 public receipts. Provide Linux x64 runners with browser
+  libraries preinstalled. Bun and protoc downloads are digest checked; no
+  host package installation. Private fixture env commitments use `source_step`
+  -1 for job scope, otherwise the original zero-based step. Separately change
+  `start-scratch-postgres.sh:43` to export a non-owner runtime role without
+  superuser or BYPASSRLS after admin setup and migrations.
+- **anymd #1259:** No `release.yml` approval at
+  `9d943db5ada501eba0b5e19a11623e0b9ecb2293`. The initial reusable publisher
+  can dispatch off main with write and OIDC authority. Guard every job on
+  protected public main, use `github.event.repository.visibility` rather than
+  `github.repository_visibility`, and restrict signing and Winget submission
+  credentials to protected environments. The trust job downloads existing
+  release assets by version and then attests them. Do not certify those bytes
+  as this run's build: consume same-run outputs or verify producer, protected
+  tag, source SHA and asset digests against independently authenticated build
+  evidence before signing or redistribution. Review the resulting caller and
+  local artifact actions centrally; do not substitute another kit caller's
+  digest. Fold extra CI jobs into the shared gates and migrate remaining
+  nonstandard workflow files separately.
+
+#### Tryit #1036 migration
+
+At `2b819e16a04506a4862b84135e1ab1ec063d5b6f` retain both mobile files
+as-is. Android uses Ubuntu 24.04 for public runs. The macOS `native-ci`
+job tests the core and checks the iOS target without signing rights; `ios`
+requires it before entering `mobile-release`.
+
+Add `post_merge_verify` to `[ci].classes` and render `profile=tryit-verify`
+using the command above. Prefer literal YAML blocks (`|`) for multiline
+commands: keep generated shell readable. Neither
+change alone admits Verify. The recipe expands
+aliases, removes workflow-wide Turbo cache credentials, disables checkout credential persistence, moves permissions to jobs
+and requires protected main, including dispatch. Only same-run store and
+read-only Cargo broker jobs retain OIDC. Keep the audit schedule, lane plan,
+database and served-build checks. `verified` remains asynchronous, not a
+substitute for `ci-ok` or proof evidence.
+
+Update `scripts/ci-contract-helpers.ts` to model `github.ref_protected` and
+`github.ref`. In `scripts/ci-contract.test.ts` assert the guarded `always()`
+for `verified` (leave `ci-ok` unchanged), test rejection off protected main,
+and check parsed run bodies rather than YAML quoting for browser commands.

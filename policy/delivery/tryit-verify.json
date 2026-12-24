@@ -1,0 +1,253 @@
+{
+  "repository": "SylphxAI/tryit",
+  "revision": "2b819e16a04506a4862b84135e1ab1ec063d5b6f",
+  "filename": "verify.yml",
+  "workflow": {
+    "name": "Verify",
+    "concurrency": {
+      "group": "verify-${{ github.event_name }}-${{ github.ref }}",
+      "cancel-in-progress": false
+    },
+    "permissions": {},
+    "jobs": {
+      "audit": {
+        "if": "github.ref_protected && github.ref == 'refs/heads/main' && (github.event_name != 'push')",
+        "permissions": {"contents": "read"},
+        "name": "Dependency vulnerability audit",
+        "runs-on": "${{ github.event.repository.visibility == 'public' && 'ubuntu-24.04' || 'sylphx-linux-standard' }}",
+        "timeout-minutes": 10,
+        "steps": [
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": false}},
+          {"uses": "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6", "with": {"bun-version": "1.4.4"}},
+          {"name": "Dependency vulnerability audit (shipped dependencies)", "run": {"source_step": 2, "sha256": "59b8546affe92a71761a5153ef55c5e8979336f18b797b3a3464257ff596cb50"}}
+        ]
+      },
+      "plan": {
+        "name": "Plan",
+        "runs-on": "${{ github.event.repository.visibility == 'public' && 'ubuntu-24.04' || 'sylphx-linux-control' }}",
+        "timeout-minutes": 10,
+        "outputs": {"base": "${{ steps.range.outputs.base }}", "run": "${{ steps.range.outputs.run }}"},
+        "steps": [
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"fetch-depth": 0, "persist-credentials": false}},
+          {"name": "Axiom 9 source ratchet", "env": {"BASE_SHA": "${{ github.event.before }}"}, "shell": "bash", "run": {"source_step": 1, "sha256": "6fb8e754782db6595fe4e52adeee7c8edfbae60188775b8dfbed7774ef7e89e7"}},
+          {"name": "Enforce mobile Rust file limit", "run": {"source_step": 2, "sha256": "b04755be9d5bc0d0f1ed412df1f15dabf4458bb359d28a73c8401820571590b0"}},
+          {"id": "range", "uses": "SylphxAI/.github/.github/actions/ci-range@main", "with": {"only": "${{ inputs.lanes }}", "global-patterns": "", "lanes": "build: apps/puzzled/src/* apps/puzzled/tests/* apps/puzzled/e2e-tests/* apps/puzzled/scripts/* apps/puzzled/public/* apps/puzzled/*.ts apps/puzzled/*.json apps/puzzled/*.mts apps/puzzled/*.mjs apps/puzzled/*.cjs apps/puzzled/*.css apps/puzzled/bunfig.toml apps/puzzled/Dockerfile proto/* brand/* config/commercial/* package.json bun.lock bunfig.toml turbo.json biome.json buf.yaml buf.gen.yaml scripts/* .github/workflows/verify.yml\nrust: apps/mobile/keel-registry-env crates/* proto/* Cargo.toml Cargo.lock rust-toolchain* .cargo/* apps/puzzled/atlas/* apps/puzzled/atlas.hcl scripts/check-dockerfile-puzzled-core.sh scripts/check-migration-order* .github/workflows/verify.yml\n"}}
+        ],
+        "permissions": {"contents": "read", "actions": "read", "checks": "read", "pull-requests": "read"},
+        "if": "github.ref_protected && github.ref == 'refs/heads/main'"
+      },
+      "build": {
+        "permissions": {"contents": "read", "actions": "read", "checks": "read", "id-token": "write"},
+        "name": "Build (SolidStart / Nitro)",
+        "runs-on": "${{ github.event.repository.visibility == 'public' && 'ubuntu-24.04' || 'sylphx-linux-standard' }}",
+        "timeout-minutes": 30,
+        "needs": "plan",
+        "if": "github.ref_protected && github.ref == 'refs/heads/main' && (needs.plan.result == 'success' && fromJSON(needs.plan.outputs.run || '{}').build)",
+        "steps": [
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": false}},
+          {"uses": "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6", "with": {"bun-version": "1.4.4"}},
+          {"uses": "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1", "with": {"node-version": "22"}},
+          {"name": "Cache bun modules", "uses": "SylphxAI/.github/.github/actions/cache-toolchain@main", "with": {"toolchain": "bun"}},
+          {"name": "bun install", "run": {"source_step": 4, "sha256": "f4ae9c43859ad5594450f82383e78b20cb44703fff1ad70b4b339dad349fed88"}},
+          {"name": "Build web (SolidStart Nitro)", "run": {"source_step": 5, "sha256": "dbe8a9e2c64d84bd2d8ce1e2a7a2c9f7065a368739b34bd88dd7bb4e233b7e94"}, "working-directory": "apps/puzzled", "env": {"SKIP_ENV_VALIDATION": "true", "NODE_ENV": "production", "SYLPHX_PUBLIC_URL": "https://tryit.fun"}},
+          {"name": "Reject the retired brand prefix in every built browser JS asset", "working-directory": "apps/puzzled", "shell": "bash", "run": {"source_step": 6, "sha256": "2c6c1e709ddd70446fc19340b8858fddbf5a6b391f41fbbb059204657064653b"}},
+          {"name": "Verify the served web build exposes no internal vendor or legacy names", "working-directory": "apps/puzzled", "run": {"source_step": 7, "sha256": "f4fc1d0ff8490ff2d468c2252defbec2d35ff3d77147dccab396bf32e38c9dd5"}},
+          {"name": "Pack the web build", "run": {"source_step": 8, "sha256": "4d2962dd0bbd02cb36a97b1871257f37d9510e7102b1b149de510a0d075fb5c4"}},
+          {"name": "Checksum the web build", "run": {"source_step": 9, "sha256": "e813fd59850b4372343cb16eb3eed18fb0eb5140aeeb673c69d58011b1d9c75d"}},
+          {"name": "Stage the web build handoff", "run": {"source_step": 10, "sha256": "6861dc673cffb7f0b6c23463014673fd315a686fd02b54af266d8d24209f987d"}},
+          {"name": "run-store put web-build", "uses": "SylphxAI/.github/.github/actions/run-store@main", "with": {"mode": "put", "name": "web-build", "path": "web-build-handoff"}},
+          {"name": "GET / document returns HTML while Connect hangs", "run": {"source_step": 12, "sha256": "7ccb2f50b6dbc923728f879bebcd60e86a91f9b175aaa8ee3d7d59362279399a"}, "working-directory": "apps/puzzled", "env": {"SKIP_ENV_VALIDATION": "true", "NODE_ENV": "production"}}
+        ]
+      },
+      "rust-api": {
+        "permissions": {"contents": "read", "actions": "read", "checks": "read", "pull-requests": "read", "id-token": "write"},
+        "name": "Rust API (full, database-backed)",
+        "needs": "plan",
+        "if": "github.ref_protected && github.ref == 'refs/heads/main' && (github.event_name != 'push' && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.run || '{}').rust)",
+        "runs-on": "${{ github.event.repository.visibility == 'public' && 'ubuntu-24.04' || 'sylphx-linux-standard' }}",
+        "timeout-minutes": 45,
+        "env": {"PUZZLED_REQUIRE_DB_TESTS": "1"},
+        "steps": [
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": false}},
+          {"name": "Start scratch Postgres", "run": {"source_step": 1, "sha256": "aa1f0912fc35c555db95e7869863650f270bd6fa7c89e42c02192980787438a7"}},
+          {"name": "Install Rust toolchain", "uses": "dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec", "with": {"components": "clippy, rustfmt"}},
+          {"name": "Put cargo on PATH", "run": {"source_step": 3, "sha256": "fd7ae46471bb02851c02c75431730021e43697b638f3aa6626f7213a3d503a98"}},
+          {"name": "Cache Cargo registry", "uses": "SylphxAI/.github/.github/actions/cache-toolchain@main", "with": {"toolchain": "cargo"}},
+          {"uses": "SylphxAI/.github/.github/actions/rust-sccache@main"},
+          {"name": "Install protoc", "run": {"source_step": 6, "sha256": "147be3d0c49ee01e83f4181b4dda71475542111f30b4c37e9b0112635eb03beb"}},
+          {"name": "cargo fmt", "run": {"source_step": 7, "sha256": "379af952c6d3ec46ac232139e88502b62b59ef30c5202f6e51736cbbb8fc578a"}},
+          {"name": "Authenticate private Cargo index", "id": "keel-registry", "uses": "SylphxAI/.github/.github/actions/broker-write-token@main", "with": {"access-org": "org_fs01afbdccgn8xdk1ghj5y47w0vtph", "trust-policy": "orgs/org_fs01afbdccgn8xdk1ghj5y47w0vtph/trust_policies/cargo-index-tryit-read", "ci-name": "cargo-index-tryit-verify-main", "repository": "SylphxAI/cargo-index", "read-only": "true", "permissions": "{\"contents\":\"read\"}"}},
+          {"name": "cargo clippy", "env": {"TRYIT_KEEL_INDEX_TOKEN": "${{ steps.keel-registry.outputs.token }}"}, "run": {"source_step": 9, "sha256": "f3eada0a54f85a684960fee9d8996e458e588bd97eadf14fd3211b576229b6c1"}},
+          {"name": "cargo test", "env": {"TRYIT_KEEL_INDEX_TOKEN": "${{ steps.keel-registry.outputs.token }}"}, "run": {"source_step": 10, "sha256": "f7236844ced05f06cf09a99db1dd0559e5c155f11055b94d850717a1e70d43c9"}}
+        ]
+      },
+      "rust-release": {
+        "permissions": {"contents": "read", "id-token": "write"},
+        "name": "Rust API (locked release build)",
+        "needs": "plan",
+        "if": "github.ref_protected && github.ref == 'refs/heads/main' && (needs.plan.result == 'success' && fromJSON(needs.plan.outputs.run || '{}').rust)",
+        "runs-on": "${{ github.event.repository.visibility == 'public' && 'ubuntu-24.04' || 'sylphx-linux-standard' }}",
+        "timeout-minutes": 35,
+        "steps": [
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": false}},
+          {"name": "Install Rust toolchain", "uses": "dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec", "with": {"components": "clippy, rustfmt"}},
+          {"name": "Put cargo on PATH", "run": {"source_step": 2, "sha256": "fd7ae46471bb02851c02c75431730021e43697b638f3aa6626f7213a3d503a98"}},
+          {"name": "Cache Cargo registry", "uses": "SylphxAI/.github/.github/actions/cache-toolchain@main", "with": {"toolchain": "cargo"}},
+          {"uses": "SylphxAI/.github/.github/actions/rust-sccache@main"},
+          {"name": "Install protoc", "run": {"source_step": 5, "sha256": "147be3d0c49ee01e83f4181b4dda71475542111f30b4c37e9b0112635eb03beb"}},
+          {"name": "Dockerfile copies puzzled-core", "run": {"source_step": 6, "sha256": "9cd65977f9a0b8a68f51264c69e52c96c489734ffa9811a0073496664f9fa3b3"}},
+          {"name": "Authenticate private Cargo index", "id": "keel-registry", "uses": "SylphxAI/.github/.github/actions/broker-write-token@main", "with": {"access-org": "org_fs01afbdccgn8xdk1ghj5y47w0vtph", "trust-policy": "orgs/org_fs01afbdccgn8xdk1ghj5y47w0vtph/trust_policies/cargo-index-tryit-read", "ci-name": "cargo-index-tryit-verify-main", "repository": "SylphxAI/cargo-index", "read-only": "true", "permissions": "{\"contents\":\"read\"}"}},
+          {"name": "Build Rust api binary (locked release)", "env": {"TRYIT_KEEL_INDEX_TOKEN": "${{ steps.keel-registry.outputs.token }}"}, "run": {"source_step": 8, "sha256": "214931c93da481c0278fd99abe3293b69a3e18db7180ea71383728b6d02ce693"}}
+        ]
+      },
+      "seo-contract": {
+        "permissions": {"contents": "read", "actions": "read", "checks": "read", "id-token": "write"},
+        "name": "SEO Contract",
+        "runs-on": "${{ github.event.repository.visibility == 'public' && 'ubuntu-24.04' || 'sylphx-linux-standard' }}",
+        "timeout-minutes": 30,
+        "needs": ["plan", "build"],
+        "if": "github.ref_protected && github.ref == 'refs/heads/main' && (always() && !cancelled() && needs.plan.result == 'success' && needs.build.result == 'success' && fromJSON(needs.plan.outputs.run || '{}').build)",
+        "steps": [
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": false}},
+          {"uses": "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6", "with": {"bun-version": "1.4.4"}},
+          {"uses": "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1", "with": {"node-version": "22"}},
+          {"name": "Cache bun modules", "uses": "SylphxAI/.github/.github/actions/cache-toolchain@main", "with": {"toolchain": "bun"}},
+          {"name": "bun install", "run": {"source_step": 4, "sha256": "f4ae9c43859ad5594450f82383e78b20cb44703fff1ad70b4b339dad349fed88"}},
+          {"name": "run-store get web-build", "uses": "SylphxAI/.github/.github/actions/run-store@main", "with": {"mode": "get", "name": "web-build", "path": "."}},
+          {"name": "Verify the web build checksum", "run": {"source_step": 6, "sha256": "0a7104be21b16f2640a531a211727f91409877aecc49cf3a7d43386bf025d059"}},
+          {"name": "Unpack the web build", "run": {"source_step": 7, "sha256": "8249b20e75a44ef8f3933fe77043433b1426a2b9bce28df33cdfead9d9c36348"}},
+          {"name": "Serve the build on :3014", "working-directory": "apps/puzzled", "env": {"SKIP_ENV_VALIDATION": "true", "NODE_ENV": "production", "SYLPHX_PUBLIC_URL": "https://tryit.fun"}, "run": {"source_step": 8, "sha256": "3b73ff3db9e27c1bb50fcce2127f4521fd6b881bffcba3aa172a02109004a9f8"}},
+          {"name": "SEO contract harness (bun run verify:seo)", "working-directory": "apps/puzzled", "run": {"source_step": 9, "sha256": "ed95d00c69e4173c5520b50ca87a9d52e2c8f38a51607baf1a823842b600adea"}},
+          {"name": "Locale harness (bun run verify:locale)", "working-directory": "apps/puzzled", "run": {"source_step": 10, "sha256": "9820c6b6bb77fe77f041c8aeb7c218ab9972d1d04c358243b29652c60e6f86d5"}},
+          {"name": "Show the server log", "if": "failure()", "run": {"source_step": 11, "sha256": "1283eced41ffef24ba305df8c70b9317685078272ff679cf73549134ee864f27"}},
+          {"name": "Stop the served build", "if": "always()", "run": {"source_step": 12, "sha256": "fb39eac8d40ddc22e04d6c0221c723ed1a309f367de12515eeff81879ac07b2f"}}
+        ]
+      },
+      "a11y": {
+        "permissions": {"contents": "read", "actions": "read", "checks": "read", "id-token": "write"},
+        "name": "Accessibility (WCAG 2.2 AA)",
+        "if": "github.ref_protected && github.ref == 'refs/heads/main' && (always() && !cancelled() && needs.plan.result == 'success' && needs.build.result == 'success' && fromJSON(needs.plan.outputs.run || '{}').build)",
+        "runs-on": "${{ github.event.repository.visibility == 'public' && 'ubuntu-24.04' || 'sylphx-linux-standard' }}",
+        "timeout-minutes": 40,
+        "needs": ["plan", "build"],
+        "steps": [
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": false}},
+          {"name": "Pin the Playwright browser cache", "run": {"source_step": 1, "sha256": "23b4b0e51e944ce83d26bbea9230dbd7d75b48b5a863fe14ee5d34a7bd685bff"}},
+          {"uses": "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6", "with": {"bun-version": "1.4.4"}},
+          {"uses": "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1", "with": {"node-version": "22"}},
+          {"name": "Cache bun modules", "uses": "SylphxAI/.github/.github/actions/cache-toolchain@main", "with": {"toolchain": "bun"}},
+          {"name": "bun install", "run": {"source_step": 5, "sha256": "f4ae9c43859ad5594450f82383e78b20cb44703fff1ad70b4b339dad349fed88"}},
+          {"name": "Install Playwright Chromium", "working-directory": "apps/puzzled", "env": {"PLAYWRIGHT_INSTALL_BROWSERS": "chromium"}, "run": {"source_step": 6, "sha256": "bb98ae83d26dab6743f99beab5e41aae51c4a67fb89156bae793e2b26232ddef"}},
+          {"name": "run-store get web-build", "uses": "SylphxAI/.github/.github/actions/run-store@main", "with": {"mode": "get", "name": "web-build", "path": "."}},
+          {"name": "Verify the web build checksum", "run": {"source_step": 8, "sha256": "0a7104be21b16f2640a531a211727f91409877aecc49cf3a7d43386bf025d059"}},
+          {"name": "Unpack the web build", "run": {"source_step": 9, "sha256": "8249b20e75a44ef8f3933fe77043433b1426a2b9bce28df33cdfead9d9c36348"}},
+          {"name": "Serve the build on :3015", "working-directory": "apps/puzzled", "env": {"SKIP_ENV_VALIDATION": "true", "NODE_ENV": "production", "SYLPHX_PUBLIC_URL": "https://tryit.fun"}, "run": {"source_step": 10, "sha256": "948dc3fb066d22c1018bea1d979827937146fbe6d209caa645bde90d971675d7"}},
+          {"name": "WCAG 2.2 A/AA suite (bun run test:a11y)", "working-directory": "apps/puzzled", "env": {"BASE_URL": "http://localhost:3015"}, "run": {"source_step": 11, "sha256": "a1aa5562753729d637f36f256d5462e7245f3861e7f50744a41250a28024ccb1"}},
+          {"name": "Authoritative finish, result and featured pass regressions", "working-directory": "apps/puzzled", "env": {"BASE_URL": "http://localhost:3015"}, "run": {"source_step": 12, "sha256": "9d2b87f22580f1e7a48779b067c3a5154167f6062d99f34275bfd49da69ed7dc"}},
+          {"name": "Discovery structured data, catalog, redirects and statutory disclosures", "working-directory": "apps/puzzled", "env": {"BASE_URL": "http://localhost:3015"}, "run": {"source_step": 13, "sha256": "d88cb6fd2700e89dd34d8044489a901566508feef615a3bc69037268f43adfba"}},
+          {"name": "Stage the Playwright report", "id": "playwright-report", "if": "always() && hashFiles('apps/puzzled/playwright-report/**', 'apps/puzzled/test-results/**') != ''", "run": {"source_step": 14, "sha256": "c67b7328c36a875616c1f4adffccc792dbb983b90671bf417effa76986d013ac"}},
+          {"name": "Store the Playwright report", "if": "always() && steps.playwright-report.outputs.path != ''", "uses": "SylphxAI/.github/.github/actions/run-store@main", "with": {"mode": "put", "name": "a11y-playwright-report", "path": "${{ steps.playwright-report.outputs.path }}", "retention-days": 1}},
+          {"name": "Stop the served build", "if": "always()", "run": {"source_step": 16, "sha256": "fb39eac8d40ddc22e04d6c0221c723ed1a309f367de12515eeff81879ac07b2f"}}
+        ]
+      },
+      "lighthouse": {
+        "permissions": {"contents": "read", "actions": "read", "checks": "read", "id-token": "write"},
+        "name": "Lighthouse Budgets",
+        "if": "github.ref_protected && github.ref == 'refs/heads/main' && (github.event_name != 'push' && always() && !cancelled() && needs.plan.result == 'success' && needs.build.result == 'success' && fromJSON(needs.plan.outputs.run || '{}').build)",
+        "runs-on": "${{ github.event.repository.visibility == 'public' && 'ubuntu-24.04' || 'sylphx-linux-standard' }}",
+        "timeout-minutes": 30,
+        "needs": ["plan", "build"],
+        "steps": [
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": false}},
+          {"name": "Pin the Playwright browser cache", "run": {"source_step": 1, "sha256": "100a492914d0235fbf48339cd4692702f122ac76a7c9bb8ac6b3e6fd43df02cf"}},
+          {"uses": "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6", "with": {"bun-version": "1.4.4"}},
+          {"uses": "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1", "with": {"node-version": "22"}},
+          {"name": "Cache bun modules", "uses": "SylphxAI/.github/.github/actions/cache-toolchain@main", "with": {"toolchain": "bun"}},
+          {"name": "bun install", "run": {"source_step": 5, "sha256": "f4ae9c43859ad5594450f82383e78b20cb44703fff1ad70b4b339dad349fed88"}},
+          {"name": "Install Chromium for Lighthouse", "working-directory": "apps/puzzled", "env": {"PLAYWRIGHT_INSTALL_BROWSERS": "chromium", "PLAYWRIGHT_FULL_CHROMIUM": "1"}, "run": {"source_step": 6, "sha256": "bb98ae83d26dab6743f99beab5e41aae51c4a67fb89156bae793e2b26232ddef"}},
+          {"name": "Point CHROME_PATH at that Chromium", "run": {"source_step": 7, "sha256": "75a148b74f0385620e97abb946526ab57abe683b72472df54a9f57a516638ac6"}},
+          {"name": "run-store get web-build", "uses": "SylphxAI/.github/.github/actions/run-store@main", "with": {"mode": "get", "name": "web-build", "path": "."}},
+          {"name": "Verify the web build checksum", "run": {"source_step": 9, "sha256": "0a7104be21b16f2640a531a211727f91409877aecc49cf3a7d43386bf025d059"}},
+          {"name": "Unpack the web build", "run": {"source_step": 10, "sha256": "8249b20e75a44ef8f3933fe77043433b1426a2b9bce28df33cdfead9d9c36348"}},
+          {"name": "Start fixture GetDaily API", "working-directory": "apps/puzzled", "run": {"source_step": 11, "sha256": "b6592f459d6f6c2556fa59990eb93109706c7581e09c85732b2b1ce2d2ade639"}},
+          {"name": "Lighthouse budget (bun run lighthouse)", "working-directory": "apps/puzzled", "env": {"SKIP_ENV_VALIDATION": "true", "NODE_ENV": "production", "SYLPHX_PUBLIC_URL": "https://tryit.fun"}, "run": {"source_step": 12, "sha256": "01163a4e375e2a6d5f74070d08963bb7734daec45779d2aa14be68cc311d8aec"}},
+          {"name": "Stop the fixture API", "if": "always()", "run": {"source_step": 13, "sha256": "f10b1daf8eacf22354467bb1c1b797f49e51e0a6b36613b00de09d6d0ae64227"}},
+          {"name": "Store the Lighthouse report", "if": "always() && hashFiles('apps/puzzled/.lighthouseci/**') != ''", "uses": "SylphxAI/.github/.github/actions/run-store@main", "with": {"mode": "put", "name": "lighthouse-report", "path": "apps/puzzled/.lighthouseci", "retention-days": 1}}
+        ]
+      },
+      "vitals": {
+        "permissions": {"contents": "read", "actions": "read", "checks": "read", "id-token": "write"},
+        "name": "Seeded-play Web Vitals",
+        "if": "github.ref_protected && github.ref == 'refs/heads/main' && (github.event_name != 'push' && always() && !cancelled() && needs.plan.result == 'success' && needs.build.result == 'success' && fromJSON(needs.plan.outputs.run || '{}').build)",
+        "runs-on": "${{ github.event.repository.visibility == 'public' && 'ubuntu-24.04' || 'sylphx-linux-standard' }}",
+        "timeout-minutes": 30,
+        "needs": ["plan", "build"],
+        "steps": [
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": false}},
+          {"name": "Pin the Playwright browser cache", "run": {"source_step": 1, "sha256": "82d83791185670442bd119e8604c98997634c79f7b7ddf9a5aa73879217185f0"}},
+          {"uses": "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6", "with": {"bun-version": "1.4.4"}},
+          {"uses": "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1", "with": {"node-version": "22"}},
+          {"name": "Cache bun modules", "uses": "SylphxAI/.github/.github/actions/cache-toolchain@main", "with": {"toolchain": "bun"}},
+          {"name": "bun install", "run": {"source_step": 5, "sha256": "f4ae9c43859ad5594450f82383e78b20cb44703fff1ad70b4b339dad349fed88"}},
+          {"name": "Install Playwright Chromium", "working-directory": "apps/puzzled", "env": {"PLAYWRIGHT_INSTALL_BROWSERS": "chromium"}, "run": {"source_step": 6, "sha256": "bb98ae83d26dab6743f99beab5e41aae51c4a67fb89156bae793e2b26232ddef"}},
+          {"name": "run-store get web-build", "uses": "SylphxAI/.github/.github/actions/run-store@main", "with": {"mode": "get", "name": "web-build", "path": "."}},
+          {"name": "Verify the web build checksum", "run": {"source_step": 8, "sha256": "0a7104be21b16f2640a531a211727f91409877aecc49cf3a7d43386bf025d059"}},
+          {"name": "Unpack the web build", "run": {"source_step": 9, "sha256": "8249b20e75a44ef8f3933fe77043433b1426a2b9bce28df33cdfead9d9c36348"}},
+          {"name": "Start fixture GetDaily API", "working-directory": "apps/puzzled", "run": {"source_step": 10, "sha256": "b6592f459d6f6c2556fa59990eb93109706c7581e09c85732b2b1ce2d2ade639"}},
+          {"name": "Serve the build on :3016", "working-directory": "apps/puzzled", "env": {"SKIP_ENV_VALIDATION": "true", "NODE_ENV": "production", "SYLPHX_PUBLIC_URL": "https://tryit.fun"}, "run": {"source_step": 11, "sha256": "f688644bfb6d7ed43a4a3630d12dd14612812ecfe9f33dd48dcc8f4245bf10ae"}},
+          {"name": "Web vitals budget, seeded play (bun run test:vitals)", "working-directory": "apps/puzzled", "env": {"BASE_URL": "http://localhost:3016"}, "run": {"source_step": 12, "sha256": "23490e7016e81a0f44147287394219ca2ffaa3cb22349fc51819497587ee8b7f"}},
+          {"name": "Stop the served build", "if": "always()", "run": {"source_step": 13, "sha256": "fb39eac8d40ddc22e04d6c0221c723ed1a309f367de12515eeff81879ac07b2f"}},
+          {"name": "Store the web vitals report", "if": "always() && hashFiles('apps/puzzled/test-results/web-vitals/**') != ''", "uses": "SylphxAI/.github/.github/actions/run-store@main", "with": {"mode": "put", "name": "web-vitals-report", "path": "apps/puzzled/test-results/web-vitals", "retention-days": 1}}
+        ]
+      },
+      "craft": {
+        "permissions": {"contents": "read", "actions": "read", "checks": "read", "id-token": "write"},
+        "name": "Fixture craft (board, home, phone, pricing)",
+        "if": "github.ref_protected && github.ref == 'refs/heads/main' && (always() && !cancelled() && needs.plan.result == 'success' && needs.build.result == 'success' && fromJSON(needs.plan.outputs.run || '{}').build)",
+        "runs-on": "${{ github.event.repository.visibility == 'public' && 'ubuntu-24.04' || 'sylphx-linux-standard' }}",
+        "timeout-minutes": 30,
+        "needs": ["plan", "build"],
+        "steps": [
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": false}},
+          {"name": "Pin the Playwright browser cache", "run": {"source_step": 1, "sha256": "74fbd41050c0859713a14a1f45fb3f4928243c75244fa8fc66c43244fc0f968a"}},
+          {"uses": "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6", "with": {"bun-version": "1.4.4"}},
+          {"uses": "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1", "with": {"node-version": "22"}},
+          {"name": "Cache bun modules", "uses": "SylphxAI/.github/.github/actions/cache-toolchain@main", "with": {"toolchain": "bun"}},
+          {"name": "bun install", "run": {"source_step": 5, "sha256": "f4ae9c43859ad5594450f82383e78b20cb44703fff1ad70b4b339dad349fed88"}},
+          {"name": "Install Playwright Chromium and WebKit", "working-directory": "apps/puzzled", "env": {"PLAYWRIGHT_INSTALL_BROWSERS": "chromium webkit"}, "run": {"source_step": 6, "sha256": "bb98ae83d26dab6743f99beab5e41aae51c4a67fb89156bae793e2b26232ddef"}},
+          {"name": "run-store get web-build", "uses": "SylphxAI/.github/.github/actions/run-store@main", "with": {"mode": "get", "name": "web-build", "path": "."}},
+          {"name": "Verify the web build checksum", "run": {"source_step": 8, "sha256": "0a7104be21b16f2640a531a211727f91409877aecc49cf3a7d43386bf025d059"}},
+          {"name": "Unpack the web build", "run": {"source_step": 9, "sha256": "8249b20e75a44ef8f3933fe77043433b1426a2b9bce28df33cdfead9d9c36348"}},
+          {"name": "Start the fixture APIs and the served builds", "working-directory": "apps/puzzled", "env": {"SKIP_ENV_VALIDATION": "true", "NODE_ENV": "production", "SYLPHX_PUBLIC_URL": "https://tryit.fun"}, "run": {"source_step": 10, "sha256": "368c5fa316f5869ee34f1f9728511467fbcd3e1fd9e8e1feb592b8ac7affbc25"}},
+          {"name": "Board, home and phone-first craft", "working-directory": "apps/puzzled", "env": {"BASE_URL": "http://localhost:3017", "PLAYWRIGHT_HTML_OUTPUT_DIR": "playwright-report/board"}, "run": {"source_step": 11, "sha256": "cc14dde1a44910699d51525d0f9bc9597305e2128c7bcba6a65729992cb80cb8"}},
+          {"name": "Pricing with the open store", "if": "always()", "working-directory": "apps/puzzled", "env": {"BASE_URL": "http://localhost:3018", "PLAYWRIGHT_HTML_OUTPUT_DIR": "playwright-report/pricing"}, "run": {"source_step": 12, "sha256": "e980eeb0a893ec6f40cb2787ab8280eec6763f193db5740697dca2829b055677"}},
+          {"name": "Sign-in through the local Auth fixture", "working-directory": "apps/puzzled", "env": {"SKIP_ENV_VALIDATION": "true", "NODE_ENV": "production", "API_INTERNAL_URL": "http://127.0.0.1:8788", "SYLPHX_PUBLIC_URL": "https://tryit.fun", "SYLPHX_API_URL": "https://signal.example.test", "SOLID_AUTH_FIXTURE_URL": "https://127.0.0.1:18875", "SYLPHX_AUTH_URL": "https://127.0.0.1:18875", "SYLPHX_AUTH_ORGANIZATION_ID": {"source_step": 13, "sha256": "e1038d4ee311134ee40279dfcffaa09945a3271b496157f489dd3d4d99537ae4"}, "SYLPHX_PUBLISHABLE_KEY": {"source_step": 13, "sha256": "617e7d064ccd079e16b5bb0c23454dc422cf0369d67043db6f2cadce5eeaf6bd"}, "SYLPHX_AUTH_SECRET_KEY": {"source_step": 13, "sha256": "e2baa0372a4569a2b945cdcd167a348bc6667beb7f1219e4f68196fb9bd673ae"}, "PORT": "3019", "BASE_URL": "http://localhost:3019", "PLAYWRIGHT_HTML_OUTPUT_DIR": "playwright-report/auth"}, "run": {"source_step": 13, "sha256": "15234d357ef0eabaa50fb53cb4356d4b2a1d64d8957a57c526a1bbb308153275"}},
+          {"name": "Stop the served builds and fixture APIs", "if": "always()", "run": {"source_step": 14, "sha256": "6ab0d4b96416033785aa867bd1f26999f1a1c56eb3e65523b24577d12dc82ae5"}},
+          {"name": "Stage the Playwright report", "id": "playwright-report", "if": "always() && hashFiles('apps/puzzled/playwright-report/**', 'apps/puzzled/test-results/**') != ''", "run": {"source_step": 15, "sha256": "c67b7328c36a875616c1f4adffccc792dbb983b90671bf417effa76986d013ac"}},
+          {"name": "Store the Playwright report", "if": "always() && steps.playwright-report.outputs.path != ''", "uses": "SylphxAI/.github/.github/actions/run-store@main", "with": {"mode": "put", "name": "craft-playwright-report", "path": "${{ steps.playwright-report.outputs.path }}", "retention-days": 1}}
+        ]
+      },
+      "verified": {
+        "name": "verified",
+        "if": "github.ref_protected && github.ref == 'refs/heads/main' && (always())",
+        "needs": ["plan", "build", "rust-api", "rust-release", "seo-contract", "a11y", "lighthouse", "vitals", "craft"],
+        "runs-on": "${{ github.event.repository.visibility == 'public' && 'ubuntu-24.04' || 'sylphx-linux-control' }}",
+        "timeout-minutes": 5,
+        "steps": [
+          {"if": "${{ !cancelled() }}", "uses": "SylphxAI/.github/.github/actions/needs-pass@main", "with": {"needs": "${{ toJSON(needs) }}", "required": "plan,\n${{ fromJSON(needs.plan.outputs.run || '{}').build && 'build,seo-contract,a11y,craft' || '' }},\n${{ fromJSON(needs.plan.outputs.run || '{}').rust && 'rust-release' || '' }},\n${{ github.event_name != 'push' && fromJSON(needs.plan.outputs.run || '{}').rust && 'rust-api' || '' }},\n${{ github.event_name != 'push' && fromJSON(needs.plan.outputs.run || '{}').build && 'lighthouse,vitals' || '' }}\n"}},
+          {"name": "Cancellation is not a passing verdict", "if": "cancelled()", "run": {"source_step": 1, "sha256": "1a21be8bb1dc4721d30cc1850ead617faa55ae9aebf416da4369668bdeaf0824"}}
+        ],
+        "permissions": {"contents": "read", "actions": "read", "checks": "read", "pull-requests": "read"}
+      }
+    },
+    "on": {
+      "push": {
+        "branches": ["main"]
+      },
+      "schedule": [{"cron": "17 5 * * *"}],
+      "workflow_dispatch": {
+        "inputs": {"lanes": {"description": "Comma-separated lanes to run. Empty runs every lane the range selects.", "type": "string", "default": ""}}
+      }
+    }
+  }
+}

@@ -1,13 +1,33 @@
 {
   "repository": "SylphxAI/tryit",
-  "revision": "54cad580be8a0c03b5490f6d4f6768ebd4255d61",
+  "revision": "2b819e16a04506a4862b84135e1ab1ec063d5b6f",
   "filename": "mobile.yml",
   "workflow": {
     "name": "Tryit iOS internal release",
     "permissions": {},
     "concurrency": {"group": "tryit-ios-internal", "cancel-in-progress": false},
     "jobs": {
+      "native-ci": {
+        "if": "github.ref_protected && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'",
+        "runs-on": ["self-hosted", "macos", "sylphx", "standard"],
+        "permissions": {
+          "contents": "read"
+        },
+        "timeout-minutes": 30,
+        "env": {
+          "CARGO_BUILD_JOBS": "2",
+          "CARGO_INCREMENTAL": "0"
+        },
+        "steps": [
+          {"name": "Verify the runner's selected Xcode", "shell": "bash", "run": {"source_step": 0, "sha256": "208c20223926ea17100f0916ea4806b185ab3518bac74acd183e34e3d3235022"}},
+          {"name": "Require the expected main revision", "env": {"EXPECTED_SHA": "${{ inputs.candidate_sha || github.sha }}", "GH_TOKEN": "${{ github.token }}"}, "shell": "bash", "run": {"source_step": 1, "sha256": "71de88141a84d3da98b1db138c5e58a7b1762fbede710e580959c36f2f1cade1"}},
+          {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": false}},
+          {"uses": "dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec", "with": {"targets": "aarch64-apple-ios"}},
+          {"name": "Test the shared puzzle engine on Mac and compile it for iOS", "shell": "bash", "run": {"source_step": 4, "sha256": "3a3b7f4e22f19bfd57d2d64063dd76c24d9c649122750b5bcd45b516ddb43bd2"}}
+        ]
+      },
       "ios": {
+        "needs": "native-ci",
         "if": "github.ref_protected && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'",
         "runs-on": ["self-hosted", "macos", "sylphx", "standard"],
         "permissions": {"contents": "read", "id-token": "write"},

@@ -232,7 +232,7 @@ def _check_oidc_action_step(step: dict, jid: str, idx: int, path: str, actions: 
     return hits
 
 
-def check_refusal_workflow(path, text, policy, *, bindings=None):
+def check_refusal_workflow(path, text, policy, *, bindings=None, repository=""):
     try:
         doc = yaml.load(text, Loader=_StrictYaml12Loader)
     except yaml.YAMLError as exc:
@@ -250,10 +250,11 @@ def check_refusal_workflow(path, text, policy, *, bindings=None):
     if top not in ({}, {"contents": "read"}, {"id-token": "write"}, allowed) or perms not in ({"id-token": "write"}, allowed):
         return [_row(path, "Verify requires only id-token: write and optional contents: read.")]
     terms = {_norm_term(t) for t in _split_top_and(job.get("if"))}
-    guard = "github.ref == 'refs/heads/main'"
+    _, ref = _ACCESS.profile(repository)
+    guard = f"github.ref == '{ref}'"
     if guard not in terms or terms - {guard, "github.event_name == 'workflow_dispatch'", "github.event.repository.visibility == 'public'"}:
-        return [_row(path, "Verify must guard github.ref == 'refs/heads/main'.")]
-    pair = _ACCESS.bindings(job, refusal=True)
+        return [_row(path, f"Verify must guard github.ref == '{ref}'.")]
+    pair = _ACCESS.bindings(job, True, repository)
     if not pair:
         return [_row(path, "Expected pinned verify only, EXPECT_REFUSAL=true and reciprocal preview/production bindings.")]
     if bindings is not None:
@@ -261,7 +262,7 @@ def check_refusal_workflow(path, text, policy, *, bindings=None):
     return []
 
 
-def check_money_catalogue_workflow(path: str, text: str, policy: dict, *, bindings=None) -> list[dict]:
+def check_money_catalogue_workflow(path: str, text: str, policy: dict, *, bindings=None, repository="") -> list[dict]:
     pol, pol_errs = _policy_or_error(policy, path)
     if pol is None:
         return pol_errs
@@ -302,6 +303,16 @@ def check_money_catalogue_workflow(path: str, text: str, policy: dict, *, bindin
     if "push" in on_map and not _valid_push(on_map["push"], allowed_branches):
         hits.append(_row(path, f"{path} 'push' trigger must restrict branches to {sorted(allowed_branches)} (no bare/wildcard push)."))
     has_pr = "pull_request" in on_map
+    _, ref = _ACCESS.profile(repository)
+    dispatch = on_map.get("workflow_dispatch")
+    inputs = dispatch.get("inputs") if isinstance(dispatch, dict) else None
+    if isinstance(inputs, dict) and any(str(key).casefold() == "verify_only" and key != "verify_only" for key in inputs):
+        hits.append(_row(path, "Use only canonical verify_only input spelling."))
+    verify_only = isinstance(inputs, dict) and "verify_only" in inputs
+    if verify_only:
+        spec = inputs["verify_only"]
+        if not isinstance(spec, dict) or spec.get("type") != "boolean" or spec.get("default") is not True:
+            hits.append(_row(path, "verify_only must be boolean with default: true."))
     if "concurrency" not in doc:
         hits.append(_row(path, f"{path} must declare top-level 'concurrency' with static group and cancel-in-progress: false."))
     else:
@@ -311,7 +322,7 @@ def check_money_catalogue_workflow(path: str, text: str, policy: dict, *, bindin
     if not isinstance(raw_jobs, dict) or not raw_jobs:
         return hits + [_row(path, f"{path} must declare a non-empty top-level 'jobs' mapping.")]
 
-    pairs, applies = set(), {}
+    pairs, applies, split_jobs = set(), {}, {}
     saw_apply = False
     for jid, job in raw_jobs.items():
         if not isinstance(jid, str) or not isinstance(job, dict):
@@ -339,9 +350,11 @@ def check_money_catalogue_workflow(path: str, text: str, policy: dict, *, bindin
         terms = _split_top_and(job_if)
         if has_oidc:
             if "strategy" in job:
-                pair = _ACCESS.bindings(job, refusal=False)
-                if not pair or not _is_dispatch_guard(terms) or not _is_ref_guard(terms, {"refs/heads/main"}):
-                    hits.append(_row(path, f"disallowed key(s): strategy outside Money verify matrix, bindings or dispatch/main guard in '{jid}'."))
+                if verify_only and "inputs.verify_only == true" not in terms:
+                    hits.append(_row(path, "Verify requires inputs.verify_only == true."))
+                pair = _ACCESS.bindings(job, False, repository)
+                if not pair or not _is_dispatch_guard(terms) or not _is_ref_guard(terms, {ref}):
+                    hits.append(_row(path, f"disallowed key(s): strategy outside Money verify matrix, bindings or dispatch/protected ref guard in '{jid}'."))
                 else:
                     pairs.add(pair)
                 continue
@@ -397,7 +410,18 @@ def check_money_catalogue_workflow(path: str, text: str, policy: dict, *, bindin
                         hits.append(_row(path, f"OIDC job '{jid}' step #{idx} run command is outside allowlist ({cmd!r})."))
             elif isinstance(step.get("run"), str) and apply_re.fullmatch(step["run"].strip()):
                 hits.append(_row(path, f"Money catalogue apply job '{jid}' must hold id-token: write permissions."))
+        if has_oidc and has_verify and repository.lower() == "sylphxai/repomap":
+            hits.append(_row(path, "Repomap verification requires the exact two-scope shared matrix."))
+        if has_oidc and has_verify and repository.lower() == "sylphxai/pixzy":
+            if not verify_only or not _is_ref_guard(terms, {ref}):
+                hits.append(_row(path, "Pixzy verification requires verify_only on master."))
+            split_jobs[jid] = job
+        if has_oidc and has_verify and verify_only:
+            if not _is_dispatch_guard(terms) or "inputs.verify_only == true" not in terms:
+                hits.append(_row(path, "Verify requires dispatch and inputs.verify_only == true."))
         if has_oidc and has_apply:
+            if verify_only and "inputs.verify_only != true" not in terms:
+                hits.append(_row(path, "Apply requires inputs.verify_only != true."))
             if has_verify:
                 hits.append(_row(path, f"Money catalogue apply job '{jid}' must not mix apply and verify run commands."))
             env = job.get("env")
@@ -407,7 +431,17 @@ def check_money_catalogue_workflow(path: str, text: str, policy: dict, *, bindin
                 saw_apply = True
                 applies[jid] = env["ACCESS_NAME"]
 
+    if split_jobs:
+        if (pairs or set(split_jobs) != {"verify-preview", "verify-production"}
+                or not (pair := _ACCESS.split_bindings(split_jobs, repository))):
+            hits.append(_row(path, "Expected reciprocal preview and production verification jobs."))
+        else:
+            pairs.add(pair)
+    if verify_only and not pairs:
+        hits.append(_row(path, "verify_only requires paired verification jobs."))
     if pairs:
+        if any(not _is_ref_guard(_split_top_and(raw_jobs[jid].get("if")), {ref}) for jid in applies):
+            hits.append(_row(path, "Apply and verification refs must match."))
         prefix = next(iter(pairs))[0]
         expected = {stage: f"{prefix}-money-catalogue-{stage}" for stage in ("preview", "production")}
         if len(pairs) != 1 or applies != expected:

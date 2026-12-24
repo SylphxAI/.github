@@ -25,6 +25,11 @@ class Delivery(unittest.TestCase):
                 self.assertRegex(fixture['revision'], r'^[0-9a-f]{40}$')
                 private = False
                 for job in doc['jobs'].values():
+                    for item in [job, *job.get('steps', [])]:
+                        env = item.get('env', {})
+                        for key in OPS.COMMITTED_ENV.intersection(env):
+                            private = True
+                            env[key] = env[key]['sha256']
                     for step in job.get('steps', []):
                         body = step.get('run')
                         if isinstance(body, dict):
@@ -69,6 +74,39 @@ class Delivery(unittest.TestCase):
         files = {'.github/workflows/ci.yml': VALID_CI, '.github/workflows/' + name: text,
                  'sylphx.toml': '[ci]\nstandard="5-gate"\nformal="none"\nformal_reason="fixture"\nclasses=' + json.dumps(classes) + '\n'}
         return CS.full_tree_findings(_MemTree(files), set(files), repository=repo)
+
+    def test_luzzy_authority(self):
+        for profile in ('verify', 'parity-capture'):
+            doc = json.loads((ROOT / (profile + '.json')).read_text())['workflow']
+            jobs = doc['jobs']
+            oidc = {k for k, j in jobs.items() if 'id-token' in j.get('permissions', {})}
+            self.assertEqual(oidc, {'rust', 'e2e'} if profile == 'verify' else set())
+            for k in oidc:
+                self.assertEqual(jobs[k]['permissions'], {'contents': 'read', 'id-token': 'write'})
+                self.assertIn('SylphxAI/.github/.github/actions/rust-sccache@main',
+                              [step.get('uses') for step in jobs[k]['steps']])
+            if profile == 'verify':
+                self.assertEqual(set(doc['on']), {'push', 'schedule', 'workflow_dispatch'})
+                self.assertEqual(set(jobs['verified']['needs']), set(jobs) - {'verified'})
+
+    def test_fixture_commitments(self):
+        import runpy
+        render = runpy.run_path(str(Path(OPS.__file__).with_name("delivery.py")))["render"]
+        for index in (-1, 0):
+            def workflow(value):
+                job = {'steps': [{}]}
+                item = job if index == -1 else job['steps'][index]
+                item['env'] = {'DATABASE_URL': value}
+                return {'jobs': {'test': job}}
+
+            committed = hashlib.sha256(b'fixture').hexdigest()
+            spec = {'source_step': index, 'sha256': committed}
+            profile = {'revision': 'test', 'workflow': workflow(spec)}
+            with self.assertRaises(ValueError):
+                render(profile, workflow('changed'))
+            text = yaml.safe_dump(render(profile, workflow('fixture')))
+            self.assertEqual(OPS.delivery_digest(text), OPS.profile_digest(yaml.safe_dump(workflow(committed))))
+            self.assertNotEqual(OPS.delivery_digest(text), OPS.delivery_digest(text.replace('fixture', 'changed')))
 
     def test_vcs_release_trust(self):
         fixture = json.loads((ROOT / 'vcs-release.json').read_text())
@@ -167,3 +205,31 @@ class Delivery(unittest.TestCase):
                     result = subprocess.run(['bash', '-ec', 'file=$1; ' + check, 'check', file.name],
                                             cwd=tmp, capture_output=True)
                     self.assertEqual(result.returncode == 0, accepted)
+
+    def test_tryit_release_prerequisite_and_verify_authority(self):
+        def profile(name):
+            return json.loads((ROOT / (name + '.json')).read_text())['workflow']
+
+        mobile = profile('mobile')['jobs']
+        self.assertEqual(mobile['ios']['needs'], 'native-ci')
+        self.assertEqual(mobile['native-ci']['permissions'], {'contents': 'read'})
+        self.assertNotIn('environment', mobile['native-ci'])
+        self.assertEqual(mobile['ios']['environment'], 'mobile-release')
+        verify = profile('tryit-verify')
+        self.assertEqual(set(verify['on']), {'push', 'schedule', 'workflow_dispatch'})
+        self.assertEqual(verify['on']['push'], {'branches': ['main']})
+        self.assertEqual(verify['permissions'], {})
+        jobs = verify['jobs']
+        self.assertIn('always()', jobs['verified']['if'])
+        self.assertEqual(set(jobs['verified']['needs']), set(jobs) - {'audit', 'verified'})
+        for name, job in jobs.items():
+            self.assertTrue(job['if'].startswith("github.ref_protected && github.ref == 'refs/heads/main'"))
+            writes = {k for k, v in job['permissions'].items() if v != 'read'}
+            actions = {step.get('uses', '').split('/')[-1] for step in job['steps']}
+            oidc = actions & {'broker-write-token@main', 'run-store@main'}
+            self.assertEqual(writes, {'id-token'} if oidc else set(), name)
+            if oidc:
+                self.assertEqual(job['permissions']['id-token'], 'write')
+        self.assertTrue(OPS.delivery_shape(yaml.safe_dump(dict(verify, on={'pull_request': None}))))
+        jobs['build']['steps'][0]['with']['persist-credentials'] = True
+        self.assertIn('credential-free', OPS.delivery_shape(yaml.safe_dump(verify)))

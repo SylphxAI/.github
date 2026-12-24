@@ -95,6 +95,30 @@ def _cargo(name, steps, policy):
     })
 
 
+VERIFICATION = {"verify-extended.yml"}
+
+
+def _verification(events, jobs):
+    """The exact reviewed extended checks have no write or token authority."""
+    expected = {"plan", "extension-extended", "large-library", "web-container-full", "bench", "verified"}
+    if (set(events) != {"push", "workflow_dispatch", "schedule"}
+            or events["push"]["branches"] != ["master"] or set(jobs) != expected):
+        return "Unexpected verification triggers or jobs."
+    for key, job in jobs.items():
+        perms = dict(READ)
+        if key == "plan":
+            perms.update(actions="read", checks="read")
+        if job.get("permissions") != perms or {"uses", "secrets", "continue-on-error", "environment"}.intersection(job):
+            return f"{key}: unexpected verification authority."
+        for step in job["steps"]:
+            action = step.get("uses", "")
+            if action.startswith("actions/checkout@") and step["with"]["persist-credentials"] is not False:
+                return f"{key}: require credential-free checkout."
+            if action.startswith(BROKER):
+                return f"{key}: unexpected broker."
+    return None
+
+
 def _contract(name, doc, policy):
     if not isinstance(doc, dict) or doc.get("permissions") != {}:
         return "Require explicit top-level permissions: {}."
@@ -102,6 +126,8 @@ def _contract(name, doc, policy):
         if "on" in doc:
             return "Duplicate workflow trigger."
         doc["on"] = doc.pop(True)
+    if name in VERIFICATION:
+        return _verification(doc["on"], doc["jobs"])
     if set(doc) - {"name", "on", "jobs", "permissions", "concurrency", "env"} or not _events(name, doc["on"]):
         return "Unexpected workflow fields or triggers."
     jobs = doc["jobs"]
@@ -151,9 +177,17 @@ def validate(name, text, policy, repository, loader):
     return None
 
 
+# Keep private fixture settings in the source checkout, like private scripts.
+COMMITTED_ENV = {'DATABASE_URL', 'SYLPHX_AUTH_ORGANIZATION_ID', 'SYLPHX_PUBLISHABLE_KEY', 'SYLPHX_AUTH_SECRET_KEY'}
+
+
 def delivery_digest(text):
     tree = yaml.load(text, Loader=yaml.BaseLoader)
     for job in tree['jobs'].values():
+        for item in [job, *job.get('steps', [])]:
+            env = item.get('env', {})
+            for name in COMMITTED_ENV.intersection(env):
+                env[name] = hashlib.sha256(env[name].encode()).hexdigest()
         for step in job.get('steps', []):
             if 'run' in step:
                 step['run'] = hashlib.sha256(step['run'].encode()).hexdigest()

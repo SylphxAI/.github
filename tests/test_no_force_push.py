@@ -22,6 +22,17 @@ def scan(text, path="scripts/publish.sh"):
 
 
 class CommandTests(unittest.TestCase):
+    def test_delivery_yaml_quoted_multiline(self):
+        import yaml
+        path = '.github/workflows/release.yml'
+        script = "echo 'ready'\ngit push --force origin HEAD:pin\n"
+        for text in [yaml.safe_dump({'run': script}), 'run: "echo ready\n\n  git push --force origin HEAD:pin"']:
+            report = scan(text, path)
+            self.assertFalse(report['unreadable'])
+            self.assertEqual(len(report['findings']), 1)
+        self.assertTrue(scan("run: 'echo ready\n\n  git push --force", path)['unreadable'])
+        self.assertTrue(scan('run: "echo ready\\ngit push --force"', path)['findings'])
+
     def test_must_fail_and_pass_fixtures(self):
         fixtures = json.loads((ROOT / "tests/fixtures/no-force-push.json").read_text())
         for expected, commands in fixtures.items():
