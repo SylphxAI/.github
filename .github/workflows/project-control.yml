@@ -270,9 +270,10 @@ jobs:
       - name: Lint shared workflows
         uses: ./.github/actions/workflow-lint
         with:
-          # GitHub's callee repository and SHA contexts predate actionlint support.
+          # Known 1.7.12 schema gaps; see .github/actionlint.yaml.
           ignore: |
             property "workflow_(sha|repository)" is not defined
+            unexpected key "queue" for "concurrency" section
           args: |
             .github/workflows/app-fast-ci.yml
             .github/workflows/circuit-breaker-audit.yml
