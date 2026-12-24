@@ -33,7 +33,12 @@ class Delivery(unittest.TestCase):
                             step['run'] = hashlib.sha256(body.encode()).hexdigest()
                 text = yaml.safe_dump(doc, sort_keys=False)
                 found.setdefault(name, {})[repo] = OPS.profile_digest(text)
-                self.assertIsNone(OPS.delivery_shape(text))
+                self.assertIsNone(OPS.delivery_shape(text, repo, name))
+                if repo == 'SylphxAI/craton':
+                    self.assertTrue(OPS.delivery_shape(text, 'SylphxAI/other', name))
+                    self.assertTrue(OPS.delivery_shape(text, repo, 'other.yml'))
+                    for field in ('!inputs.dry-run', 'cargo-index-craton-publish', 'pull_requests'):
+                        self.assertTrue(OPS.delivery_shape(text.replace(field, 'other'), repo, name))
                 if not private:
                     original = json.loads(path.read_text())['workflow']
                     self.assertFalse(self.findings(repo, name, yaml.safe_dump(original)))
@@ -52,7 +57,7 @@ class Delivery(unittest.TestCase):
                     dict(doc, permissions='write-all'), dict(doc, on={'pull_request_target': None}),
                     dict(doc, jobs={**doc['jobs'], 'ci-ok': {'run': 'true'}}),
                 ):
-                    self.assertTrue(OPS.delivery_shape(yaml.safe_dump(mutation)))
+                    self.assertTrue(OPS.delivery_shape(yaml.safe_dump(mutation), repo, name))
                     self.assertTrue(self.findings(repo, name, yaml.safe_dump(mutation)))
                 self.assertTrue(self.findings('SylphxAI/unrelated', name, text))
         self.assertEqual(policy['delivery_profiles'], found)

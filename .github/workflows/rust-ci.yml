@@ -655,6 +655,9 @@ jobs:
         uses: ./.rust-cache-source/.github/actions/run-store
         env: &transfer
           RUN_STORE_MAX_BYTES: '8589934592'
+          # Keep retained transfers within the per-request deadline on busy links.
+          # Both ends must agree on part size for manifest validation.
+          RUN_STORE_PART_BYTES: ${{ inputs.retain-archive && '16777216' || '67108864' }}
         with:
           mode: put
           retention-days: ${{ inputs.retain-archive && '1' || '' }}
