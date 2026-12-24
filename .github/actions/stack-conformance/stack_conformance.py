@@ -51,7 +51,6 @@ BASELINE = ".github/stack-departures.txt"
 STACK_STANDARD = "org:standards/universal-application-engineering-standard"
 CLEAN_CUT = "org:rulings/de-glue-clean-cut-mandate"
 CONVERGENCE_CATEGORIES = frozenset({"migration-config", "migration-package", "sqlite-runtime", "web-runtime"})
-HOSTED_RECIPE = "hosted-dockerfile"
 SHADOW_INSTRUCTION_CATEGORY = "shadow-instruction-file"
 SHADOW_INSTRUCTION_NAMES = {"agents.md", "claude.md"}; MAX_ROOT_AGENTS_MD_LINES = 120
 SHADOW_INSTRUCTION_FIXTURE_DIRS = {"fixtures", "__fixtures__", "testdata"}
@@ -66,7 +65,7 @@ ZK_PLUMBING = "zk-internal-api-plumbing-leak"
 ZK_DOCS = "zk-public-docs-split-brain-leak"
 ZK_WHITELABEL = "zk-cross-entity-whitelabel-leak"
 ZK_LEGAL = "zk-public-legal-vendor-leak"
-TREE_RATCHET_CATEGORIES = {HOSTED_RECIPE, SHADOW_INSTRUCTION_CATEGORY, RETIRED_HOST_CATEGORY, RLS_CATEGORY, WHOLESALE_CATEGORY,
+TREE_RATCHET_CATEGORIES = {"hosted-dockerfile", SHADOW_INSTRUCTION_CATEGORY, RETIRED_HOST_CATEGORY, RLS_CATEGORY, WHOLESALE_CATEGORY,
                           ZK_PLUMBING, ZK_DOCS, ZK_WHITELABEL, ZK_LEGAL,
                           "strict-env-isolation-required", "ha-no-public-max-instances-one",
                           "ha-tier1-min-instances-floor", "ha-no-unwaived-recreate", "k8s-job-ttl-required",
@@ -236,6 +235,7 @@ _architecture_spec.loader.exec_module(architecture)
 ssr_flash = architecture.source_scope.load_sibling("ssr_flash")
 web_ratchets = architecture.source_scope.load_sibling("web_ratchets")
 storage_keys = architecture.source_scope.load_sibling("storage_keys")
+hosted_recipes = architecture.source_scope.load_sibling("hosted_recipes")
 platform_ratchets = architecture.source_scope.load_sibling("platform_ratchets")
 
 model_pins = architecture.source_scope.load_sibling("model_pins")
@@ -714,21 +714,7 @@ def parse_toml_lines(text: str) -> dict:
     return data
 
 
-def dockerfiles(data) -> list[str]:
-    """Every `dockerfile = "..."` value anywhere in a parsed sylphx.toml."""
-    found = list(data.get("_dockerfiles", [])) if isinstance(data, dict) else []
-    stack = [data]
-    while stack:
-        node = stack.pop()
-        if isinstance(node, dict):
-            for key, value in node.items():
-                if key == "dockerfile" and isinstance(value, str):
-                    found.append(value)
-                else:
-                    stack.append(value)
-        elif isinstance(node, list):
-            stack.extend(node)
-    return sorted(set(found))
+dockerfiles = hosted_recipes.dockerfiles
 
 
 def package(tree, path: str) -> dict:
@@ -808,45 +794,6 @@ def cargo_uses_sqlite(path: str, manifests: dict) -> bool:
     return False
 
 
-def final_stage(text: str) -> tuple[str | None, list[str]]:
-    """The base image of the last stage (following `FROM <stage>` aliases) and
-    the words of its command: ENTRYPOINT then CMD, exec or shell form."""
-    stages: dict[str, str] = {}
-    image = None
-    entrypoint: list[str] = []
-    cmd: list[str] = []
-    for raw in text.splitlines():
-        m = re.match(r"^\s*(FROM|CMD|ENTRYPOINT)\s+(.*)$", raw, re.IGNORECASE)
-        if not m:
-            continue
-        op, rest = m.group(1).upper(), m.group(2).strip()
-        if op == "FROM":
-            words = [w for w in rest.split() if not w.startswith("--")]
-            if not words:
-                continue
-            image = stages.get(words[0].lower(), words[0])
-            if len(words) >= 3 and words[1].lower() == "as":
-                stages[words[2].lower()] = image
-            entrypoint, cmd = [], []
-            continue
-        try:
-            words = json.loads(rest) if rest.startswith("[") else rest.split()
-        except ValueError:
-            words = rest.split()
-        words = [w for w in words if isinstance(w, str)]
-        if op == "ENTRYPOINT":
-            entrypoint = words
-        else:
-            cmd = words
-    return image, entrypoint + cmd
-
-
-def image_name(image: str) -> str:
-    image = image.split("@", 1)[0]
-    name = image.rsplit("/", 1)[-1]
-    return name.split(":", 1)[0].lower()
-
-
 def nearest_package(paths: set[str], start: str, *, include_root: bool = True) -> str | None:
     d = start
     while d or include_root:
@@ -919,10 +866,10 @@ def departures(tree) -> list[str]:
             text = tree.read(path)
             if text is None:
                 continue
-            image, command = final_stage(text)
+            image, command = hosted_recipes.final_stage(text)
             service = service_packages(all_paths, path, command)
             deployed_packages.update(service)
-            if not image or not JS_RUNTIME_IMAGE.match(image_name(image)):
+            if not image or not JS_RUNTIME_IMAGE.match(hosted_recipes.image_name(image)):
                 continue
             if command and not command[0].endswith(".sh") and not any(
                     posixpath.basename(w) in JS_LAUNCHERS for w in command):
@@ -951,37 +898,6 @@ def departures(tree) -> list[str]:
         if main_lua in all_paths and re.search(r"\bsettings\s*=\s*\{", tree.read(bs_path) or ""):
             found.add(f"solar2d {bs_path}")
     return sorted(found)
-
-
-def dockerfile_path(path: str) -> bool:
-    parts = posixpath.basename(path).lower().split(".")
-    return parts[-1] != "dockerignore" and "dockerfile" in (parts[0], parts[-1])
-
-
-def hosted_recipes(tree) -> set[tuple[str, str]]:
-    # Count implicit inputs too. Never fetch recipe blobs just for this check.
-    recipes = {("", path) for path in tree.entries() if dockerfile_path(path)}
-    for path in named(tree, "sylphx.toml"):
-        for ref in dockerfiles(parse_toml(tree.read(path) or "")):
-            if ref and not dockerfile_path(ref):
-                recipes.add((path, posixpath.normpath(ref)))
-    return recipes
-
-
-def check_hosted_recipes(head, base, repository, errors):
-    repo = repository.lower()
-    if repo.partition("/")[0] not in platform_ratchets.GROUP_ORGS:
-        return []
-    if not (platform_ratchets.product_repository(repo, architecture.CATALOG_DATA)
-            or named(head, "sylphx.toml") or (base and named(base, "sylphx.toml"))):
-        return []
-    current = hosted_recipes(head)
-    if base is not None:
-        for manifest, path in sorted(current - hosted_recipes(base)):
-            via = f" via {manifest!r}" if manifest else ""
-            errors.append(f"new {HOSTED_RECIPE} {path!r}{via}. Use Zero-Config Hosting; "
-                          "justify exceptional native images in shared policy before adoption.")
-    return [{"manifest": manifest or None, "path": path} for manifest, path in sorted(current)]
 
 
 def shadow_instruction_paths(tree) -> set[str]:
@@ -1608,7 +1524,9 @@ def cmd_check(args) -> int:
         errors += adoption.baseline_validation(head_text, base_text if args.base else head_text, architecture)
         # Compare absolute Git paths before source relocation or baseline rules
         # can reclassify them. A rename to a path absent at base is new debt.
-        recipes = check_hosted_recipes(head, base_tree, args.repository, errors)
+        recipes = hosted_recipes.check_hosted_recipes(
+            head, base_tree, args.repository, errors, named=named, parse_toml=parse_toml,
+            platform_ratchets=platform_ratchets, catalog=architecture.CATALOG_DATA)
         shadow_paths = shadow_instruction_paths(head)
         base_shadow_paths = shadow_instruction_paths(base_tree) if base_tree is not None else shadow_paths
         remedy = "Put durable instructions in Workspace instructions and Org/Domain knowledge, not in repository files."
