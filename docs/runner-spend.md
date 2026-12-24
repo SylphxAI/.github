@@ -72,3 +72,27 @@ Read 2026-11-06 UTC:
 - [Expressions](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#operators):
   loose equality converts null and false to numeric zero; affirmative string
   equality avoids that false-public result.
+
+## Private consumer gate
+
+`private-runner-spend.yml` is a ruleset workflow for private repositories,
+not a workflow to copy into each caller. Pin the source revision in the rule.
+It reads the PR merge result or queue commit with read-only permissions. It
+never runs a consumer script or uses the consumer's checkout as the verifier.
+Public repos are outside the rule; the workflow also skips public events.
+
+`scripts/private_runner_spend.py ROOT` inspects every workflow including
+manual releases and local reusable workflows. Unknown selectors fail closed.
+Use a literal self-hosted label, a label array requiring `self-hosted`, the
+shared runner planner without a visibility override, or an expression whose
+possible private and missing-visibility outcomes are all self-hosted. A job
+`if` alone is not proof. For JSON runner matrices, use static include rows.
+
+Shared library calls at `@main` inherit the library checks above. Other calls
+are limited to named shared workflows and reviewed immutable references. For
+a new pin, review the target revision, nested calls and forwarded runner inputs
+first. Add the SHA-256 of the entire `owner/repo/.github/workflows/file.yml@SHA`
+string (no trailing newline) to `policy/runner-spend-pins.txt` so private
+paths need not be published. Advance the rule's source pin after verification.
+The rule protects integration; it does not stop jobs already dispatched on a
+feature branch. Billing stops are a separate control.

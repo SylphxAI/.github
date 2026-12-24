@@ -265,6 +265,7 @@
     "indexnow.yml",
     "live-surface-oracle.yml",
     "pr-metadata.yml",
+    "private-runner-spend.yml",
     "project-control.yml",
     "public-repo-consumers.yml",
     "publish-npm.yml",
