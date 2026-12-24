@@ -27,8 +27,9 @@ jobs:
       auth_negative: true
 ```
 
-The workflow runs on `ubuntu-latest` for public repositories and
-`sylphx-linux-control` for private or internal repositories. It checks out only
+The workflow uses `ubuntu-latest` for public repositories and follows
+[self-hosted control routing](../.github/actions/runner-select/README.md#labels-and-priority)
+otherwise. It checks out only
 `scripts/` from `SylphxAI/.github` at `job.workflow_sha` and runs
 `python3 -I scripts/live_surface_oracle.py` with read-only permissions.
 

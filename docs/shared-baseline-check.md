@@ -25,9 +25,10 @@ jobs:
 
 Add `shared-baseline` to the existing `ci-ok` dependency list. The baseline
 uses the standard GitHub-hosted `ubuntu-latest` runner for public repositories
-and `sylphx-linux-control` otherwise. Private and internal repositories do
-not run the public-source check. If the selector proves there are no changed
-migration SQL files, the migration check does not run. In a nonpublic
+and follows [self-hosted control routing](../.github/actions/runner-select/README.md#labels-and-priority)
+otherwise. Private and internal repositories do not run the public-source
+check. If the selector proves there are no changed migration SQL files,
+the migration check does not run. In a nonpublic
 repository this skips the job before runner allocation. If you do not use the
 selector, omit `needs`, `if` and `with`: the checker reads the Git comparison
 and loads the SQL parser only when an applicable file changed. An unreadable

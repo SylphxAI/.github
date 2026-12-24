@@ -5,6 +5,10 @@ uses GitHub's job dependency graph, with no check-inventory polling or settle
 timeout. An absent, skipped, cancelled, failed or unfinished required job cannot
 produce a successful verdict.
 
+Use the [standard template's control expression](../workflow-templates/standard-ci.yml)
+directly: `always()` must be able to report a failed or skipped plan even when
+its runner outputs are missing.
+
 ```yaml
 jobs:
   build:
@@ -13,8 +17,12 @@ jobs:
     # Test steps...
   ci-ok:
     needs: [build, tests]
-    if: ${{ always() }}
-    runs-on: sylphx-linux-control
+    if: always()
+    runs-on: >-
+      ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' ||
+          (github.event_name == 'merge_group' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.ref_protected)) &&
+          (github.repository_owner == 'SylphxAI' || github.repository_owner == 'Cubeage' || github.repository_owner == 'EpiowAI' || github.repository_owner == 'OzyrixLtd') &&
+          'sylphx-linux-control-merge' || 'sylphx-linux-control' }}
     timeout-minutes: 5
     permissions:
       contents: read

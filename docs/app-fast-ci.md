@@ -1,9 +1,8 @@
 # App Fast CI (`app-fast-ci.yml@main`)
 
 `SylphxAI/.github/.github/workflows/app-fast-ci.yml@main` collapses repeated
-application CI control-plane boilerplate into a single `sylphx-linux-control`
-job (`<15s` runner start, zero contention with `sylphx-linux-standard` build
-runners):
+application CI control-plane boilerplate into a single control job
+(`<15s` runner start, zero contention with `sylphx-linux-standard` build runners):
 
 1. `tree-verified-check@main` — short-circuits identical-tree `merge_group`
    entries without duplicating checkout or tests.
@@ -19,7 +18,10 @@ runners):
 
 Caller repositories keep full ownership of their affected build/test lanes on
 `sylphx-linux-standard` (never heavy default `large`/`xlarge` pools unless
-measured) and finish with `ci-ok@main` on `sylphx-linux-control`.
+measured) and finish with `ci-ok@main` on a control runner. The plan follows
+[control routing](../.github/actions/runner-select/README.md#labels-and-priority)
+for nonpublic callers. Public callers must pass `runner: ubuntu-latest` for a
+hosted plan; otherwise the plan uses `sylphx-linux-control`.
 
 ## Minimal Caller Example
 
@@ -56,7 +58,11 @@ jobs:
   ci-ok:
     if: always()
     needs: [plan, web]
-    runs-on: sylphx-linux-control
+    runs-on: >-
+      ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' ||
+          (github.event_name == 'merge_group' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.ref_protected)) &&
+          (github.repository_owner == 'SylphxAI' || github.repository_owner == 'Cubeage' || github.repository_owner == 'EpiowAI' || github.repository_owner == 'OzyrixLtd') &&
+          'sylphx-linux-control-merge' || 'sylphx-linux-control' }}
     timeout-minutes: 5
     steps:
       - uses: SylphxAI/.github/.github/actions/ci-ok@main
@@ -78,7 +84,7 @@ jobs:
   control/policy/verdict actions (`checkout`, `tree-verified-check`, `ci-range`,
   `stack-conformance`, `workflow-lint`, `identifiers`, `chat-senders`, `ci-ok`,
   `needs-pass`, `secret-scan`, `ci-policy`, etc.) with no shell `run:` build
-  steps must run on `sylphx-linux-control` instead of `sylphx-linux-standard` /
+  steps must use control routing instead of `sylphx-linux-standard` /
   `large` / `xlarge`.
 - **No ungated `docker build` in pre-merge workflows:** `docker build` /
   `docker buildx build` / `docker/build-push-action` in `pull_request` or

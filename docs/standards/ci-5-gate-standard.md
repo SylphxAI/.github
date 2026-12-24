@@ -27,7 +27,7 @@ A static script cannot tell whether a test asserts meaningful behavior or whethe
 
 | Gate | Job ID | Target Budget | Runner | Required Contract |
 | --- | --- | --- | --- | --- |
-| 1 | `static-and-policy` | `<=60s` (1 job) | `sylphx-linux-control` | Compile/typecheck, `fmt`, strict lint (`clippy -D warnings` / `biome`), module/hexagonal dependency boundaries, expand-contract SQL safety, zero secrets, **and CI Standard Conformance Check** (strict workflow allowlist + 5-Gate structure). Gates all heavy builds. |
+| 1 | `static-and-policy` | `<=60s` (1 job) | Control (see runner routing below) | Compile/typecheck, `fmt`, strict lint (`clippy -D warnings` / `biome`), module/hexagonal dependency boundaries, expand-contract SQL safety, zero secrets, **and CI Standard Conformance Check** (strict workflow allowlist + 5-Gate structure). Gates all heavy builds. |
 | 2 | `formal-proofs` | `<=60s` | `sylphx-linux-standard` | Three-stage `formal = "lean4"`: **Stage A** machine-checked Lean 4 proofs (`formal/*/verify.sh`, `0 sorry`, standard axioms only `{propext, Classical.choice, Quot.sound}`) + **Stage B** AWS Cedar-style compiled Lean 4 differential oracle against real production Rust/TS (`10,000+` seeded transitions + mutation-kill) + **Stage C** white-box real-Rust symbolic verification (**AWS Kani** `#[kani::proof]` for money/auth/custody/core state-machine crates + **Charon + Aeneas** Rust-to-Lean-4 extraction track). Core repos mandatory; non-core repos opt out via `[ci] formal = "none"` + non-empty `formal_reason`. |
 | 3 | `real-contracts` | `<=5m` | `sylphx-linux-large-main` (`main`) / `sylphx-linux-large` (PR/MQ) | Real PostgreSQL 18 with strictly separate `NOSUPERUSER NOBYPASSRLS` roles (`*_app`, `*_xt`, `*_migrator`). **Hard ban on `IN ROLE *_app, *_xt` combined roles and superuser RLS tests.** Zero unregistered `#[ignore]` tests. Mandatory adversarial negative matrix: cross-tenant, expired/forged future tokens, revoked grants, replay. |
 | 4 | `scale-and-chaos` | `<=4m` | `sylphx-linux-large-main` (`main`) / `sylphx-linux-large` (PR/MQ) | Deterministic Simulation / Fault-Injection Testing (random kills, dropped events, clock skew, 409 lock contention -> `0` invariant violations) + production-scale CPU/latency/lock budgets (zero heavy CPU inside open PG `write_tx`, zero multi-table `ACCESS EXCLUSIVE` locks). |
@@ -82,9 +82,10 @@ Once a pure domain module is protected by a Stage-B Lean 4 Differential Oracle, 
 - **End-to-end speed budgets**: `<=8m` p95 on PRs (`480s`), `<=10m` p95 on Merge Queue (`600s`).
 - **Affected-only diffs**: `ci-range` scopes heavy lanes to changed packages/crates only.
 - **Runner routing**:
-  - Control/policy/verdict (`static-and-policy`, `ci-ok`): `sylphx-linux-control`
-  - `push` to `main`: `sylphx-linux-large-main` (isolates trunk from PR contention)
-  - `merge_group`: the shared workflow selects the same-size merge runner when [served for the caller organization](../../policy/merge-runner-labels.json), otherwise the ordinary pool. Callers must still use canonical sizes, never hard-code `-merge` labels.
+  - Public callers use `ubuntu-latest`. All other callers stay self-hosted.
+  - Control/policy/verdict (`static-and-policy`, `gates-ok`, `ci-ok`): use the [template expression](../../workflow-templates/standard-ci.yml). It selects `sylphx-linux-control-merge` for served organizations on `merge_group` or protected-main `push` / `workflow_dispatch`, otherwise `sylphx-linux-control`.
+  - Large heavy-pool jobs on `push` to `main`: `sylphx-linux-large-main` (isolates trunk from PR contention)
+  - `merge_group`: the shared workflow selects the same-size merge runner when [served for the caller organization](../../policy/merge-runner-labels.json), otherwise the ordinary pool. Callers must still use canonical sizes, never hard-code build `-merge` labels.
   - Playwright / non-Rust / Gate 2 Lean checks: `sylphx-linux-standard`
   - `static-and-policy` gates every heavy build job (`needs: static-and-policy`).
 - **Coalesced `push` concurrency**: stable workflow-and-ref concurrency group (`${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}`) with `cancel-in-progress: ${{ github.event_name == 'pull_request' }}` so active trunk verification finishes while redundant queued pushes coalesce.

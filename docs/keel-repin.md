@@ -9,9 +9,10 @@ mapping are available; the title resolves the tag itself.
 
 ## The flow
 
-The `keel-repin.yml` workflow uses `sylphx-linux-control` for API-only `poll`
-and `settle` jobs and `sylphx-linux-standard` for `repin`. It calls the
-`keel-repin` action in three modes:
+The `keel-repin.yml` starter runs API-only `poll` and `settle` jobs on
+`sylphx-linux-control-merge` for manual runs on protected `main`, otherwise
+`sylphx-linux-control`. It uses `sylphx-linux-standard` for `repin` and calls
+the `keel-repin` action in three modes:
 
 1. **poll** reads the newest `keel-verified-*` tag. It waits until that release's
    `channel.json` maps the exact tag and peeled source commit to a version and both

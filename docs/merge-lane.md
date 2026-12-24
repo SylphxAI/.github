@@ -3,7 +3,8 @@
 Workflow-lint accepts canonical build labels (`sylphx-linux-small`,
 `-standard`, `-large`, `-xlarge`, `-2xlarge`) regardless of trigger. It rejects
 reachable legacy build aliases with a `-merge` suffix. Keep the same size
-when migrating. Hosted, control and internal poller routes are unchanged.
+when migrating. `sylphx-linux-control-merge` is a [control runner](../.github/actions/runner-select/README.md#labels-and-priority),
+not a retired build alias. Hosted and internal poller routes are unchanged.
 
 The fleet audit applies the same label rule to merge-group routes. Neither
 check provisions capacity, proves that a label is serving, or authorizes

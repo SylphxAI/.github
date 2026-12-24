@@ -14,7 +14,11 @@ alone does not establish that compilation or tests ran.
 ```yaml
 jobs:
   ci-policy:
-    runs-on: sylphx-linux-control
+    runs-on: >-
+      ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' ||
+          (github.event_name == 'merge_group' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.ref_protected)) &&
+          (github.repository_owner == 'SylphxAI' || github.repository_owner == 'Cubeage' || github.repository_owner == 'EpiowAI' || github.repository_owner == 'OzyrixLtd') &&
+          'sylphx-linux-control-merge' || 'sylphx-linux-control' }}
     timeout-minutes: 10
     permissions:
       contents: read

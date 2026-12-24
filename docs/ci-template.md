@@ -19,7 +19,8 @@ runners on light jobs. This page is the recipe; the starter is
 
 Public repositories without a Sylphx runner can pass `runner: ubuntu-latest` to `changes.yml`.
 The hosted runner is used only when the caller’s repository visibility is `public`.
-Private, internal and unknown visibility stay self-hosted; the default remains `sylphx-linux-control`.
+Private, internal and unknown visibility stay self-hosted; the default follows
+[control routing](../.github/actions/runner-select/README.md#labels-and-priority).
 
 ## Concurrency
 
@@ -129,11 +130,15 @@ ownership, adoption and the `workflow-lint` guard.
 
 ## Runners
 
-- Light jobs (`changes`, lint, docs, scripts): `sylphx-linux-standard`.
+- Light jobs (lint, docs, scripts): `sylphx-linux-standard`.
   Never `-xlarge` or `-2xlarge`.
-- Every verdict job (`ci-ok`, `verified`, any `source-ci/pass` alias) uses
-  `if: always() && !cancelled()` and runs on `sylphx-linux-control`, the reserved
-  gate pool. `always()` preserves failure reporting; `!cancelled()` prevents a
+- The fast-path starter runs `plan` and `ci-ok` on `sylphx-linux-control-merge`
+  for `merge_group` and protected-main `workflow_dispatch`, otherwise
+  `sylphx-linux-control`. It assumes a served organization and self-hosted
+  runners. For other callers, use the [standard template's guarded expression](../workflow-templates/standard-ci.yml).
+- Fast-path verdict jobs (`ci-ok`, `verified`, any `source-ci/pass` alias) use
+  `if: always() && !cancelled()`. `always()` preserves failure reporting;
+  `!cancelled()` prevents a
   superseded workflow from posting a stale red aggregate beside its replacement
   or holding the workflow's concurrency group while waiting for a verdict seat.
   Merge-group and trunk runs are never superseded by PR concurrency. Do not

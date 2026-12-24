@@ -268,6 +268,27 @@ class CiStandardPolicyTests(unittest.TestCase):
         weak = dict(tree, **{".github/workflows/ci.yml": caller.replace("conformance-mode: enforce", "conformance-mode: staged")})
         self.assertTrue(any("conformance-mode" in r["reason"] for r in CS.full_tree_findings(_MemTree(weak), set(weak), repository="SylphxAI/infra")))
 
+    def test_only_canonical_control_bootstrap_admits_merge_label(self) -> None:
+        import yaml
+        caller = (ROOT / "workflow-templates/standard-ci.yml").read_text(encoding="utf-8")
+        runner = yaml.safe_load(caller)["jobs"]["ci-ok"]["runs-on"]
+        policy = CS.load_policy()
+        expanded = VALID_CI + "  plan:\n    runs-on: sylphx-linux-control\n    steps: [{run: 'echo plan'}]\n"
+        controls = expanded.replace("sylphx-linux-control", json.dumps(runner))
+        self.assertEqual(CS._check_ci_yml_structure(controls, policy), [])
+        private = expanded.replace("sylphx-linux-control", json.dumps(CS._PRIVATE_CONTROL))
+        self.assertEqual(CS._check_ci_yml_structure(private, policy), [])
+        for bad in ("sylphx-linux-control-merge", [runner], {"labels": runner},
+                    runner.replace("ref_protected", "ref"), runner.replace("Cubeage", "Other"),
+                    runner.replace("control-merge", "large-merge"), runner + "-extra"):
+            text = expanded.replace("sylphx-linux-control", json.dumps(bad))
+            rows = CS._check_ci_yml_structure(text, policy)
+            self.assertEqual(sum("retired '-merge'" in r["reason"] for r in rows), 3, bad)
+        extra = caller + f"  plan:\n    runs-on: {json.dumps(runner)}\n    steps: [{{run: 'echo plan'}}]\n"
+        self.assertIn("extra jobs", CS._check_ci_yml_structure(extra, policy)[0]["reason"])
+        heavy = controls.replace("sylphx-linux-large", json.dumps(runner), 1)
+        self.assertIn("'real-contracts' uses retired", CS._check_ci_yml_structure(heavy, policy)[0]["reason"])
+
     def test_image_publish_workflows_allowlist_and_anti_smuggling(self) -> None:
         good_lane = (
             "name: Publish bench tools\n"
@@ -407,6 +428,7 @@ class CiStandardPolicyTests(unittest.TestCase):
         # non-broker sibling id-token: write, job.uses / secrets: inherit, step continue-on-error,
         # decoy if: false broker step, and traversal/duplicates.
         for label, body, expect in (
+            ("no_bootstrap_exception", good_sdk.replace("source", "plan").replace("sylphx-linux-control", json.dumps(CS._CONTROL_BOOTSTRAP)), "retired '-merge'"),
             ("missing_top_perms", "on:\n  workflow_dispatch:\njobs:\n  c:\n    steps:\n      - uses: SylphxAI/.github/.github/actions/broker-write-token@main\n", "explicitly declare top-level 'permissions'"),
             ("null_top_perms", "on:\n  workflow_dispatch:\npermissions: null\njobs:\n  c:\n    steps:\n      - uses: SylphxAI/.github/.github/actions/broker-write-token@main\n", "read/none mapping"),
             ("job_write_all", "on:\n  workflow_dispatch:\npermissions: {}\njobs:\n  c:\n    permissions: write-all\n    steps:\n      - uses: SylphxAI/.github/.github/actions/broker-write-token@main\n", "broker job allowlist"),

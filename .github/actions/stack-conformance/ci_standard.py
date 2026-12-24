@@ -43,6 +43,20 @@ _SELF_PATHS = (".github/actions/stack-conformance/", "tests/test_ci_standard.py"
 _ROLE_CODE_EXTS = frozenset({".sh", ".sql", ".rs", ".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".toml", ".yml", ".yaml"})
 strip_lean_comments_and_strings = _SC.strip_lean_comments_and_strings
 
+# Pin the entire selector: workflow-templates/standard-ci.yml isn't in the action's sparse checkout.
+_PRIVATE_CONTROL = (
+    "${{ (github.event_name == 'merge_group' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') "
+    "&& github.ref == 'refs/heads/main' && github.ref_protected)) && 'sylphx-linux-control-merge' || 'sylphx-linux-control' }}"
+)
+_CONTROL_BOOTSTRAP = (
+    "${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || "
+    "(github.event_name == 'merge_group' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') "
+    "&& github.ref == 'refs/heads/main' && github.ref_protected)) && "
+    "(github.repository_owner == 'SylphxAI' || github.repository_owner == 'Cubeage' || "
+    "github.repository_owner == 'EpiowAI' || github.repository_owner == 'OzyrixLtd') && "
+    "'sylphx-linux-control-merge' || 'sylphx-linux-control' }}"
+)
+
 
 def load_policy(path: Path = POLICY_PATH) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
@@ -190,7 +204,12 @@ def _check_ci_yml_structure(text: str, policy: dict) -> list[dict]:
     for jid, job in jobs.items():
         if (coe := job.get("continue-on-error")) is not None and str(coe).strip().lower() != "false":
             hits.append(_row(path, RULE_STRUCTURE, f"Job '{jid}' must not set continue-on-error ({coe!r})."))
-        if "-merge" in json.dumps(job.get("runs-on", "")).lower():
+        runner = job.get("runs-on", "")
+        bootstrap = (
+            jid in {verdict_id, "static-and-policy", "plan"} and "uses" not in job
+            and isinstance(runner, str) and " ".join(runner.split()) in (_CONTROL_BOOTSTRAP, _PRIVATE_CONTROL)
+        )
+        if not bootstrap and "-merge" in json.dumps(runner).lower():
             hits.append(_row(path, RULE_STRUCTURE, f"Job '{jid}' uses retired '-merge' alias; use canonical sylphx-linux-large."))
     verdict = jobs.get(verdict_id)
     if verdict is None:

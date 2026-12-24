@@ -1,6 +1,6 @@
 name: runner-select
 description: >
-  Resolve canonical per-size runner labels in a lightweight plan job.
+  Resolve control and build runner labels in a lightweight plan job.
   Priority remains a separate event-derived output and does not change the labels.
 
 inputs:
@@ -9,11 +9,11 @@ inputs:
     required: false
     default: ${{ github.event_name }}
   repository-owner:
-    description: Calling organization used to look up served merge queue runners.
+    description: Calling organization used to look up served control and build labels.
     required: false
     default: ${{ github.repository_owner }}
   repository-visibility:
-    description: Calling repository visibility (public or private).
+    description: Only public selects ubuntu-latest. Private, internal and unknown visibility stay self-hosted.
     required: false
     default: ${{ github.event.repository.visibility || 'private' }}
   ref:
@@ -30,7 +30,10 @@ outputs:
     description: "'true' when the run qualifies for priority dispatch, else 'false'."
     value: ${{ steps.select.outputs.priority }}
   control:
-    description: Lightweight control/plan runner label.
+    description: >
+      Public callers use ubuntu-latest. For other callers, select sylphx-linux-control-merge
+      only for served organizations on merge_group or on push or workflow_dispatch to
+      protected refs/heads/main. Fall back to sylphx-linux-control.
     value: ${{ steps.select.outputs.control }}
   small:
     description: Selected small runner label.
@@ -48,7 +51,7 @@ outputs:
     description: Selected 2xlarge runner label (trunk/verify only; forbidden on PR gates).
     value: ${{ steps.select.outputs.runner-2xlarge }}
   runners:
-    description: JSON object mapping size class to selected runner label.
+    description: JSON object mapping control and each build size to its selected runner label.
     value: ${{ steps.select.outputs.runners }}
 
 runs:
