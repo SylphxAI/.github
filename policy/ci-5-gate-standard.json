@@ -41,6 +41,7 @@
     "mobile-build.yml": {"SylphxAI/tryit": "8956e4782869f295f46eb9a83304a265a977d688624653e3962678c7f933052a"},
     "mobile.yml": {"SylphxAI/tryit": "54560fcbeab35c9fb036cd89bbe40c68b2506b055e0b89c51e53b8bdd37a2097"},
     "release.yml": {
+      "SylphxAI/solid-web": "44dbeba0b5bb67237671c4e310228448928011fd2ebb890202844e50a1cdfb62",
       "SylphxAI/lockdocs": "8aae574267d838cf1bf3f751ed688fd75a56cd8cf57d4097e1007c9e6a049c42",
       "SylphxAI/sylphx-cell": "99924e3c46b367a7579f439df9ad7b3048a58122c17c39f625b0f8b9f7ce8c6d",
       "SylphxAI/craton": "a915f12d75a7b3399f842b1493f2adc3f4e712edee4679539d1328bac7cca221",
