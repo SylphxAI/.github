@@ -108,12 +108,10 @@ concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-w
 
 ## Resolved expected-check declaration
 
-Repositories with independently triggered required checks enroll by committing
-`.github/required-workflow-checks.json` and requiring the SHA-pinned
-[organization verifier workflow](../../workflows/expected-checks.yml) in an
-organization ruleset. **A verifier installed inside the evaluated repository
-cannot establish trust:** the PR could replace it with a same-name no-op.
-Do not install a consumer-local verifier workflow.
+Historical contract for the [retired verifier](https://github.com/SylphxAI/.github/blob/3bbd7afab21f454b3646cc7f1d8b8e637e146273/.github/workflows/expected-checks.yml).
+Existing immutable rules must keep their pinned source until replaced. Do not
+copy the verifier into the consumer: a PR could replace it with a same-name
+no-op. New workflows use explicit dependencies and `ci-ok`.
 
 The [v2 schema](expected-checks.schema.json) is runtime data, not a second YAML
 interpreter. Generate it from a checkout with:
@@ -191,12 +189,9 @@ The verifier does not decide whether the requested test policy is appropriate.
 
 The same execution test proved `github.workflow_sha` equals the organization
 rule's pinned source SHA, while `github.sha` identifies the target PR merge.
-Pin the org rule to source repository `SylphxAI/.github` (ID `1091169653`), path
+The former org rule referenced source repository `SylphxAI/.github` (ID `1091169653`), path
 `.github/workflows/expected-checks.yml`, and the published full source SHA.
-Stage declarations before activating the rule. At coordinated cutoff enable
-the source rule, runtime declaration consumption and the temporary poller's
-verifier requirement together. Existing PR heads without the declaration need
-a normal branch update; missing data never means an empty inventory.
+Missing data never means an empty inventory.
 
 
 ## IO pool prerequisites

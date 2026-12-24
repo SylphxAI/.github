@@ -82,8 +82,10 @@ including local reusable targets absent from a sparse checkout. Unrelated
 changes (including registry entries) and standalone audits with no base do
 not run this spend check. The delivered-customer skip is unchanged.
 
-`private-runner-spend.yml` is a ruleset workflow for private repositories,
-not a workflow to copy into each caller. Pin the source revision in the rule.
+[Private runner spend](https://github.com/SylphxAI/.github/blob/030193ac94132d2330269716039c6ae0face9c83/.github/workflows/private-runner-spend.yml)
+is an immutable ruleset workflow, not a workflow to copy into each caller.
+Keep that protected source pin: the path is no longer published on `main`.
+Do not retire the rule without independent proof of native enforcement.
 It reads workflow blobs at the exact PR merge or queue commit with one
 read-only GraphQL query. Unrelated Git links cannot break checkout. It
 never runs a consumer script or uses the consumer's checkout as the verifier.
@@ -104,7 +106,7 @@ are limited to named shared workflows and reviewed immutable references. For
 a new pin, review the target revision, nested calls and forwarded runner inputs
 first. Add the SHA-256 of the entire `owner/repo/.github/workflows/file.yml@SHA`
 string (no trailing newline) to `policy/runner-spend-pins.txt` so private
-paths need not be published. Advance the rule's source pin after verification.
+paths need not be published. The deployed ruleset does not read this working copy's pin list.
 The rule protects integration; it does not stop jobs already dispatched on a
 feature branch. Billing stops are a separate control.
 

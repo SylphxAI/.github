@@ -110,20 +110,19 @@ class RustSccachePolicy(unittest.TestCase):
             self.assertEqual(Path(files["GITHUB_OUTPUT"]).read_text(), "backend=none\n")
 
     def test_only_cache_start_and_report_steps_receive_the_variable(self):
-        for name, count in (("rust-ci", 4), ("rust-check", 2)):
-            spec = yaml.safe_load((GITHUB / "workflows" / (name + ".yml")).read_text())
-            self.assertNotIn(POLICY, spec.get("env", {}))
-            found = []
-            for job in spec["jobs"].values():
-                self.assertNotIn(POLICY, job.get("env", {}))
-                for step in job.get("steps", []):
-                    value = step.get("env", {}).get(POLICY)
-                    if value is None:
-                        continue
-                    self.assertEqual(value, "${{ vars.SYLPHX_RUST_SCCACHE_MODE }}")
-                    if step.get("id") == "sccache":
-                        self.assertTrue(step["uses"].endswith("/actions/rust-sccache"))
-                    else:
-                        self.assertIn("/actions/rust-sccache/cache-report.sh", step["run"])
-                    found.append(step["name"])
-            self.assertEqual(len(found), count)
+        spec = yaml.safe_load((GITHUB / "workflows" / "rust-ci.yml").read_text())
+        self.assertNotIn(POLICY, spec.get("env", {}))
+        found = []
+        for job in spec["jobs"].values():
+            self.assertNotIn(POLICY, job.get("env", {}))
+            for step in job.get("steps", []):
+                value = step.get("env", {}).get(POLICY)
+                if value is None:
+                    continue
+                self.assertEqual(value, "${{ vars.SYLPHX_RUST_SCCACHE_MODE }}")
+                if step.get("id") == "sccache":
+                    self.assertTrue(step["uses"].endswith("/actions/rust-sccache"))
+                else:
+                    self.assertIn("/actions/rust-sccache/cache-report.sh", step["run"])
+                found.append(step["name"])
+        self.assertEqual(len(found), 4)

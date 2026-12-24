@@ -174,11 +174,10 @@ existing rule ratchets may only shrink. There is no separate pin updater.
 
 ## Resolved check completeness
 
-Repositories adopting the resolved v2 declaration commit the generated JSON and
-are enrolled in an organization ruleset requiring the
-[trusted verifier workflow](../.github/workflows/expected-checks.yml) from
-`SylphxAI/.github` at a full SHA. Do not copy the verifier into a consumer repo:
-its PR could otherwise replace that check with a same-name no-op.
+Historical contract for the [retired verifier](https://github.com/SylphxAI/.github/blob/3bbd7afab21f454b3646cc7f1d8b8e637e146273/.github/workflows/expected-checks.yml).
+Existing immutable rules must keep their pinned source until replaced. Do not
+copy the verifier into the consumer: a PR could replace it with a same-name
+no-op. New workflows use explicit dependencies and `ci-ok`.
 
 Generate canonical data with `expected_checks.py --write`. The trusted verifier
 compares it with source from the exact evaluated Git tree, independently on PRs
