@@ -1,9 +1,14 @@
 """Read-only GitHub Actions collector. Run from checkout root using Python >=3.11."""
-import argparse, concurrent.futures, gzip, hashlib, io, json, pathlib, re, subprocess, zipfile
+import os, argparse, concurrent.futures, gzip, hashlib, io, json, pathlib, re, subprocess, zipfile
 
 repo = 'SylphxAI/.github'
 frozen = '16c6cae50823dedd2de85364b4a3310322c58ff9'
 run_id = 51560949682
+first = bool(os.environ.get('CENSORED'))
+if not first:
+    frozen='d0a4505cc4eec143ff7c498f68926db2e2361be0'
+    run_id=51675097508
+base_dir=pathlib.Path('audit/censored' if first else 'audit/raw')
 history = {'q20':159209277119, 'q21':159299297665, 'q22':159221541805}
 rows = json.loads(pathlib.Path('audit/inputs.json').read_text())
 
@@ -63,10 +68,10 @@ def fetch(root, run, attempt):
         list(ex.map(collect,artifacts)); list(ex.map(error,jobs))
 
 if __name__=='__main__':
-    cli=argparse.ArgumentParser(); cli.add_argument('--root',default='audit/raw',type=pathlib.Path)
+    cli=argparse.ArgumentParser(); cli.add_argument('--root',default=base_dir,type=pathlib.Path)
     args=cli.parse_args()
     for q,id in history.items():
-        dest=args.root/'historical'/(q+'.json')
+        dest=pathlib.Path('audit/raw/historical')/(q+'.json')
         if not dest.exists():
             j=json.loads(api(f'jobs/{id}')); assert j['head_sha']==rows[int(q[1:])]['base']
             diagnostics(j,dest)

@@ -3,10 +3,10 @@ import argparse, csv, gzip, json, math, pathlib, random, re, statistics, subproc
 from collections import Counter, defaultdict
 from datetime import datetime
 from history import reference, history
-from harvest import frozen, rows, put, sha, check_zip, run_id
+from harvest import frozen, rows, put, sha, check_zip, run_id, first, base_dir
 
-root = pathlib.Path('audit/raw')
-out = pathlib.Path('audit/results')
+root = base_dir
+out = pathlib.Path('audit/initial' if first else 'audit/results')
 workers = ['ci-range-consumer','project-control','stack','tests']
 agg = 'ci-ok'
 arms = 'BCFM'
@@ -228,7 +228,12 @@ def main(partial):
     for _,v in sorted(slots): live+=v; peak=max(peak,live)
     report=dict(jobs=len(jobs),charged_jobs=len(runners),unique_runners=len(set(runners)),peak=peak,overlap=overlap,
                 order=sorted(meta,key=lambda k:meta[k]['start']),artifacts=len(archives),pairs=len(pairs))
-    if len(pairs)==20: report.update(summary(pairs))
+    if first:
+        report['censored']=[k for k,m in meta.items() if 'cancelled' in m['conclusions'].values()]
+        report['runner_all']={a:sum(m['runner'] for k,m in meta.items() if k.endswith(a)) for a in arms}
+        for entry in table:
+            if entry['q']+'-B' in report['censored']: entry.update(speedup=None,B_status='timeout')
+    elif len(pairs)==20: report.update(summary(pairs))
     if not partial:
         assert len(table)==26 and set(grouped)==set(meta) and len(meta)==104
         assert len(jobs)==520 and report['order']==order and not overlap and peak<=4
