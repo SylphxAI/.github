@@ -107,14 +107,15 @@ feature branch. Billing stops are a separate control.
 
 ## Private fleet audit
 
-Run from a trusted, clean checkout of this library's protected main on a
-private operator machine (Python 3.11+, PyYAML, authenticated `gh` with
-organization-wide read access including private contents and organization
-counts). Never run in public CI or upload the private report, even on failure.
+Use a trusted, clean checkout of this library's protected main on a private
+operator machine (Python 3.11+, PyYAML, authenticated `gh` with an org admin
+view of all repositories, contents and organization billing usage). Use the
+operator context, not a repository-scoped GitHub App. Never run in public CI
+or upload the private report, even on failure.
 
 ```sh
 private=$(mktemp -d)
-python3 scripts/private_ci_fleet.py "$private/audit.json"
+python3 /path/to/checkout/scripts/private_ci_fleet.py "$private/audit.json"
 ```
 
 Only aggregate JSON goes to stdout. The destination must be new, outside this
@@ -122,8 +123,9 @@ checkout (created mode 0600). Keep the directory private and remove it after
 review. The report binds each non-archived private default branch to its SHA.
 Scope comes from the optimistic-merge organization policy, not code search or
 an operator-supplied subset. Hands-off entries are counted but not inspected.
-Pagination, connection totals and independent organization private counts must
-agree. Empty fleet, unknown coverage, missing heads, unreadable content and
+Pagination and total counts must agree with the active private connection,
+REST public count and, where returned, REST owned-private count. Empty
+fleet, unknown coverage, missing heads, unreadable content and
 violations cannot pass. No consumer checkout, workflow execution or writes.
 
 - `adoption`: workflow/job, direct or shared @main caller and observed change
@@ -136,3 +138,17 @@ violations cannot pass. No consumer checkout, workflow execution or writes.
 - `source_guard`: private runner-selector proof for every workflow plus a
   separate reusable library check. Unsafe includes unknown selectors. Static
   policy **cannot establish billed usage**.
+- `metering`: GitHub organization billing usage, current UTC month to date as
+  reported. Sum Actions Minutes and associated gross and net USD for currently
+  active private names only; ignore storage and public/archived usage. Any
+  minutes (even fully discounted) or charges are drift. Empty or unavailable
+  data, unknown units or unattributable runner rows prevent a zero verdict.
+  Totals are for `measured_repos` only. Billing can lag; visibility is measured
+  at audit time, not reconstructed for historical runs.
+
+`status` describes source conformance only; always check `metering` separately.
+Exit 0 requires a complete fleet, every source passing, a clean shared library
+and measured zero. Exit 1 means drift or incomplete evidence (including any
+hands-off or uninspectable repo); inspect the private JSON for the affected
+stage. Exit 2 means invocation or audit failure. To reproduce the checks, run
+`python3 -m pytest -q tests/test_private_ci_fleet.py` in the checkout.
