@@ -198,5 +198,5 @@ def test_pilot_wires_only_the_exact_leaf_between_native_events():
     assert all(name in gate['needs'] for name in ('template-plan', 'rust-node-consumer'))
     assert 'always()' in gate['if']
     positive = "github.event_name == 'merge_group' && needs.template-plan.result == 'success' && needs.template-plan.outputs.pr-reused == 'true'"
-    assert leaf['if'] == '$' + '{{ !cancelled() && !(' + positive + ') }}'
+    assert leaf['if'] == '$' + '{{ !cancelled() && needs.template-plan.result == \'success\' && !(' + positive + ') }}'
     assert '$' + "{{ !(" + positive + ") && 'rust-node-consumer' || '' }}" in gate['steps'][-1]['with']['required']

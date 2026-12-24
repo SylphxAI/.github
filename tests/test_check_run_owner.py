@@ -91,7 +91,7 @@ class CheckRunOwnerTests(unittest.TestCase):
         control = load('.github/workflows/project-control.yml')
         self.assertIn('merge_group', control['on'])
         self.assertLessEqual(int(control['jobs']['ci-ok']['timeout-minutes']), 15)
-        self.assertEqual(control['jobs']['ci-ok']['if'], 'always()')
+        self.assertTrue(control['jobs']['ci-ok']['if'].startswith('always() && '))
 
 
 if __name__ == '__main__':

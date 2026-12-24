@@ -268,11 +268,8 @@
   "org_control_workflows": [
     "app-fast-ci.yml",
     "circuit-breaker-audit.yml",
-    "expected-checks.yml",
     "image-lane.yml",
     "indexnow.yml",
-    "pr-metadata.yml",
-    "private-runner-spend.yml",
     "project-control.yml",
     "publish-npm.yml",
     "red-main.yml",

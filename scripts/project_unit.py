@@ -16,23 +16,23 @@ import subprocess
 import sys
 import unittest
 
-JOBS = ('stack', 'tests', 'ci-range-consumer', 'project-control')
+JOBS = ('tests', 'ci-range-consumer')
 # Keep native consumers with their setup. Spread the longest modules and
 # start them early; hints affect scheduling only, never discovery/selection.
 EARLY = {
-    'test_staged_retirement': 'stack',
+    'test_staged_retirement': 'ci-range-consumer',
     'test_ci_range_reuse': 'ci-range-consumer',
     'test_project_portability_gate': 'ci-range-consumer',
     'test_rust_sccache_backend': 'ci-range-consumer',
-    'test_run_store_capacity': 'project-control',
-    'test_web_smoke': 'project-control',
-    'test_git_relay': 'stack',
-    'test_red_main_window': 'stack',
+    'test_run_store_capacity': 'tests',
+    'test_web_smoke': 'tests',
+    'test_git_relay': 'ci-range-consumer',
+    'test_red_main_window': 'ci-range-consumer',
     'test_secret_scan': 'tests',
-    'test_red_main_unavailable': 'project-control',
+    'test_red_main_unavailable': 'tests',
     'test_architecture_conformance': 'ci-range-consumer',
-    'test_platform_ratchets': 'project-control',
-    'test_rule_adoption': 'project-control',
+    'test_platform_ratchets': 'tests',
+    'test_rule_adoption': 'tests',
     'test_release_download': 'tests',
     'test_ci_test_runners': 'tests',
     'test_layer_repin': 'tests',

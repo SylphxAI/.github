@@ -351,13 +351,14 @@ class AdversarialContextTests(unittest.TestCase):
         import yaml
         for workflow in (ROOT / '.github/workflows/project-control.yml',):
             jobs = yaml.safe_load(workflow.read_text())['jobs']
-            self.assertIn('stack', jobs['ci-ok']['needs'])
+            self.assertIn('template-plan', jobs['ci-ok']['needs'])
+            self.assertIn('./.github/actions/stack-conformance', [s.get('uses') for s in jobs['template-plan']['steps']])
             step = next(s for s in jobs['ci-ok']['steps']
                         if s.get('uses', '').split('@')[0].endswith('/ci-ok'))
             action = step['uses'].split('@')[0].rsplit('/', 1)[1]
             script = ROOT / f'.github/actions/{action}/{action.replace("-", "_")}.py'
             required = step['with']['required']
-            self.assertIn('stack', required.split(','))
+            self.assertIn('template-plan', required.split(','))
             for event in ('pull_request', 'merge_group', 'push', 'workflow_dispatch'):
                 # Resolve the event selections with no PR-tree proof; GitHub
                 # evaluates these before setting the action's inputs.
@@ -372,7 +373,7 @@ class AdversarialContextTests(unittest.TestCase):
                 self.assertNotIn('${{', selected_required)
                 for result in ('success', 'failure', 'cancelled', 'skipped'):
                     needs = {k: {'result': 'success'} for k in jobs['ci-ok']['needs']}
-                    needs['stack']['result'] = result
+                    needs['template-plan']['result'] = result
                     run = subprocess.run(['python3', str(script)],
                         env=os.environ | {'NEEDS': json.dumps(needs), 'REQUIRED': selected_required, 'ADVISORY': '', 'EVENT_NAME': event,
                             'REQUIRED_UNLESS_MERGE_GROUP': ''}, capture_output=True, text=True)

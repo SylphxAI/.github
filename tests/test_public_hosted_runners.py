@@ -26,7 +26,7 @@ class PublicHostedRunners(unittest.TestCase):
     def test_all_reachable_own_jobs_are_hosted_only_when_public(self):
         public = runner_evaluations(WORKFLOWS, private=False)
         self.assertTrue(public)
-        self.assertTrue({'pull_request', 'merge_group', 'push', 'workflow_dispatch'} <=
+        self.assertTrue({'pull_request', 'merge_group', 'workflow_dispatch'} <=
                         {e.event for e in public})
         for route in public:
             with self.subTest(file=route.file, job=route.job, event=route.event):
@@ -43,7 +43,7 @@ class PublicHostedRunners(unittest.TestCase):
 
     def test_private_lightweight_guards_use_control_even_without_visibility_payload(self):
         guards = {('project-control.yml', job) for job in
-                  ('stack', 'project-control', 'template-plan')}
+                  ('template-plan',)}
         for payload in (True, False):
             routes = [route for route in runner_evaluations(WORKFLOWS, private=True,
                                                            repository_present=payload)
@@ -74,7 +74,7 @@ class PublicHostedRunners(unittest.TestCase):
                                                            repository_present=payload)
                       if route.file == 'project-control.yml' and route.job == 'ci-range-consumer']
             self.assertEqual({route.event for route in routes},
-                             {'pull_request', 'merge_group', 'push', 'workflow_dispatch'})
+                             {'pull_request', 'merge_group', 'workflow_dispatch', 'schedule'})
             for route in routes:
                 with self.subTest(private=private, payload=payload, event=route.event):
                     self.assertEqual(route.errors, ())
