@@ -669,7 +669,7 @@ class DistributionTests(unittest.TestCase):
             action = source / '.github/actions/stack-conformance'
             shutil.copytree(ACTION, action)
             (source / 'scripts').mkdir()
-            for name in ('action_pin_drift_check.py', 'audit_optimistic_merge.py', 'source_provenance.py', 'workflow_ref_policy.py'):
+            for name in ('action_pin_drift_check.py', 'audit_optimistic_merge.py', 'source_provenance.py', 'workflow_ref_policy.py', 'trunk_verify.py'):
                 shutil.copy(ROOT / 'scripts' / name, source / 'scripts' / name)
             (source / 'policy').mkdir()
             for name in ('architecture-repositories.json', 'source-relocations.json', 'ci-5-gate-standard.json'):
