@@ -58,9 +58,7 @@ WORKFLOW_PATH = re.compile(r"^\.github/workflows/[^/]+\.ya?ml$")
 SPEND_PATH = re.compile(r"^\.github/workflows/[^/]+\.(?i:ya?ml)$")
 BIG_RUNNERS = frozenset(f"sylphx-linux-{size}{suffix}" for size in ("xlarge", "2xlarge") for suffix in ("", "-merge"))
 PRE_MERGE = {"pull_request", "pull_request_target", "merge_group"}
-# Only mutating release/deploy/publish lanes must refuse in-flight trunk
-# cancellation. Read-only cumulative Verify/CI lanes on Direct-Trunk SHOULD
-# preempt superseded runs with `cancel-in-progress: true` (ADR-01KYTNE0B96325DDAD28FD1341).
+# Release/deploy/publish never inherit the cumulative Verify exception.
 TRUNK_LANE = re.compile(r"(?<![a-z])(?:release|deploy(?:ment)?|publish)(?![a-z])", re.I)
 MIGRATION_DIRS = {"migrations", "migrations_pg", "drizzle"}
 ULID = re.compile(r"[0-7][0-9A-HJKMNP-TV-Z]{25}", re.I | re.ASCII)
@@ -223,6 +221,12 @@ def workflow_debt(workflows, *, repository="", visibility=""):
                     for event, config in event_map.items()
                     if event in {"push", "workflow_dispatch", "schedule", "workflow_run", "repository_dispatch", "release"}
                     and starts_on_main(config)]
+        concurrency = document.get("concurrency")
+        if (gh.epiow_verify(repository, path) and isinstance(concurrency, dict)
+                and any(ctx["github.event_name"] == {"push"} for ctx in contexts)
+                and gh.unsafe_verify_push(repository, path, workflows[path], concurrency.get("cancel-in-progress", False))):
+            debt[(path, TRUNK_CANCEL, "workflow")] = row(path, TRUNK_CANCEL,
+                "Only the reviewed cumulative Verify may cancel a main push. Set cancel-in-progress: false.")
         workflow_lane = TRUNK_LANE.search(PurePosixPath(path).stem) or TRUNK_LANE.search(str(document.get("name", "")))
         locations = [("workflow", document)] if workflow_lane else []
         locations.extend((f"job {job_id!r}", job) for job_id, job in document["jobs"].items()

@@ -129,7 +129,7 @@ jobs:
                            f'    concurrency:\n      group: trunk\n      cancel-in-progress: {value}\n')
                 self.assertEqual(self.findings(visibility='public'), {(R.TRUNK_CANCEL, release_wf)} if blocked else set())
         (self.repo / release_wf).unlink()
-        # Cumulative Direct-Trunk Verify workflows MUST be allowed to preempt superseded main pushes.
+        # Outside the Epiow profile this ratchet checks shipping lanes; workflow-lint guards Verify.
         self.write(WORKFLOW, (
             'on:\n  push:\n    branches: [main]\n'
             'concurrency:\n  group: verify-${{ github.ref }}\n  cancel-in-progress: true\n'
