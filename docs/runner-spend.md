@@ -75,6 +75,13 @@ Read 2026-11-06 UTC:
 
 ## Private consumer gate
 
+With a base commit, `stack-conformance@main` also runs this policy when a
+first-party repository adds, edits or deletes a workflow. Unless visibility
+is explicitly `public`, it checks all proposed workflows from Git objects,
+including local reusable targets absent from a sparse checkout. Unrelated
+changes (including registry entries) and standalone audits with no base do
+not run this spend check. The delivered-customer skip is unchanged.
+
 `private-runner-spend.yml` is a ruleset workflow for private repositories,
 not a workflow to copy into each caller. Pin the source revision in the rule.
 It reads the PR merge result or queue commit with read-only permissions. It

@@ -55,6 +55,7 @@ RUNNER_LABEL_TOKEN = re.compile(
 HARD_FAIL_WORKFLOW_RULES = frozenset({PR_LABEL_RUNNER_ROUTING})
 MAX_INTEGRATION_TEST_BINARIES = 10
 WORKFLOW_PATH = re.compile(r"^\.github/workflows/[^/]+\.ya?ml$")
+SPEND_PATH = re.compile(r"^\.github/workflows/[^/]+\.(?i:ya?ml)$")
 BIG_RUNNERS = frozenset(f"sylphx-linux-{size}{suffix}" for size in ("xlarge", "2xlarge") for suffix in ("", "-merge"))
 PRE_MERGE = {"pull_request", "pull_request_target", "merge_group"}
 # Only mutating release/deploy/publish lanes must refuse in-flight trunk
@@ -253,17 +254,17 @@ def full_tree_findings(head, regular_paths, *, repository="", visibility=""):
 
 
 def workflow_findings(head, base, current, previous, changed, *, repository="", visibility=""):
+    if visibility != "public" and any(SPEND_PATH.fullmatch(path) for path in changed):
+        yield from _load_sibling("runner_spend").findings(head, SPEND_PATH, row)
     head_files = sorted(p for p in current if WORKFLOW_PATH.fullmatch(p))
     if not head_files:
         return
     head._prefetch(head_files)
     after = workflow_debt({p: head.read(p, encoding_errors="replace") for p in head_files}, repository=repository, visibility=visibility)
     # Zero-exemption hard-fail workflow rules fire unconditionally on the full repo tree.
-    emitted = set()
-    for key in sorted(after):
-        if key[1] in HARD_FAIL_WORKFLOW_RULES:
-            emitted.add(key)
-            yield after[key]
+    emitted = {key for key in after if key[1] in HARD_FAIL_WORKFLOW_RULES}
+    for key in sorted(emitted):
+        yield after[key]
     if not any(WORKFLOW_PATH.fullmatch(path) for path in changed):
         return
     base_files = sorted(p for p in previous if WORKFLOW_PATH.fullmatch(p))
