@@ -1271,8 +1271,8 @@ def ratchets_for(repository):
     if sep and name and owner in platform_ratchets.GROUP_ORGS:
         base = (
             *RATCHETS,
-            (lambda path: platform_ratchets.fal_key_path(path, architecture), "own",
-             lambda path, text, _old, lines: platform_ratchets.fal_key_findings(text, lines)),
+            (lambda path: architecture.deployment_ratchets.fal_key_path(path, architecture), "own",
+             lambda path, text, _old, lines: architecture.deployment_ratchets.fal_key_findings(text, lines)),
             (platform_ratchets.contamination_path, "own",
              lambda path, text, _old, lines: platform_ratchets.contamination_findings(
                  path, text, lines, architecture, repository=repository)),

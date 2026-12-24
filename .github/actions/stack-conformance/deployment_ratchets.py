@@ -5,10 +5,12 @@ import datetime
 import re
 import tomllib
 from collections import Counter
+from pathlib import PurePosixPath
 from typing import NamedTuple
 
 HA = "org:standards/rd-ops-interfaces-telemetry-money-and-sre-paper"
 STD2 = "org:standards/architecture-isolation-security-and-custody-paper"
+FAL_KEY_RULE = "no-direct-fal-key"
 CRONJOB_BOUNDS_RULE = "k8s-cronjob-bounds-required"
 OPT_OUT_TTL_RULE = "product-standard-opt-out-ttl"
 OPT_OUT_MAX_DAYS = 90
@@ -473,3 +475,22 @@ def ha_autoscalers(documents):
         floor = doc.get(("spec", "minReplicas" if kind == "HorizontalPodAutoscaler" else "minReplicaCount"))
         if floor and (on or paired):
             yield floor.line
+
+
+# DEC-0220: include deployment bindings and utility scripts, not just HTTP clients.
+FAL_KEY_RE = re.compile(r"\bFAL_(?:API_)?KEY\b")
+
+
+def fal_key_path(path, architecture):
+    p = PurePosixPath(path.lower())
+    return (p.suffix in architecture.project_portability.SOURCE | {".mts", ".cts"} or p.suffix in architecture.project_portability.CONFIG
+            or p.suffix in {".env", ".tf", ".jsonc", ".vue", ".svelte", ".ps1", ".zsh"}
+            or p.name.startswith((".env", "dockerfile", "makefile", "containerfile")))
+
+
+def fal_key_findings(text, added):
+    if "FAL_" not in text:
+        return
+    for number, line in enumerate(text.split("\n"), 1):
+        if number in added and FAL_KEY_RE.search(line):
+            yield number, FAL_KEY_RULE, "DEC-0220: use Sylphx AI Gateway, not a direct FAL credential."

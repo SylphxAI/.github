@@ -179,13 +179,13 @@ def source_profile(tree):
     functions = {n.func.id for n in ast.walk(check) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
     if "new_line_findings" in functions:
         for name, declarations in (("web_ratchets", {"CACHE_RULE", "CONVERSION_RULE"}),
-                                    ("deployment_ratchets", {"CRONJOB_BOUNDS_RULE", "OPT_OUT_TTL_RULE"}),
+                                    ("deployment_ratchets", {"CRONJOB_BOUNDS_RULE", "OPT_OUT_TTL_RULE", "FAL_KEY_RULE"}),
                                     ("platform_ratchets", {"APP_RULE", "ENGINE_RULE", "CRATON_RULE", "CONTAMINATION_RULE",
                                                            "OBSERVABILITY_SDK_RULE", "SILENT_SWALLOW_RULE",
                                                            "CONFLICT_SWALLOW_RULE", "MIGRATION_STATE_RULE",
                                                            "INFRA_WORKLOAD_RULE", "BROWSER_FLAGS_RULE",
                                                            "NO_NEW_RSA_RULE", "KEEL_PROPRIETARY_RULE",
-                                                           "FAL_KEY_RULE", "LEGACY_AI_COMPLETIONS_RULE",
+                                                           "LEGACY_AI_COMPLETIONS_RULE",
                                                            "CELL_SYMMETRY_RULE", "RETRY_STRING_WHITELIST_RULE", "PUBLIC_SAAS_PLUMBING_RULE"})):
             if name in line_sources:
                 rules |= {node.value.value for node in ast.parse(line_sources[name]).body

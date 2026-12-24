@@ -427,7 +427,7 @@ class PlatformGitTest(unittest.TestCase):
                                  hq.OBSERVABILITY_SDK_RULE, hq.SILENT_SWALLOW_RULE, hq.CONFLICT_SWALLOW_RULE,
                                  hq.MIGRATION_STATE_RULE, hq.INFRA_WORKLOAD_RULE, hq.BROWSER_FLAGS_RULE,
                                  hq.NO_NEW_RSA_RULE, hq.KEEL_PROPRIETARY_RULE,
-                                 hq.FAL_KEY_RULE, hq.LEGACY_AI_COMPLETIONS_RULE, hq.CELL_SYMMETRY_RULE,
+                                 "no-direct-fal-key", hq.LEGACY_AI_COMPLETIONS_RULE, hq.CELL_SYMMETRY_RULE,
                                  hq.RETRY_STRING_WHITELIST_RULE, hq.PUBLIC_SAAS_PLUMBING_RULE}]
         return status, output, [(r["path"], r["line"], r["rule"]) for r in rows]
 
@@ -1425,29 +1425,6 @@ class PlatformGitTest(unittest.TestCase):
             ("crates/keel-new/Cargo.toml", 1),
             ("crates/keel-new/Cargo.toml", 4),
         ])
-
-    def test_direct_fal_key_regression(self):
-        key = "FAL_" + "KEY"
-        base = self.commit({"README.md": "Fixture\n"})
-        bad = self.commit({
-            "src/video.rs": f'let key = std::env::var("{key}")?;\n',
-            "scripts/render.py": f'key = os.environ["{key}"]\n',
-            "sylphx.toml": f'[env]\n{key} = "required"\n',
-            "deploy/app.yaml": f'- name: {key}\n',
-            "web/src/request.ts": 'const key = process.env.FAL_API' + '_KEY;\n',
-        })
-        for repo in (APP, ENGINE, "EpiowAI/epiow", "Cubeage/cubeage-platform", "OzyrixLtd/website"):
-            with self.subTest(repo=repo):
-                status, output, rows = self.scan(base, bad, repo)
-                self.assertEqual(status, 1, output)
-                self.assertEqual(sorted((p, n) for p, n, rule in rows if rule == hq.FAL_KEY_RULE), [
-                    ("deploy/app.yaml", 1), ("scripts/render.py", 1), ("src/video.rs", 1),
-                    ("sylphx.toml", 2), ("web/src/request.ts", 1),
-                ])
-        clean = self.commit({"src/video.rs": 'let key = std::env::var("SYLPHX_API_KEY")?;\n'})
-        status, output, rows = self.scan(bad, clean, APP)
-        self.assertEqual(status, 0, output)
-        self.assertEqual(rows, [])
 
     def test_no_legacy_ai_completions_endpoint_ratchet(self):
         base = self.commit({

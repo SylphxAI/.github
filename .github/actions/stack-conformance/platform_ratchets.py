@@ -19,7 +19,6 @@ INFRA_WORKLOAD_RULE = "no-product-workloads-in-infra"
 BROWSER_FLAGS_RULE = "no-unsafe-browser-launch-flags"
 NO_NEW_RSA_RULE = "no-new-rsa"
 KEEL_PROPRIETARY_RULE = "keel-proprietary-perimeter"
-FAL_KEY_RULE = "no-direct-fal-key"
 LEGACY_AI_COMPLETIONS_RULE = "no-legacy-ai-completions-endpoint"
 CELL_SYMMETRY_RULE = "no-cell-asymmetry-drift"
 RETRY_STRING_WHITELIST_RULE = "no-string-matched-retry-whitelist"
@@ -2120,25 +2119,6 @@ def keel_proprietary_findings(path, text, old, added, architecture, root_toml_te
         for line, key, reason in head_viols:
             if key not in base_keys:
                 yield line, KEEL_PROPRIETARY_RULE, reason
-
-
-# DEC-0220: include deployment bindings and utility scripts, not just HTTP clients.
-FAL_KEY_RE = re.compile(r"\bFAL_(?:API_)?KEY\b")
-
-
-def fal_key_path(path, architecture):
-    p = PurePosixPath(path.lower())
-    return (source_path(str(p), architecture) or p.suffix in architecture.project_portability.CONFIG
-            or p.suffix in {".env", ".tf", ".jsonc", ".vue", ".svelte", ".ps1", ".zsh"}
-            or p.name.startswith((".env", "dockerfile", "makefile", "containerfile")))
-
-
-def fal_key_findings(text, added):
-    if "FAL_" not in text:
-        return
-    for number, line in enumerate(text.split("\n"), 1):
-        if number in added and FAL_KEY_RE.search(line):
-            yield number, FAL_KEY_RULE, "DEC-0220: use Sylphx AI Gateway, not a direct FAL credential."
 
 
 LEGACY_AI_COMPLETIONS_SUFFIXES = frozenset({
