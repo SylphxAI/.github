@@ -17,7 +17,7 @@ Public surfaces:
 - `.github/workflows/rust-check.yml` ([docs/rust-check.md](docs/rust-check.md))
 - `.github/workflows/publish-npm.yml`
 - `.github/workflows/red-main.yml`
-- `.github/workflows/public-repo-consumers.yml` ([docs/public-repo-consumers.md](docs/public-repo-consumers.md))
+- `.github/workflows/circuit-breaker-audit.yml` ([docs/public-repo-consumers.md](docs/public-repo-consumers.md))
 - `.github/actions/*`
   ([docs/stack-conformance.md](docs/stack-conformance.md) for `stack-conformance`)
 - `workflow-templates/` (starter workflows)

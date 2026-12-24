@@ -316,7 +316,7 @@ def test_configuration_refuses_missing_secrets_in_cli_and_workflow(app_env, monk
     assert "private_key_sentinel" not in capsys.readouterr().err
 
     repo_root = Path(__file__).resolve().parents[1]
-    job = yaml.safe_load((repo_root / ".github/workflows/repository-baseline.yml").read_text())["jobs"]["reconcile"]
+    job = yaml.safe_load((repo_root / ".github/workflows/circuit-breaker-audit.yml").read_text())["jobs"]["reconcile"]
     assert job["environment"] == "repository-baseline"
     step = next(step for step in job["steps"] if step.get("name") == "Reconcile repository baseline")
     assert set(step["env"]) == set(app_env)

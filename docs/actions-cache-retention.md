@@ -1,6 +1,6 @@
 # GitHub Actions cache retention
 
-`actions-cache-prune.yml` runs on `sylphx-linux-standard` and acts only on the
+`circuit-breaker-audit.yml` (`operation: prune`) runs on `sylphx-linux-standard` and acts only on the
 current `SylphxAI` repository. The nightly schedule in `.github` prunes `.github`
 only. Other repositories can opt in to their own nightly runs using the reusable
 workflow below. Manual dispatch is a dry run unless `apply` is checked. Both
@@ -19,21 +19,28 @@ on:
         default: false
 permissions:
   contents: read
-  pull-requests: read
-  actions: write
 jobs:
   retention:
-    uses: SylphxAI/.github/.github/workflows/actions-cache-prune.yml@<FULL_MERGED_SHA> # main
+    uses: SylphxAI/.github/.github/workflows/circuit-breaker-audit.yml@<FULL_MERGED_SHA> # main
     with:
+      operation: prune
       apply: ${{ github.event_name == 'schedule' || inputs.apply == true }}
 ```
 
 Replace `<FULL_MERGED_SHA>` with the `main` commit containing the workflow.
-Grant the repository access to `sylphx-linux-standard`. The caller's ephemeral
-`GITHUB_TOKEN` has `actions: write` for cache deletion, `pull-requests: read` for
-PR state and `contents: read` for checkout and refs. It cannot write caches in
-other repositories. A reusable workflow cannot elevate the caller's grants;
-no personal token, App key, or `secrets: inherit` is needed.
+Grant the repository access to `sylphx-linux-standard`. The shared workflow must
+also accept audit callers with only `contents: read`. GitHub checks even skipped
+jobs, so the prune job cannot request `actions: write` on `GITHUB_TOKEN`.
+
+**Before enabling retention**, including the nightly `.github` run, configure
+an `actions-cache-retention` environment restricted to the protected default
+branch in the repository running the job. Set `CACHE_RETENTION_APP_ID` and
+`CACHE_RETENTION_APP_PRIVATE_KEY` there for a dedicated GitHub App installed
+only on that repository with Actions write, Contents read and Pull requests read.
+Do not pass the key from a caller or inherit secrets. The pinned token action
+requests a token for the current repository only, with Actions read on dry runs
+and Actions write on apply. Missing credentials fail the job; there is no PAT or
+broad workflow-token fallback. Start with a dry run.
 
 ## What gets removed
 

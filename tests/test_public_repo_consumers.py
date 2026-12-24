@@ -11,6 +11,8 @@ import pathlib
 import tempfile
 import unittest
 
+import yaml
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("public_repo_consumers", ROOT / "scripts" / "public_repo_consumers.py")
 prc = importlib.util.module_from_spec(SPEC)
@@ -219,11 +221,15 @@ class YankCrates(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
+    def setUp(self):
+        path = ROOT / ".github/workflows/circuit-breaker-audit.yml"
+        self.job = yaml.safe_load(path.read_text())["jobs"]["check"]
+
     def test_reads_with_the_job_token_not_an_app_key(self):
         # Public repositories, their custom properties and READMEs are public; an App
         # key is not shared with this repository, and the mint step failed.
-        text = (ROOT / ".github" / "workflows" / "public-repo-consumers.yml").read_text()
-        self.assertIn("GH_TOKEN: ${{ github.token }}", text)
+        text = str(self.job)
+        self.assertEqual(self.job["steps"][-1]["env"]["GH_TOKEN"], "${{ github.token }}")
         self.assertNotIn("create-github-app-token", text)
         self.assertNotIn("SYLPHX_BUILDER", text)
 
@@ -231,7 +237,7 @@ class Workflow(unittest.TestCase):
         # Yanking a crate from an archived repository is a one-off run with an
         # owner token, not a scheduled job: the sweep must not park a
         # long-lived crates.io token in the workflow.
-        text = (ROOT / ".github" / "workflows" / "public-repo-consumers.yml").read_text()
+        text = str(self.job)
         self.assertNotIn("secrets.CARGO_REGISTRY_TOKEN", text)
         self.assertNotIn("--fix-crates", text)
         self.assertIn("--fix-npm", text)

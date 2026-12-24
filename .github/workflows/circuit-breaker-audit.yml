@@ -1,16 +1,86 @@
 name: 3-Patch Circuit Breaker
 
 on:
+  schedule:
+    - cron: '41 6 * * 1' # audit
+    - cron: '37 3 * * *' # prune
+    - cron: '23 4 * * 1' # baseline
+    - cron: '17 3 * * 1' # consumers
   workflow_dispatch:
     inputs:
+      operation:
+        description: Run one operation. Only prune accepts apply; oracle requires url.
+        type: choice
+        options: [audit, prune, baseline, consumers, oracle]
+        default: audit
       fail-on-trip:
         description: Fail on a policy path trip or policy share breach; false reports only.
         type: boolean
         default: false
-  schedule:
-    - cron: '41 6 * * 1'
+      apply:
+        description: Delete eligible caches (default is a read-only dry run)
+        type: boolean
+        default: false
+      url:
+        description: Required for oracle only. Target base URL (HTTPS, or loopback HTTP for local tests).
+        required: false
+        type: string
+      extra_paths:
+        description: Optional comma- or newline-separated extra paths to probe.
+        required: false
+        type: string
+        default: ''
+      entity_kind:
+        description: Entity isolation profile (sylphx or independent).
+        required: false
+        type: string
+        default: sylphx
+      sitemap_optional:
+        description: Skip sitemap crawl without failing when sitemap returns HTTP 404.
+        required: false
+        type: boolean
+        default: false
+      check_llms_txt:
+        description: Also probe /llms.txt and enforce status, headers, and body invariants.
+        required: false
+        type: boolean
+        default: false
+      check_metrics:
+        description: Probe /metrics and fail on HTTP 200 or Prometheus exposition markers.
+        required: false
+        type: boolean
+        default: true
+      require_public_cache:
+        description: Require public, bounded Cache-Control on the anonymous base URL.
+        required: false
+        type: boolean
+        default: false
+      auth_negative:
+        description: Send an authenticated-negative Cookie probe and forbid shared caching.
+        required: false
+        type: boolean
+        default: false
+      strict_envoy_headers:
+        description: Fail on x-envoy-* or server envoy headers instead of warning.
+        required: false
+        type: boolean
+        default: false
+      ndjson:
+        description: Emit scrubbed sylphx.wide_event.v1 NDJSON on stdout instead of report JSON.
+        required: false
+        type: boolean
+        default: false
+      expected_revision_sha:
+        description: Optional expected commit SHA (7-40 hex) to assert against x-revision-sha / x-sylphx-revision-sha.
+        required: false
+        type: string
+        default: ''
   workflow_call:
     inputs:
+      operation:
+        description: audit (default), prune (scheduled or manual callers only), or oracle (requires url).
+        type: string
+        default: audit
       days:
         description: Trailing 24-hour periods to audit.
         type: number
@@ -47,20 +117,164 @@ on:
         description: Optional target name; defaults to the audit window and repository.
         type: string
         default: ''
+      apply:
+        description: Opt in to deletion; otherwise dry-run
+        type: boolean
+        default: false
+      url:
+        description: Required for oracle only. Target base URL (HTTPS, or loopback HTTP for local tests).
+        required: false
+        type: string
+      extra_paths:
+        description: Optional comma- or newline-separated extra paths to probe.
+        required: false
+        type: string
+        default: ''
+      entity_kind:
+        description: Entity isolation profile (sylphx or independent).
+        required: false
+        type: string
+        default: sylphx
+      sitemap_max:
+        description: Maximum sitemap URLs to sample deterministically (0 disables crawl).
+        required: false
+        type: number
+        default: 12
+      sitemap_path:
+        description: Path to sitemap XML on the target origin.
+        required: false
+        type: string
+        default: /sitemap.xml
+      sitemap_optional:
+        description: Skip sitemap crawl without failing when sitemap returns HTTP 404.
+        required: false
+        type: boolean
+        default: false
+      check_llms_txt:
+        description: Also probe /llms.txt and enforce status, headers, and body invariants.
+        required: false
+        type: boolean
+        default: false
+      check_metrics:
+        description: Probe /metrics and fail on HTTP 200 or Prometheus exposition markers.
+        required: false
+        type: boolean
+        default: true
+      check_sourcemap:
+        description: Probe discovered same-origin .js/.mjs .map twins (or fallback paths) and fail on 200 Source Map JSON.
+        required: false
+        type: boolean
+        default: false
+      require_request_id:
+        description: Require an opaque x-request-id response header for support-to-trace correlation.
+        required: false
+        type: boolean
+        default: false
+      allow_retired_support_email:
+        description: Allow legacy support@sylphx.com or support@spiron.ai addresses in response bodies.
+        required: false
+        type: boolean
+        default: false
+      expected_status:
+        description: Comma-separated expected HTTP status codes for base and extra paths.
+        required: false
+        type: string
+        default: '200'
+      max_s_maxage:
+        description: Maximum allowed s-maxage seconds on HTML and Markdown responses.
+        required: false
+        type: number
+        default: 86400
+      require_public_cache:
+        description: Require public, bounded Cache-Control on the anonymous base URL.
+        required: false
+        type: boolean
+        default: false
+      auth_negative:
+        description: Send an authenticated-negative Cookie probe and forbid shared caching.
+        required: false
+        type: boolean
+        default: false
+      auth_cookie:
+        description: Synthetic Cookie header value used when auth_negative is true.
+        required: false
+        type: string
+        default: session=oracle_probe
+      strict_envoy_headers:
+        description: Fail on x-envoy-* or server envoy headers instead of warning.
+        required: false
+        type: boolean
+        default: false
+      forbid_patterns:
+        description: Optional newline-separated case-insensitive regexes forbidden in response bodies.
+        required: false
+        type: string
+        default: ''
+      ndjson:
+        description: Emit scrubbed sylphx.wide_event.v1 NDJSON on stdout instead of report JSON.
+        required: false
+        type: boolean
+        default: false
+      service:
+        description: Optional service name for sylphx.wide_event.v1 records (defaults to target hostname).
+        required: false
+        type: string
+        default: ''
+      release_sha:
+        description: Optional release commit SHA for sylphx.wide_event.v1 records (falls back to x-revision-sha).
+        required: false
+        type: string
+        default: ''
+      expected_revision_sha:
+        description: Optional expected commit SHA (7-40 hex) to assert against x-revision-sha / x-sylphx-revision-sha.
+        required: false
+        type: string
+        default: ''
+      timeout:
+        description: Per-request HTTP timeout in seconds.
+        required: false
+        type: number
+        default: 10
+      concurrency:
+        description: Maximum concurrent HTTP probes.
+        required: false
+        type: number
+        default: 8
     secrets:
       target-token:
         description: Credential authorized to update targets on the project.
         required: false
+      # The maintenance jobs read these from their own environments or repo.
+      # None is needed by callers; baseline and consumers are direct-only.
+      CACHE_RETENTION_APP_ID:
+        required: false
+      CACHE_RETENTION_APP_PRIVATE_KEY:
+        required: false
+      REPO_BASELINE_ORGS:
+        required: false
+      REPO_BASELINE_APP_ID:
+        required: false
+      REPO_BASELINE_APP_PRIVATE_KEY:
+        required: false
+      NPM_TOKEN:
+        required: false
 
+# GitHub checks the permission ceiling of even skipped jobs on reusable calls.
+# Fleet audit callers grant contents: read only. Cache writes use a scoped App.
 permissions:
   contents: read
 
+# Calls inherit the caller's event, including cron and dispatch. Only this
+# workflow's own schedules may select a job by cron or authorize deletion.
 jobs:
   audit:
-    # Direct runs audit our default branch; reusable calls audit the caller's ref.
     if: >-
-      ${{ !startsWith(github.workflow_ref, 'SylphxAI/.github/.github/workflows/circuit-breaker-audit.yml@')
-          || (github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) }}
+      (startsWith(github.workflow_ref, 'SylphxAI/.github/.github/workflows/circuit-breaker-audit.yml@') &&
+       github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch &&
+       ((github.event_name == 'schedule' && github.event.schedule == '41 6 * * 1') ||
+        (github.event_name == 'workflow_dispatch' && inputs.operation == 'audit'))) ||
+      (!startsWith(github.workflow_ref, 'SylphxAI/.github/.github/workflows/circuit-breaker-audit.yml@') &&
+       inputs.operation == 'audit')
     runs-on: sylphx-linux-control
     timeout-minutes: 5
     steps:
@@ -90,3 +304,209 @@ jobs:
           target-project: ${{ inputs.target-project }}
           target-key: ${{ inputs.target-key }}
           target-name: ${{ inputs.target-name }}
+
+  prune:
+    if: >-
+      github.repository_owner == 'SylphxAI' &&
+      github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch &&
+      ((github.event_name == 'schedule' && github.event.schedule == '37 3 * * *' &&
+        startsWith(github.workflow_ref, 'SylphxAI/.github/.github/workflows/circuit-breaker-audit.yml@')) ||
+       (inputs.operation == 'prune' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')))
+    concurrency:
+      group: actions-cache-retention-${{ github.repository_id }}
+      cancel-in-progress: false
+    environment: actions-cache-retention
+    env:
+      # An external caller (including a scheduled wrapper) must opt in.
+      APPLY_POLICY: >-
+        ${{ inputs.apply == true || (github.event_name == 'schedule' && github.event.schedule == '37 3 * * *' &&
+            startsWith(github.workflow_ref, 'SylphxAI/.github/.github/workflows/circuit-breaker-audit.yml@')) }}
+    runs-on: sylphx-linux-standard
+    timeout-minutes: 17
+    steps:
+      # job.workflow_sha refers to the callee; github.workflow_sha refers to the
+      # caller. Never let a missing identity fall back to caller code on checkout.
+      - name: Require the shared policy revision
+        shell: bash
+        env:
+          POLICY_SHA: ${{ job.workflow_sha }}
+        run: |
+          if [[ ! "$POLICY_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::Cannot resolve the immutable revision of this workflow.'
+            exit 1
+          fi
+      - name: Check out the policy at the workflow revision (not the caller's code)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: SylphxAI/.github
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - name: Mint a cache token for this repository only
+        id: cache-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ secrets.CACHE_RETENTION_APP_ID }}
+          private-key: ${{ secrets.CACHE_RETENTION_APP_PRIVATE_KEY }}
+          # Omitting owner and repositories scopes the token to this repo.
+          permission-actions: ${{ env.APPLY_POLICY == 'true' && 'write' || 'read' }}
+          permission-contents: read
+          permission-pull-requests: read
+      - name: Prune repository cache entries
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.cache-token.outputs.token }}
+          TARGET_REPOSITORY: ${{ github.repository }}
+        run: |
+          args=()
+          if [[ "$APPLY_POLICY" == true ]]; then args+=(--apply); fi
+          python3 -I scripts/prune_actions_caches.py "$TARGET_REPOSITORY" "${args[@]}"
+
+  reconcile:
+    # Require the dedicated environment to also allow only the default branch.
+    if: >-
+      startsWith(github.workflow_ref, 'SylphxAI/.github/.github/workflows/circuit-breaker-audit.yml@') &&
+      github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch &&
+      ((github.event_name == 'schedule' && github.event.schedule == '23 4 * * 1') ||
+       (github.event_name == 'workflow_dispatch' && inputs.operation == 'baseline'))
+    concurrency:
+      group: repository-baseline
+      cancel-in-progress: false
+    runs-on: sylphx-linux-control
+    environment: repository-baseline
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      # Direct-Trunk: this workflow only reports; never pass --apply.
+      - name: Reconcile repository baseline
+        shell: bash
+        env:
+          REPO_BASELINE_ORGS: ${{ secrets.REPO_BASELINE_ORGS }}
+          REPO_BASELINE_APP_ID: ${{ secrets.REPO_BASELINE_APP_ID }}
+          REPO_BASELINE_APP_PRIVATE_KEY: ${{ secrets.REPO_BASELINE_APP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$REPO_BASELINE_APP_ID" || -z "$REPO_BASELINE_APP_PRIVATE_KEY" || -z "$REPO_BASELINE_ORGS" ]]; then
+            echo '::error::Configure the dedicated repository baseline environment secrets first.'
+            exit 2
+          fi
+          python3 -I scripts/reconcile_repo_baseline.py --dry-run --summary-only --require-fleet
+
+  check:
+    if: >-
+      startsWith(github.workflow_ref, 'SylphxAI/.github/.github/workflows/circuit-breaker-audit.yml@') &&
+      ((github.event_name == 'schedule' && github.event.schedule == '17 3 * * 1') ||
+       (github.event_name == 'workflow_dispatch' && inputs.operation == 'consumers'))
+    concurrency:
+      group: Public repository consumers
+      cancel-in-progress: false
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-standard' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: List public repositories with no recorded consumer, and shut-down ones that do not say so
+        # Public repositories, their custom properties and READMEs are readable
+        # by anyone, so the job's own read-only token is enough: no App key.
+        # Only npm deprecations are automated. Yanking a crate from an archived
+        # repository is a one-off, run deliberately with an owner token, never
+        # a long-lived secret parked in a sweep that runs on a schedule.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -o pipefail
+          # npm expands ${NPM_TOKEN} from the environment; the token itself never touches disk.
+          echo "//registry.npmjs.org/:_authToken=\${NPM_TOKEN}" > "$RUNNER_TEMP/.npmrc"
+          export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/.npmrc"
+          rc=0
+          python3 scripts/public_repo_consumers.py --org SylphxAI --fix-npm > "$RUNNER_TEMP/consumers.txt" || rc=$?
+          {
+            echo "## Public repositories with no consumer, archived ones with no notice, undeprecated packages"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/consumers.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/consumers.txt"
+          case "$rc" in
+            0) ;;
+            1) echo "::error::listed repositories or packages: record the consumer or decide keep, merge or archive (MISSING); add a status line (NO-NOTICE); deprecate, discontinue or yank (UNDEPRECATED)"; exit 1 ;;
+            *) echo "::error::could not read the repository list, its custom properties, a README or a package registry"; exit "$rc" ;;
+          esac
+
+  oracle:
+    if: inputs.operation == 'oracle'
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
+    timeout-minutes: 5
+    steps:
+      - name: Check out the live surface oracle script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository || github.repository }}
+          ref: ${{ job.workflow_sha || github.sha }}
+          path: live-surface-oracle
+          sparse-checkout: scripts
+          persist-credentials: false
+      - name: Probe live surface and sitemap invariants
+        env:
+          TARGET_URL: ${{ inputs.url }}
+          EXTRA_PATHS: ${{ inputs.extra_paths }}
+          ENTITY_KIND: ${{ inputs.entity_kind || 'sylphx' }}
+          SITEMAP_MAX: ${{ format('{0}', inputs.sitemap_max) || '12' }}
+          SITEMAP_PATH: ${{ inputs.sitemap_path || '/sitemap.xml' }}
+          SITEMAP_OPTIONAL: ${{ inputs.sitemap_optional && 'true' || 'false' }}
+          CHECK_LLMS_TXT: ${{ inputs.check_llms_txt && 'true' || 'false' }}
+          CHECK_METRICS: ${{ inputs.check_metrics && 'true' || 'false' }}
+          CHECK_SOURCEMAP: ${{ inputs.check_sourcemap && 'true' || 'false' }}
+          REQUIRE_REQUEST_ID: ${{ inputs.require_request_id && 'true' || 'false' }}
+          ALLOW_RETIRED_SUPPORT_EMAIL: ${{ inputs.allow_retired_support_email && 'true' || 'false' }}
+          EXPECTED_STATUS: ${{ inputs.expected_status || '200' }}
+          MAX_S_MAXAGE: ${{ format('{0}', inputs.max_s_maxage) || '86400' }}
+          REQUIRE_PUBLIC_CACHE: ${{ inputs.require_public_cache && 'true' || 'false' }}
+          AUTH_NEGATIVE: ${{ inputs.auth_negative && 'true' || 'false' }}
+          AUTH_COOKIE: ${{ inputs.auth_cookie || 'session=oracle_probe' }}
+          STRICT_ENVOY_HEADERS: ${{ inputs.strict_envoy_headers && 'true' || 'false' }}
+          FORBID_PATTERNS: ${{ inputs.forbid_patterns }}
+          NDJSON: ${{ inputs.ndjson && 'true' || 'false' }}
+          SERVICE_NAME: ${{ inputs.service }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          EXPECTED_REVISION_SHA: ${{ inputs.expected_revision_sha }}
+          TIMEOUT_SECONDS: ${{ format('{0}', inputs.timeout) || '10' }}
+          CONCURRENCY: ${{ format('{0}', inputs.concurrency) || '8' }}
+        run: |
+          if [[ -z "$TARGET_URL" ]]; then
+            echo '::error::The oracle operation requires url.'
+            exit 1
+          fi
+          args=(
+            --url="$TARGET_URL"
+            --entity-kind="$ENTITY_KIND"
+            --sitemap-max="$SITEMAP_MAX"
+            --sitemap-path="$SITEMAP_PATH"
+            --expected-status="$EXPECTED_STATUS"
+            --max-s-maxage="$MAX_S_MAXAGE"
+            --auth-cookie="$AUTH_COOKIE"
+            --timeout="$TIMEOUT_SECONDS"
+            --concurrency="$CONCURRENCY"
+          )
+          if [[ -n "$EXTRA_PATHS" ]]; then args+=(--extra-paths="$EXTRA_PATHS"); fi
+          if [[ "$SITEMAP_OPTIONAL" == 'true' ]]; then args+=(--sitemap-optional); fi
+          if [[ "$CHECK_LLMS_TXT" == 'true' ]]; then args+=(--check-llms-txt); fi
+          if [[ "$CHECK_METRICS" == 'true' ]]; then args+=(--check-metrics); fi
+          if [[ "$CHECK_SOURCEMAP" == 'true' ]]; then args+=(--check-sourcemap); fi
+          if [[ "$REQUIRE_REQUEST_ID" == 'true' ]]; then args+=(--require-request-id); fi
+          if [[ "$ALLOW_RETIRED_SUPPORT_EMAIL" == 'true' ]]; then args+=(--allow-retired-support-email); fi
+          if [[ "$REQUIRE_PUBLIC_CACHE" == 'true' ]]; then args+=(--require-public-cache); fi
+          if [[ "$AUTH_NEGATIVE" == 'true' ]]; then args+=(--auth-negative); fi
+          if [[ "$STRICT_ENVOY_HEADERS" == 'true' ]]; then args+=(--strict-envoy-headers); fi
+          if [[ -n "$FORBID_PATTERNS" ]]; then args+=(--forbid-patterns="$FORBID_PATTERNS"); fi
+          if [[ "$NDJSON" == 'true' ]]; then args+=(--ndjson); fi
+          if [[ -n "$SERVICE_NAME" ]]; then args+=(--service="$SERVICE_NAME"); fi
+          if [[ -n "$RELEASE_SHA" ]]; then args+=(--release-sha="$RELEASE_SHA"); fi
+          if [[ -n "${EXPECTED_REVISION_SHA:-}" ]]; then args+=(--expected-revision-sha="$EXPECTED_REVISION_SHA"); fi
+          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then args+=(--summary-out="$GITHUB_STEP_SUMMARY"); fi
+          python3 -I live-surface-oracle/scripts/live_surface_oracle.py "${args[@]}"

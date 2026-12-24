@@ -36,8 +36,9 @@ inherited or mixed-scope rule remains for its owning authority to resolve.
 
 ## Scheduled workflow
 
-Repository baseline runs a weekly dry-run on the self-hosted control runner.
-An explicit `apply=true` dispatch from the default branch can write. Configure
+`circuit-breaker-audit.yml` runs the baseline weekly and on dispatch with
+`operation: baseline` on the self-hosted control runner. Both paths are
+default-branch dry runs. The `apply` input is for cache retention only. Configure
 its protected `repository-baseline` Actions environment to admit only the
 default branch. Set these three environment secrets:
 
@@ -57,7 +58,7 @@ exchange aborts the run before any repository settings are changed. Each
 token is used only for its own installation inventory and repositories.
 Public job output contains aggregate counts and sanitized errors only.
 The reconciler refuses writes if the installation cannot read the current
-merge settings or default-branch state. Verify a dry-run before dispatching
-with `apply=true`.
+merge settings or default-branch state. Verify a dry run before using `--apply`
+with the local CLI.
 
 Repository rulesets outside baseline scope are managed separately.

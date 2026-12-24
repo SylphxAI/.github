@@ -130,7 +130,7 @@ Standard consumer repositories may only contain:
   - Exact filename `indexnow.yml` (no wildcards, duplicates, or cross-declaration in other allowlists)
   - Strict YAML 1.2 loader; top-level keys limited to `{name,on,permissions,concurrency,jobs}`; static `name`; `permissions` strictly `{contents: read}`; required top-level `concurrency` with static literal `group` and `cancel-in-progress: false`; triggers `check_run` (`types: [completed]`) and/or `workflow_dispatch` (strictly required string input `sha`)
   - Strictly one job `submit` with keys limited to `{name,if,permissions,uses,with}` (no `steps`/`runs-on`/`env`/`secrets`), static `name`, `permissions` strictly `{contents: read, checks: read}`, `uses` strictly `SylphxAI/.github/.github/workflows/indexnow.yml@main` (or pinned 40-hex SHA), `if:` guarded at top-level `&&` with `github.ref == 'refs/heads/main'|'master'` (and reusable workflow re-verifies `github.ref`, `app.id == 1299545`, `conclusion == 'success'`, `sylphx/deploy (.../Production · ...)`, and `^[0-9a-f]{40}$` on `sha`), and `with.sha` matching the enabled trigger(s).
-- `SylphxAI/.github` (`org_control_workflows`, top-level immutable policy key — cannot be requested via `[ci] classes`): exact 20 org-control workflows listed in `policy/ci-5-gate-standard.json`.
+- `SylphxAI/.github` (`org_control_workflows`, top-level immutable policy key — cannot be requested via `[ci] classes`): only the org-control workflows listed in `policy/ci-5-gate-standard.json`.
 
 Any workflow file or stray script (`.py`, `README.md`, etc.) outside the approved allowlist fails closed under `enforce` mode, and any **newly added** non-standard file fails closed immediately even under `staged` mode.
 

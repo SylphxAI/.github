@@ -70,6 +70,12 @@ refactor, not another patch. The summary also shows what share of commits touche
 at least one matched path. A commit touching multiple policy files counts once
 in that share. This is a commit metric, not a count of pull requests.
 
+The default operation is `audit`, including calls from other workflows regardless
+of their schedule. Select `prune` for [cache retention](docs/actions-cache-retention.md)
+or `oracle` for [live checks](docs/live-surface-oracle.md). Direct dispatches can
+also select `baseline` for a [settings dry run](docs/repository-settings.md) or
+`consumers` for the [public repository sweep](docs/public-repo-consumers.md).
+
 Call the workflow from a scheduled workflow or a CI job:
 
 ```yaml
