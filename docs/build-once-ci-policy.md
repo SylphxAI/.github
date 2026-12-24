@@ -91,7 +91,11 @@ concurrency:
 ```
 
 [The reviewed fingerprint](../scripts/trunk_verify.py) binds the entire workflow
-except the introductory comment. For any other change restore `false` or
+except the introductory comment. The build-once plan requires Clippy and
+the Rust/PG18 graph for Rust changes, the same graph for catalog proofs,
+and the shared Console build plus both browser jobs for accessibility. The
+aggregate rejects skipped selected jobs or malformed lane selections.
+For any other change restore `false` or
 re-review cumulative coverage, commands and aggregate before updating the pin.
 This does not apply to `ci.yml`, exact-SHA gates, releases, deploys or publishes;
 only a successful check on the actual candidate can authorize release.
