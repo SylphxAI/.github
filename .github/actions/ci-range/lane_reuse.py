@@ -16,6 +16,7 @@ Fail-closed invariants:
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import fnmatch
 import json
 import os
@@ -102,14 +103,23 @@ def _ancestor_job_proof(
             key=lambda r: (r["id"], r["run_attempt"]),
             reverse=True,
         )
-        loaded: list[tuple[dict, list[dict]]] = []
-        for run in eligible[:3]:
-            jobs = proof.paged(f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest", "jobs")
-            loaded.append((run, jobs))
+        candidates = eligible[:3]
+        if len(candidates) > 1:
+            with ThreadPoolExecutor(max_workers=len(candidates)) as pool:
+                job_lists = list(pool.map(
+                    lambda run: proof.paged(f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest", "jobs"),
+                    candidates,
+                ))
+            loaded = list(zip(candidates, job_lists))
+        else:
+            loaded = [
+                (run, proof.paged(f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest", "jobs"))
+                for run in candidates
+            ]
         cache[ancestor] = loaded
 
     for run, jobs in cache[ancestor]:
-        selected = {}
+        matched = []
         ok = True
         for name in sorted(job_names):
             matches = [j for j in jobs if j.get("name") == name]
@@ -117,15 +127,22 @@ def _ancestor_job_proof(
                 ok = False
                 break
             job = matches[0]
-            if (
-                job.get("status") != "completed"
-                or job.get("conclusion") != "success"
-                or not proof.authenticated_job(run, job, repo)
-            ):
+            if job.get("status") != "completed" or job.get("conclusion") != "success":
                 ok = False
                 break
-            selected[name] = {"job": job["id"], "check": proof.linked_check_id(job, repo)}
-        if ok:
+            matched.append((name, job))
+        if not ok:
+            continue
+        if len(matched) > 1:
+            with ThreadPoolExecutor(max_workers=min(8, len(matched))) as pool:
+                auths = list(pool.map(lambda pair: proof.authenticated_job(run, pair[1], repo), matched))
+        else:
+            auths = [proof.authenticated_job(run, job, repo) for _, job in matched]
+        if all(auths):
+            selected = {
+                name: {"job": job["id"], "check": proof.linked_check_id(job, repo)}
+                for name, job in matched
+            }
             return {
                 "kind": "lane-tree-proof",
                 "ancestor": ancestor,
