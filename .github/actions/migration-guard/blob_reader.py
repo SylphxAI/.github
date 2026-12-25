@@ -20,12 +20,12 @@ def _close_proc(key: str) -> None:
     try:
         if proc.stdin is not None:
             proc.stdin.close()
-    except OSError:
+    except OSError:  # Best-effort pipe close during teardown or broken-pipe recovery.
         pass
     try:
         if proc.stdout is not None:
             proc.stdout.close()
-    except OSError:
+    except OSError:  # Best-effort pipe close during teardown or broken-pipe recovery.
         pass
     if proc.poll() is None:
         proc.terminate()
