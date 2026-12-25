@@ -53,6 +53,7 @@ npm run build       # Build verification
 ```
 
 #### Testing
+Apply the [nine Agent-Native skills](https://github.com/SylphxAI/.github/blob/main/docs/standards/agent-native-standards.md) before acting on their triggers.
 Follow the [90/10 verification ratchet](https://github.com/SylphxAI/.github/blob/main/docs/standards/ci-5-gate-standard.md).
 Cover new behavior and error paths with reusable invariants over real code, not
 mock expectations. Name the property and make failures reproducible.
