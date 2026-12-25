@@ -20,7 +20,6 @@ runs:
     - id: verify
       shell: bash
       env:
-        INPUT_BUILD_CACHE_NETWORK: public
         MODULE: ${{ inputs.module }}
         REQUIRE_HIT: ${{ inputs.require-hit }}
         BENCHMARK: ${{ inputs.benchmark }}
@@ -31,6 +30,7 @@ runs:
         work=$(mktemp -d "$RUNNER_TEMP/silex.XXXXXXXX")
         cd "$work"
         silexc version
+        # Inherit the runner’s health-checked in-cell route, public off-cell.
         KEY_PREFIX=sx-cas
         source "$GITHUB_ACTION_PATH/../rust-sccache/backend.sh"
         [[ $backend == buildcache ]]
