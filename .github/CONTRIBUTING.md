@@ -53,22 +53,9 @@ npm run build       # Build verification
 ```
 
 #### Testing
-- ✅ Write tests for all new features
-- ✅ Maintain or improve code coverage
-- ✅ Test edge cases and error conditions
-- ✅ Use descriptive test names
-
-```typescript
-// ✅ Good
-test('should parse valid PDF and extract text content', async () => {
-  // ...
-});
-
-// ❌ Bad
-test('test1', () => {
-  // ...
-});
-```
+Follow the [90/10 verification ratchet](https://github.com/SylphxAI/.github/blob/main/docs/standards/ci-5-gate-standard.md).
+Cover new behavior and error paths with reusable invariants over real code, not
+mock expectations. Name the property and make failures reproducible.
 
 ### Commit Messages
 
@@ -96,13 +83,13 @@ Follow [Conventional Commits](https://www.conventionalcommits.org/):
 feat(pdf): add support for encrypted PDFs
 fix(mcp): handle connection timeout gracefully
 docs(readme): update installation instructions
-test(parser): add edge case tests for malformed input
+test(parser): check parser round trips over generated inputs
 ```
 
 ### Pull Request Process
 
 1. **Update documentation** - README, API docs, examples
-2. **Add tests** - Ensure good coverage
+2. **Verify behavior** - Extend the relevant invariant or contract
 3. **Run quality checks** - All checks must pass
 4. **Update CHANGELOG** - Document your changes
 5. **Link related issues** - Reference issue numbers
@@ -120,7 +107,7 @@ Brief description of changes
 
 ## Testing
 - [ ] All tests pass
-- [ ] Added new tests
+- [ ] Demonstrated coverage of changed behavior
 - [ ] Manual testing completed
 
 ## Checklist
