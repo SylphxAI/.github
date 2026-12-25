@@ -57,6 +57,32 @@ def git(root, *args, data=None):
     return subprocess.check_output(['git', *args], cwd=root, input=data, stderr=subprocess.DEVNULL).strip().decode()
 
 
+def read_blobs(root, oids):
+    ordered = list(dict.fromkeys(oids))
+    if not ordered:
+        return {}
+    out = subprocess.check_output(
+        ['git', 'cat-file', '--batch'], cwd=root,
+        input=''.join(sha + '\n' for sha in ordered).encode('ascii'),
+        stderr=subprocess.DEVNULL,
+    )
+    pos = 0
+    blobs = {}
+    for sha in ordered:
+        nl = out.find(b'\n', pos)
+        require(nl >= 0)
+        header = out[pos:nl].split(b' ')
+        pos = nl + 1
+        require(len(header) == 3 and header[0].decode('ascii') == sha and header[1] == b'blob' and header[2].isdigit())
+        size = int(header[2])
+        end = pos + size
+        require(end < len(out) and out[end:end + 1] == b'\n')
+        blobs[sha] = out[pos:end]
+        pos = end + 1
+    require(pos == len(out))
+    return blobs
+
+
 def snapshot(api, target):
     target = Path(target).absolute()
     head = api.request('/git/ref/heads/main')['object']['sha']
@@ -113,12 +139,15 @@ def publish(api, root):
     entries = []
     diff = subprocess.check_output(['git', 'diff-tree', '--no-renames', '--no-abbrev', '-r', '-z', 'HEAD^', 'HEAD'], cwd=root)
     parts = diff.decode().split(chr(0))[:-1]
+    rows = []
     for meta, path in zip(parts[::2], parts[1::2], strict=True):
         old, mode, _, sha, status = meta.split()
         require(status in ('A', 'M', 'D') and mode in ('000000', '100644', '100755', '120000'))
+        rows.append((old, mode, sha, status, path))
+    blobs = read_blobs(root, [sha for _, _, sha, status, _ in rows if status != 'D'])
+    for old, mode, sha, status, path in rows:
         if status != 'D':
-            data = subprocess.check_output(['git', 'cat-file', 'blob', sha], cwd=root)
-            result = api.request('/git/blobs', {'content': base64.b64encode(data).decode(), 'encoding': 'base64'}, 'POST')
+            result = api.request('/git/blobs', {'content': base64.b64encode(blobs[sha]).decode(), 'encoding': 'base64'}, 'POST')
             require(result['sha'] == sha)
         entries.append(dict(path=path, mode=mode if status != 'D' else old[1:], type='blob',
                             sha=sha if status != 'D' else None))
