@@ -32,10 +32,23 @@ EXAM_ROOM_USES = "SylphxAI/.github/.github/actions/exam-room-guard@main"
 CHECKOUT_PIN_RE = re.compile(r"^actions/checkout@[0-9a-f]{40}$")
 ALLOWED_TOP_KEYS = frozenset({"name", "on", "permissions", "concurrency", "jobs"})
 ALLOWED_TRIGGERS = frozenset({"push", "schedule", "workflow_dispatch"})
-ALLOWED_CALL_JOB_KEYS = frozenset({"name", "if", "uses", "with", "permissions"})
+ALLOWED_CALL_JOB_KEYS = frozenset({"name", "if", "uses", "with", "permissions", "secrets"})
+ALLOWED_CALL_SECRETS = frozenset({"PRIVATE_CARGO_TOKEN", "SYLPHX_BUILDER_PRIVATE_KEY"})
 ALLOWED_GUARD_JOB_KEYS = frozenset({"name", "if", "runs-on", "timeout-minutes", "permissions", "steps"})
 ALLOWED_STEP_KEYS = frozenset({"name", "if", "uses", "with"})
 ALLOWED_PERMS_DICTS = ({"contents": "read"}, {})
+
+
+def _check_call_secrets(secrets: object, job_id: str, path: str) -> list[dict]:
+    if not isinstance(secrets, dict) or not secrets:
+        return [_row(path, f"Job '{job_id}' secrets must be a non-empty mapping of allowlisted secret names (never 'inherit').")]
+    hits: list[dict] = []
+    for key, value in sorted(secrets.items(), key=lambda kv: str(kv[0])):
+        if key not in ALLOWED_CALL_SECRETS:
+            hits.append(_row(path, f"Job '{job_id}' secret '{key}' is disallowed (allowed: {', '.join(sorted(ALLOWED_CALL_SECRETS))})."))
+        elif value != f"${{{{ secrets.{key} }}}}":
+            hits.append(_row(path, f"Job '{job_id}' secret '{key}' must strictly forward ${{{{ secrets.{key} }}}}."))
+    return hits
 
 
 def _check_perms(perms: object, label: str, path: str) -> list[dict]:
@@ -118,6 +131,8 @@ def check_deep_verify_workflow(path: str, text: str) -> list[dict]:
                 hits.append(_row(path, f"Job '{job_id}' has disallowed key(s): {', '.join(extra)}."))
             if "permissions" in job:
                 hits.extend(_check_perms(job["permissions"], f"Job '{job_id}'", path))
+            if "secrets" in job:
+                hits.extend(_check_call_secrets(job["secrets"], str(job_id), path))
             if job.get("uses") != ASYNC_DEEP_VERIFY_USES:
                 hits.append(_row(path, f"Job '{job_id}' must delegate strictly to {ASYNC_DEEP_VERIFY_USES}, got {job.get('uses')!r}."))
             else:
