@@ -155,6 +155,21 @@ class CiStandardPolicyTests(unittest.TestCase):
         lake_tc = dict(multi, **{"formal/.lake/lean-toolchain": "leanprover/lean4:v4.14.0\n"})
         self.assertEqual(CS.full_tree_findings(_MemTree(lake_tc), set(lake_tc), repository="SylphxAI/sylphx"), [])
 
+    def test_only_dedicated_event_gated_merge_label_is_allowed(self) -> None:
+        route = "${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}"
+        files = {".github/workflows/ci.yml": VALID_CI, "sylphx.toml": '[ci]\nstandard = "5-gate"\nformal = "none"\nformal_reason = "infra manifests only"\n'}
+        self.assertEqual(CS.full_tree_findings(_MemTree(files), set(files), repository="SylphxAI/infra"), [])
+        for bad in (
+            "sylphx-linux-merge", "sylphx-linux-control-merge",
+            route.replace("linux-merge", "linux-control-merge"),
+            route.replace("linux-merge", "linux-large-merge"),
+            "${{ format('sylphx-linux-control{0}', github.event_name == 'merge_group' && '-merge' || '') }}",
+        ):
+            with self.subTest(selector=bad):
+                files[".github/workflows/ci.yml"] = VALID_CI.replace(route, bad, 1)
+                rows = CS.full_tree_findings(_MemTree(files), set(files), repository="SylphxAI/infra")
+                self.assertTrue(any("retired '-merge'" in r["reason"] for r in rows))
+
     def test_combined_rls_role_grant_graph_and_superuser_urls(self) -> None:
         bad_sh = (
             'admin -c "CREATE ROLE money_test LOGIN NOSUPERUSER NOBYPASSRLS '

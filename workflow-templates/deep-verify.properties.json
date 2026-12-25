@@ -1,0 +1,7 @@
+{
+  "name": "Async Deep Verify & Exam-Room Guard",
+  "description": "Non-blocking Two-Speed CI caller delegating mutation adequacy, ephemeral JiTTests, deep chaos, cold-browser probes, and Exam-Room tamper checks.",
+  "iconName": "octicon shield-check",
+  "categories": ["Continuous Integration"],
+  "filePatterns": ["sylphx.toml", "Cargo.toml", "package.json"]
+}

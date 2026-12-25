@@ -1,0 +1,47 @@
+name: Silex verification
+
+on:
+  workflow_call:
+    inputs:
+      module:
+        description: Repository-relative .sx library with exported contracts
+        required: true
+        type: string
+      require-hit:
+        description: Require a full remote hit and a sub-second compile with proofs
+        type: boolean
+        default: false
+      benchmark:
+        description: Also run the trusted charge fixture against Cargo + LLVM
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  verify:
+    runs-on: ${{ github.event_name == 'merge_group' && github.event.repository.visibility != 'public' && 'sylphx-linux-merge' || 'sylphx-linux-standard' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: tools
+          sparse-checkout: |
+            .github/actions/silex-verify
+            .github/actions/rust-sccache
+            .github/actions/_shared
+          persist-credentials: false
+      - name: Prove and link
+        uses: ./tools/.github/actions/silex-verify
+        with:
+          module: source/${{ inputs.module }}
+          require-hit: ${{ inputs.require-hit }}
+          benchmark: ${{ inputs.benchmark }}

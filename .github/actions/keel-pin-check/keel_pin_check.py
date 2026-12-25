@@ -35,6 +35,7 @@ Exit status: 0 pass (warnings allowed), 1 a failure, 2 the check itself could no
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
 import json
@@ -335,53 +336,50 @@ def verify_crate_vcs_sha(package, version, archive, expected_checksum):
     return sha
 
 
+def _fetch_registry_pair(version, channel, token):
+    private = channel == "private"
+    label = "private-crate-source" if private else "crate-source"
+    headers = ("User-Agent: keel-pin-check", *(("Authorization: Bearer " + token,) if private else ()))
+    def fetch_one(package):
+        try:
+            if private:
+                raw = curl_retry.read(f"{PRIVATE_INDEX_BASE}/{sparse_index_path(package)}", label=label, headers=headers)
+                entry = next((r for r in reversed([json.loads(ln) for ln in raw.decode("utf-8").splitlines() if ln.strip()])
+                              if r.get("name") == package and r.get("vers") == version), None)
+                if entry is None or entry.get("yanked") is not False:
+                    raise ValueError("exact package/version is absent or yanked")
+                cksum, crate_url = entry.get("cksum"), f"{PRIVATE_INDEX_BASE}/artifacts/{package}/{version}/{package}-{version}.crate"
+            else:
+                item = json.loads(curl_retry.read(f"https://crates.io/api/v1/crates/{package}/{version}", label=label, headers=headers))["version"]
+                if item.get("crate") != package or item.get("num") != version or item.get("yanked") is not False:
+                    raise ValueError("exact package/version is absent or yanked")
+                cksum, crate_url = item.get("checksum"), f"https://static.crates.io/crates/{package}/{package}-{version}.crate"
+            return verify_crate_vcs_sha(package, version, curl_retry.read(crate_url, label=label, headers=headers), cksum), None
+        except (OSError, KeyError, TypeError, ValueError, UnicodeDecodeError, tarfile.TarError) as error:
+            return None, f"{channel} {package} {version} could not be verified: {error}"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(fetch_one, ("sylphx-keel-engine", "sylphx-keel-cli")))
+    err = next((e for _, e in results if e is not None), None)
+    if err is not None:
+        return None, err
+    commits = {sha for sha, _ in results}
+    return (next(iter(commits)), None) if len(commits) == 1 else (
+        None, f"{channel} facade and CLI were published from different source commits")
+
+
 def private_registry_commit(version, token):
     """Read the checksum-verified sylphx-private facade and CLI source identities."""
     if not token:
         return None, (f"private {PRIVATE_REGISTRY_NAME} token is missing "
                       "(grant the reader App read-only Contents access to SylphxAI/cargo-index)")
-    headers = ("User-Agent: keel-pin-check", f"Authorization: Bearer {token}")
-    commits = []
-    for package in ("sylphx-keel-engine", "sylphx-keel-cli"):
-        def read(url):
-            return curl_retry.read(url, label="private-crate-source", headers=headers)
-        try:
-            index_raw = read(f"{PRIVATE_INDEX_BASE}/{sparse_index_path(package)}").decode("utf-8")
-            matches = [json.loads(line) for line in index_raw.splitlines() if line.strip()]
-            entry = next(
-                (row for row in reversed(matches) if row.get("name") == package and row.get("vers") == version),
-                None,
-            )
-            if entry is None or entry.get("yanked") is not False:
-                raise ValueError("exact package/version is absent or yanked")
-            archive = read(f"{PRIVATE_INDEX_BASE}/artifacts/{package}/{version}/{package}-{version}.crate")
-            commits.append(verify_crate_vcs_sha(package, version, archive, entry.get("cksum")))
-        except (OSError, KeyError, TypeError, ValueError, UnicodeDecodeError, tarfile.TarError) as error:
-            return None, f"private {package} {version} could not be verified: {error}"
-    if len(set(commits)) != 1:
-        return None, "private facade and CLI were published from different source commits"
-    return commits[0], None
+    return _fetch_registry_pair(version, "private", token)
 
 
 def registry_commit(version, *, channel="public", token=""):
     """Read the checksum-verified published facade and CLI source identities."""
     if channel == "private":
         return private_registry_commit(version, token)
-    commits = []
-    for package in ("sylphx-keel-engine", "sylphx-keel-cli"):
-        def read(url):
-            return curl_retry.read(url, label="crate-source", headers=("User-Agent: keel-pin-check",))
-        try:
-            item = json.loads(read(f"https://crates.io/api/v1/crates/{package}/{version}"))["version"]
-            if item.get("crate") != package or item.get("num") != version or item.get("yanked") is not False:
-                raise ValueError("exact package/version is absent or yanked")
-            archive = read(f"https://static.crates.io/crates/{package}/{package}-{version}.crate")
-            commits.append(verify_crate_vcs_sha(package, version, archive, item.get("checksum")))
-        except (OSError, KeyError, TypeError, ValueError, tarfile.TarError) as error:
-            return None, f"public {package} {version} could not be verified: {error}"
-    if len(set(commits)) != 1:
-        return None, "public facade and CLI were published from different source commits"
-    return commits[0], None
+    return _fetch_registry_pair(version, "public", "")
 
 
 class Keel:

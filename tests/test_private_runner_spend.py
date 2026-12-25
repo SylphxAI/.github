@@ -94,6 +94,15 @@ def test_calls_cannot_hide_hosted_jobs():
     assert not errors({'uses': 'SylphxAI/.github/.github/workflows/changes.yml@main', 'with': {'runner': 'ubuntu-latest'}})
 
 
+@pytest.mark.parametrize('workflow', ['rust-check', 'changes', 'shared-baseline-check'])
+def test_reviewed_workflow_pin_is_exact(workflow):
+    sha = '3bbd7afab21f454b3646cc7f1d8b8e637e146273'
+    path = f'SylphxAI/.github/.github/workflows/{workflow}.yml@'
+    assert not errors({'uses': path + sha})
+    assert errors({'uses': path + 'a' * 40})
+    assert errors({'uses': path.replace(workflow, 'other') + sha})
+
+
 def test_shadowed_jobs_and_symlinks_are_not_ignored(tmp_path):
     with pytest.raises(ValueError):
         list(policy.findings({'ci.yml': 'jobs: {}\nJobs: {}'}))

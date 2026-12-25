@@ -29,12 +29,29 @@ rule. Invalid or empty `rules` values fail closed. For an offline scoped check:
 WORKFLOW_LINT_RULES=artifact-retention python3 path/to/workflow-lint/contract.py
 ```
 
+For SylphxAI, Cubeage, EpiowAI and OzyrixLtd, full lint also publishes the
+[nine skill triggers](../../../docs/standards/agent-native-standards.md)
+from the action's own registry in the job summary. Even in report-only mode,
+tracked `JiTTests/` scratch directories fail the 90/10 test-lifetime check.
+Use an untracked scratch directory for spec-derived catching tests. Delivered
+customer repositories remain exempt. No consumer policy file is needed.
+
 With full lint selected, the contract scans `.github/workflows/*.yml` and `*.yaml` in the checkout:
 
 - Workflow and job concurrency groups (including shorthand) must not use
   `github.run_id`, `github.run_attempt`, `github.run_number` or `github.sha`, even in
   report-only mode. Group by workflow and ref or PR number instead so a new
-  commit can supersede an earlier run.
+  commit can supersede an earlier run. For independent runs (e.g. distribution),
+  the following exact pair also works, optionally prefixed on `group` with a
+  literal namespace and reusable `inputs` fields. Only PRs share a key:
+  `cancel-in-progress: false` alone cannot protect a second pending release.
+
+  ```yaml
+  concurrency:
+    group: ${{ github.event_name == 'pull_request' && format('{0}-pr-{1}', github.workflow, github.event.pull_request.number) || format('{0}-run-{1}', github.workflow, github.run_id) }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  ```
+
 - Every executable job declares `timeout-minutes`. A reusable-workflow call
   job cannot have this field under GitHub's schema; check the called workflow's
   executable jobs instead.

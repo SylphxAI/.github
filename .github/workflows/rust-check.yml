@@ -222,8 +222,14 @@ jobs:
             rustup component add clippy
           fi
           echo "CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse" >> "$GITHUB_ENV"
-          if [ -z "${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER:-}" ] && [ -x /usr/local/bin/cc-fast-linker ]; then
+          # Cargo does not support wildcard package profiles via environment variables.
+          if ! grep -Fqs '[profile.dev.package."*"]' "$CARGO_HOME/config.toml"; then
+            printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> "$CARGO_HOME/config.toml"
+          fi
+          if [ "${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER:-/usr/local/bin/cc-fast-linker}" = /usr/local/bin/cc-fast-linker ] && [ -x /usr/local/lib/wild-ld/ld ]; then
             echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/local/bin/cc-fast-linker" >> "$GITHUB_ENV"
+            /usr/local/lib/wild-ld/ld --version
+            echo "WILD_PREINSTALLED=true" >> "$GITHUB_ENV"
           fi
           cargo --version
       - name: Private Cargo registry
@@ -288,7 +294,14 @@ jobs:
           sparse-checkout: |
             .github/actions/rust-sccache
             .github/actions/_shared
+            .github/actions/rust-ci
+            .github/actions/rust-fast-linker
           persist-credentials: false
+      - name: Install Wild on unprovisioned Linux runners
+        if: >-
+          steps.sccache-source.outcome == 'success' && runner.os == 'Linux' && runner.arch == 'X64' &&
+          env.WILD_PREINSTALLED != 'true'
+        uses: ./.rust-cache-source/.github/actions/rust-fast-linker
       - name: Compile cache (sccache)
         id: sccache
         if: steps.sccache-source.outcome == 'success'

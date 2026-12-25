@@ -6,6 +6,7 @@ latest attempt for the identical commit. Missing evidence means real work.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -64,14 +65,24 @@ def latest(repo, repo_id, workflow, workflow_id, branch, sha):
 
 def successful_jobs(repo, run, names):
     jobs = proof.paged(f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest", "jobs")
-    selected = {}
+    matched = []
     for name in sorted(names):
         matches = [job for job in jobs if job.get("name") == name]
         if len(matches) != 1:
             raise ValueError("queue required job absent or ambiguous")
         job = matches[0]
-        if (job.get("status") != "completed" or job.get("conclusion") != "success"
-                or not proof.authenticated_job(run, job, repo)):
+        if job.get("status") != "completed" or job.get("conclusion") != "success":
+            raise ValueError("queue required job is not an authenticated success")
+        matched.append((name, job))
+    if len(matched) > 1:
+        with ThreadPoolExecutor(max_workers=min(8, len(matched))) as pool:
+            futs = [pool.submit(proof.authenticated_job, run, job, repo) for _, job in matched]
+            authed = [f.result() for f in futs]
+    else:
+        authed = [proof.authenticated_job(run, job, repo) for _, job in matched]
+    selected = {}
+    for (name, job), ok in zip(matched, authed):
+        if not ok:
             raise ValueError("queue required job is not an authenticated success")
         selected[name] = dict(job=job["id"], check=proof.linked_check_id(job, repo))
     return jobs, selected

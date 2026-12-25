@@ -29,6 +29,9 @@
     "keel_consumer": [
       "keel-pin-check.yml",
       "keel-repin.yml"
+    ],
+    "deep_verify": [
+      "deep-verify.yml"
     ]
   },
   "delivery_profiles": {
@@ -268,6 +271,7 @@
   "org_control_workflows": [
     "actions-cache-prune.yml",
     "app-fast-ci.yml",
+    "async-deep-verify.yml",
     "changes.yml",
     "circuit-breaker-audit.yml",
     "expected-checks.yml",
@@ -286,6 +290,7 @@
     "rust-check.yml",
     "rust-ci.yml",
     "shared-baseline-check.yml",
+    "silex-verify.yml",
     "standard-ci.yml"
   ],
   "required_gate_jobs": [
@@ -488,6 +493,7 @@
     "semantic": {
       "builder_ne_judge": true,
       "zero_context_frontier_llm_red_team": true,
+      "scope": "high_blast_radius_and_hard_to_reverse",
       "draft_until_pass": true,
       "why": "Deterministic scripts cannot detect hollow mocks, circular Lean proofs (e.g., Theorem 3D caught on anyagents#1825), or business-logic flaws."
     },

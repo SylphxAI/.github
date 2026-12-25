@@ -7,9 +7,11 @@ mask a full post-main failure. Unknown or incomplete reads are never green.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from email.parser import Parser
 from email.utils import parsedate_to_datetime
+from itertools import islice
 import json
 import os
 import re
@@ -24,9 +26,7 @@ import zlib
 from urllib.parse import urlencode
 
 ACTIONS_APP_ID = 15368
-# Opt-in required-job marker: callers put this successful self-cancel step only
-# after required work. A plain cancellation, including a cancelled sibling, is
-# not evidence of failure. Keep the caller's YAML anchor name byte-identical.
+# Opt-in required-job marker (after required work; plain cancellation is not failure). Keep anchor name byte-identical.
 FAIL_FAST_STEP = "Cancel failed current run"
 PAGE_SIZE = 100
 PAGE_LIMIT = 5
@@ -268,12 +268,8 @@ def original_failure_notes(archive, roots, jobs):
 
 def workflow_path(workflow):
     return workflow if workflow.startswith(".github/workflows/") else f".github/workflows/{workflow}"
-
-
 def positive_id(value):
     return type(value) is int and value > 0
-
-
 def valid_sha(value):
     return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{40}", value) is not None
 
@@ -525,11 +521,21 @@ def has_successful_check(repo, sha, name):
 
 
 def last_verified(repo, branch, workflow, head="HEAD", name="verified", remote=False):
-    """Select the newest first-parent ancestor with an authenticated successful aggregate.
-    Check lists prune the walk. Only the exact run, job and linked check establish proof."""
-    for sha in remote_ancestors(repo, head) if remote else local_ancestors(head):
+    """Select the newest first-parent ancestor with an authenticated successful aggregate."""
+    ancestors = iter(remote_ancestors(repo, head) if remote else local_ancestors(head))
+    # First 3 serially (minimal short-range reads); remaining in parallel waves of 16.
+    for _ in range(3):
+        if (sha := next(ancestors, None)) is None:
+            return ""
         if has_successful_check(repo, sha, name) and sha_verdict(repo, branch, workflow, sha, name) == "success":
             return sha
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        while batch := list(islice(ancestors, 16)):
+            futs = [pool.submit(has_successful_check, repo, s, name) for s in batch]
+            for i, (sha, fut) in enumerate(zip(batch, futs)):
+                if fut.result() and sha_verdict(repo, branch, workflow, sha, name) == "success":
+                    for p in futs[i + 1:]: p.cancel()
+                    return sha
     return ""
 
 
@@ -564,16 +570,12 @@ def failed_jobs(repo, identity, branch="main", workflow="verify.yml", with_annot
                     or producer_origin(run, repo, branch, workflow) != "eligible"
                     or not authenticated_job(run, job, repo)):
                 raise ValueError("self-cancelled failure evidence unavailable or unauthenticated")
-            # Normalize only this proven failing job, not cancelled siblings.
-            # The hook and later cleanup can never supply a failing unit.
+            # Normalize only this proven failing job; hook/cleanup never supply a failing unit.
             roots.append(job)
             index = next(i for i, step in enumerate(job["steps"]) if step.get("name") == FAIL_FAST_STEP)
             job = dict(job, conclusion="failure", steps=job["steps"][:index])
         if job["conclusion"] in ("failure", "timed_out"):
-            # Only a joined name must survive the comma-separated list. A comma
-            # in a lane that passed (or was skipped) cannot break the join, so
-            # it never blocks the confirmation; one in a failing lane is written
-            # as ';', the same way the current run's lanes are written.
+            # Only a joined name must survive comma joining; write ',' in failing lanes as ';'.
             if re.search(r"[\x00-\x1f\x7f]", name):
                 raise ValueError(f"failed lane name has a control character: {name!r}")
             failed.append(job)
@@ -685,8 +687,7 @@ def main():
     command, repo, branch, workflow, identity, *rest = sys.argv[1:]
     name = rest[0] if rest else "verified"
     if command == "history":
-        # Require complete history: no undocumented provider ordering can
-        # establish the predecessor from a partial set. Exhausted bounds fail.
+        # Complete history required; exhausted bounds fail closed.
         rows = branch_history(repo, branch, workflow)
         print(json.dumps({"total_count": len(rows), "workflow_runs": rows}))
     elif command == "failed-jobs":

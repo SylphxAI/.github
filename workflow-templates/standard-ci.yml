@@ -3,8 +3,9 @@ name: CI
 # Universal Company-Wide 5-Gate Proof-Grade CI caller template.
 # Copy to `.github/workflows/ci.yml` and declare `[ci] standard = "5-gate"` in
 # `sylphx.toml`. Never add ad-hoc workflows outside policy/ci-5-gate-standard.json.
-# Note: keep PRs `--draft` until an independent zero-context adversarial review
-# (Builder != Judge) returns PASS.
+# Nine skills: https://github.com/SylphxAI/.github/blob/main/docs/standards/agent-native-standards.md
+# Two-Speed: <3m CAS merge path; run deep chaos asynchronously. Apply the 90/10 ratchet.
+# Only high-impact, hard-to-reverse PRs stay draft for blind review (Builder != Judge).
 
 on:
   pull_request:

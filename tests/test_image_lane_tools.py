@@ -445,8 +445,9 @@ class GitHubOidcTests(unittest.TestCase):
 
         env = {"ACTIONS_ID_TOKEN_REQUEST_URL": "https://gh.example/token?api-version=2.0",
                "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "request-token"}
-        with mock.patch.dict(mint.os.environ, env), mock.patch.object(mint.urllib.request, "urlopen", urlopen):
+        with mock.patch.dict(mint.os.environ, env), mock.patch.object(mint.urllib.request, "build_opener", return_value=mock.Mock(open=urlopen)) as build:
             token = mint._fetch_github_oidc_token(5)
+        self.assertIs(build.call_args.args[0], mint._NoRedirect)
         self.assertTrue(token.count(".") == 2)
         self.assertIn("api-version=2.0&audience=registry.sylphx.com", seen["url"])
         self.assertEqual(seen["auth"], "Bearer request-token")
@@ -499,14 +500,13 @@ class RegistryMintRetryTests(unittest.TestCase):
                 raise outcome
             return outcome
 
-        with mock.patch.object(mint.urllib.request, "urlopen", urlopen), \
+        with mock.patch.object(mint.urllib.request, "build_opener", return_value=mock.Mock(open=urlopen)) as build, \
                 mock.patch.object(mint.time, "sleep", sleeps.append):
             try:
-                result = mint._mint_registry_token(
-                    "svid", "gha:1", self.REPOSITORY, mint.DEFAULT_REGISTRY_HOST, 20
-                )
+                result = mint._mint_registry_token("svid", "gha:1", self.REPOSITORY, mint.DEFAULT_REGISTRY_HOST, 20)
             except RuntimeError as error:
                 result = error
+        if build.called: self.assertIs(build.call_args.args[0], mint._NoRedirect)
         return result, calls, sleeps
 
     @staticmethod

@@ -24,6 +24,7 @@ from typing import NamedTuple
 
 import yaml
 
+import agent_native
 from workflow_baseline import available_base, git_output
 from concurrency_group import scan_concurrency_group
 from perf_gate import delivered, excludes_pre_merge, _strip_comment
@@ -608,6 +609,11 @@ def event_base(name, event):
     return base if isinstance(base, str) and FULL_SHA.fullmatch(base) and base != "0" * 40 else ""
 
 
+# Permit existing Rust CLI callers to move off @main before provider removal.
+RUST_CHECK = "SylphxAI/.github/.github/workflows/rust-check.yml@"
+RUST_CHECK_PIN = RUST_CHECK + "3bbd7afab21f454b3646cc7f1d8b8e637e146273"
+
+
 def enterprise_pin_findings(root, workflows, actions, base):
     """Grandfather only existing occurrences in the same file and job."""
     base_checked = False
@@ -635,9 +641,12 @@ def enterprise_pin_findings(root, workflows, actions, base):
                 old = git_output(root, "show", f"{base}:{path}")
                 if old is not None:
                     try:
-                        legacy.update((scope, scalar(node)) for scope, node, ref in
-                                      enterprise_refs(old.decode("utf-8"), composite=composite)
-                                      if FULL_SHA.fullmatch(ref["ref"] or ""))
+                        for scope, node, ref in enterprise_refs(old.decode("utf-8"), composite=composite):
+                            if FULL_SHA.fullmatch(ref["ref"] or ""):
+                                legacy[scope, scalar(node)] += 1
+                            elif (path == ".github/workflows/sylphx-check.yml" and scope == "check"
+                                  and scalar(node) == RUST_CHECK + "main"):
+                                legacy[scope, RUST_CHECK_PIN] += 1
                     except (UnicodeError, yaml.YAMLError):
                         pass  # An unreadable baseline cannot grant an exception.
             for scope, node, ref in invalid:
@@ -751,6 +760,8 @@ def main():
     if state is True:
         print("workflow-contract: delivered customer repository; skipped")
         return 0
+    if rules == "all" and os.environ.get("GITHUB_REPOSITORY"):
+        agent_native.enforce(os.environ["GITHUB_REPOSITORY"], os.environ.get("GITHUB_STEP_SUMMARY", ""))
     if state is None and os.environ.get("GITHUB_ACTIONS") == "true":
         # An unreadable property is not proof of an artifact-policy exemption.
         print("::warning::workflow-contract: delivered property unreadable; skipping other contract rules")

@@ -161,6 +161,14 @@ def _on_events(doc: dict) -> dict:
     return {str(trig): None} if trig else {}
 
 
+def _uses_retired_merge_alias(runs_on_json: str) -> bool:
+    # Only the dedicated queue label may replace a size on merge_group.
+    # Reject both literal aliases and constructed suffixes such as format(..., '-merge').
+    if re.search(r"github\.event_name\s*==\s*'merge_group'", runs_on_json):
+        runs_on_json = re.sub(r"\bsylphx-linux-merge\b", "", runs_on_json)
+    return "-merge" in runs_on_json
+
+
 def _check_ci_yml_structure(text: str, policy: dict) -> list[dict]:
     import yaml
     path = ".github/workflows/ci.yml"
@@ -190,7 +198,7 @@ def _check_ci_yml_structure(text: str, policy: dict) -> list[dict]:
     for jid, job in jobs.items():
         if (coe := job.get("continue-on-error")) is not None and str(coe).strip().lower() != "false":
             hits.append(_row(path, RULE_STRUCTURE, f"Job '{jid}' must not set continue-on-error ({coe!r})."))
-        if re.search(r"sylphx-linux-[\w-]+-merge", json.dumps(job.get("runs-on", "")).lower()):
+        if _uses_retired_merge_alias(json.dumps(job.get("runs-on", "")).lower()):
             hits.append(_row(path, RULE_STRUCTURE, f"Job '{jid}' uses retired '-merge' alias; use sylphx-linux-merge only for merge_group."))
     verdict = jobs.get(verdict_id)
     if verdict is None:

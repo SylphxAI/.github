@@ -49,7 +49,7 @@ jobs:
     runs-on: sylphx-linux-small
     timeout-minutes: 5
     steps:
-      - uses: SylphxAI/.github/.github/actions/needs-pass@main
+      - uses: SylphxAI/.github/.github/actions/ci-ok@main
         with:
           needs: ${{ toJSON(needs) }}
           required: plan
@@ -70,15 +70,25 @@ class SupersedableVerifyTest(unittest.TestCase):
         self.check_policy(VERIFY, False)
         self.check_policy(VERIFY.replace(PUSH, 'false'), True)
 
+    def test_exact_cutover_profiles(self):
+        # Normalized private Verify bodies, not the synthetic fixtures below.
+        self.assertEqual(trunk_verify.CUMULATIVE_VERIFY_DIGESTS, {
+            '8b75865a729ebfb444146d0af62a018add0c9fa2e8db218d767da69370c1e1a2',
+            '71c696a4f520f9128efa15706e9d970d633cde05288598cafb2a3824b5e79fde',
+        })
+
     def test_reviewed_push_only_and_drift(self):
         # Stack loads the policy by file path rather than package import.
-        digest = hashlib.sha256(VERIFY.encode()).hexdigest()
-        with patch.object(trunk_verify, 'CUMULATIVE_VERIFY_SHA256', digest), \
-             patch.object(R.trunk, 'CUMULATIVE_VERIFY_SHA256', digest):
-            self.check_policy(VERIFY, True)
+        bodies = (VERIFY, VERIFY.replace('ci-ok@main', 'needs-pass@main'))
+        digests = frozenset(hashlib.sha256(body.encode()).hexdigest() for body in bodies)
+        with patch.object(trunk_verify, 'CUMULATIVE_VERIFY_DIGESTS', digests), \
+             patch.object(R.trunk, 'CUMULATIVE_VERIFY_DIGESTS', digests):
+            for body in bodies:
+                self.check_policy(body, True)
+                self.check_policy(body.replace('echo test', 'make deploy'), False)
             self.check_policy(VERIFY.replace('on:\n', '# Updated introduction\non:\n'), True)
             for old, new in [('ci-range@main', 'other@main'), ('contents: read', 'contents: write'),
-                             ('echo test', 'make deploy'), ('Verify', 'Publish'), ('[plan, test]', '[plan]'),
+                             ('ci-ok@main', 'ci-ok@other'), ('Verify', 'Publish'), ('[plan, test]', '[plan]'),
                              ('dispatch-{0}', '{0}'), (PUSH, 'true'), (PUSH, '${{ inputs.cancel }}')]:
                 with self.subTest(change=new):
                     self.check_policy(VERIFY.replace(old, new), False)
