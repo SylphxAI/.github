@@ -42,6 +42,7 @@ than the red it guards against.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import datetime
 import json
 import math
@@ -94,20 +95,43 @@ def gate_runs(runs: list[dict], branch: str, base_sha: str, verdict_check: str,
     (which can also contain unrelated workflows). Read only through the newest
     conclusive verdict; older history cannot change the admission decision.
     """
+    def _compare(target_sha: str) -> tuple[bool, object]:
+        try:
+            return True, _read(f"{api}/compare/{target_sha}...{base_sha}", token, deadline)
+        except BaseException as exc:
+            return False, exc
+
+    eligible = [r for r in runs if r.get("event") == "push" and r.get("head_branch") == branch]
+    prefetched: dict[str, tuple[bool, object]] = {}
     selected = []
-    for run in runs:
-        if run.get("event") != "push" or run.get("head_branch") != branch:
-            continue
+    for idx, run in enumerate(eligible):
         sha = run.get("head_sha")
         if base_sha:
-            if sha not in ancestry:
-                try:
-                    comparison = {} if sha == base_sha else _read(f"{api}/compare/{sha}...{base_sha}", token, deadline)
-                except urllib.error.HTTPError as exc:
-                    if exc.code == 403:
+            if sha == base_sha:
+                ancestry[sha] = True
+            elif sha not in ancestry:
+                if sha not in prefetched:
+                    batch = []
+                    for later in eligible[idx:]:
+                        later_sha = later.get("head_sha")
+                        if later_sha == base_sha or ancestry.get(later_sha) is True:
+                            break
+                        if later_sha not in ancestry and later_sha not in prefetched and later_sha not in batch:
+                            batch.append(later_sha)
+                            if len(batch) == 8:
+                                break
+                    if len(batch) > 1:
+                        with ThreadPoolExecutor(max_workers=len(batch)) as pool:
+                            for later_sha, outcome in zip(batch, pool.map(_compare, batch)):
+                                prefetched[later_sha] = outcome
+                    else:
+                        prefetched[sha] = _compare(sha)
+                ok, value = prefetched.pop(sha)
+                if not ok:
+                    if isinstance(value, urllib.error.HTTPError) and value.code == 403:
                         warn_ancestry_permission()
-                    raise
-                ancestry[sha] = sha == base_sha or comparison.get("status") in {"ahead", "identical"}
+                    raise value
+                ancestry[sha] = value.get("status") in {"ahead", "identical"}
             if not ancestry[sha]:
                 continue
         projected = run
