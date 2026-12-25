@@ -1,0 +1,256 @@
+name: Isolated unit sample
+'on':
+  workflow_call:
+    inputs:
+      q:
+        type: string
+        required: true
+      sha:
+        type: string
+        required: true
+      arm:
+        type: string
+        required: true
+permissions:
+  contents: read
+env:
+  ARM: ${{ inputs.arm }}
+  Q: ${{ inputs.q }}
+  TARGET: ${{ inputs.sha }}
+jobs:
+  stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Set up Python for unit tests
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: 3.15.2
+    - name: Install test dependencies
+      run: python -m pip install --quiet --disable-pip-version-check pyyaml pytest
+    - name: Stock package
+      if: inputs.arm == 'M' || inputs.arm == 'F'
+      run: python -m pip install --quiet unittest-parallel==1.9.0
+    - name: Identify inputs
+      run: "mkdir \"$RUNNER_TEMP/raw\"\ngit show \"$GITHUB_SHA:audit/observe.py\" > \"$RUNNER_TEMP/observe.py\"\n{\n  git rev-parse HEAD HEAD^{tree}\n  sha256sum \"$RUNNER_TEMP/observe.py\"\
+        \ scripts/project_unit.py \"$(which python)\"\n  python -V\n  python -m pip freeze\n  nproc\n  grep -m1 'model name' /proc/cpuinfo\n  cat /sys/fs/cgroup/cpu.max || true\n  git\
+        \ ls-files -s tests | sha256sum\n} > \"$RUNNER_TEMP/raw/environment\""
+    - name: Unit tests
+      id: unit
+      env:
+        CI_TEST_REQUIRE_RUNNERS: '1'
+      run: 'export RAW="$RUNNER_TEMP/raw"
+
+        python "$RUNNER_TEMP/observe.py"'
+    - name: Preserve observation
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ${{ inputs.q }}-${{ inputs.arm }}-${{ github.job }}
+        path: ${{ runner.temp }}/raw
+        if-no-files-found: error
+        retention-days: 3
+    outputs:
+      unit: ${{ steps.unit.outputs.unit }}
+    if: inputs.arm != 'B'
+  project-control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Set up Node.js
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      with:
+        node-version: 26.13.1
+    - name: Set up Python for unit tests
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: 3.15.2
+    - name: Install test dependencies
+      run: python -m pip install --quiet --disable-pip-version-check pyyaml pytest
+    - name: Stock package
+      if: inputs.arm == 'M' || inputs.arm == 'F'
+      run: python -m pip install --quiet unittest-parallel==1.9.0
+    - name: Identify inputs
+      run: "mkdir \"$RUNNER_TEMP/raw\"\ngit show \"$GITHUB_SHA:audit/observe.py\" > \"$RUNNER_TEMP/observe.py\"\n{\n  git rev-parse HEAD HEAD^{tree}\n  sha256sum \"$RUNNER_TEMP/observe.py\"\
+        \ scripts/project_unit.py \"$(which python)\"\n  python -V\n  python -m pip freeze\n  nproc\n  grep -m1 'model name' /proc/cpuinfo\n  cat /sys/fs/cgroup/cpu.max || true\n  git\
+        \ ls-files -s tests | sha256sum\n} > \"$RUNNER_TEMP/raw/environment\""
+    - name: Unit tests
+      id: unit
+      env:
+        CI_TEST_REQUIRE_RUNNERS: '1'
+      run: 'export RAW="$RUNNER_TEMP/raw"
+
+        python "$RUNNER_TEMP/observe.py"'
+    - name: Preserve observation
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ${{ inputs.q }}-${{ inputs.arm }}-${{ github.job }}
+        path: ${{ runner.temp }}/raw
+        if-no-files-found: error
+        retention-days: 3
+    outputs:
+      unit: ${{ steps.unit.outputs.unit }}
+    if: inputs.arm != 'B'
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: 3.15.2
+    - name: Install test dependencies
+      run: python -m pip install --quiet --disable-pip-version-check pyyaml pytest
+      if: inputs.arm != 'B'
+    - name: Install test dependencies
+      run: python -m pip install --quiet pyyaml pytest
+      if: inputs.arm == 'B'
+    - name: Set up Rust for native consumer fixtures
+      run: rustup default stable
+    - name: Set up native report consumer
+      id: ci-test
+      uses: ./.github/actions/setup-ci-test
+    - name: Set up Node for the Vitest consumer
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      with:
+        node-version: 26.13.1
+    - name: Install native Vitest reporter
+      run: 'npm install --prefix "$RUNNER_TEMP/ci-test-runners" --include=optional --ignore-scripts --no-audit --no-fund vitest@4.0.18
+
+        # npm can silently omit Rollup''s optional native dependency.
+
+        rollup_version=$(node -p ''require(process.env.RUNNER_TEMP + "/ci-test-runners/node_modules/rollup/package.json").version'')
+
+        rollup_arch=$(node -p ''process.arch'')
+
+        npm install --prefix "$RUNNER_TEMP/ci-test-runners" --ignore-scripts --no-audit --no-fund "@rollup/rollup-linux-${rollup_arch}-gnu@${rollup_version}"
+
+        '
+    - name: Stock package
+      if: inputs.arm == 'M' || inputs.arm == 'F'
+      run: python -m pip install --quiet unittest-parallel==1.9.0
+    - name: Identify inputs
+      run: "mkdir \"$RUNNER_TEMP/raw\"\ngit show \"$GITHUB_SHA:audit/observe.py\" > \"$RUNNER_TEMP/observe.py\"\n{\n  git rev-parse HEAD HEAD^{tree}\n  sha256sum \"$RUNNER_TEMP/observe.py\"\
+        \ scripts/project_unit.py \"$(which python)\"\n  python -V\n  python -m pip freeze\n  nproc\n  grep -m1 'model name' /proc/cpuinfo\n  cat /sys/fs/cgroup/cpu.max || true\n  git\
+        \ ls-files -s tests | sha256sum\n} > \"$RUNNER_TEMP/raw/environment\"\n{\n  rustc -Vv; node -v\n  sha256sum \"$(rustup which rustc)\" \"$(which node)\" \"${{ steps.ci-test.outputs.script\
+        \ }}\" \"$RUNNER_TEMP/ci-test-runners/node_modules/.bin/vitest\" \"$RUNNER_TEMP/ci-test-runners/package-lock.json\"\n  python -c 'import pytest, yaml; print(pytest.__version__,yaml.__version__)'\n\
+        } >> \"$RUNNER_TEMP/raw/environment\""
+    - name: Unit tests
+      id: unit
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        CI_TEST_SCRIPT: ${{ steps.ci-test.outputs.script }}
+        CI_TEST_VITEST_BIN: ${{ runner.temp }}/ci-test-runners/node_modules/.bin/vitest
+        CI_TEST_REQUIRE_RUNNERS: '1'
+        CARGO_TARGET_DIR: ${{ runner.temp }}/consumer-target
+      run: 'export RAW="$RUNNER_TEMP/raw"
+
+        python "$RUNNER_TEMP/observe.py"'
+    - name: Preserve observation
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ${{ inputs.q }}-${{ inputs.arm }}-${{ github.job }}
+        path: ${{ runner.temp }}/raw
+        if-no-files-found: error
+        retention-days: 3
+    outputs:
+      unit: ${{ steps.unit.outputs.unit }}
+  ci-range-consumer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Set up Python for unit tests
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: 3.15.2
+    - name: Install test dependencies
+      run: python -m pip install --quiet --disable-pip-version-check pyyaml pytest
+    - name: Stock package
+      if: inputs.arm == 'M' || inputs.arm == 'F'
+      run: python -m pip install --quiet unittest-parallel==1.9.0
+    - name: Identify inputs
+      run: "mkdir \"$RUNNER_TEMP/raw\"\ngit show \"$GITHUB_SHA:audit/observe.py\" > \"$RUNNER_TEMP/observe.py\"\n{\n  git rev-parse HEAD HEAD^{tree}\n  sha256sum \"$RUNNER_TEMP/observe.py\"\
+        \ scripts/project_unit.py \"$(which python)\"\n  python -V\n  python -m pip freeze\n  nproc\n  grep -m1 'model name' /proc/cpuinfo\n  cat /sys/fs/cgroup/cpu.max || true\n  git\
+        \ ls-files -s tests | sha256sum\n} > \"$RUNNER_TEMP/raw/environment\""
+    - name: Unit tests
+      id: unit
+      env:
+        CI_TEST_REQUIRE_RUNNERS: '1'
+      run: 'export RAW="$RUNNER_TEMP/raw"
+
+        python "$RUNNER_TEMP/observe.py"'
+    - name: Preserve observation
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ${{ inputs.q }}-${{ inputs.arm }}-${{ github.job }}
+        path: ${{ runner.temp }}/raw
+        if-no-files-found: error
+        retention-days: 3
+    outputs:
+      unit: ${{ steps.unit.outputs.unit }}
+    if: inputs.arm != 'B'
+  ci-ok:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.sha }}
+        persist-credentials: false
+    - name: Save receipt inputs
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+      run: mkdir -p "$RUNNER_TEMP/raw"; printf "%s" "$NEEDS" > "$RUNNER_TEMP/raw/needs.json"; git rev-parse HEAD
+    - name: Install discovery dependencies
+      run: python3 -m pip install --quiet --no-compile --disable-pip-version-check --target "$RUNNER_TEMP/discovery" pytest pyyaml
+    - name: Stock aggregator package
+      if: inputs.arm != 'C'
+      run: python3 -m pip install --quiet --no-compile --disable-pip-version-check --target "$RUNNER_TEMP/discovery" unittest-parallel==1.9.0; echo IiIiSW5kZXBlbmRlbnQsIHBlci1wcm9jZXNzLCBvdXRlciB1bml0dGVzdCBldmVudCByZWNvcmRlciAoQ1B5dGhvbiAzLjE1KS4iIiIKaW1wb3J0IHR5cGVzLCBhc3QsIGNvbGxlY3Rpb25zLCBmdW5jdG9vbHMsIGhhc2hsaWIsIGpzb24sIG9zLCBwYXRobGliLCByZSwgcnVucHksIHN1YnByb2Nlc3MsIHN5cywgdGltZSwgdW5pdHRlc3QKClJPT1QgPSBwYXRobGliLlBhdGguY3dkKCkKT1VUID0gcGF0aGxpYi5QYXRoKG9zLmVudmlyb25bJ1JBVyddKQppZiBfX25hbWVfXz09J19fbWFpbl9fJzogc3lzLnBhdGhbMF0gPSBzdHIoUk9PVCkKYWN0aXZlID0gTm9uZQpmaWxlcyA9IHt9CgpkZWYgZW1pdChldmVudCwgKmFyZ3MpOgogICAgcGlkID0gb3MuZ2V0cGlkKCkKICAgIGlmIHBpZCBub3QgaW4gZmlsZXM6CiAgICAgICAgZmlsZXNbcGlkXSA9IG9wZW4oT1VUIC8gZid7cGlkfS5qc29ubCcsICdhJywgYnVmZmVyaW5nPTEpCiAgICBmaWxlc1twaWRdLndyaXRlKGpzb24uZHVtcHMoW3RpbWUudGltZV9ucygpLGV2ZW50LCphcmdzXSxzZXBhcmF0b3JzPSgnLCcsJzonKSkrJ1xuJykKCmRlZiBzaGEoZmlsZSk6CiAgICByZXR1cm4gaGFzaGxpYi5zaGEyNTYocGF0aGxpYi5QYXRoKGZpbGUpLnJlYWRfYnl0ZXMoKSkuaGV4ZGlnZXN0KCkKCiMgQ291bnQgZHluYW1pYyBhc3NlcnRpb24gaW52b2NhdGlvbnMgKGluY2x1ZGluZyBoZWxwZXJzKSwgbm90IHNvdXJjZSBvY2N1cnJlbmNlcy4KIyBJbmRleCBieSBieXRlY29kZSBzb3VyY2UgbG9jYXRpb24gYW5kIHRhcmdldC4gQWxzbyBjb3VudCBleGVjdXRlZCBiYXJlIGFzc2VydCBsaW5lcy4KQGZ1bmN0b29scy5jYWNoZQpkZWYgYmFyZShmaWxlKToKICAgIHJldHVybiB7bi5saW5lbm8gZm9yIG4gaW4gYXN0LndhbGsoYXN0LnBhcnNlKHBhdGhsaWIuUGF0aChmaWxlKS5yZWFkX2J5dGVzKCkpKSBpZiBpc2luc3RhbmNlKG4sYXN0LkFzc2VydCl9CgpAZnVuY3Rvb2xzLmNhY2hlCmRlZiBsb2NhbChjb2RlKToKICAgIHJldHVybiBjb2RlLmNvX2ZpbGVuYW1lLnN0YXJ0c3dpdGgoc3RyKFJPT1QpKycvdGVzdHMvJykKCmRlZiBjYWxscyhjb2RlLCBvZmZzZXQsIGNhbGxlZSwgZmlyc3QpOgogICAgaWYgbm90IGxvY2FsKGNvZGUpOiByZXR1cm4gc3lzLm1vbml0b3JpbmcuRElTQUJMRQogICAgaWYgYWN0aXZlIGlzIG5vdCBOb25lIGFuZCB0eXBlKGNhbGxlZSkgaW4gKHR5cGVzLkZ1bmN0aW9uVHlwZSx0eXBlcy5NZXRob2RUeXBlLHR5cGVzLkJ1aWx0aW5GdW5jdGlvblR5cGUpOgogICAgICAgIG5hbWU9Z2V0YXR0cihjYWxsZWUsJ19fbmFtZV9fJywnJykKICAgICAgICBpZiBuYW1lLnN0YXJ0c3dpdGgoKCdhc3NlcnQnLCdmYWlsJywncmVxdWlyZScsJ2d1YXJkJykpOgogICAgICAgICAgICBtYXJrc1tmJ3tvcy5wYXRoLmJhc2VuYW1lKGNvZGUuY29fZmlsZW5hbWUpfTp7Y29kZS5jb19xdWFsbmFtZX06e29mZnNldH06e25hbWV9J10rPTEKCmRlZiBsaW5lcyhjb2RlLCBsaW5lKToKICAgIGlmIG5vdCBsb2NhbChjb2RlKSBvciBsaW5lIG5vdCBpbiBiYXJlKGNvZGUuY29fZmlsZW5hbWUpOiByZXR1cm4gc3lzLm1vbml0b3JpbmcuRElTQUJMRQogICAgaWYgYWN0aXZlIGlzIG5vdCBOb25lOiBtYXJrc1tmJ3tvcy5wYXRoLmJhc2VuYW1lKGNvZGUuY29fZmlsZW5hbWUpfTp7bGluZX06YXNzZXJ0J10rPTEKCiMgT2JzZXJ2ZSBuYXRpdmUgaW52b2NhdGlvbnMgd2l0aG91dCBjaGFuZ2luZyBjb21tYW5kcywgZW52aXJvbm1lbnRzIG9yIHJldHVybiBjb2Rlcy4KcnVuID0gc3VicHJvY2Vzcy5ydW4KZGVmIG5hdGl2ZSgqYSwgKiprKToKICAgIHJlc3VsdD1ydW4oKmEsICoqaykKICAgIGlmIGFjdGl2ZSBhbmQgYWN0aXZlLnN0YXJ0c3dpdGgoJ3Rlc3RfY2lfdGVzdF9ydW5uZXJzLicpOgogICAgICAgIGFyZ3M9cmVzdWx0LmFyZ3MKICAgICAgICBpZiBpc2luc3RhbmNlKGFyZ3MsbGlzdCk6CiAgICAgICAgICAgIGFyZ3M9W3N0cih4KSBmb3IgeCBpbiBhcmdzXQogICAgICAgICAgICBiaW5hcnk9YXJnc1thcmdzLmluZGV4KCctLScpKzFdIGlmICctLScgaW4gYXJncyBlbHNlIE5vbmUKICAgICAgICAgICAgZW1pdCgnbmF0aXZlJyxhY3RpdmUsYXJncyxyZXN1bHQucmV0dXJuY29kZSxzaGEoYmluYXJ5KSBpZiBiaW5hcnkgYW5kIG9zLnBhdGguaXNmaWxlKGJpbmFyeSkgZWxzZSBOb25lKQogICAgcmV0dXJuIHJlc3VsdApzdWJwcm9jZXNzLnJ1bj1uYXRpdmUKCm9yaWdpbmFsID0gdW5pdHRlc3QuVGVzdENhc2UucnVuCmRlZiByZWNvcmQodGVzdCwgcmVzdWx0PU5vbmUpOgogICAgZ2xvYmFsIGFjdGl2ZSxtYXJrcwogICAgaWYgYWN0aXZlIGlzIG5vdCBOb25lIG9yIHJlc3VsdCBpcyBOb25lOgogICAgICAgIHJldHVybiBvcmlnaW5hbCh0ZXN0LHJlc3VsdCkKICAgIGFjdGl2ZT10ZXN0LmlkKCk7IG1hcmtzPWNvbGxlY3Rpb25zLkNvdW50ZXIoKTsgZW1pdCgnc3RhcnQnLGFjdGl2ZSkKICAgIGluc3RhbmNlPXt9CiAgICBmb3Iga2V5IGluICgnc3RhcnRUZXN0Jywnc3RvcFRlc3QnLCdhZGRTdWJUZXN0JywnYWRkU2tpcCcsJ2FkZEVycm9yJywnYWRkRmFpbHVyZScsJ2FkZEV4cGVjdGVkRmFpbHVyZScsJ2FkZFVuZXhwZWN0ZWRTdWNjZXNzJywnYWRkU3VjY2VzcycpOgogICAgICAgIGluc3RhbmNlW2tleV09dmFycyhyZXN1bHQpLmdldChrZXkpCiAgICAgICAgZm49Z2V0YXR0cihyZXN1bHQsa2V5KQogICAgICAgIGRlZiB3YXRjaCgqYSxfa2V5PWtleSxfZm49Zm4sKiprdyk6CiAgICAgICAgICAgIGl0ZW09YVsxXSBpZiBfa2V5PT0nYWRkU3ViVGVzdCcgZWxzZSBhWzBdCiAgICAgICAgICAgIGVycj1hWy0xXSBpZiBfa2V5IGluICgnYWRkU3ViVGVzdCcsJ2FkZEVycm9yJywnYWRkRmFpbHVyZScsJ2FkZEV4cGVjdGVkRmFpbHVyZScpIGVsc2UgTm9uZQogICAgICAgICAgICB3aHk9Tm9uZQogICAgICAgICAgICBpZiBlcnI6CiAgICAgICAgICAgICAgICB0Yj1lcnJbMl07IGZyYW1lcz1bXQogICAgICAgICAgICAgICAgd2hpbGUgdGI6CiAgICAgICAgICAgICAgICAgICAgZnJhbWVzLmFwcGVuZChbb3MucGF0aC5iYXNlbmFtZSh0Yi50Yl9mcmFtZS5mX2NvZGUuY29fZmlsZW5hbWUpLHRiLnRiX2xpbmVub10pOyB0Yj10Yi50Yl9uZXh0CiAgICAgICAgICAgICAgICB3aHk9W2VyclswXS5fX25hbWVfXywgZnJhbWVzLCBoYXNobGliLnNoYTI1NihzdHIoZXJyWzFdKS5lbmNvZGUoKSkuaGV4ZGlnZXN0KCldCiAgICAgICAgICAgIGVtaXQoX2tleSxhY3RpdmUsaXRlbS5pZCgpLGFbMV0gaWYgX2tleT09J2FkZFNraXAnIGVsc2Ugd2h5KQogICAgICAgICAgICByZXR1cm4gX2ZuKCphLCoqa3cpCiAgICAgICAgc2V0YXR0cihyZXN1bHQsa2V5LHdhdGNoKQogICAgdHJ5OgogICAgICAgIHJldHVybiBvcmlnaW5hbCh0ZXN0LHJlc3VsdCkKICAgIGZpbmFsbHk6CiAgICAgICAgZm9yIGtleSxvbGQgaW4gaW5zdGFuY2UuaXRlbXMoKToKICAgICAgICAgICAgaWYgb2xkIGlzIE5vbmU6IGRlbGF0dHIocmVzdWx0LGtleSkKICAgICAgICAgICAgZWxzZTogc2V0YXR0cihyZXN1bHQsa2V5LG9sZCkKICAgICAgICBlbWl0KCdmaW5pc2gnLGFjdGl2ZSxtYXJrcyk7IGFjdGl2ZT1Ob25lCnVuaXR0ZXN0LlRlc3RDYXNlLnJ1bj1yZWNvcmQKCiMgVGhlIHN0b2NrIGNvbW1hbmQgdXNlcyBzcGF3bi4gVGhlIHdyYXBwZXIgaXMgcmVpbXBvcnRlZCB1bmRlciBfX21wX21haW5fXy4KZGVmIG1vbml0b3IoKToKICAgIG09c3lzLm1vbml0b3Jpbmc7IG1pZD00CiAgICBtLnVzZV90b29sX2lkKG1pZCwndW5pdC1hdWRpdCcpCiAgICBmb3IgZXZlbnQsY2IgaW4gWyhtLmV2ZW50cy5DQUxMLGNhbGxzKSwobS5ldmVudHMuTElORSxsaW5lcyldOiBtLnJlZ2lzdGVyX2NhbGxiYWNrKG1pZCxldmVudCxjYikKICAgICMgTm8gZ2xvYmFsIG1vbml0b3JpbmcuIEluc3RydW1lbnQgb25seSBpbXBvcnRlZCB0ZXN0IGJ5dGVjb2RlLCBiZWZvcmUgZXhlY3V0aW9uLgogICAgZnJvbSBpbXBvcnRsaWIubWFjaGluZXJ5IGltcG9ydCBTb3VyY2VGaWxlTG9hZGVyCiAgICBsb2FkPVNvdXJjZUZpbGVMb2FkZXIuZ2V0X2NvZGUKICAgIGRlZiByZWdpc3Rlcihjb2RlLGhhc19hc3NlcnQpOgogICAgICAgIG0uc2V0X2xvY2FsX2V2ZW50cyhtaWQsY29kZSxtLmV2ZW50cy5DQUxMIHwgKG0uZXZlbnRzLkxJTkUgaWYgaGFzX2Fzc2VydCBlbHNlIDApKQogICAgICAgIGZvciBjIGluIGNvZGUuY29fY29uc3RzOgogICAgICAgICAgICBpZiBpc2luc3RhbmNlKGMsdHlwZXMuQ29kZVR5cGUpOiByZWdpc3RlcihjLGhhc19hc3NlcnQpCiAgICBkZWYgaW5zcGVjdChsb2FkZXIsbmFtZSk6CiAgICAgICAgY29kZT1sb2FkKGxvYWRlcixuYW1lKQogICAgICAgIGlmIGNvZGUgYW5kIGxvY2FsKGNvZGUpOgogICAgICAgICAgICByZWdpc3Rlcihjb2RlLGJvb2wocmUuc2VhcmNoKHJiIlxiYXNzZXJ0XGIiLHBhdGhsaWIuUGF0aChjb2RlLmNvX2ZpbGVuYW1lKS5yZWFkX2J5dGVzKCkpKSBhbmQgYm9vbChiYXJlKGNvZGUuY29fZmlsZW5hbWUpKSkKICAgICAgICAgICAgZW1pdCgnaW5zdHJ1bWVudCcsbmFtZSkKICAgICAgICByZXR1cm4gY29kZQogICAgU291cmNlRmlsZUxvYWRlci5nZXRfY29kZT1pbnNwZWN0CgppZiBoYXNhdHRyKHN5cywnbW9uaXRvcmluZycpOiBtb25pdG9yKCkKCmRlZiBkaXNjb3Zlcih2ZXJpZnk9RmFsc2UpOgogICAgZnJvbSB1bml0dGVzdF9wYXJhbGxlbC5tYWluIGltcG9ydCBfaXRlcl9maXh0dXJlX3N1aXRlcywgX2l0ZXJfbW9kdWxlX3N1aXRlcywgX2l0ZXJfdGVzdF9jYXNlcwogICAgZnVsbD11bml0dGVzdC5UZXN0TG9hZGVyKCkuZGlzY292ZXIoJ3Rlc3RzJykKICAgIGdyb3Vwcz1faXRlcl9maXh0dXJlX3N1aXRlcyBpZiBvcy5lbnZpcm9uWydBUk0nXT09J0YnIGVsc2UgX2l0ZXJfbW9kdWxlX3N1aXRlcwogICAgc2xvdHM9Wyd0ZXN0cycsJ3N0YWNrJywnY2ktcmFuZ2UtY29uc3VtZXInLCdwcm9qZWN0LWNvbnRyb2wnXQogICAgcGxhbj17czpbXSBmb3IgcyBpbiBzbG90c307IGk9MAogICAgZm9yIGdyb3VwIGluIGdyb3VwcyhmdWxsKToKICAgICAgICBpZHM9W3QuaWQoKSBmb3IgdCBpbiBfaXRlcl90ZXN0X2Nhc2VzKGdyb3VwKV0KICAgICAgICBpZiBhbnkodC5zdGFydHN3aXRoKCd0ZXN0X2NpX3Rlc3RfcnVubmVycy4nKSBmb3IgdCBpbiBpZHMpOiBkZXN0PSd0ZXN0cycKICAgICAgICBlbHNlOiBkZXN0PXNsb3RzW2klNF07IGkrPTEKICAgICAgICBwbGFuW2Rlc3RdLmV4dGVuZChpZHMpCiAgICBkaWdlc3Q9aGFzaGxpYi5zaGEyNTYoanNvbi5kdW1wcyhwbGFuKS5lbmNvZGUoKSkuaGV4ZGlnZXN0KCkKICAgIGlmIHZlcmlmeTogcmV0dXJuIGRpZ2VzdAogICAgZW1pdCgnc3RvY2snLGRpZ2VzdCxwbGFuW29zLmVudmlyb25bJ0dJVEhVQl9KT0InXV0pCiAgICAjIEV4YWN0IHVuaXR0ZXN0IC1rIHBhdHRlcm5zLiBBIGxlYWRpbmcgKiBvcHRzIG91dCBvZiBzdWJzdHJpbmcgbW9kZTsKICAgICMgdmVyaWZ5IHRoZSBhY3R1YWwgc2VsZWN0ZWQgbXVsdGlzZXQgYXQgZGlzY292ZXJ5IGV2ZW4gb24gc3VmZml4IGNvbGxpc2lvbnMuCiAgICBsb2FkZXI9dW5pdHRlc3QuVGVzdExvYWRlcjsgYmVmb3JlPWxvYWRlci5kaXNjb3ZlcgogICAgd2FudD1wbGFuW29zLmVudmlyb25bJ0dJVEhVQl9KT0InXV0KICAgIGRlZiBjaGVja2VkKHNlbGYsKmEsKiprdyk6CiAgICAgICAgc3VpdGU9YmVmb3JlKHNlbGYsKmEsKiprdykKICAgICAgICBpZiBzb3J0ZWQodC5pZCgpIGZvciB0IGluIF9pdGVyX3Rlc3RfY2FzZXMoc3VpdGUpKSE9c29ydGVkKHdhbnQpOiByYWlzZSBSdW50aW1lRXJyb3IoJ3N0b2NrIHNlbGVjdG9yIG1pc21hdGNoJykKICAgICAgICByZXR1cm4gc3VpdGUKICAgIGxvYWRlci5kaXNjb3Zlcj1jaGVja2VkCiAgICByZXR1cm4gZGlnZXN0LFt4IGZvciBjYXNlIGluIHdhbnQgZm9yIHggaW4gKCctaycsJyonK2Nhc2UpXQoKaWYgX19uYW1lX189PSdfX21haW5fXyc6CiAgICBhcm09b3MuZW52aXJvblsnQVJNJ107IGpvYj1vcy5lbnZpcm9uWydHSVRIVUJfSk9CJ10KICAgIGVtaXQoJ2lkZW50aXR5Jyxhcm0sam9iLHN5cy52ZXJzaW9uLG9zLmNwdV9jb3VudCgpLGxlbihvcy5zY2hlZF9nZXRhZmZpbml0eSgwKSksb3MuZW52aXJvbi5nZXQoJ0ltYWdlVmVyc2lvbicpKQogICAgaWYgam9iPT0nY2ktb2snOgogICAgICAgIGZyb20gc2NyaXB0cy5wcm9qZWN0X3VuaXQgaW1wb3J0IHByZWZpeCxKT0JTCiAgICAgICAgZXhwZWN0ZWQ9ZGlzY292ZXIoVHJ1ZSk7IG5lZWRzPWpzb24ubG9hZHMob3MuZW52aXJvblsnTkVFRFMnXSkKICAgICAgICBmb3IgaiBpbiBKT0JTOgogICAgICAgICAgICByPW5lZWRzLmdldChqLHt9KQogICAgICAgICAgICBpZiByLmdldCgncmVzdWx0JykhPSdzdWNjZXNzJyBvciByLmdldCgnb3V0cHV0cycse30pLmdldCgndW5pdCcpIT1wcmVmaXgoaikrZXhwZWN0ZWQ6IHJhaXNlIFN5c3RlbUV4aXQoJ2ludmFsaWQgc3RvY2sgJytqKQogICAgZWxpZiBhcm0gaW4gKCdCJywnQycpOgogICAgICAgIG1vZD0ndW5pdHRlc3QnIGlmIGFybT09J0InIGVsc2UgJ3NjcmlwdHMucHJvamVjdF91bml0JwogICAgICAgIHN5cy5hcmd2PVttb2RdKyhbJ2Rpc2NvdmVyJywnLXMnLCd0ZXN0cyddIGlmIGFybT09J0InIGVsc2UgW2pvYl0pCiAgICAgICAgcnVucHkucnVuX21vZHVsZShtb2QscnVuX25hbWU9J19fbWFpbl9fJyxhbHRlcl9zeXM9VHJ1ZSkKICAgIGVsc2U6CiAgICAgICAgZnJvbSB1bml0dGVzdF9wYXJhbGxlbC5tYWluIGltcG9ydCBtYWluCiAgICAgICAgZGlnZXN0LHBhdHRlcm5zPWRpc2NvdmVyKCkKICAgICAgICB0cnk6IG1haW4oWyctcycsJ3Rlc3RzJywnLS1sZXZlbCcsJ2ZpeHR1cmUnIGlmIGFybT09J0YnIGVsc2UgJ21vZHVsZScsJy1qJywnOCcsKnBhdHRlcm5zXSkKICAgICAgICBleGNlcHQgU3lzdGVtRXhpdCBhcyBleGM6CiAgICAgICAgICAgIGlmIGV4Yy5jb2RlOiByYWlzZQogICAgICAgIGZyb20gc2NyaXB0cy5wcm9qZWN0X3VuaXQgaW1wb3J0IHByZWZpeAogICAgICAgIHdpdGggb3Blbihvcy5lbnZpcm9uWydHSVRIVUJfT1VUUFVUJ10sJ2EnKSBhcyBmOiBwcmludCgndW5pdD0nK3ByZWZpeChqb2IpK2RpZ2VzdCxmaWxlPWYpCg==
+        | base64 -d > "$RUNNER_TEMP/observe.py"
+    - name: Require this attempt's complete unit plan
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+      run: PYTHONPATH="$RUNNER_TEMP/discovery" python3 -m scripts.project_unit verify
+      if: inputs.arm == 'C'
+    - name: Verify stock
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+      run: RAW="$RUNNER_TEMP/raw" PYTHONPATH="$RUNNER_TEMP/discovery" python3 "$RUNNER_TEMP/observe.py"
+      if: inputs.arm != 'C'
+    - name: Preserve observation
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ${{ inputs.q }}-${{ inputs.arm }}-${{ github.job }}
+        path: ${{ runner.temp }}/raw
+        if-no-files-found: error
+        retention-days: 3
+    needs:
+    - stack
+    - project-control
+    - tests
+    - ci-range-consumer
+    if: always() && !cancelled() && inputs.arm != 'B'
