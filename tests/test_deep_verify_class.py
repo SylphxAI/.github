@@ -89,6 +89,14 @@ class DeepVerifyClassTests(unittest.TestCase):
         tree = _tree()
         self.assertEqual(CS.full_tree_findings(_MemTree(tree), set(tree), repository="SylphxAI/infra"), [])
 
+    def test_accepts_full_40_hex_commit_sha_pins(self) -> None:
+        sha = "1" * 40
+        pinned = TEMPLATE_TEXT.replace("async-deep-verify.yml@main", f"async-deep-verify.yml@{sha}").replace(
+            "exam-room-guard@main", f"exam-room-guard@{sha}"
+        )
+        tree = _tree(pinned)
+        self.assertEqual(CS.full_tree_findings(_MemTree(tree), set(tree), repository="SylphxAI/infra"), [])
+
     def test_undeclared_deep_verify_is_still_rejected(self) -> None:
         tree = _tree(declare=False)
         rows = CS.full_tree_findings(_MemTree(tree), set(tree), repository="SylphxAI/infra")
@@ -96,7 +104,9 @@ class DeepVerifyClassTests(unittest.TestCase):
 
     def test_rejects_wrong_ref_inline_run_write_perms_secrets_and_pr_target(self) -> None:
         cases = (
-            ("wrong_ref", TEMPLATE_TEXT.replace("async-deep-verify.yml@main", "async-deep-verify.yml@" + "a" * 40), "must delegate strictly"),
+            ("wrong_ref_tag", TEMPLATE_TEXT.replace("async-deep-verify.yml@main", "async-deep-verify.yml@v1"), "must delegate strictly"),
+            ("wrong_ref_short_sha", TEMPLATE_TEXT.replace("async-deep-verify.yml@main", "async-deep-verify.yml@deadbeef"), "must delegate strictly"),
+            ("wrong_exam_ref", TEMPLATE_TEXT.replace("exam-room-guard@main", "exam-room-guard@v1"), "disallowed action"),
             ("missing_async", TEMPLATE_TEXT.replace("SylphxAI/.github/.github/workflows/async-deep-verify.yml@main", "SylphxAI/.github/.github/workflows/live-surface-oracle.yml@main"), "must delegate strictly"),
             ("inline_run", TEMPLATE_TEXT.replace("- uses: SylphxAI/.github/.github/actions/exam-room-guard@main", "- run: echo evil"), "disallowed key(s): run"),
             ("write_perm", TEMPLATE_TEXT.replace("contents: read", "contents: write", 1), "permissions must be strictly"),
