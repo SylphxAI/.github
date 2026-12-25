@@ -107,6 +107,7 @@ class DeepVerifyClassTests(unittest.TestCase):
             ("guard_job_secrets", TEMPLATE_TEXT.replace("  exam-room:\n", "  exam-room:\n    secrets: inherit\n"), "disallowed key(s): secrets"),
             ("pr_target", TEMPLATE_TEXT.replace("workflow_dispatch:", "pull_request_target:"), "trigger 'pull_request_target' is forbidden"),
             ("cancel_false", TEMPLATE_TEXT.replace("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", "cancel-in-progress: false"), "cancel-in-progress"),
+            ("push_cancel_true", TEMPLATE_TEXT.replace("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", "cancel-in-progress: true"), "never true on trunk push"),
             ("checkout_creds", TEMPLATE_TEXT.replace("persist-credentials: false", "persist-credentials: true"), "persist-credentials: false"),
             ("yaml_anchor", TEMPLATE_TEXT.replace("deep:", "deep: &d"), "anchors are forbidden"),
         )
