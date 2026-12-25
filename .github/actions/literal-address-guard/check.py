@@ -61,6 +61,38 @@ def literals(text):
                 yield ipaddress.ip_network(value.network_address.ipv4_mapped), start, end
 
 
+def read_blobs(root, specs):
+    """Read Git blobs in a single cat-file --batch invocation; fail closed on missing/non-blob."""
+    ordered = list(dict.fromkeys(specs))
+    if not ordered:
+        return {}
+    payload = "".join(f"{spec}\n" for spec in ordered).encode("utf-8")
+    proc = subprocess.run(
+        ["git", "--literal-pathspecs", "-C", str(root), "cat-file", "--batch"],
+        input=payload, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True,
+    )
+    out = proc.stdout
+    pos = 0
+    blobs = {}
+    for spec in ordered:
+        nl = out.find(b"\n", pos)
+        if nl < 0:
+            raise ValueError("truncated git cat-file --batch response for: " + spec)
+        header = out[pos:nl].split(b" ")
+        pos = nl + 1
+        if len(header) != 3 or header[1] != b"blob" or not header[2].isdigit():
+            raise ValueError("git object unavailable or not a blob: " + spec)
+        size = int(header[2])
+        end = pos + size
+        if end >= len(out) or out[end:end + 1] != b"\n":
+            raise ValueError("truncated git blob payload for: " + spec)
+        blobs[spec] = out[pos:end]
+        pos = end + 1
+    if pos != len(out):
+        raise ValueError("unexpected trailing bytes in git cat-file --batch response")
+    return blobs
+
+
 def load_policy(path, source_root):
     policy = json.loads(Path(path).read_text())
     if policy.get("version") != 1:
@@ -70,8 +102,14 @@ def load_policy(path, source_root):
     sources = policy.get("sources", [])
     if not sources or not any(s["revision"] == policy["sourceHead"] for s in sources):
         raise ValueError("address inventory has no current source receipts")
-    for source in sources:
-        actual = git(source_root, "show", source["revision"] + ":" + source["path"])
+    specs = [s["revision"] + ":" + s["path"] for s in sources]
+    batched = (
+        read_blobs(source_root, specs)
+        if len(sources) > 1 and all("\n" not in s and "\r" not in s for s in specs)
+        else None
+    )
+    for source, spec in zip(sources, specs):
+        actual = batched[spec] if batched is not None else git(source_root, "show", spec)
         if hashlib.sha256(actual).hexdigest() != source["sha256"]:
             raise ValueError("address inventory source digest mismatch: " + source["path"])
     networks = [ipaddress.ip_network(n["cidr"], strict=True) for n in policy["networks"]]
@@ -83,33 +121,94 @@ def load_policy(path, source_root):
     return policy, networks
 
 
+def _parse_added_diff(diff_text):
+    line = None
+    for text in diff_text.split("\n"):
+        text = text.removesuffix("\r")
+        if text.startswith("@@"):
+            line = int(re.search(r"\+(\d+)", text).group(1))
+        elif line is not None and text.startswith("+"):
+            yield line, text[1:]
+            line += 1
+        elif line is not None and text.startswith(" "):
+            line += 1
+
+
+def _batched_added_lines(root, base, head, paths):
+    """Parse unified=0 diffs for unambiguous paths in chunked git invocations."""
+    results = {path: [] for path in paths}
+    for offset in range(0, len(paths), 256):
+        chunk = paths[offset:offset + 256]
+        by_header = {f"diff --git a/{path} b/{path}": path for path in chunk}
+        diff = git(
+            root, "-c", "core.quotePath=false", "-c", "diff.mnemonicPrefix=false",
+            "-c", "diff.noprefix=false", "diff", "--no-ext-diff", "--no-textconv",
+            "--text", "--no-renames", "--unified=0", base, head, "--", *chunk,
+        ).decode("utf-8")
+        current = None
+        line = None
+        for text in diff.split("\n"):
+            text = text.removesuffix("\r")
+            if text.startswith("diff --git "):
+                current = by_header.get(text)
+                if current is None:
+                    raise ValueError("unexpected diff header: " + text)
+                line = None
+            elif current is not None and text.startswith("@@"):
+                line = int(re.search(r"\+(\d+)", text).group(1))
+            elif current is not None and line is not None and text.startswith("+"):
+                results[current].append((line, text[1:]))
+                line += 1
+            elif current is not None and line is not None and text.startswith(" "):
+                line += 1
+    return results
+
+
 def added_lines(root, base, head):
-    """Read changed blobs by path, then parse line positions without path quoting."""
-    paths = git(root, "diff", "--name-only", "--no-renames", "--diff-filter=AMT", "-z", base, head).split(b"\0")
-    for raw in paths:
-        if not raw:
-            continue
-        path = raw.decode("utf-8")
-        mode = git(root, "ls-tree", head, "--", path).split(b" ", 1)[0]
-        if mode == b"160000":
+    """Read changed blobs in batch and parse line positions without path quoting."""
+    raw = git(root, "diff", "--raw", "--no-renames", "--no-abbrev", "--diff-filter=AMT", "-z", base, head)
+    if not raw:
+        return
+    parts = raw.split(b"\0")
+    if parts and parts[-1] == b"":
+        parts.pop()
+    if len(parts) % 2:
+        raise ValueError("malformed git diff --raw -z output")
+    entries = []
+    for meta, raw_path in zip(parts[0::2], parts[1::2], strict=True):
+        fields = meta.split(b" ")
+        if len(fields) != 5:
+            raise ValueError("malformed git diff --raw metadata")
+        path = raw_path.decode("utf-8")
+        new_mode = fields[1]
+        if new_mode == b"160000":
             raise ValueError("changed submodule cannot be scanned: " + path)
-        content = git(root, "show", head + ":" + path)
+        entries.append((path, fields[3].decode("ascii")))
+    blobs = read_blobs(root, [oid for _, oid in entries])
+    text_paths = []
+    for path, oid in entries:
+        content = blobs[oid]
         # Binary content has no text literals; this guard does not inspect
         # compiled artifacts or encrypted content.
         if b"\0" in content:
             continue
         content.decode("utf-8")  # Fail closed on unreadable text.
-        diff = git(root, "diff", "--no-ext-diff", "--no-textconv", "--text", "--no-renames", "--unified=0", base, head, "--", path).decode("utf-8")
-        line = None
-        for text in diff.split("\n"):
-            text = text.removesuffix("\r")
-            if text.startswith("@@"):
-                line = int(re.search(r"\+(\d+)", text).group(1))
-            elif line is not None and text.startswith("+"):
-                yield path, line, text[1:]
-                line += 1
-            elif line is not None and text.startswith(" "):
-                line += 1
+        text_paths.append(path)
+    if not text_paths:
+        return
+    batchable = [
+        p for p in text_paths
+        if not p.startswith("-") and " b/" not in p and not any(ch in p for ch in ("\n", "\r", "\t", '"', "\\"))
+    ]
+    batched = _batched_added_lines(root, base, head, batchable) if batchable else {}
+    for path in text_paths:
+        if path in batched:
+            for line, text in batched[path]:
+                yield path, line, text
+        else:
+            diff = git(root, "diff", "--no-ext-diff", "--no-textconv", "--text", "--no-renames", "--unified=0", base, head, "--", path).decode("utf-8")
+            for line, text in _parse_added_diff(diff):
+                yield path, line, text
 
 
 def check(root, base, head, policy, networks, source_root):
