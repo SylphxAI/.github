@@ -62,16 +62,83 @@ class AntiCheatGateTest(unittest.TestCase):
 
     def test_blocks_source_packing_theater_in_tests_only(self):
         bad_single = "exec(compile(repr('assert True'), '<packed>', 'exec'))\n"
-        bad_multi = "exec(\n    compile(src, '<packed>', 'exec')\n)\n"
+        bad_literal = "exec(\n    compile('assert True', '<packed>', 'exec')\n)\n"
+        bad_tainted = "src = 'def f():\\n    return 1'\nexec(\n    compile(src, '<packed>', 'exec')\n)\n"
+        bad_eval = "eval(compile('1 + 1', '<expr>', 'eval'))\n"
+        bad_dedent = "import textwrap\nsrc = textwrap.dedent('def f(): pass')\nexec(compile(src, 'x.py', 'exec'))\n"
         bad_mod = "import types\nm = types.ModuleType('fake')\nexec('x=1', m.__dict__)\n"
         bad_b64 = "import base64\nexec(base64.b64decode('cGFzcw=='))\n"
-        for code, added in [(bad_single, {1}), (bad_multi, {1, 2}), (bad_mod, {2}), (bad_b64, {2})]:
+        bad_zlib = "import zlib\nexec(compile(zlib.decompress(blob), '<z>', 'exec'))\n"
+        bad_register = "_register('fake_mod.py', 'def f(): return 1')\n"
+        bad_register_code = "_register('helper', 'import os\\ndef f(): return 1')\n"
+        for code, added in [
+            (bad_single, {1}),
+            (bad_literal, {1, 2}),
+            (bad_tainted, {2, 3}),
+            (bad_eval, {1}),
+            (bad_dedent, {3}),
+            (bad_mod, {2}),
+            (bad_b64, {2}),
+            (bad_zlib, {2}),
+            (bad_register, {1}),
+            (bad_register_code, {1}),
+        ]:
             with self.subTest(code=code):
                 hits = gate.scan_file("tests/test_packed.py", code, added)
                 self.assertTrue(any(h["rule"] == gate.RULE_PACKING for h in hits), hits)
-        # Stub ModuleType without exec() is benign.
+
+    def test_allows_configmap_yaml_heredoc_ast_loaders_and_stub_module_type(self):
+        # Legitimate K8s ConfigMap / Job args[0] / heredoc / AST mutation loaders (4-gate damper).
+        configmap_loader = (
+            "import yaml\n"
+            "from pathlib import Path\n"
+            "cm = yaml.safe_load(Path('configmap.yaml').read_text())\n"
+            "script = cm['data']['refresher.py']\n"
+            "ns = {}\n"
+            "exec(compile(script, 'refresher.py', 'exec'), ns)\n"
+        )
+        job_args_loader = (
+            "def load_job_script(job):\n"
+            "    script = job['spec']['template']['spec']['containers'][0]['args'][0]\n"
+            "    ns = {}\n"
+            "    exec(compile(script, '<job>', 'exec'), ns)\n"
+            "    return ns\n"
+        )
+        heredoc_loader = (
+            "script = sh_text.split(\"<<'PY'\\n\", 1)[1].split('\\nPY\\n', 1)[0]\n"
+            "ns = {}\n"
+            "exec(compile(script, 'script.sh', 'exec'), ns)\n"
+        )
+        ast_loader = (
+            "import ast\n"
+            "tree = ast.parse(source_path.read_text())\n"
+            "mod = ast.Module(body=[tree.body[0]], type_ignores=[])\n"
+            "exec(compile(mod, str(source_path), 'exec'), ns)\n"
+        )
+        join_loader = (
+            "def load_lines(lines):\n"
+            "    script = '\\n'.join(lines)\n"
+            "    exec(compile(script, 'cm.py', 'exec'), {})\n"
+        )
+        cross_scope_clean = (
+            "def helper():\n"
+            "    script = 'unused literal'\n"
+            "    return script\n"
+            "def load_cm(cm):\n"
+            "    script = cm['data']['run.py']\n"
+            "    exec(compile(script, 'run.py', 'exec'), {})\n"
+        )
+        param_shadow_clean = (
+            "script = 'module-level literal'\n"
+            "def load_dynamic(script):\n"
+            "    exec(compile(script, 'dyn.py', 'exec'), {})\n"
+        )
+        register_benign = "_register('metric_name', 'counter')\n"
         stub = "import types\nm = types.ModuleType('stub')\nm.flag = True\n"
-        self.assertEqual(gate.scan_file("tests/test_stub.py", stub, {1, 2, 3}), [])
+        for code in [configmap_loader, job_args_loader, heredoc_loader, ast_loader, join_loader, cross_scope_clean, param_shadow_clean, register_benign, stub]:
+            with self.subTest(code=code):
+                added = set(range(1, len(code.splitlines()) + 1))
+                self.assertEqual(gate.scan_file("tests/test_loader.py", code, added), [])
 
     def test_blocks_gate_command_bypasses_in_ci_yml_only(self):
         ci_yml = (
