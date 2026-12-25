@@ -3,7 +3,9 @@
 import json
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+import threading
 from urllib.parse import quote, urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -33,9 +35,13 @@ def positive_int(value):
 
 
 def github_get(token):
-    opener = build_opener(NoRedirect())
+    local = threading.local()
 
     def get(path):
+        opener = getattr(local, "opener", None)
+        if opener is None:
+            opener = build_opener(NoRedirect())
+            local.opener = opener
         request = Request("https://api.github.com" + path, headers={
             "Accept": "application/vnd.github+json",
             "Authorization": f"Bearer {token}",
@@ -136,17 +142,25 @@ def verify(get, env, payload, now):
         return sha(pr["head"]["sha"])
 
     source = pull_head()
-    tree, parents = git_commit(get, root, head)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_queue = pool.submit(git_commit, get, root, head)
+        f_head = pool.submit(git_commit, get, root, source)
+        f_checks = pool.submit(check_rows, get, root, source, name, app_id)
+    tree, parents = f_queue.result()
     # One direct squash/single-commit rebase, or one two-parent merge of the
     # located PR. A stacked queue parent (or an unknown shape) isn't reusable.
     require(parents == [base] or parents == [base, source], "unverified_queue_parents")
-    source_tree, _ = git_commit(get, root, source)
+    source_tree, _ = f_head.result()
     require(source_tree == tree, "tree_mismatch")
-    rows = check_rows(get, root, source, name, app_id)
+    rows = f_checks.result()
     green_check(rows, age, now)
-    require(pull_head() == source, "pull_request_changed")
-    require(check_rows(get, root, source, name, app_id) == rows, "check_runs_changed")
-    current = get(base_path)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_pull = pool.submit(pull_head)
+        f_checks_again = pool.submit(check_rows, get, root, source, name, app_id)
+        f_base = pool.submit(get, base_path)
+    require(f_pull.result() == source, "pull_request_changed")
+    require(f_checks_again.result() == rows, "check_runs_changed")
+    current = f_base.result()
     require(current["ref"] == ref and current["object"]["type"] == "commit")
     require(sha(current["object"]["sha"]) == base, "base_changed")
     return source, tree

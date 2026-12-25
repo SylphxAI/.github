@@ -14,7 +14,7 @@ Public surfaces:
 
 - `profile/README.md` and `.github/*` community health files
 - `.github/workflows/rust-ci.yml` ([docs/rust-ci.md](docs/rust-ci.md))
-- `.github/workflows/publish-npm.yml`
+- `.github/workflows/async-deep-verify.yml`
 - `.github/workflows/red-main.yml`
 - `.github/workflows/circuit-breaker-audit.yml` ([docs/public-repo-consumers.md](docs/public-repo-consumers.md))
 - `.github/actions/*`

@@ -24,6 +24,7 @@ from typing import NamedTuple
 
 import yaml
 
+import agent_native
 from workflow_baseline import available_base, git_output
 from concurrency_group import scan_concurrency_group
 from perf_gate import delivered, excludes_pre_merge, _strip_comment
@@ -767,6 +768,8 @@ def main():
     if state is True:
         print("workflow-contract: delivered customer repository; skipped")
         return 0
+    if rules == "all" and os.environ.get("GITHUB_REPOSITORY"):
+        agent_native.enforce(os.environ["GITHUB_REPOSITORY"], os.environ.get("GITHUB_STEP_SUMMARY", ""))
     if state is None and os.environ.get("GITHUB_ACTIONS") == "true":
         # An unreadable property is not proof of an artifact-policy exemption.
         print("::warning::workflow-contract: delivered property unreadable; skipping other contract rules")

@@ -31,7 +31,7 @@ revision is `3bbd7afab21f454b3646cc7f1d8b8e637e146273`.
 | `.github/workflows/changes.yml` | [ci-range plan job](ci-template.md) with fail-closed lane selection. |
 | `.github/workflows/shared-baseline-check.yml` | Retain [public-source and SQL checks](shared-baseline-check.md) plus `policy-ratchet`; do not drop checks when changing the plan. |
 | `.github/workflows/rust-check.yml` | [Rust CI](rust-ci.md) for builds; it is not the legacy CLI dispatch protocol. |
-| `.github/workflows/release.yml` | [publish-npm.yml](specs/release-workflow.md), translating inputs and preserving the audited tarball. |
+| `.github/workflows/release.yml`, `.github/workflows/publish-npm.yml` | Retain [audited publishing](specs/release-workflow.md) in the release owner. The existing npm caller uses the immutable workflow. |
 | `.github/workflows/image-attest-lane.yml` | Keep digest, source, receipt and predicate verification; use the [attestation job contract](standards/ci-5-gate-standard.md). |
 
 Migrate rather than adding new callers. For a caller already pinned to an old

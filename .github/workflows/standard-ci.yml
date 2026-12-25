@@ -8,8 +8,9 @@ name: Standard 5-Gate CI
 # `ci-ok` verdict job (`if: always()`, `needs: [gates]`) so branch rulesets
 # and tree-verified-check always observe check name `ci-ok` (never `gates / ci-ok`).
 #
-# Plane 1 (mechanical, zero-LLM) runs here. Plane 2 (semantic zero-context LLM
-# red-team review, Builder != Judge) keeps PRs `--draft` until PASS. Plane 3
+# Agent routing and Two-Speed CI: docs/standards/agent-native-standards.md
+# Plane 1 (mechanical, zero-LLM) runs here. Plane 2 (Builder != Judge)
+# keeps only high-impact, hard-to-reverse PRs draft until PASS. Plane 3
 # runs post-deploy 1-SQL live invariant probes (`violating_rows == 0`).
 
 on:
@@ -81,7 +82,12 @@ jobs:
   # Gate 1: static-and-policy (<=60s target, 1 job, gates all heavy and formal builds).
   static-and-policy:
     name: static-and-policy
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' ||
+      format('sylphx-linux-control{0}',
+        github.event_name == 'merge_group' && (
+          github.repository_owner == 'SylphxAI' || github.repository_owner == 'EpiowAI' ||
+          github.repository_owner == 'OzyrixLtd' || github.repository_owner == 'Cubeage'
+        ) && '-merge' || '') }}
     timeout-minutes: 5
     outputs:
       short-circuit: ${{ steps.tree.outputs.short-circuit || 'false' }}
@@ -420,7 +426,12 @@ jobs:
     name: gates-ok
     if: always()
     needs: [static-and-policy, formal-proofs, real-contracts, scale-and-chaos, e2e-and-live-truth]
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' ||
+      format('sylphx-linux-control{0}',
+        github.event_name == 'merge_group' && (
+          github.repository_owner == 'SylphxAI' || github.repository_owner == 'EpiowAI' ||
+          github.repository_owner == 'OzyrixLtd' || github.repository_owner == 'Cubeage'
+        ) && '-merge' || '') }}
     timeout-minutes: 5
     steps:
       - uses: SylphxAI/.github/.github/actions/ci-ok@main

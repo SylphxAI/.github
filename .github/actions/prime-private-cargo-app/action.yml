@@ -1,0 +1,86 @@
+name: prime-private-cargo-app
+description: Mint a single-repo read-only GitHub App token (or accept an explicit token) and prime sylphx-private Cargo sparse index.
+inputs:
+  repository:
+    description: OWNER/REPO serving the sylphx-private Cargo sparse index from its main branch.
+    required: false
+    default: SylphxAI/cargo-index
+  app-id:
+    description: Optional GitHub App ID (e.g. SYLPHX_BUILDER_APP_ID) for short-lived contents:read token minting.
+    required: false
+    default: ''
+  private-key:
+    description: Optional GitHub App private key paired with app-id. Pass strictly as a secret.
+    required: false
+    default: ''
+  token:
+    description: Optional raw contents:read token when app-id/private-key are not used. Pass strictly as a secret.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Validate private Cargo inputs
+      id: cfg
+      shell: bash
+      env:
+        REPO: ${{ inputs.repository }}
+        APP_ID: ${{ inputs.app-id }}
+        HAS_KEY: ${{ inputs.private-key != '' }}
+        HAS_TOKEN: ${{ inputs.token != '' }}
+      run: |
+        set -euo pipefail
+        python3 -I - "$GITHUB_OUTPUT" <<'PY'
+        import os, re, sys
+        repo = os.environ["REPO"]
+        if not re.fullmatch(r"[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}", repo) or repo.split("/")[1] in (".", ".."):
+            raise SystemExit(f"::error::invalid private-cargo-repository: {repo!r}")
+        owner, name = repo.split("/", 1)
+        app_id = os.environ["APP_ID"].strip()
+        has_key = os.environ["HAS_KEY"] == "true"
+        has_token = os.environ["HAS_TOKEN"] == "true"
+        if app_id or has_key:
+            if not (app_id.isdigit() and has_key):
+                raise SystemExit("::error::use-private-cargo App auth requires numeric private-cargo-app-id and secrets.SYLPHX_BUILDER_PRIVATE_KEY")
+            if has_token:
+                raise SystemExit("::error::choose either App auth (private-cargo-app-id + SYLPHX_BUILDER_PRIVATE_KEY) or PRIVATE_CARGO_TOKEN, not both")
+            mode = "app"
+        elif has_token:
+            mode = "token"
+        else:
+            raise SystemExit("::error::use-private-cargo requires private-cargo-app-id + secrets.SYLPHX_BUILDER_PRIVATE_KEY or secrets.PRIVATE_CARGO_TOKEN")
+        with open(sys.argv[1], "a", encoding="utf-8") as out:
+            out.write(f"owner={owner}\nrepo={name}\nmode={mode}\n")
+        PY
+    - name: Mint read-only Cargo index token
+      if: steps.cfg.outputs.mode == 'app'
+      id: app-token
+      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      with:
+        app-id: ${{ inputs.app-id }}
+        private-key: ${{ inputs.private-key }}
+        owner: ${{ steps.cfg.outputs.owner }}
+        repositories: ${{ steps.cfg.outputs.repo }}
+        permission-contents: read
+    - name: Seed sylphx-private Cargo sparse index
+      shell: bash
+      env:
+        REPO: ${{ inputs.repository }}
+        PRIME_SCRIPT: ${{ github.action_path }}/../prime-private-cargo/prime.py
+        APP_TOKEN: ${{ steps.app-token.outputs.token }}
+        STATIC_TOKEN: ${{ inputs.token }}
+        MODE: ${{ steps.cfg.outputs.mode }}
+      run: |
+        set -euo pipefail
+        python3 -I - "$PRIME_SCRIPT" <<'PY'
+        import json, os, subprocess, sys
+        tok = os.environ["APP_TOKEN"] if os.environ["MODE"] == "app" else os.environ["STATIC_TOKEN"]
+        env = os.environ.copy()
+        env.pop("APP_TOKEN", None)
+        env.pop("STATIC_TOKEN", None)
+        env["PRIVATE_CARGO_REGISTRIES"] = json.dumps([
+            {"name": "sylphx-private", "index": f"sparse+https://raw.githubusercontent.com/{os.environ['REPO']}/main/"}
+        ])
+        env["PRIVATE_CARGO_TOKENS"] = json.dumps({"sylphx-private": tok})
+        raise SystemExit(subprocess.call([sys.executable, sys.argv[1]], env=env))
+        PY

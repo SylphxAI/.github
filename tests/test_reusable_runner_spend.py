@@ -2,6 +2,7 @@
 import itertools
 import json
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 
@@ -56,7 +57,10 @@ class ReusableRunnerSpend(unittest.TestCase):
             for name, label in labels.items():
                 if visibility == 'public':
                     label = 'ubuntu-latest'
-                elif event == 'merge_group' and label + '-merge' in orgs.get(owner, []):
+                elif event == 'merge_group' and (
+                    label + '-merge' in orgs.get(owner, [])
+                    or (label == 'sylphx-linux-control' and owner in ('SylphxAI', 'EpiowAI', 'OzyrixLtd', 'Cubeage'))
+                ):
                     label += '-merge'
                 self.assertEqual(expression(jobs[name]['runs-on'], context), {label}, (name, context))
 
@@ -121,8 +125,10 @@ class ReusableRunnerSpend(unittest.TestCase):
 
     def test_all_reusable_visibility_routes_fail_closed_when_payload_is_absent(self):
         import yaml
-        for name in ('rust-ci.yml', 'publish-npm.yml'):
-            document = yaml.load(WORKFLOWS[name], Loader=yaml.BaseLoader)
+        publisher = subprocess.check_output(
+            ['git', 'show', '3bbd7afab21f454b3646cc7f1d8b8e637e146273:.github/workflows/publish-npm.yml'], cwd=ROOT, text=True)
+        for source in (WORKFLOWS['rust-ci.yml'], publisher):
+            document = yaml.load(source, Loader=yaml.BaseLoader)
             for job in document['jobs'].values():
                 if 'runs-on' not in job:
                     continue

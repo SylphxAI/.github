@@ -16,7 +16,7 @@ RETIRED_PATHS = frozenset({
     ".github/actions/ci-ok-polling", ".github/actions/needs-pass",
     ".github/workflows/changes.yml", ".github/workflows/rust-check.yml",
     ".github/workflows/shared-baseline-check.yml", ".github/workflows/release.yml",
-    ".github/workflows/image-attest-lane.yml",
+    ".github/workflows/image-attest-lane.yml", ".github/workflows/publish-npm.yml",
 })
 
 

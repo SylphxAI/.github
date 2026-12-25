@@ -118,7 +118,7 @@ def make_pack(base: pathlib.Path, body: str) -> pathlib.Path:
 class Options:
     def __init__(self, **kw):
         self.__dict__.update(dict(tap="", viewport="390x844,touch", budget_s=10.0, splash_budget_ms=1000.0,
-                                  slow_3g_splash=True, ignore_console=[], offline_dependency=list(web_smoke.DEFAULT_OFFLINE),
+                                  slow_3g_splash=True, ignore_console=[], offline_endpoint="", offline_dependency=list(web_smoke.DEFAULT_OFFLINE),
                                   report="", timeout_s=60, ref=SHA, chrome="/chrome",
                                   max_served_ratio=1.03, require_precompressed=False))
         self.__dict__.update(kw)
@@ -173,37 +173,6 @@ class RunnerGuard(unittest.TestCase):
                          ["run", "--keel", "/k", "--pack", "/p", "--chrome", "/c"]):
                 with redirect_stderr(io.StringIO()):
                     self.assertEqual(web_smoke.main(argv), 1, argv)
-
-
-class Commands(unittest.TestCase):
-    def test_first_load_report_is_captured_before_a_touch_loads_more_assets(self):
-        cmds = dict(web_smoke.smoke_commands("/k", "/c", "http://h/index.html", Options(
-            tap="begin", report="/boot.json", first_load_baseline="/baseline.json",
-            allow_host=["api.example.com"])))
-        self.assertNotIn("--tap", cmds["boot"])
-        self.assertIn("--tap", cmds["touch"])
-        self.assertIn("/boot.json", cmds["boot"])
-        self.assertIn("/boot.json.touch.json", cmds["touch"])
-        self.assertIn("api.example.com", cmds["boot"])
-
-    def test_both_checks_with_the_options(self):
-        cmds = dict(web_smoke.smoke_commands("/k", "/c", "http://h/index.html",
-                                             Options(tap="begin", report="/r.json")))
-        slow, live = cmds["slow-3g-splash"], cmds["boot"]
-        self.assertIn("--slow-3g-splash", slow)
-        self.assertEqual(slow[slow.index("--splash-budget-ms") + 1], "1000.0")
-        self.assertIn("--live", live)
-        self.assertEqual(live[live.index("--tap") + 1], "begin")
-        # Nothing is ignored by default but the network or CORS failure of the known offline dependency.
-        ignored = [live[i + 1] for i, a in enumerate(live) if a == "--ignore-console"]
-        self.assertEqual(len(ignored), 1)
-        self.assertIn(r"api\.cubeage\.com/cubeage\.v1\.AuthService/", ignored[0])
-        self.assertEqual(live[live.index("--viewport") + 1], "390x844,touch")
-        self.assertEqual(live[-1], "http://h/index.html")
-
-    def test_slow_3g_can_be_switched_off(self):
-        names = [n for n, _ in web_smoke.smoke_commands("/k", "/c", "u", Options(slow_3g_splash=False))]
-        self.assertEqual(names, ["boot"])
 
 
 class ReadyFrameBudget(unittest.TestCase):

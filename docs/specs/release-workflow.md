@@ -1,8 +1,8 @@
 # Release Reusable Workflow Contract
 
-## Surface
+## Retired workflow (existing caller only)
 
-`SylphxAI/.github/.github/workflows/publish-npm.yml@main`
+`SylphxAI/.github/.github/workflows/publish-npm.yml@3bbd7afab21f454b3646cc7f1d8b8e637e146273`
 
 This reusable workflow publishes npm package releases through the organization
 release path. Consumer repositories call it from a thin repo-local workflow.
@@ -65,7 +65,7 @@ jobs:
       contents: write
       pull-requests: write
       id-token: write
-    uses: SylphxAI/.github/.github/workflows/publish-npm.yml@main
+    uses: SylphxAI/.github/.github/workflows/publish-npm.yml@3bbd7afab21f454b3646cc7f1d8b8e637e146273
 ```
 
 GitHub does not let a reusable workflow raise permissions above the caller's

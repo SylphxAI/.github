@@ -10,15 +10,19 @@ ROOT = Path(__file__).resolve().parents[1]
 ACTION = ROOT / '.github/actions/ci-range'
 
 FORGE = r'''#!/usr/bin/env python3
-import json, os, re, sys
+import fcntl, json, os, re, sys
 from pathlib import Path
 path = sys.argv[2]
 scenario = os.environ['SCENARIO']
 sha = os.environ['GITHUB_SHA']
 log = Path(os.environ['FORGE_LOG'])
-reads = log.read_text().splitlines() if log.exists() else []
-log.write_text('\n'.join(reads + [path]) + '\n')
-count = reads.count(path)
+with log.open('a+') as fh:
+    fcntl.flock(fh, fcntl.LOCK_EX)
+    fh.seek(0)
+    reads = fh.read().splitlines()
+    count = reads.count(path)
+    fh.write(path + '\n')
+    fh.flush()
 if scenario == 'unreadable':
     sys.exit(1)
 identity = dict(id=7, full_name='o/r')

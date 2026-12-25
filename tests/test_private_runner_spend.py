@@ -25,7 +25,7 @@ def test_private_rejects_even_conditional_hosted_capacity(selector):
 
 def test_shared_visibility_and_missing_payload():
     job = yaml.load(subprocess.check_output(
-        ['git', 'show', 'b6ef93c1a3e0ba34d5d1be4f2664d7ddbeef36aa:.github/workflows/private-runner-spend.yml'], cwd=ROOT, text=True), Loader=policy.Loader)['jobs']['verify']
+        ['git', 'show', '4584202dbe272fee3ff4e590164b72fd46461c78:.github/workflows/private-runner-spend.yml'], cwd=ROOT, text=True), Loader=policy.Loader)['jobs']['verify']
     assert not errors(job)
     assert policy.expression(job['runs-on'], {'github.event.repository.visibility': {'public'}}) == {'ubuntu-latest'}
     assert not errors({'runs-on': ['self-hosted', 'macos', 'standard']})
@@ -57,7 +57,8 @@ def test_retired_workflow_spend_reviews_are_exact():
     for path in policy.RETIRED_PATHS:
         if path.startswith('.github/workflows/'):
             prefix = f'SylphxAI/.github/{path}@'
-            assert not errors({'uses': prefix + sha, 'with': {'runner': 'ubuntu-latest'}})
+            # The only npm caller is public; no new private spend allowance.
+            assert bool(errors({'uses': prefix + sha, 'with': {'runner': 'ubuntu-latest'}})) == path.endswith('/publish-npm.yml')
             assert errors({'uses': prefix + 'main'})
             assert errors({'uses': prefix + 'a' * 40})
     assert errors({'uses': 'SylphxAI/.github/.github/workflows/other.yml@' + sha})

@@ -346,6 +346,8 @@ def smoke_commands(keel: str, chrome: str, url: str, opts) -> list[tuple[str, li
         live += ["--ignore-console", pattern]
     for host in getattr(opts, "allow_host", []):
         live += ["--allow-host", host]
+    if opts.offline_endpoint:
+        live.append(f"--offline-endpoint={opts.offline_endpoint}")
     if opts.report:
         live += ["--report", opts.report]
     commands.append(("boot", live + [url]))
@@ -541,9 +543,8 @@ def main(argv=None) -> int:
     v.add_argument("--url", required=True)
     v.add_argument("--expect-keel", default="", help="fail unless the live keel field is this commit")
     u = sub.add_parser("run")
-    u.add_argument("--keel", required=True)
-    u.add_argument("--pack", required=True)
-    u.add_argument("--chrome", required=True)
+    for flag in ("--keel", "--pack", "--chrome"):
+        u.add_argument(flag, required=True)
     u.add_argument("--ref", default="(unknown)")
     u.add_argument("--tap", default="")
     u.add_argument("--viewport", default="390x844,touch")
@@ -553,9 +554,8 @@ def main(argv=None) -> int:
     u.add_argument("--ignore-console", action="append", default=[])
     u.add_argument("--allow-host", action="append", default=[])
     u.add_argument("--offline-dependency", action="append", default=None)
-    u.add_argument("--report", default="")
-    u.add_argument("--first-load-baseline", default="")
-    u.add_argument("--first-load-base", default="")
+    for flag in ("--offline-endpoint", "--report", "--first-load-baseline", "--first-load-base"):
+        u.add_argument(flag, default="")
     u.add_argument("--first-load-report", default="web-first-load-report.json")
     u.add_argument("--max-served-ratio", type=float, default=1.03)
     u.add_argument("--require-precompressed", type=lambda v: v.lower() == "true", default=False)

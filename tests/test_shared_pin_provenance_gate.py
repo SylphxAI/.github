@@ -77,7 +77,7 @@ class CallerGate(unittest.TestCase):
                 self.assertEqual(calls, [])
 
     def test_action_property_lookup_failure_does_not_block_self_reference(self):
-        result, report, calls = self.check('SylphxAI/.github/.github/workflows/publish-npm.yml@main',
+        result, report, calls = self.check('SylphxAI/.github/.github/workflows/rust-ci.yml@main',
                                            repository='SylphxAI/.github', token='fixture',
                                            workflow_name='project-control.yml')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

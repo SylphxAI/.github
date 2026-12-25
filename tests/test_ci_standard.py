@@ -155,6 +155,30 @@ class CiStandardPolicyTests(unittest.TestCase):
         lake_tc = dict(multi, **{"formal/.lake/lean-toolchain": "leanprover/lean4:v4.14.0\n"})
         self.assertEqual(CS.full_tree_findings(_MemTree(lake_tc), set(lake_tc), repository="SylphxAI/sylphx"), [])
 
+        # Event-gated sylphx-linux-control-merge (#806) is allowed; hardcoded or size '-merge' is rejected.
+        gated_ci = VALID_CI.replace(
+            "runs-on: sylphx-linux-control",
+            "runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-control-merge' || 'sylphx-linux-control' }}",
+        )
+        gated = {".github/workflows/ci.yml": gated_ci, "sylphx.toml": '[ci]\nstandard = "5-gate"\nformal = "none"\nformal_reason = "infra manifests only"\n'}
+        self.assertEqual(CS.full_tree_findings(_MemTree(gated), set(gated), repository="SylphxAI/infra"), [])
+        fmt_ci = VALID_CI.replace(
+            "runs-on: sylphx-linux-control",
+            "runs-on: ${{ format('sylphx-linux-control{0}', github.event_name == 'merge_group' && '-merge' || '') }}",
+        )
+        fmt_ok = {".github/workflows/ci.yml": fmt_ci, "sylphx.toml": '[ci]\nstandard = "5-gate"\nformal = "none"\nformal_reason = "infra manifests only"\n'}
+        self.assertEqual(CS.full_tree_findings(_MemTree(fmt_ok), set(fmt_ok), repository="SylphxAI/infra"), [])
+        hc_ci = VALID_CI.replace("runs-on: sylphx-linux-control", "runs-on: sylphx-linux-control-merge", 1)
+        hc_bad = {".github/workflows/ci.yml": hc_ci, "sylphx.toml": '[ci]\nstandard = "5-gate"\nformal = "none"\nformal_reason = "infra manifests only"\n'}
+        self.assertTrue(any("retired '-merge'" in r["reason"] for r in CS.full_tree_findings(_MemTree(hc_bad), set(hc_bad), repository="SylphxAI/infra")))
+        sz_ci = VALID_CI.replace(
+            "runs-on: sylphx-linux-large",
+            "runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-large-merge' || 'sylphx-linux-large' }}",
+            1,
+        )
+        sz_bad = {".github/workflows/ci.yml": sz_ci, "sylphx.toml": '[ci]\nstandard = "5-gate"\nformal = "none"\nformal_reason = "infra manifests only"\n'}
+        self.assertTrue(any("retired '-merge'" in r["reason"] for r in CS.full_tree_findings(_MemTree(sz_bad), set(sz_bad), repository="SylphxAI/infra")))
+
     def test_combined_rls_role_grant_graph_and_superuser_urls(self) -> None:
         bad_sh = (
             'admin -c "CREATE ROLE money_test LOGIN NOSUPERUSER NOBYPASSRLS '

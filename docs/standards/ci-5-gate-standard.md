@@ -19,7 +19,7 @@ A static script cannot tell whether a test asserts meaningful behavior or whethe
    - Physical runtime latency and lock budgets (`no_heavy_cpu_in_open_pg_write_tx`, `no_multi_table_access_exclusive_lock`).
 2. **Plane 2 — Semantic Enforcement (`Builder != Judge`, Zero-Context Frontier LLM Red-Team Gate)**
    - Static scripts **cannot** detect hollow mocks, circular proofs, or business-logic flaws. (For example, Lean 4 compiled 29 theorems with `0 sorry` on `SylphxAI/anyagents#1825`, while an independent zero-context blind red-team review caught circular Theorem 3D.)
-   - PRs remain **`--draft`** until an independent zero-context adversarial LLM Red-Team review (`Builder != Judge`) returns **`PASS`**. Semantic review is recorded separately from mechanical `ci-ok`; a green script never substitutes for semantic soundness.
+   - For high-blast-radius **and** hard-to-reverse changes only, PRs remain **`--draft`** until an independent zero-context adversarial LLM Red-Team review (`Builder != Judge`) returns **`PASS`**. Semantic review is recorded separately from mechanical `ci-ok`; a green script never substitutes for semantic soundness.
 3. **Plane 3 — Post-Deploy Physical Truth**
    - Real built-artifact black-box E2E followed by a post-deploy **1-SQL Live Production Invariant Probe** (`violating_rows == 0`).
 
@@ -68,17 +68,48 @@ Standalone shadow-model Lean 4 proofs suffer from **Model-Code Drift**: a bug or
 - **Zero-duplication extraction track (`Charon + Aeneas`)**: for pure, zero-I/O Rust modules, prefer evaluating **Charon + Aeneas** extraction to translate real Rust directly into Lean 4 — eliminating manual spec translation and keeping one single source of truth.
 - **Optional manifest opt-in (`sylphx.toml`)**: repositories declaring a Stage-C Kani harness set `[ci] formal_kani = "<path-to-harness.rs>"` (normalized repo-relative `.rs` path outside `formal/`, committed in the Git tree, forbidden when `[ci] formal = "none"`). Omitting `formal_kani` keeps full backward compatibility for existing repos.
 
-### Test Pruning Rule (Zero Duplication)
+## Verification ratchet: the 90/10 Anti-Unit-Test-Bloat Law (DEC-1457)
 
-Once a pure domain module is protected by a Stage-B Lean 4 Differential Oracle, agents **SHOULD prune redundant hand-written combinatorial logic unit tests** covering the same transition space:
+**Replace examples with a rule over a domain.** The 90/10 split describes the usual
+waste in hand-written cases, not a deletion target or a limit on protected tests.
+Reject new mock call scripts, assertions against a copy of the implementation and
+one-test-per-input matrices. Exercise the real entrypoint. For example, instead of
+checking a few page sizes, generate page boundaries and require concatenated pages
+to equal the independently sorted input, including ties, without loss or duplication.
 
-- **Keep** `3–5` readable example tests that document intended domain behavior for human reviewers.
-- **Keep ALL real-dependency boundary tests**: real PostgreSQL 18 3-role RLS/migration contracts, Kubernetes/cluster contracts, DST/chaos fault-injection tests, and built-artifact black-box E2E tests.
-- **Prune** repetitive hand-enumerated branch/matrix unit tests that duplicate invariants already proved in Stage A and differentially fuzzed on `10,000+` seeded cases in Stage B.
+Use the layer that can expose the fault. These are forms of evidence **inside**
+the five gates, not five extra jobs or substitutes for required proofs:
+
+1. **Specification** — Lean 4 or Quint: state the safety or progress invariant.
+2. **Implementation** — for supported pure cores, try `silexc build <source> --prove
+   --tv` first on the actual source or a reproducible extraction. Count proof
+   obligations and fully validated functions: a structural check alone is not
+   translation validation. Keep required Kani / Verus checks and state their bounds.
+3. **Simulation** — VOPR-style deterministic fault schedules: replay the failing seed.
+4. **Differential / metamorphic** — compare against an independent oracle or check
+   a relation across transformed inputs. Report the seed or smallest counterexample.
+5. **Live probes** — exercise the deployed service or real hardware and check the
+   business postcondition, not just health.
+
+Keep hand-picked examples only for **external RFC/protocol golden vectors**, a
+**minimal fail-closed regression reproducer per distinct fault** (especially auth
+and tenant isolation), and **real end-to-end business journeys**. Never prune these
+for a ratio. Keep all real-dependency contracts, adversarial matrices and chaos
+checks required by Gates 3–5; a simulation is not an RLS test.
+
+**PR ratchet:** identify the old cases and their replacement invariant, input
+space and replay command. Show that a representative faulty change fails. Delete
+superseded cases and mocks in the **same commit**; if a failure is not covered,
+strengthen the replacement first. Reuse an existing test binary unless isolation
+is essential. For cost claims compare matching scopes, runners and cache states:
+report binary counts, peak compile memory and compile/run times separately from
+queue delay, with merge-group and main run links. Keep formatting, strict lint,
+unsafe-code bans, file-size and strict metamorphic checks intact wherever required.
 
 ## Single Required Gate, Speed Budgets & Runner Routing
 
 - **Single required status check**: top-level `ci-ok` (`if: always()`, `needs: [gates]` in caller `ci.yml` via `SylphxAI/.github/.github/actions/ci-ok@main`), while `standard-ci.yml` publishes inner `gates-ok` over all 5 gate jobs. This guarantees branch rulesets and `tree-verified-check` always observe exact check name `ci-ok` (never nested `ci / ci-ok`).
+- **[Two-Speed CI](agent-native-standards.md#reusable-workflow-enforcement)**: `<3m` deterministic build-once CAS merge path; deep chaos, fuzz, mutation and shadow sweeps run asynchronously. Preserve all required checks.
 - **End-to-end speed budgets**: `<=8m` p95 on PRs (`480s`), `<=10m` p95 on Merge Queue (`600s`).
 - **Affected-only diffs**: `ci-range` scopes heavy lanes to changed packages/crates only.
 - **Runner routing**:
@@ -222,11 +253,11 @@ Top zero-I/O pure-Rust module in each consumer app with a real Rust engine, read
 
 | Repo | Top Pure-Rust Target | LOC | Key Pure Entrypoints / Constants | Why Ideal & Prunable Tests After Stage B |
 | --- | --- | ---: | --- | --- |
-| `SylphxAI/kalkas` | `src/engine/scheduler.rs` | 858 | `Stage`, `StageStatus`, `is_due`, `retry_due`, `Retry`, `MAX_RETRIES_PER_DAY = 4`, `RETRY_AFTER_SECS`, `NOT_READY_MIN_SECS = 7_200`, `EARLY_SECS = 600` | Pure `i64`/`u32`/`Option<u8>` UTC-day cadence & retry-backoff state machine (zero floats, zero DB I/O outside `run_tick`). Prune combinatorial retry/reset tests among 11 inline tests -> keep 3–5 examples + `tests/engine_{postgres,ledger}.rs` & `tests/api_rest.rs`. *(Runner-up: `src/engine/promotion.rs`, 130 LOC.)* |
-| `SylphxAI/tachyn` | `crates/tachyn-core/src/auto_learn.rs` | 959 | `Pool`, `Watch`, `Primer`, `Action`, `Seen`, `Ended`, `Step`, `WATCH_MS`, `SETTLE_MS`, `COMMIT_MS`, `PROMOTE_USES = 2`, `POOLED = 128`, `PRIMED = 256` | Clock-injected (`now_ms: u64`), zero-I/O, zero-float state machine guarding double-confirmation learning, mid-word settle deferral, eviction on correction, and bounded memory. Prune combinatorial transition tests among 13 inline tests -> keep 3–5 examples + `pipeline.rs` / `services/api/tests/*`. |
-| `SylphxAI/pixzy` | `vault/crates/pixzy-vault-core/src/dedup/candidates.rs` | 131 | `link_perceptual`, 256-bit `pdq::Hash` (`[u32; 8]`) pigeonhole banding, burst-window two-pointer union-find (`root`/`unite`) | Zero-I/O, zero-float integer banding & union-find core. Stage A proves the pigeonhole recall theorem (Hamming distance `<= strict` guarantees band collision across `count = max(strict + 1, 8)` bands); Stage B fuzzes `link_perceptual` across 10,000+ hash/timestamp batches. Prune repetitive clustering matrix cases in `dedup/tests.rs` (6 tests) + inline test (1) -> keep 3–5 examples + E2E/recovery boundary tests. |
-| `SylphxAI/tryit` | `crates/puzzled-core/src/capabilities/puzzle_play/domain/wordle_eval.rs` | 370 | `LetterStatus`, `evaluate_guess`, `is_winning_guess`, `is_perfect_game`, `format_score_display`, `compare_for_percentile`, `validate_and_score` | Zero-I/O, zero-float anti-cheat evaluator with duplicate-letter multiset conservation, claim validation, and percentile total-order invariants. Prune redundant combinatorial cases among 13 inline tests -> keep 3–5 examples + server/DB/E2E tests. *(Runner-up: `scoring.rs`, 314 LOC, 9 inline tests.)* |
-| `SylphxAI/luzzy` | `crates/luzzy-core/src/coach/stream_gate.rs` | 339 | `Gated`, `StreamGate::new`, `push`, `finish` | Safety-critical, zero-I/O, zero-float streaming prefix automaton guaranteeing `crisis::SAFETY_SENTINEL` never leaks across arbitrary chunk splits and clean text passes through unchanged (`<=9` byte tail holdback). Prune chunk-split matrix tests among 11 inline tests -> keep 3–5 examples + `*_postgres.rs` boundary tests. *(Runner-up: `streak.rs`, 343 LOC, 15 inline tests.)* |
+| `SylphxAI/kalkas` | `src/engine/scheduler.rs` | 858 | `Stage`, `StageStatus`, `is_due`, `retry_due`, `Retry`, `MAX_RETRIES_PER_DAY = 4`, `RETRY_AFTER_SECS`, `NOT_READY_MIN_SECS = 7_200`, `EARLY_SECS = 600` | Pure `i64`/`u32`/`Option<u8>` UTC-day cadence & retry-backoff state machine (zero floats, zero DB I/O outside `run_tick`). Prune combinatorial retry/reset tests among 11 inline tests -> retain protected cases + `tests/engine_{postgres,ledger}.rs` & `tests/api_rest.rs`. *(Runner-up: `src/engine/promotion.rs`, 130 LOC.)* |
+| `SylphxAI/tachyn` | `crates/tachyn-core/src/auto_learn.rs` | 959 | `Pool`, `Watch`, `Primer`, `Action`, `Seen`, `Ended`, `Step`, `WATCH_MS`, `SETTLE_MS`, `COMMIT_MS`, `PROMOTE_USES = 2`, `POOLED = 128`, `PRIMED = 256` | Clock-injected (`now_ms: u64`), zero-I/O, zero-float state machine guarding double-confirmation learning, mid-word settle deferral, eviction on correction, and bounded memory. Prune combinatorial transition tests among 13 inline tests -> retain protected cases + `pipeline.rs` / `services/api/tests/*`. |
+| `SylphxAI/pixzy` | `vault/crates/pixzy-vault-core/src/dedup/candidates.rs` | 131 | `link_perceptual`, 256-bit `pdq::Hash` (`[u32; 8]`) pigeonhole banding, burst-window two-pointer union-find (`root`/`unite`) | Zero-I/O, zero-float integer banding & union-find core. Stage A proves the pigeonhole recall theorem (Hamming distance `<= strict` guarantees band collision across `count = max(strict + 1, 8)` bands); Stage B fuzzes `link_perceptual` across 10,000+ hash/timestamp batches. Prune repetitive clustering matrix cases in `dedup/tests.rs` (6 tests) + inline test (1) -> retain protected cases + E2E/recovery boundary tests. |
+| `SylphxAI/tryit` | `crates/puzzled-core/src/capabilities/puzzle_play/domain/wordle_eval.rs` | 370 | `LetterStatus`, `evaluate_guess`, `is_winning_guess`, `is_perfect_game`, `format_score_display`, `compare_for_percentile`, `validate_and_score` | Zero-I/O, zero-float anti-cheat evaluator with duplicate-letter multiset conservation, claim validation, and percentile total-order invariants. Prune redundant combinatorial cases among 13 inline tests -> retain protected cases + server/DB/E2E tests. *(Runner-up: `scoring.rs`, 314 LOC, 9 inline tests.)* |
+| `SylphxAI/luzzy` | `crates/luzzy-core/src/coach/stream_gate.rs` | 339 | `Gated`, `StreamGate::new`, `push`, `finish` | Safety-critical, zero-I/O, zero-float streaming prefix automaton guaranteeing `crisis::SAFETY_SENTINEL` never leaks across arbitrary chunk splits and clean text passes through unchanged (`<=9` byte tail holdback). Prune chunk-split matrix tests among 11 inline tests -> retain protected cases + `*_postgres.rs` boundary tests. *(Runner-up: `streak.rs`, 343 LOC, 15 inline tests.)* |
 
 ## Operational workflows are not extra CI gates
 

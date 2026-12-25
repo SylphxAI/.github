@@ -33,6 +33,11 @@ from typing import Any
 
 DEFAULT_REGISTRY_HOST = "registry.sylphx.com"
 DEFAULT_MINT_URL = "https://registry.sylphx.com/token"
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> Any:
+        return None
 REGISTRY_TOKEN_SERVICE = "container_registry"
 SPIFFE_AUDIENCE = "registry-v2-token"
 SPIFFE_ID = "spiffe://sylphx.local/role/registry-token-minter"
@@ -280,7 +285,7 @@ def _request_registry_token(
     """GET the issuer, retrying only transient failures (see MINT_ATTEMPTS)."""
     for attempt in range(1, MINT_ATTEMPTS + 1):
         try:
-            with urllib.request.urlopen(request, timeout=timeout_seconds) as response:
+            with urllib.request.build_opener(_NoRedirect).open(request, timeout=timeout_seconds) as response:
                 if response.geturl().split("?", 1)[0] != mint_url:
                     raise RuntimeError("registry token issuer redirected away from its fixed authority")
                 raw = response.read()
@@ -363,7 +368,7 @@ def _fetch_github_oidc_token(timeout_seconds: float) -> str:
         method="GET",
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout_seconds) as response:
+        with urllib.request.build_opener(_NoRedirect).open(request, timeout=timeout_seconds) as response:
             body = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
         raise RuntimeError(f"GitHub OIDC token request refused: HTTP {error.code}") from error

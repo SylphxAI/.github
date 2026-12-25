@@ -82,7 +82,7 @@ including local reusable targets absent from a sparse checkout. Unrelated
 changes (including registry entries) and standalone audits with no base do
 not run this spend check. The delivered-customer skip is unchanged.
 
-[Private runner spend](https://github.com/SylphxAI/.github/blob/b6ef93c1a3e0ba34d5d1be4f2664d7ddbeef36aa/.github/workflows/private-runner-spend.yml)
+[Private runner spend](https://github.com/SylphxAI/.github/blob/4584202dbe272fee3ff4e590164b72fd46461c78/.github/workflows/private-runner-spend.yml)
 is an immutable ruleset workflow, not a workflow to copy into each caller.
 Keep that protected source pin: the path is no longer published on `main`.
 Do not retire the rule without independent proof of native enforcement.

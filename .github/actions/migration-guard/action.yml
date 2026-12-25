@@ -38,7 +38,7 @@ runs:
         MIGRATION_HEAD: ${{ inputs.head-ref }}
         MIGRATION_CONCURRENT_INDEX_RUNTIME: ${{ inputs.concurrent-index-runtime }}
       run: |
-        deps="$RUNNER_TEMP/migration-guard-pyyaml-6.0.4"
+        deps="$RUNNER_TEMP/workflow-lint-pyyaml-6.0.4"
         if ! PYTHONPATH="$deps" python3 -c 'import yaml; assert yaml.__version__ == "6.0.4"' 2>/dev/null; then
           python3 -m pip install --disable-pip-version-check --no-input \
             --only-binary=:all: --target "$deps" 'PyYAML==6.0.4'

@@ -1,0 +1,403 @@
+name: Async deep verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      base-ref:
+        description: Trusted base branch or commit SHA for diff-scoped mutation and JiTTests.
+        required: false
+        type: string
+        default: main
+      mutation-cmd:
+        description: Diff-scoped mutation command (writes JSON with kill_rate & total_mutants to mutation-report-path).
+        required: false
+        type: string
+        default: ''
+      mutation-report-path:
+        description: JSON report path containing kill_rate (0..100) and total_mutants.
+        required: false
+        type: string
+        default: .tmp/mutation-report.json
+      min-kill-rate:
+        description: Minimum acceptable mutation kill rate percentage (fail-closed floor).
+        required: false
+        type: number
+        default: 75
+      jittest-cmd:
+        description: Ephemeral catching-test command (must PASS on base-ref; regression flagged if HEAD fails).
+        required: false
+        type: string
+        default: ''
+      chaos-deep-cmd:
+        description: Multi-seed VOPR/DST chaos command.
+        required: false
+        type: string
+        default: ''
+      cold-probe-cmd:
+        description: Unauthenticated cold-browser Lens-8 probe command.
+        required: false
+        type: string
+        default: ''
+      min-chaos-runs:
+        description: Minimum executed chaos seeds/tests required when chaos-count-file is written.
+        required: false
+        type: number
+        default: 1
+      chaos-count-file:
+        description: Optional file containing integer count of executed chaos seeds/tests.
+        required: false
+        type: string
+        default: ''
+      use-private-cargo:
+        description: Prime authenticated sparse access to sylphx-private Cargo registry (requires App creds or PRIVATE_CARGO_TOKEN).
+        required: false
+        type: boolean
+        default: false
+      private-cargo-app-id:
+        description: Optional GitHub App ID (e.g. SYLPHX_BUILDER_APP_ID) paired with SYLPHX_BUILDER_PRIVATE_KEY.
+        required: false
+        type: string
+        default: ''
+      private-cargo-repository:
+        description: OWNER/REPO serving the sylphx-private Cargo sparse index from its main branch.
+        required: false
+        type: string
+        default: SylphxAI/cargo-index
+  workflow_call:
+    inputs:
+      base-ref:
+        description: Trusted base branch or commit SHA for diff-scoped mutation and JiTTests.
+        required: false
+        type: string
+        default: main
+      mutation-cmd:
+        description: Diff-scoped mutation command (writes JSON with kill_rate & total_mutants to mutation-report-path).
+        required: false
+        type: string
+        default: ''
+      mutation-report-path:
+        description: JSON report path containing kill_rate (0..100) and total_mutants.
+        required: false
+        type: string
+        default: .tmp/mutation-report.json
+      min-kill-rate:
+        description: Minimum acceptable mutation kill rate percentage (fail-closed floor).
+        required: false
+        type: number
+        default: 75
+      jittest-cmd:
+        description: Ephemeral catching-test command (must PASS on base-ref; regression flagged if HEAD fails).
+        required: false
+        type: string
+        default: ''
+      chaos-deep-cmd:
+        description: Multi-seed VOPR/DST chaos command.
+        required: false
+        type: string
+        default: ''
+      cold-probe-cmd:
+        description: Unauthenticated cold-browser Lens-8 probe command.
+        required: false
+        type: string
+        default: ''
+      min-chaos-runs:
+        description: Minimum executed chaos seeds/tests required when chaos-count-file is written.
+        required: false
+        type: number
+        default: 1
+      chaos-count-file:
+        description: Optional file containing integer count of executed chaos seeds/tests.
+        required: false
+        type: string
+        default: ''
+      use-private-cargo:
+        description: Prime authenticated sparse access to sylphx-private Cargo registry (requires App creds or PRIVATE_CARGO_TOKEN).
+        required: false
+        type: boolean
+        default: false
+      private-cargo-app-id:
+        description: Optional GitHub App ID (e.g. SYLPHX_BUILDER_APP_ID) paired with SYLPHX_BUILDER_PRIVATE_KEY.
+        required: false
+        type: string
+        default: ''
+      private-cargo-repository:
+        description: OWNER/REPO serving the sylphx-private Cargo sparse index from its main branch.
+        required: false
+        type: string
+        default: SylphxAI/cargo-index
+    secrets:
+      PRIVATE_CARGO_TOKEN:
+        description: Optional raw contents-read GitHub token for the sylphx-private sparse Cargo index (no Bearer prefix).
+        required: false
+      SYLPHX_BUILDER_PRIVATE_KEY:
+        description: Optional GitHub App private key paired with private-cargo-app-id for short-lived cargo-index read tokens.
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: async-deep-verify-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutation-adequacy:
+    if: inputs.mutation-cmd != ''
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-standard' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Checkout private Cargo prime action
+        if: inputs.use-private-cargo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .dv-tools
+          sparse-checkout: |
+            .github/actions/prime-private-cargo-app
+            .github/actions/prime-private-cargo
+            .github/actions/_shared
+          persist-credentials: false
+      - name: Prime sylphx-private Cargo registry
+        if: inputs.use-private-cargo
+        uses: ./.dv-tools/.github/actions/prime-private-cargo-app
+        with:
+          repository: ${{ inputs.private-cargo-repository }}
+          app-id: ${{ inputs.private-cargo-app-id }}
+          private-key: ${{ secrets.SYLPHX_BUILDER_PRIVATE_KEY }}
+          token: ${{ secrets.PRIVATE_CARGO_TOKEN }}
+      - name: Remove private Cargo helper checkout
+        if: always() && inputs.use-private-cargo
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf -- .dv-tools
+      - name: Run diff-scoped mutation testing and enforce kill-rate floor
+        shell: bash
+        env:
+          BASE_REF: ${{ inputs.base-ref }}
+          MUTATION_CMD: ${{ inputs.mutation-cmd }}
+          REPORT_PATH: ${{ inputs.mutation-report-path }}
+          MIN_KILL_RATE: ${{ inputs.min-kill-rate }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$BASE_REF"
+          export MUTATION_BASE_SHA="$(git rev-parse FETCH_HEAD)"
+          bash -euo pipefail -c "$MUTATION_CMD"
+          python3 -I - "$REPORT_PATH" "$MIN_KILL_RATE" "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, sys
+          from pathlib import Path
+
+          report_path = Path(sys.argv[1])
+          floor = float(sys.argv[2])
+          summary_path = Path(sys.argv[3])
+          if not report_path.is_file():
+              raise SystemExit(f"mutation report missing: {report_path}")
+          data = json.loads(report_path.read_text(encoding="utf-8"))
+          total = int(data["total_mutants"])
+          kill_rate = float(data["kill_rate"])
+          if total <= 0:
+              raise SystemExit("mutation adequacy failed closed: total_mutants <= 0")
+          if not (0.0 <= floor <= 100.0):
+              raise SystemExit(f"invalid min-kill-rate floor: {floor}")
+          ok = kill_rate >= floor
+          summary_path.open("a", encoding="utf-8").write(
+              f"### Mutation adequacy\n- total_mutants: `{total}` | kill_rate: `{kill_rate:.2f}%` | floor: `{floor:.2f}%` | ok: `{ok}`\n"
+          )
+          if not ok:
+              raise SystemExit(f"mutation kill rate {kill_rate:.2f}% below floor {floor:.2f}%")
+          PY
+
+  ephemeral-jittests:
+    if: inputs.jittest-cmd != ''
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-standard' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Checkout private Cargo prime action
+        if: inputs.use-private-cargo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .dv-tools
+          sparse-checkout: |
+            .github/actions/prime-private-cargo-app
+            .github/actions/prime-private-cargo
+            .github/actions/_shared
+          persist-credentials: false
+      - name: Prime sylphx-private Cargo registry
+        if: inputs.use-private-cargo
+        uses: ./.dv-tools/.github/actions/prime-private-cargo-app
+        with:
+          repository: ${{ inputs.private-cargo-repository }}
+          app-id: ${{ inputs.private-cargo-app-id }}
+          private-key: ${{ secrets.SYLPHX_BUILDER_PRIVATE_KEY }}
+          token: ${{ secrets.PRIVATE_CARGO_TOKEN }}
+      - name: Remove private Cargo helper checkout
+        if: always() && inputs.use-private-cargo
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf -- .dv-tools
+      - name: Verify catching test passes on base and detect HEAD regressions without committing bloat
+        shell: bash
+        env:
+          BASE_REF: ${{ inputs.base-ref }}
+          JITTEST_CMD: ${{ inputs.jittest-cmd }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$BASE_REF"
+          base_sha="$(git rev-parse FETCH_HEAD)"
+          head_sha="$(git rev-parse HEAD)"
+          work="$(mktemp -d "$RUNNER_TEMP/jittest.XXXXXXXX")"
+          cleanup() {
+            if [[ -d "$work/base" ]]; then
+              git worktree remove --force "$work/base" >/dev/null 2>&1
+            fi
+            if [[ -d "$work/head" ]]; then
+              git worktree remove --force "$work/head" >/dev/null 2>&1
+            fi
+            rm -rf "$work"
+          }
+          trap cleanup EXIT
+          git worktree add --detach "$work/base" "$base_sha"
+          git worktree add --detach "$work/head" "$head_sha"
+
+          base_rc=0
+          (cd "$work/base" && bash -euo pipefail -c "$JITTEST_CMD") > "$work/base.log" 2>&1 || base_rc=$?
+          if [[ "$base_rc" -ne 0 ]]; then
+            {
+              echo "### Ephemeral JiTTests"
+              echo "- verdict: \`INVALID_CATCHING_TEST\` (failed on base \`$base_sha\`, rc=\`$base_rc\`)"
+              echo '```'
+              tail -n 40 "$work/base.log"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          head_rc=0
+          (cd "$work/head" && bash -euo pipefail -c "$JITTEST_CMD") > "$work/head.log" 2>&1 || head_rc=$?
+          if [[ "$head_rc" -ne 0 ]]; then
+            {
+              echo "### Ephemeral JiTTests"
+              echo "- verdict: \`REGRESSION_CAUGHT\` (passed on base \`$base_sha\`, failed on head \`$head_sha\`, rc=\`$head_rc\`)"
+              echo '```'
+              tail -n 60 "$work/head.log"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          if [[ -n "$(git status --porcelain)" ]]; then
+            echo "ephemeral-jittests failed closed: transient test files mutated repository checkout" >&2
+            git status --short >&2
+            exit 1
+          fi
+          printf "### Ephemeral JiTTests\n- verdict: \`PASS\` (base \`%s\` pass, head \`%s\` pass, 0 committed files)\n" "$base_sha" "$head_sha" >> "$GITHUB_STEP_SUMMARY"
+
+  chaos-and-cold-probe:
+    if: inputs.chaos-deep-cmd != '' || inputs.cold-probe-cmd != ''
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-standard' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Checkout private Cargo prime action
+        if: inputs.use-private-cargo && inputs.chaos-deep-cmd != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .dv-tools
+          sparse-checkout: |
+            .github/actions/prime-private-cargo-app
+            .github/actions/prime-private-cargo
+            .github/actions/_shared
+          persist-credentials: false
+      - name: Prime sylphx-private Cargo registry
+        if: inputs.use-private-cargo && inputs.chaos-deep-cmd != ''
+        uses: ./.dv-tools/.github/actions/prime-private-cargo-app
+        with:
+          repository: ${{ inputs.private-cargo-repository }}
+          app-id: ${{ inputs.private-cargo-app-id }}
+          private-key: ${{ secrets.SYLPHX_BUILDER_PRIVATE_KEY }}
+          token: ${{ secrets.PRIVATE_CARGO_TOKEN }}
+      - name: Remove private Cargo helper checkout
+        if: always() && inputs.use-private-cargo && inputs.chaos-deep-cmd != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf -- .dv-tools
+      - name: Run multi-seed chaos suite and enforce executed-run floor
+        if: inputs.chaos-deep-cmd != ''
+        shell: bash
+        env:
+          CHAOS_CMD: ${{ inputs.chaos-deep-cmd }}
+          MIN_CHAOS_RUNS: ${{ inputs.min-chaos-runs }}
+          COUNT_FILE: ${{ inputs.chaos-count-file }}
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "$RUNNER_TEMP/chaos.XXXXXXXX")"
+          trap 'rm -rf "$work"' EXIT
+          rc=0
+          bash -euo pipefail -c "$CHAOS_CMD" > "$work/chaos.log" 2>&1 || rc=$?
+          if [[ "$rc" -ne 0 ]]; then
+            {
+              echo "### Chaos deep verification"
+              echo "- verdict: \`FAIL\` (rc=\`$rc\`)"
+              echo '```'
+              tail -n 60 "$work/chaos.log"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit "$rc"
+          fi
+          if [[ -n "$COUNT_FILE" ]]; then
+            python3 -I - "$COUNT_FILE" "$MIN_CHAOS_RUNS" "$GITHUB_STEP_SUMMARY" <<'PY'
+          import sys
+          from pathlib import Path
+          count_path = Path(sys.argv[1])
+          floor = int(sys.argv[2])
+          if not count_path.is_file():
+              raise SystemExit(f"chaos count file missing: {count_path}")
+          executed = int(count_path.read_text(encoding="utf-8").strip())
+          if executed < floor or executed <= 0:
+              raise SystemExit(f"chaos executed count {executed} below floor {floor}")
+          Path(sys.argv[3]).open("a", encoding="utf-8").write(
+              f"### Chaos deep verification\n- verdict: `PASS` | executed: `{executed}` | floor: `{floor}`\n"
+          )
+          PY
+          else
+            printf "### Chaos deep verification\n- verdict: \`PASS\`\n" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Run unauthenticated cold-browser Lens-8 probe
+        if: (!cancelled()) && inputs.cold-probe-cmd != ''
+        shell: bash
+        env:
+          COLD_PROBE_CMD: ${{ inputs.cold-probe-cmd }}
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "$RUNNER_TEMP/cold-probe.XXXXXXXX")"
+          trap 'rm -rf "$work"' EXIT
+          rc=0
+          bash -euo pipefail -c "$COLD_PROBE_CMD" > "$work/probe.log" 2>&1 || rc=$?
+          if [[ "$rc" -ne 0 ]]; then
+            {
+              echo "### Cold-browser Lens-8 probe"
+              echo "- verdict: \`FAIL\` (rc=\`$rc\`)"
+              echo '```'
+              tail -n 60 "$work/probe.log"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit "$rc"
+          fi
+          printf "### Cold-browser Lens-8 probe\n- verdict: \`PASS\`\n" >> "$GITHUB_STEP_SUMMARY"
