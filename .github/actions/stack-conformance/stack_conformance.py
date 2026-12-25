@@ -82,7 +82,7 @@ TREE_RATCHET_CATEGORIES = {"hosted-dockerfile", SHADOW_INSTRUCTION_CATEGORY, RET
                           "no-unsafe-browser-launch-flags", "no-new-rsa",
                           "keel-proprietary-perimeter", "no-legacy-ai-completions-endpoint",
                           "no-cell-asymmetry-drift", "no-string-matched-retry-whitelist", "no-public-saas-plumbing-leak",
-                          "sylphx-migrate-lint-ci-parity", "no-dual-migration-dirs", "no-unbounded-dual-track", "ci-standard-no-adhoc-workflow", "ci-standard-5-gate-structure", "ci-standard-formal-proofs", "ci-standard-lean-no-sorry-or-axiom", "ci-standard-no-combined-rls-role", "ci-standard-no-unregistered-ignore"}
+                          "sylphx-migrate-lint-ci-parity", "no-dual-migration-dirs", "no-unbounded-dual-track", "ci-standard-no-adhoc-workflow", "ci-standard-5-gate-structure", "ci-standard-formal-proofs", "ci-standard-lean-no-sorry-or-axiom", "ci-standard-no-combined-rls-role", "ci-standard-no-unregistered-ignore", "anti-unit-theater-no-new-mock-test", "anti-unit-theater-90-10-ratchet", "anti-unit-theater-trivial-gate-cmd"}
 # api.sandboxes.sylphx.net is the dedicated isolated tenant-content origin,
 # not a split platform API. Never redirect its traffic to the platform API.
 RETIRED_HOSTS = re.compile(
@@ -250,6 +250,7 @@ source_provenance = importlib.util.module_from_spec(_source_spec)
 _source_spec.loader.exec_module(source_provenance)
 
 delivery_ratchets = architecture.source_scope.load_sibling("delivery_ratchets")
+anti_unit_theater = architecture.source_scope.load_sibling("anti_unit_theater")
 
 staged_retirement = architecture.source_scope.load_sibling("staged_retirement")
 
@@ -1719,6 +1720,10 @@ def cmd_check(args) -> int:
                     repository=args.repository,
                     visibility=getattr(args, "visibility", ""),
                 ))
+        if base_tree is not None:
+            report["new_line_ratchets"].extend(anti_unit_theater.findings(
+                head, base_tree, changed, regular_paths, skipped,
+            ))
         for row in report["new_line_ratchets"]:
             message = f"{row['rule']}: {row['reason']}"
             print(f"::error file={workflow_escape(row['path'], True)},line={row['line']}::{workflow_escape(message)}")
