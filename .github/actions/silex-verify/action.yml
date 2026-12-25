@@ -1,0 +1,47 @@
+name: Verify Silex
+description: Prove contracts, validate translation and link an x86-64 static library on a Sylphx Linux runner
+inputs:
+  module:
+    description: Workspace-relative .sx library
+    required: true
+  require-hit:
+    description: Require a remote function-cache hit
+    default: 'false'
+  benchmark:
+    description: Compare a fixed exported function against Cargo
+    default: 'false'
+outputs:
+  directory:
+    description: Directory containing libmodule.a, libmodule.h and libmodule.rs
+    value: ${{ steps.verify.outputs.directory }}
+runs:
+  using: composite
+  steps:
+    - id: verify
+      shell: bash
+      env:
+        INPUT_BUILD_CACHE_NETWORK: public
+        MODULE: ${{ inputs.module }}
+        REQUIRE_HIT: ${{ inputs.require-hit }}
+        BENCHMARK: ${{ inputs.benchmark }}
+      run: |
+        set -euo pipefail
+        module=$(realpath -e -- "$GITHUB_WORKSPACE/$MODULE")
+        [[ $module == "$GITHUB_WORKSPACE/"*.sx && -f $module ]]
+        work=$(mktemp -d "$RUNNER_TEMP/silex.XXXXXXXX")
+        cd "$work"
+        silexc version
+        KEY_PREFIX=sx-cas
+        source "$GITHUB_ACTION_PATH/../rust-sccache/backend.sh"
+        [[ $backend == buildcache ]]
+        flags=()
+        if [[ $REQUIRE_HIT == true ]]; then flags+=(--require-hit); fi
+        silex-verify "$module" --out "$work" "${flags[@]}"
+        unset SCCACHE_WEBDAV_TOKEN SCCACHE_WEBDAV_ENDPOINT ACTIONS_ID_TOKEN_REQUEST_TOKEN
+        # Pull every object into the link. Never run caller code in this job.
+        printf 'int main(void) { return 0; }\n' > link.c
+        cc link.c -Wl,--whole-archive libmodule.a -Wl,--no-whole-archive -o linked
+        echo "directory=$work" >> "$GITHUB_OUTPUT"
+        if [[ $BENCHMARK == true ]]; then
+          python3 -I "$GITHUB_ACTION_PATH/benchmark.py"
+        fi

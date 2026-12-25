@@ -227,6 +227,7 @@ jobs:
             .github/workflows/project-control.yml
             .github/workflows/image-lane.yml
             .github/workflows/rust-check.yml
+            .github/workflows/silex-verify.yml
             .github/workflows/rust-ci.yml
             .github/workflows/shared-baseline-check.yml
             .github/workflows/repository-baseline.yml
