@@ -1,0 +1,104 @@
+name: Exam-Room Oracle Tamper Guard
+description: Detect weakened assertions/gates across base..head and optionally replay unmodified base oracles against head production code.
+inputs:
+  base:
+    description: Trusted base commit SHA or ref.
+    required: true
+  head:
+    description: Candidate head commit SHA or ref.
+    required: false
+    default: HEAD
+  fail-on-tamper:
+    description: Fail the step when assertion/gate tampering or a base-oracle regression is detected.
+    required: false
+    default: 'true'
+  verify-base-oracle-cmd:
+    description: Optional command executed in an isolated worktree containing head production code and unmodified base oracle files.
+    required: false
+    default: ''
+  oracle-paths:
+    description: Optional newline-separated explicit oracle paths to restore from base (defaults to all changed oracle paths).
+    required: false
+    default: ''
+  timeout-seconds:
+    description: Timeout in seconds for verify-base-oracle-cmd.
+    required: false
+    default: '600'
+outputs:
+  tampered:
+    description: Whether tampering or a base-oracle failure was detected (true or false).
+    value: ${{ steps.guard.outputs.tampered }}
+  co-edited:
+    description: Whether both production code and oracle/gate files changed (true or false).
+    value: ${{ steps.guard.outputs.co-edited }}
+  base-oracle-ok:
+    description: Result of base-oracle replay (true, false, or skipped).
+    value: ${{ steps.guard.outputs.base-oracle-ok }}
+  report-path:
+    description: Path to the JSON report emitted by exam_room.py.
+    value: ${{ steps.guard.outputs.report-path }}
+runs:
+  using: composite
+  steps:
+    - id: guard
+      shell: bash
+      env:
+        BASE_REF: ${{ inputs.base }}
+        HEAD_REF: ${{ inputs.head }}
+        FAIL_ON_TAMPER: ${{ inputs.fail-on-tamper }}
+        VERIFY_CMD: ${{ inputs.verify-base-oracle-cmd }}
+        ORACLE_PATHS: ${{ inputs.oracle-paths }}
+        TIMEOUT_SECONDS: ${{ inputs.timeout-seconds }}
+      run: |
+        set -euo pipefail
+        report="$RUNNER_TEMP/exam-room-report.json"
+        args=(
+          --repo "$GITHUB_WORKSPACE"
+          --base "$BASE_REF"
+          --head "$HEAD_REF"
+          --timeout-seconds "$TIMEOUT_SECONDS"
+          --json-out "$report"
+        )
+        if [[ "$FAIL_ON_TAMPER" == "true" ]]; then
+          args+=(--fail-on-tamper)
+        fi
+        if [[ -n "$VERIFY_CMD" ]]; then
+          args+=(--verify-base-oracle-cmd "$VERIFY_CMD")
+        fi
+        while IFS= read -r line; do
+          line="${line#"${line%%[![:space:]]*}"}"
+          line="${line%"${line##*[![:space:]]}"}"
+          if [[ -n "$line" ]]; then
+            args+=(--oracle-path "$line")
+          fi
+        done <<< "$ORACLE_PATHS"
+
+        rc=0
+        python3 -I "$GITHUB_ACTION_PATH/exam_room.py" "${args[@]}" || rc=$?
+
+        if [[ -f "$report" ]]; then
+          python3 -I - "$report" "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY" <<'PY'
+        import json, sys
+        data = json.load(open(sys.argv[1], encoding="utf-8"))
+        tampered = bool(data.get("tampered"))
+        co_edited = bool(data.get("co_edited"))
+        bo = data.get("base_oracle") or {}
+        bo_state = "skipped" if not bo.get("executed") else ("true" if bo.get("ok") else "false")
+        with open(sys.argv[2], "a", encoding="utf-8") as out:
+            out.write(f"tampered={'true' if tampered else 'false'}\n")
+            out.write(f"co-edited={'true' if co_edited else 'false'}\n")
+            out.write(f"base-oracle-ok={bo_state}\n")
+            out.write(f"report-path={sys.argv[1]}\n")
+        a = data.get("assertions") or {}
+        lines = [
+            "### Exam-Room Oracle Tamper Guard",
+            f"- tampered: `{tampered}` | co-edited: `{co_edited}` | base-oracle: `{bo_state}`",
+            f"- assertions: `+{a.get('added', 0)} / -{a.get('removed', 0)}` | formal proofs: `+{a.get('formal_added', 0)} / -{a.get('formal_removed', 0)}`",
+        ]
+        for reason in data.get("reasons") or []:
+            lines.append(f"- reason: {reason}")
+        with open(sys.argv[3], "a", encoding="utf-8") as summary:
+            summary.write("\n".join(lines) + "\n")
+        PY
+        fi
+        exit "$rc"
