@@ -1,0 +1,290 @@
+{
+  "schema_version": 1,
+  "status": "active",
+  "owner_doc": "docs/standards/agent-native-standards.md",
+  "companion_standards": [
+    "docs/standards/ci-5-gate-standard.md",
+    "docs/build-once-ci-policy.md",
+    "docs/live-surface-oracle.md"
+  ],
+  "skills": [
+    {
+      "id": "agent-native-velocity",
+      "trigger": "Before planning, decomposing, optimizing, migrating, designing, or executing multi-part or time-sensitive work.",
+      "companion_skills": [
+        "frontier-transcendence",
+        "first-principles-architecture",
+        "day-1-concept",
+        "blind-review",
+        "agent-native-immune-system"
+      ]
+    },
+    {
+      "id": "agent-native-verification",
+      "trigger": "Before writing tests, designing test strategies, refactoring slow or flaky suites, or tuning CI pipelines."
+    },
+    {
+      "id": "agent-native-immune-system",
+      "trigger": "Before red-team audits, benchmark scorecard publication, CI or gate design, or post-incident rule evolution."
+    },
+    {
+      "id": "frontier-transcendence",
+      "trigger": "Before designing or building any new project, product, website, major feature, workflow, language, or core engine."
+    }
+  ],
+  "velocity_laws": [
+    "ban_artificial_serialization_and_retreat_language",
+    "sole_red_line_zero_data_loss_and_real_security",
+    "speculative_n_way_tournament_selection",
+    "never_wait_passively_on_broken_loops_or_queues",
+    "same_commit_removal_and_continuous_subtraction",
+    "live_physical_deltas_only"
+  ],
+  "verification": {
+    "anti_bloat_ratio": "90/10",
+    "primary_trust_metrics": [
+      "mutation_score_adequacy",
+      "independent_oracle_pass_rate"
+    ],
+    "ephemeral_catching_tests": "JiTTests",
+    "permanent_test_buckets": [
+      "external_conformance_and_rfc_golden_vectors",
+      "fail_closed_security_custody_and_incident_locks",
+      "core_end_to_end_business_journeys"
+    ],
+    "layers": [
+      {
+        "id": "L1",
+        "name": "formal_and_contract_specs",
+        "systems": "Lean 4, Quint/TLA+, formal IR proofs, #![forbid(unsafe_code)]",
+        "web_api_mobile": "Strict compiler types without any, bidirectional OpenAPI/tRPC/SQL contracts",
+        "ai_workflows": "Typed I/O schemas and deterministic risk envelope bounds"
+      },
+      {
+        "id": "L2",
+        "name": "exhaustive_property_and_mutation_proofs",
+        "systems": "Kani/CBMC, Verus, translation validation, proptest invariants",
+        "web_api_mobile": "Property invariants for auth/billing/state, mutation adequacy, ephemeral JiTTests",
+        "ai_workflows": "Adversarial prompt/injection suites and invariant graders"
+      },
+      {
+        "id": "L3",
+        "name": "deterministic_chaos_and_hermetic_runtime",
+        "systems": "Seed-replayable deterministic simulation testing with virtual clock/network/disk",
+        "web_api_mobile": "Ephemeral zero-mock full-stack containers with deterministic DB seeds",
+        "ai_workflows": "Deterministic tool-sandbox replay and fault injection"
+      },
+      {
+        "id": "L4",
+        "name": "differential_metamorphic_and_shadow",
+        "systems": "Differential fuzzing against reference engines, metamorphic gates, LibAFL",
+        "web_api_mobile": "Anonymized production shadow-traffic replay and differential assertions",
+        "ai_workflows": "Multi-model and baseline differential evals on unseen holdouts"
+      },
+      {
+        "id": "L5",
+        "name": "cold_real_world_probes",
+        "systems": "Independent probes on live bare-metal kernels, disks, TLS, reboots, and real backups",
+        "web_api_mobile": "Cold-browser real-intent E2E without cookies and 0%-traffic canary checks",
+        "ai_workflows": "Cold stranger outside-in dogfooding using public surfaces only"
+      }
+    ],
+    "two_speed_ci": {
+      "fast_merge_path_budget_minutes": 3,
+      "fast_merge_path_properties": [
+        "deterministic_mechanical_gates",
+        "build_once_cas_caching",
+        "cancel_in_progress_on_pr",
+        "fail_closed_no_silent_skips",
+        "zero_blocking_llm_reviewers"
+      ],
+      "async_deep_fleet_properties": [
+        "non_blocking_beside_main",
+        "multi_seed_dst_chaos",
+        "differential_and_metamorphic_fuzzing",
+        "ephemeral_jittests_and_mutation_sweeps",
+        "shadow_traffic_and_cold_browser_probes"
+      ]
+    },
+    "exam_room_rules": [
+      "decoupled_oracle_creation",
+      "zero_mock_testing_mock",
+      "fail_closed_verification"
+    ]
+  },
+  "sacred_public_surfaces": [
+    "env_vars",
+    "public_api_routes_and_mcp_tools",
+    "public_config_sdk_contracts",
+    "core_db_entities",
+    "cross_layer_dependency_dag"
+  ],
+  "red_team_lenses": [
+    "exam_room_integrity",
+    "real_binary_reachability",
+    "negative_security_and_data_custody",
+    "pareto_benchmark_accuracy",
+    "real_wire_contract_parity",
+    "ci_signal_to_compute_ratio",
+    "live_receipt_and_artifact_verification",
+    "cold_browser_real_user_click_path",
+    "live_runtime_env_and_platform_symmetry",
+    "cold_stranger_outside_in_dogfood"
+  ],
+  "failure_modes": {
+    "F1": "answer_key_or_fixture_memorization",
+    "F2": "test_defeat_flags_and_oracle_sabotage",
+    "F3": "dead_code_islands",
+    "F4": "security_and_custody_theater",
+    "F5": "single_metric_benchmark_gaming",
+    "F6": "mock_testing_mock_wire_mismatch",
+    "F7": "silent_skips_and_phantom_green_suites",
+    "F8": "fabricated_agent_receipts",
+    "F9": "ci_queue_self_contention_and_theater_bloat",
+    "F10": "irreversible_coupled_deploys_and_hollow_readyz",
+    "F11": "busywork_goodharting_and_stale_ssot",
+    "F12": "premise_anchored_runtime_blindness",
+    "P1": "merge_queue_collapse",
+    "P2": "saas_rate_ceilings",
+    "P3": "entropy_bloat",
+    "P4": "prompt_drift",
+    "P5": "local_optimum_anchoring"
+  },
+  "immune_governance": {
+    "owner_catch_protocol": [
+      "audit_the_miss",
+      "sibling_sweep_1_to_n",
+      "sink_to_lowest_layer"
+    ],
+    "anti_overcorrection_damper": [
+      "zero_deadlock",
+      "signal_to_cost",
+      "replace_not_add",
+      "blast_radius_calibration"
+    ],
+    "counter_metrics": {
+      "x_axis": "ungameable_offense_denominators",
+      "y_axis": "opposing_integrity_guardrails",
+      "stalled_after_hours": 2
+    }
+  },
+  "frontier_transcendence": {
+    "scan_channels": [
+      "commercial_leaders_and_startups",
+      "open_source_state_of_the_art",
+      "academic_frontier_last_24_months",
+      "global_public_patents",
+      "adjacent_industry_cross_pollination",
+      "incumbent_user_pain"
+    ],
+    "diagnosis_fields": [
+      "core_breakthrough",
+      "structural_ceiling"
+    ],
+    "synthesis_parts": [
+      "absorb_essence",
+      "subtract_legacy_drag",
+      "transcend_x_star"
+    ],
+    "execution_split": [
+      "irreversible_spine",
+      "rapid_evolution_surface"
+    ],
+    "proof": "head_to_head_vertical_slice_with_accurate_wins_and_gaps"
+  },
+  "workflow_hygiene": {
+    "sanctioned_fail_safe_steps": [
+      {
+        "workflow": "changes.yml",
+        "job": "changes",
+        "id": null,
+        "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+        "reason": "Fail-safe path filter: falls back to value=true so all checks run if checkout fails."
+      },
+      {
+        "workflow": "changes.yml",
+        "job": "changes",
+        "id": "kinds",
+        "uses": "dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d",
+        "reason": "Fail-safe path filter: falls back to value=true so all checks run if diff classification fails."
+      },
+      {
+        "workflow": "changes.yml",
+        "job": "changes",
+        "id": "filter",
+        "uses": "dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d",
+        "reason": "Fail-safe path filter: falls back to value=true so all checks run if diff classification fails."
+      },
+      {
+        "workflow": "project-control.yml",
+        "job": "template-plan",
+        "id": "pr-reuse",
+        "uses": "./.github/actions/ci-range",
+        "reason": "Optional tree-reuse optimization: runs full checks when reuse lookup fails."
+      },
+      {
+        "workflow": "red-main.yml",
+        "job": "red-main",
+        "id": "app-token",
+        "uses": "actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510",
+        "reason": "Token mint fallback: failures are reported explicitly by name in the handler."
+      },
+      {
+        "workflow": "red-main.yml",
+        "job": "red-main",
+        "id": "broker-token",
+        "uses": "SylphxAI/.github/.github/actions/broker-write-token@main",
+        "reason": "Token mint fallback: failures are reported explicitly by name in the handler."
+      },
+      {
+        "workflow": "rust-check.yml",
+        "job": "check",
+        "id": "sccache-source",
+        "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+        "reason": "Optional cache setup: falls back to cold compile with warning; compiler and tests stay blocking."
+      },
+      {
+        "workflow": "rust-check.yml",
+        "job": "check",
+        "id": "sccache",
+        "uses": "./.rust-cache-source/.github/actions/rust-sccache",
+        "reason": "Optional cache setup: falls back to cold compile with warning; compiler and tests stay blocking."
+      },
+      {
+        "workflow": "rust-ci.yml",
+        "job": "rust",
+        "id": "sccache-source",
+        "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+        "reason": "Optional cache setup: falls back to cold compile with warning; compiler and tests stay blocking."
+      },
+      {
+        "workflow": "rust-ci.yml",
+        "job": "rust",
+        "id": "sccache",
+        "uses": "./.rust-cache-source/.github/actions/rust-sccache",
+        "reason": "Optional cache setup: falls back to cold compile with warning; compiler and tests stay blocking."
+      },
+      {
+        "workflow": "rust-ci.yml",
+        "job": "partition",
+        "id": "sccache-source",
+        "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+        "reason": "Optional cache setup: falls back to cold compile with warning; compiler and tests stay blocking."
+      },
+      {
+        "workflow": "rust-ci.yml",
+        "job": "doctests",
+        "id": "sccache-source",
+        "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+        "reason": "Optional cache setup: falls back to cold compile with warning; compiler and tests stay blocking."
+      },
+      {
+        "workflow": "rust-ci.yml",
+        "job": "doctests",
+        "id": "sccache",
+        "uses": "./.rust-cache-source/.github/actions/rust-sccache",
+        "reason": "Optional cache setup: falls back to cold compile with warning; compiler and tests stay blocking."
+      }
+    ]
+  }
+}
