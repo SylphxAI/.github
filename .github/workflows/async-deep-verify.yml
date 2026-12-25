@@ -49,10 +49,15 @@ on:
         type: string
         default: ''
       use-private-cargo:
-        description: Prime authenticated sparse access to sylphx-private Cargo registry (requires PRIVATE_CARGO_TOKEN secret).
+        description: Prime authenticated sparse access to sylphx-private Cargo registry (requires App creds or PRIVATE_CARGO_TOKEN).
         required: false
         type: boolean
         default: false
+      private-cargo-app-id:
+        description: Optional GitHub App ID (e.g. SYLPHX_BUILDER_APP_ID) paired with SYLPHX_BUILDER_PRIVATE_KEY.
+        required: false
+        type: string
+        default: ''
       private-cargo-repository:
         description: OWNER/REPO serving the sylphx-private Cargo sparse index from its main branch.
         required: false
@@ -106,10 +111,15 @@ on:
         type: string
         default: ''
       use-private-cargo:
-        description: Prime authenticated sparse access to sylphx-private Cargo registry (requires PRIVATE_CARGO_TOKEN secret).
+        description: Prime authenticated sparse access to sylphx-private Cargo registry (requires App creds or PRIVATE_CARGO_TOKEN).
         required: false
         type: boolean
         default: false
+      private-cargo-app-id:
+        description: Optional GitHub App ID (e.g. SYLPHX_BUILDER_APP_ID) paired with SYLPHX_BUILDER_PRIVATE_KEY.
+        required: false
+        type: string
+        default: ''
       private-cargo-repository:
         description: OWNER/REPO serving the sylphx-private Cargo sparse index from its main branch.
         required: false
@@ -118,6 +128,9 @@ on:
     secrets:
       PRIVATE_CARGO_TOKEN:
         description: Optional raw contents-read GitHub token for the sylphx-private sparse Cargo index (no Bearer prefix).
+        required: false
+      SYLPHX_BUILDER_PRIVATE_KEY:
+        description: Optional GitHub App private key paired with private-cargo-app-id for short-lived cargo-index read tokens.
         required: false
 
 permissions:
@@ -137,17 +150,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Require private Cargo registry token
-        if: inputs.use-private-cargo
-        shell: bash
-        env:
-          PRIVATE_CARGO_TOKEN_SET: ${{ secrets.PRIVATE_CARGO_TOKEN != '' }}
-        run: |
-          set -euo pipefail
-          if [[ "$PRIVATE_CARGO_TOKEN_SET" != "true" ]]; then
-            echo "::error::use-private-cargo requires secrets.PRIVATE_CARGO_TOKEN"
-            exit 2
-          fi
       - name: Checkout private Cargo prime action
         if: inputs.use-private-cargo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -156,16 +158,18 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .dv-tools
           sparse-checkout: |
+            .github/actions/prime-private-cargo-app
             .github/actions/prime-private-cargo
             .github/actions/_shared
           persist-credentials: false
       - name: Prime sylphx-private Cargo registry
         if: inputs.use-private-cargo
-        uses: ./.dv-tools/.github/actions/prime-private-cargo
+        uses: ./.dv-tools/.github/actions/prime-private-cargo-app
         with:
-          registries: >-
-            [{"name":"sylphx-private","index":${{ toJSON(format('sparse+https://raw.githubusercontent.com/{0}/main/', inputs.private-cargo-repository)) }}}]
-          tokens: ${{ format('{{"sylphx-private":{0}}}', toJSON(secrets.PRIVATE_CARGO_TOKEN)) }}
+          repository: ${{ inputs.private-cargo-repository }}
+          app-id: ${{ inputs.private-cargo-app-id }}
+          private-key: ${{ secrets.SYLPHX_BUILDER_PRIVATE_KEY }}
+          token: ${{ secrets.PRIVATE_CARGO_TOKEN }}
       - name: Remove private Cargo helper checkout
         if: always() && inputs.use-private-cargo
         shell: bash
@@ -217,17 +221,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Require private Cargo registry token
-        if: inputs.use-private-cargo
-        shell: bash
-        env:
-          PRIVATE_CARGO_TOKEN_SET: ${{ secrets.PRIVATE_CARGO_TOKEN != '' }}
-        run: |
-          set -euo pipefail
-          if [[ "$PRIVATE_CARGO_TOKEN_SET" != "true" ]]; then
-            echo "::error::use-private-cargo requires secrets.PRIVATE_CARGO_TOKEN"
-            exit 2
-          fi
       - name: Checkout private Cargo prime action
         if: inputs.use-private-cargo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -236,16 +229,18 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .dv-tools
           sparse-checkout: |
+            .github/actions/prime-private-cargo-app
             .github/actions/prime-private-cargo
             .github/actions/_shared
           persist-credentials: false
       - name: Prime sylphx-private Cargo registry
         if: inputs.use-private-cargo
-        uses: ./.dv-tools/.github/actions/prime-private-cargo
+        uses: ./.dv-tools/.github/actions/prime-private-cargo-app
         with:
-          registries: >-
-            [{"name":"sylphx-private","index":${{ toJSON(format('sparse+https://raw.githubusercontent.com/{0}/main/', inputs.private-cargo-repository)) }}}]
-          tokens: ${{ format('{{"sylphx-private":{0}}}', toJSON(secrets.PRIVATE_CARGO_TOKEN)) }}
+          repository: ${{ inputs.private-cargo-repository }}
+          app-id: ${{ inputs.private-cargo-app-id }}
+          private-key: ${{ secrets.SYLPHX_BUILDER_PRIVATE_KEY }}
+          token: ${{ secrets.PRIVATE_CARGO_TOKEN }}
       - name: Remove private Cargo helper checkout
         if: always() && inputs.use-private-cargo
         shell: bash
@@ -317,17 +312,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Require private Cargo registry token
-        if: inputs.use-private-cargo && inputs.chaos-deep-cmd != ''
-        shell: bash
-        env:
-          PRIVATE_CARGO_TOKEN_SET: ${{ secrets.PRIVATE_CARGO_TOKEN != '' }}
-        run: |
-          set -euo pipefail
-          if [[ "$PRIVATE_CARGO_TOKEN_SET" != "true" ]]; then
-            echo "::error::use-private-cargo requires secrets.PRIVATE_CARGO_TOKEN"
-            exit 2
-          fi
       - name: Checkout private Cargo prime action
         if: inputs.use-private-cargo && inputs.chaos-deep-cmd != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -336,16 +320,18 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .dv-tools
           sparse-checkout: |
+            .github/actions/prime-private-cargo-app
             .github/actions/prime-private-cargo
             .github/actions/_shared
           persist-credentials: false
       - name: Prime sylphx-private Cargo registry
         if: inputs.use-private-cargo && inputs.chaos-deep-cmd != ''
-        uses: ./.dv-tools/.github/actions/prime-private-cargo
+        uses: ./.dv-tools/.github/actions/prime-private-cargo-app
         with:
-          registries: >-
-            [{"name":"sylphx-private","index":${{ toJSON(format('sparse+https://raw.githubusercontent.com/{0}/main/', inputs.private-cargo-repository)) }}}]
-          tokens: ${{ format('{{"sylphx-private":{0}}}', toJSON(secrets.PRIVATE_CARGO_TOKEN)) }}
+          repository: ${{ inputs.private-cargo-repository }}
+          app-id: ${{ inputs.private-cargo-app-id }}
+          private-key: ${{ secrets.SYLPHX_BUILDER_PRIVATE_KEY }}
+          token: ${{ secrets.PRIVATE_CARGO_TOKEN }}
       - name: Remove private Cargo helper checkout
         if: always() && inputs.use-private-cargo && inputs.chaos-deep-cmd != ''
         shell: bash

@@ -13,6 +13,7 @@ import yaml
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 EXAM_ROOM_PATH = ROOT / ".github/actions/exam-room-guard/exam_room.py"
 ACTION_PATH = ROOT / ".github/actions/exam-room-guard/action.yml"
+PRIME_APP_ACTION_PATH = ROOT / ".github/actions/prime-private-cargo-app/action.yml"
 WORKFLOW_PATH = ROOT / ".github/workflows/async-deep-verify.yml"
 CONTRACT_PATH = ROOT / ".github/actions/workflow-lint/contract.py"
 
@@ -187,8 +188,10 @@ class ExamRoomGuardTest(unittest.TestCase):
 class WorkflowAndActionPolicyTest(unittest.TestCase):
     def test_action_and_workflow_parse_and_pass_shell_and_contract_checks(self) -> None:
         action = yaml.safe_load(ACTION_PATH.read_text(encoding="utf-8"))
+        prime_app_action = yaml.safe_load(PRIME_APP_ACTION_PATH.read_text(encoding="utf-8"))
         wf = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
         self.assertEqual(action["runs"]["using"], "composite")
+        self.assertEqual(prime_app_action["runs"]["using"], "composite")
         self.assertEqual(wf["permissions"], {"contents": "read"})
         self.assertTrue(wf["concurrency"]["cancel-in-progress"])
         self.assertEqual(
@@ -198,16 +201,21 @@ class WorkflowAndActionPolicyTest(unittest.TestCase):
         # Opt-in private Cargo support preserves contents: read for all existing callers.
         call_cfg = wf.get("on", wf.get(True))["workflow_call"]
         self.assertIs(call_cfg["inputs"]["use-private-cargo"]["default"], False)
+        self.assertEqual(call_cfg["inputs"]["private-cargo-app-id"]["default"], "")
         self.assertEqual(call_cfg["inputs"]["private-cargo-repository"]["default"], "SylphxAI/cargo-index")
         self.assertIs(call_cfg["secrets"]["PRIVATE_CARGO_TOKEN"]["required"], False)
+        self.assertIs(call_cfg["secrets"]["SYLPHX_BUILDER_PRIVATE_KEY"]["required"], False)
         for job_name, job in wf["jobs"].items():
             names = [s.get("name", "") for s in job["steps"]]
-            self.assertIn("Require private Cargo registry token", names, job_name)
+            self.assertIn("Checkout private Cargo prime action", names, job_name)
             self.assertIn("Prime sylphx-private Cargo registry", names, job_name)
             self.assertIn("Remove private Cargo helper checkout", names, job_name)
             prime = next(s for s in job["steps"] if s.get("name") == "Prime sylphx-private Cargo registry")
-            self.assertEqual(prime["uses"], "./.dv-tools/.github/actions/prime-private-cargo")
-        for doc_name, steps in [("action.yml", action["runs"]["steps"])] + [
+            self.assertEqual(prime["uses"], "./.dv-tools/.github/actions/prime-private-cargo-app")
+        for doc_name, steps in [
+            ("action.yml", action["runs"]["steps"]),
+            ("prime-private-cargo-app/action.yml", prime_app_action["runs"]["steps"]),
+        ] + [
             (job_name, job["steps"]) for job_name, job in wf["jobs"].items()
         ]:
             for step in steps:
@@ -228,6 +236,28 @@ class WorkflowAndActionPolicyTest(unittest.TestCase):
             dest.write_text(WORKFLOW_PATH.read_text(encoding="utf-8"), encoding="utf-8")
             findings = workflow_contract.scan_dir(troot)
             self.assertEqual(findings, [], f"workflow-lint findings: {findings}")
+
+    def test_prime_private_cargo_app_validator_behavior(self) -> None:
+        action = yaml.safe_load(PRIME_APP_ACTION_PATH.read_text(encoding="utf-8"))
+        validate_run = next(s["run"] for s in action["runs"]["steps"] if s["id"] == "cfg")
+        cases = (
+            ("app_ok", {"REPO": "SylphxAI/cargo-index", "APP_ID": "12345", "HAS_KEY": "true", "HAS_TOKEN": "false"}, 0, "owner=SylphxAI\nrepo=cargo-index\nmode=app\n"),
+            ("token_ok", {"REPO": "SylphxAI/cargo-index", "APP_ID": "", "HAS_KEY": "false", "HAS_TOKEN": "true"}, 0, "owner=SylphxAI\nrepo=cargo-index\nmode=token\n"),
+            ("missing_all", {"REPO": "SylphxAI/cargo-index", "APP_ID": "", "HAS_KEY": "false", "HAS_TOKEN": "false"}, 1, ""),
+            ("app_missing_key", {"REPO": "SylphxAI/cargo-index", "APP_ID": "12345", "HAS_KEY": "false", "HAS_TOKEN": "false"}, 1, ""),
+            ("non_numeric_app", {"REPO": "SylphxAI/cargo-index", "APP_ID": "abc", "HAS_KEY": "true", "HAS_TOKEN": "false"}, 1, ""),
+            ("both_modes", {"REPO": "SylphxAI/cargo-index", "APP_ID": "12345", "HAS_KEY": "true", "HAS_TOKEN": "true"}, 1, ""),
+            ("bad_repo", {"REPO": "SylphxAI/..", "APP_ID": "", "HAS_KEY": "false", "HAS_TOKEN": "true"}, 1, ""),
+        )
+        for label, extra_env, want_rc, want_out in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                out_file = pathlib.Path(tmp) / "out"
+                out_file.touch()
+                env = {"PATH": "/usr/bin:/bin", "GITHUB_OUTPUT": str(out_file), **extra_env}
+                proc = subprocess.run(["bash", "-c", validate_run], env=env, text=True, capture_output=True)
+                self.assertEqual(proc.returncode, want_rc, f"{label}: {proc.stderr}")
+                if want_rc == 0:
+                    self.assertEqual(out_file.read_text(encoding="utf-8"), want_out)
 
 
 if __name__ == "__main__":
