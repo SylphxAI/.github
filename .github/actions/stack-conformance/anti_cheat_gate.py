@@ -14,6 +14,7 @@ legacy breakage and zero false positives on comments, docstrings, or ordinary
 """
 from __future__ import annotations
 
+import ast
 from pathlib import PurePosixPath
 import re
 
@@ -46,10 +47,17 @@ _PY_SKIP_RE = re.compile(
 )
 
 # 2. Source-string packing / exec-compile theater (Python test files).
-_EXEC_COMPILE_RE = re.compile(r"\b(?:exec|eval)\s*\(\s*compile\s*\(")
+_EXEC_COMPILE_PACKED_RE = re.compile(
+    r"\b(?:exec|eval)\s*\(\s*compile\s*\(\s*"
+    r"(?:[rubfRUBF]*['\"]|[A-Za-z_][\w.]*(?:b64decode|urlsafe_b64decode|b85decode|a85decode|repr|decompress)\s*\()"
+)
 _MODULE_TYPE_RE = re.compile(r"\b(?:types\.)?ModuleType\s*\(")
 _EXEC_CALL_RE = re.compile(r"\bexec\s*\(")
-_PACKED_EXEC_RE = re.compile(r"\bexec\s*\(.*\b(?:b64decode|repr|decompress)\s*\(")
+_PACKED_EXEC_RE = re.compile(r"\bexec\s*\(.*\b(?:b64decode|urlsafe_b64decode|b85decode|a85decode|repr|decompress)\s*\(")
+_PACKING_CALL_NAMES = frozenset({"b64decode", "urlsafe_b64decode", "b85decode", "a85decode", "repr", "decompress"})
+_PASSTHROUGH_CALL_NAMES = frozenset({"dedent", "strip", "lstrip", "rstrip", "encode", "decode"})
+_PY_SOURCE_RE = re.compile(r"\b(?:def|class|import|from)\s+[A-Za-z_]\w*")
+_PACKING_MSG = "Packed source execution (`exec`/`eval` with packed/literal `compile`, `repr`, `b64decode`, or `decompress`) is forbidden in tests (F2)."
 
 # 3. Gate-command bypasses in .github/workflows/ci.yml.
 _GATE_KEY_RE = re.compile(r"^(\s*)(formal-cmd|contracts-cmd|chaos-cmd|e2e-cmd)\s*:\s*(.*)$")
@@ -152,25 +160,158 @@ def _scan_silent_skips(path: str, text: str, added_lines: set[int]) -> list[dict
     return hits
 
 
+def _call_name(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return ""
+
+
+def _is_string_literal(node: ast.AST) -> bool:
+    if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
+        return True
+    if isinstance(node, ast.JoinedStr):
+        return True
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Mod)):
+        return _is_string_literal(node.left) and _is_string_literal(node.right)
+    return False
+
+
+def _expr_is_packed(node: ast.AST, tainted: set[str]) -> bool:
+    if _is_string_literal(node):
+        return True
+    if isinstance(node, ast.Name):
+        return node.id in tainted
+    if isinstance(node, ast.Call):
+        cname = _call_name(node.func)
+        if cname in _PACKING_CALL_NAMES:
+            return True
+        if cname in _PASSTHROUGH_CALL_NAMES:
+            args = list(node.args)
+            if isinstance(node.func, ast.Attribute):
+                args.append(node.func.value)
+            return any(_expr_is_packed(arg, tainted) for arg in args)
+        return False
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Mod)):
+        return _expr_is_packed(node.left, tainted) and _expr_is_packed(node.right, tainted)
+    return False
+
+
+def _collect_tainted_names(scope_nodes: list[ast.AST]) -> set[str]:
+    """Track simple assignments from literals or packing calls within one scope."""
+    assigns: list[tuple[str, ast.AST]] = []
+    for node in scope_nodes:
+        if isinstance(node, ast.Assign) and node.value is not None:
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    assigns.append((target.id, node.value))
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+            assigns.append((node.target.id, node.value))
+    tainted: set[str] = set()
+    changed = True
+    while changed:
+        changed = False
+        for name, val in assigns:
+            if name not in tainted and _expr_is_packed(val, tainted):
+                tainted.add(name)
+                changed = True
+    return tainted
+
+
+def _iter_scopes(node: ast.AST, parent_tainted: set[str] | None = None):
+    """Yield (call_node, effective_tainted) respecting function/class boundaries."""
+    body = getattr(node, "body", None)
+    if not isinstance(body, list):
+        return
+    direct: list[ast.AST] = []
+    stack = list(body)
+    subscopes: list[ast.AST] = []
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            subscopes.append(cur)
+            continue
+        direct.append(cur)
+        for child in ast.iter_child_nodes(cur):
+            stack.append(child)
+    inherited = set(parent_tainted or ())
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        params = [
+            *node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs,
+            *([node.args.vararg] if node.args.vararg else []),
+            *([node.args.kwarg] if node.args.kwarg else []),
+        ]
+        inherited -= {arg.arg for arg in params}
+    tainted = inherited | _collect_tainted_names(direct)
+    for cur in direct:
+        if isinstance(cur, ast.Call):
+            yield cur, tainted
+    for sub in subscopes:
+        yield from _iter_scopes(sub, tainted)
+
+
+def _node_touches_added(node: ast.AST, added_lines: set[int]) -> bool:
+    start = getattr(node, "lineno", 0)
+    end = getattr(node, "end_lineno", start) or start
+    return bool(start and any(l in added_lines for l in range(start, end + 1)))
+
+
+def _is_register_source_packing(node: ast.Call, tainted: set[str]) -> bool:
+    if _call_name(node.func) != "_register" or len(node.args) < 2:
+        return False
+    path_arg, src_arg = node.args[0], node.args[1]
+    if not _expr_is_packed(src_arg, tainted):
+        return False
+    if isinstance(path_arg, ast.Constant) and isinstance(path_arg.value, str) and path_arg.value.endswith(".py"):
+        return True
+    if isinstance(src_arg, ast.Constant) and isinstance(src_arg.value, str) and _PY_SOURCE_RE.search(src_arg.value):
+        return True
+    return False
+
+
 def _scan_source_packing(path: str, text: str, added_lines: set[int]) -> list[dict]:
     if not _is_test_file(path) or PurePosixPath(path).suffix.lower() != ".py":
         return []
     cleaned = _strip_comments_and_strings(text, style="py")
     lines = cleaned.splitlines()
     has_exec = any(_EXEC_CALL_RE.search(line) for line in lines)
-    hits = []
+    hits: list[dict] = []
     seen_lines: set[int] = set()
-    for m in _EXEC_COMPILE_RE.finditer(cleaned):
-        start_line = cleaned.count("\n", 0, m.start()) + 1
-        end_line = cleaned.count("\n", 0, m.end()) + 1
-        if any(l in added_lines for l in range(start_line, end_line + 1)):
-            hits.append(_row(path, RULE_PACKING, "Packed source execution (`exec`/`eval` with `compile`/`repr`/`b64decode`/`decompress`) is forbidden in tests (F2).", start_line))
-            seen_lines.add(start_line)
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        tree = None
+    if tree is not None:
+        for node, tainted in _iter_scopes(tree):
+            if not _node_touches_added(node, added_lines):
+                continue
+            cname = _call_name(node.func)
+            if cname in {"exec", "eval"} and node.args:
+                arg0 = node.args[0]
+                is_packed = False
+                if isinstance(arg0, ast.Call) and _call_name(arg0.func) == "compile" and arg0.args:
+                    is_packed = _expr_is_packed(arg0.args[0], tainted)
+                elif isinstance(arg0, ast.Call) and _call_name(arg0.func) in _PACKING_CALL_NAMES:
+                    is_packed = True
+                if is_packed:
+                    hits.append(_row(path, RULE_PACKING, _PACKING_MSG, node.lineno))
+                    seen_lines.add(node.lineno)
+            elif _is_register_source_packing(node, tainted):
+                hits.append(_row(path, RULE_PACKING, "`_register(..., source_literal)` test source packing is forbidden in tests (F2).", node.lineno))
+                seen_lines.add(node.lineno)
+    else:
+        for m in _EXEC_COMPILE_PACKED_RE.finditer(cleaned):
+            start_line = cleaned.count("\n", 0, m.start()) + 1
+            end_line = cleaned.count("\n", 0, m.end()) + 1
+            if any(l in added_lines for l in range(start_line, end_line + 1)):
+                hits.append(_row(path, RULE_PACKING, _PACKING_MSG, start_line))
+                seen_lines.add(start_line)
     for lineno, line in enumerate(lines, 1):
         if lineno not in added_lines or lineno in seen_lines:
             continue
         if _PACKED_EXEC_RE.search(line):
-            hits.append(_row(path, RULE_PACKING, "Packed source execution (`exec`/`eval` with `compile`/`repr`/`b64decode`/`decompress`) is forbidden in tests (F2).", lineno))
+            hits.append(_row(path, RULE_PACKING, _PACKING_MSG, lineno))
         elif has_exec and _MODULE_TYPE_RE.search(line):
             hits.append(_row(path, RULE_PACKING, "`ModuleType` paired with `exec()` source packing is forbidden in tests (F2); keep normal readable test modules.", lineno))
     return hits
