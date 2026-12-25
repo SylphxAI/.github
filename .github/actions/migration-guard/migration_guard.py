@@ -3696,9 +3696,20 @@ def check_schema(old_sql: str, new_sql: str, dialect: str) -> list[tuple[int, st
     return sorted(set(errors))
 
 
+_BLOB_READER = None
+
+
+def _read_blob(root: Path, oid: str) -> bytes:
+    global _BLOB_READER
+    if _BLOB_READER is None:
+        import importlib.util as iu; sp = iu.spec_from_file_location("migration_guard_blob_reader", Path(__file__).with_name("blob_reader.py")); _BLOB_READER = iu.module_from_spec(sp); sp.loader.exec_module(_BLOB_READER)
+    return _BLOB_READER.read_bytes(root, oid)
+
+
 def git(root: Path, *args: str) -> str:
-    result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=True)
-    return result.stdout.decode("utf-8")
+    if len(args) == 3 and args[0] == "cat-file" and args[1] == "blob":
+        return _read_blob(root, args[2]).decode("utf-8")
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=True).stdout.decode("utf-8")
 
 
 def directories(raw: str, *, allow_empty: bool = False) -> list[str]:
@@ -3829,9 +3840,7 @@ def migration_relocations(root: Path, removed: dict[str, tuple[str, str]],
             if name not in shared_names or mode not in REGULAR_FILE_MODES:
                 continue
             if oid not in digests:
-                raw = subprocess.run(["git", "-C", str(root), "cat-file", "blob", oid],
-                                     capture_output=True, check=True).stdout
-                digests[oid] = hashlib.sha256(raw).digest()
+                digests[oid] = hashlib.sha256(_read_blob(root, oid)).digest()
             groups[name, mode, digests[oid]].append(path)
         return groups
 
@@ -3950,12 +3959,10 @@ def recorded_unapplied_withdrawal(root: Path, new_tree: dict[str, tuple[str, str
             receipt_blob = new_tree.get(receipt)
             if receipt_blob is None or receipt_blob[0] not in {"100644", "100755"}:
                 return False
-            receipt_raw = subprocess.run(["git", "-C", str(root), "cat-file", "blob", receipt_blob[1]], capture_output=True, check=True).stdout
-            if hashlib.sha256(receipt_raw).hexdigest() != receipt_sha256:
+            if hashlib.sha256(_read_blob(root, receipt_blob[1])).hexdigest() != receipt_sha256:
                 return False
         datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
-        raw = subprocess.run(["git", "-C", str(root), "cat-file", "blob", old_blob[1]], capture_output=True, check=True).stdout
-        return hashlib.sha256(raw).hexdigest() == sha256
+        return hashlib.sha256(_read_blob(root, old_blob[1])).hexdigest() == sha256
     except (ValueError, UnicodeError, json.JSONDecodeError, subprocess.CalledProcessError):
         return False
 
@@ -4037,28 +4044,19 @@ def check_range(root: Path, base: str, head: str, dirs: list[str], dialect: str,
     clock_parents = clock_store_parents(root, new_tree)
     withdrawn_parents = {str(PurePosixPath(p).parent) for p in withdrawals}
     versions = Counter(revision(p) for p in added if version(p) is not None)
+    tables_cache: dict[tuple[str, str], set[str]] = {}
     for path in added:
-        file_dialect = dialect_for(path)
-        mode, oid = new[path]
-        if mode not in {"100644", "100755"}:
-            errors.append(f"{path}: migration must be a regular SQL file")
-            continue
+        file_dialect, (mode, oid) = dialect_for(path), new[path]
+        if mode not in {"100644", "100755"}: errors.append(f"{path}: migration must be a regular SQL file"); continue
         v, parent = version(path), str(PurePosixPath(path).parent)
         if v is not None and (v <= tops.get(parent, -1) or versions[parent, v] > 1):
-            errors.append(f"{path}: migration version must be unique and above {tops.get(parent, -1)} already on the base; "
-                          "rename it to a newer UTC timestamp (date -u +%Y%m%d%H%M%S) and regenerate the migration "
-                          "checksum file (for Atlas: atlas migrate hash)")
+            errors.append(f"{path}: migration version must be unique and above {tops.get(parent, -1)} already on the base; rename it to a newer UTC timestamp (date -u +%Y%m%d%H%M%S) and regenerate the migration checksum file (for Atlas: atlas migrate hash)")
         ts = version_timestamp(path)
         if ts is not None:
-            on_clock = (
-                parent in clock_parents
-                or (parent in top_timestamps and top_timestamps[parent] > now_utc + timedelta(days=1))
-            )
-            clock_now = now_utc + MIGRATION_CLOCK_OFFSET if on_clock else now_utc
-            ref_ts = max(clock_now, top_timestamps[parent]) if parent in top_timestamps else clock_now
+            on_clock = parent in clock_parents or (parent in top_timestamps and top_timestamps[parent] > now_utc + timedelta(days=1))
+            ref_ts = max(now_utc + MIGRATION_CLOCK_OFFSET if on_clock else now_utc, top_timestamps[parent]) if parent in top_timestamps else (now_utc + MIGRATION_CLOCK_OFFSET if on_clock else now_utc)
             allowance = timedelta(days=2) if parent in withdrawn_parents and parent in top_timestamps and top_timestamps[parent] > now_utc else timedelta(minutes=15)
-            if ts > ref_ts + allowance:
-                errors.append(f"{path}: migration timestamp {v} is in the future (more than 15 minutes ahead of UTC); use UTC (date -u +%Y%m%d%H%M%S)")
+            if ts > ref_ts + allowance: errors.append(f"{path}: migration timestamp {v} is in the future (more than 15 minutes ahead of UTC); use UTC (date -u +%Y%m%d%H%M%S)")
         try:
             sql = git(root, "cat-file", "blob", oid)
             later_bodies: list[str] = []
@@ -4078,8 +4076,10 @@ def check_range(root: Path, base: str, head: str, dirs: list[str], dialect: str,
             if any(action == "CASCADE" for _, action in foreign_delete_actions(lex(sql, file_dialect)[0])):
                 for historical_path, historical_blob in history.items():
                     if dialect_for(historical_path) == file_dialect:
-                        historical_tables.update(declared_tables(
-                            git(root, "cat-file", "blob", historical_blob[1]), file_dialect))
+                        tkey = (historical_blob[1], file_dialect)
+                        if tkey not in tables_cache:
+                            tables_cache[tkey] = set(declared_tables(_read_blob(root, historical_blob[1]).decode("utf-8"), file_dialect))
+                        historical_tables.update(tables_cache[tkey])
             type_history = None
             if file_dialect == "postgres" and has_alter_type(lex(sql, file_dialect)[0]):
                 type_history = ColumnTypeHistory()
