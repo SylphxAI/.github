@@ -161,6 +161,18 @@ def _on_events(doc: dict) -> dict:
     return {str(trig): None} if trig else {}
 
 
+def _uses_retired_merge_alias(runs_on_json: str) -> bool:
+    if "-merge" not in runs_on_json:
+        return False
+    if "github.event_name == 'merge_group'" in runs_on_json:
+        stripped = runs_on_json.replace("sylphx-linux-control-merge", "")
+        if "sylphx-linux-control{0}" in stripped and "sylphx-linux-control" in stripped:
+            stripped = stripped.replace("'-merge'", "")
+        if "-merge" not in stripped:
+            return False
+    return True
+
+
 def _check_ci_yml_structure(text: str, policy: dict) -> list[dict]:
     import yaml
     path = ".github/workflows/ci.yml"
@@ -190,7 +202,9 @@ def _check_ci_yml_structure(text: str, policy: dict) -> list[dict]:
     for jid, job in jobs.items():
         if (coe := job.get("continue-on-error")) is not None and str(coe).strip().lower() != "false":
             hits.append(_row(path, RULE_STRUCTURE, f"Job '{jid}' must not set continue-on-error ({coe!r})."))
-        if "-merge" in json.dumps(job.get("runs-on", "")).lower():
+        # Allow event-gated sylphx-linux-control-merge queue isolation (#806), while still
+        # rejecting hardcoded control-merge and all retired size '-merge' aliases.
+        if _uses_retired_merge_alias(json.dumps(job.get("runs-on", "")).lower()):
             hits.append(_row(path, RULE_STRUCTURE, f"Job '{jid}' uses retired '-merge' alias; use canonical sylphx-linux-large."))
     verdict = jobs.get(verdict_id)
     if verdict is None:
