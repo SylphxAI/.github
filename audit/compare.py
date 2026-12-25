@@ -10,7 +10,7 @@ out = pathlib.Path('audit/initial' if first else 'audit/results')
 workers = ['ci-range-consumer','project-control','stack','tests']
 agg = 'ci-ok'
 arms = 'BCFM'
-F = 'f47adf3961c40707932db47719b51d33e01901b4'
+F = 'f631c1429fdd12536cc104b4dc2dbee27057fd2b'
 encode = lambda data: json.dumps(data,sort_keys=True,separators=(',',':'))
 digest = lambda data: sha(encode(data).encode())
 
