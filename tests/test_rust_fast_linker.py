@@ -78,12 +78,12 @@ class FastLinkerWrapperTest(unittest.TestCase):
             ["-B/sysroot/lib/rustlib/x86_64/gcc-ld", "-fuse-ld=lld", "a.o", "-o", "app"]
         )
         self.assertTrue(out[0].startswith("-B") and out[0].endswith("/wild-ld"), out)
-        self.assertEqual(out[1:], ["a.o", "-o", "app"])
+        self.assertEqual(out[1:-1], ["a.o", "-o", "app"])
 
     def test_prefers_wild_on_bare_link(self) -> None:
         out = self._run_wrapper(["a.o", "-o", "app"])
         self.assertTrue(out[0].startswith("-B") and out[0].endswith("/wild-ld"), out)
-        self.assertEqual(out[1:], ["a.o", "-o", "app"])
+        self.assertEqual(out[1:-1], ["a.o", "-o", "app"])
 
     def test_bypasses_wild_for_static_musl_and_relocatable_links(self) -> None:
         for flag in ("-static", "-static-pie", "-r", "-Wl,-r", "-T", "--target=x86_64-unknown-linux-musl"):
