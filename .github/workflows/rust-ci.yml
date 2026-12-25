@@ -137,7 +137,7 @@ on:
       partitions:
         description: Zero keeps cargo test. 1-64 builds once and runs nextest hash partitions.
         type: number
-        default: 0
+        default: 1
       local-partitions:
         description: Run hash partitions concurrently on the producer with one shared fixture and no archive transfer.
         type: boolean
