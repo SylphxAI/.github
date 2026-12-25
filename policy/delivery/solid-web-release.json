@@ -1,7 +1,7 @@
 {
   "repository": "SylphxAI/solid-web",
   "revision": "9d0065436bd4c4e95400450b9b794873a71a6842",
-  "filename": "release.yml",
+  "filename": "ship.yml",
   "workflow": {
     "name": "Release",
     "permissions": {},
