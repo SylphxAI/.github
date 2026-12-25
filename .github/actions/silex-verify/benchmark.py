@@ -12,6 +12,12 @@ def run(*args):
     return (time.perf_counter_ns() - start) / 1e6
 
 
+# The ephemeral rustup home need not have a default. Run the runner's
+# immutable compiler directly; never install a toolchain or use job proxies.
+if 'CI_RUST_TOOLCHAIN' in os.environ:
+    toolchain = os.environ['CI_RUST_TOOLCHAIN'] + '-x86_64-unknown-linux-gnu'
+    binaries = Path('/opt/rustup/toolchains') / toolchain / 'bin'
+    os.environ['PATH'] = str(binaries.resolve(strict=True)) + os.pathsep + os.environ['PATH']
 os.environ.update(CARGO_HOME=os.path.abspath('cargo'), CARGO_TARGET_DIR=os.path.abspath('target'),
                   RUSTC_WRAPPER='', RUSTFLAGS='')
 Path('src').mkdir()
