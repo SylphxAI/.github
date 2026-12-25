@@ -15,6 +15,10 @@ _MIGRATION_GUARD_PATH = Path(__file__).resolve().parents[1] / "migration-guard/m
 _mg_spec = importlib.util.spec_from_file_location("ci_std_migration_guard", _MIGRATION_GUARD_PATH)
 _MG = importlib.util.module_from_spec(_mg_spec)
 _mg_spec.loader.exec_module(_MG)
+_ANTI_CHEAT_PATH = Path(__file__).resolve().parent / "anti_cheat_gate.py"
+_ac_spec = importlib.util.spec_from_file_location("ci_std_anti_cheat_gate", _ANTI_CHEAT_PATH)
+_ACG = importlib.util.module_from_spec(_ac_spec)
+_ac_spec.loader.exec_module(_ACG)
 
 RULE_LEAN = "ci-standard-lean-no-sorry-or-axiom"
 RULE_RLS_ROLE = "ci-standard-no-combined-rls-role"
@@ -213,7 +217,7 @@ def _check_role_graph(path: str, edges: dict[str, set[str]], edge_lines: dict[tu
 
 
 def scan_rls_and_urls(path: str, text: str, added_lines: set[int] | None, *, exempt_fixture_bootstrap: bool = False) -> list[dict]:
-    hits: list[dict] = []
+    hits: list[dict] = _ACG.scan_file(path, text, added_lines) if added_lines is not None else []
     suffix = PurePosixPath(path).suffix.lower()
     if suffix in _CONFIG_URL_EXTS and not exempt_fixture_bootstrap:
         for lineno, raw in enumerate(text.splitlines(), 1):
