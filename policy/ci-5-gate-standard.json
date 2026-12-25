@@ -286,6 +286,7 @@
     "rust-check.yml",
     "rust-ci.yml",
     "shared-baseline-check.yml",
+    "silex-verify.yml",
     "standard-ci.yml"
   ],
   "required_gate_jobs": [

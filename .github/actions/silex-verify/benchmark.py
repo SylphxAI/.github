@@ -16,12 +16,12 @@ os.environ.update(CARGO_HOME=os.path.abspath('cargo'), CARGO_TARGET_DIR=os.path.
                   RUSTC_WRAPPER='', RUSTFLAGS='')
 Path('src').mkdir()
 Path('Cargo.toml').write_text('[package]\nname="baseline"\nversion="0.1.0"\nedition="2024"\n')
-Path('charge.rs').write_text('pub fn charge(bytes: u32) -> u32 { bytes + 64 }\n')
+Path('charge.rs').write_text('pub fn charge(bytes: u64) -> u64 { bytes & 65535 }\n')
 Path('src/main.rs').write_text('''#![forbid(unsafe_code)]
 include!("../charge.rs");
 fn main() {
     for i in 0..=65535 {
-        assert_eq!(charge(i), i + 64);
+        assert_eq!(charge(i | 0x1234_0000), i);
     }
 }
 ''')
@@ -32,7 +32,7 @@ run('target/debug/baseline')
 print(f'cargo_llvm_clean_ms={cold:.2f} cargo_llvm_unchanged_ms={warm:.2f}', flush=True)
 run('rust2silex', 'charge.rs', '-o', 'charge.sx')
 Path('charge.sx').write_text('#[total]\n#[export_c]\n' + Path('charge.sx').read_text().replace(
-    '{', 'requires { bytes <= 65535 } ensures { result >= 64 && result <= 65599 } {', 1))
+    '{', 'ensures { result == (bytes & 65535) } {', 1))
 with open('shim.rs', 'w') as shim:
     subprocess.run(['silexc', 'emit-rust-shim', 'charge.sx', 'charge'], stdout=shim, check=True)
 cmd = ['silexc', 'build', 'charge.sx', '--target', 'x86_64-linux', '--prove', '--tv',
