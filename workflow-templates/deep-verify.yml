@@ -1,0 +1,47 @@
+name: Deep verify
+
+# Optional non-blocking Two-Speed CI caller template.
+# Copy to `.github/workflows/deep-verify.yml` and declare:
+#   [ci]
+#   classes = ["deep_verify"]
+# in `sylphx.toml`. Never add inline shell commands here — configure commands
+# through the reusable workflow inputs below.
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: deep-verify-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  deep:
+    uses: SylphxAI/.github/.github/workflows/async-deep-verify.yml@main
+    with:
+      base-ref: main
+      mutation-cmd: ''
+      jittest-cmd: ''
+      chaos-deep-cmd: ''
+      cold-probe-cmd: ''
+
+  exam-room:
+    if: github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-standard' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: SylphxAI/.github/.github/actions/exam-room-guard@main
+        with:
+          base: ${{ github.event.before }}
+          head: ${{ github.sha }}
+          fail-on-tamper: 'true'

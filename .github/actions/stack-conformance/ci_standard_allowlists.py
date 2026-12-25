@@ -23,6 +23,7 @@ _MC = _load("ci_std_mc_reg", "ci_standard_money_catalogue.py")
 _RC = _load("ci_std_rc_reg", "ci_standard_rust_check.py")
 _AMO = _load("ci_std_amo_reg", "ci_standard_amo_metadata.py")
 _IX = _load("ci_std_ix_reg", "ci_standard_indexnow.py")
+_DV = _load("ci_std_dv_reg", "ci_standard_deep_verify.py")
 
 RULE_WORKFLOW = "ci-standard-no-adhoc-workflow"
 WORKFLOW_DIR = ".github/workflows/"
@@ -144,6 +145,10 @@ def check_declared_workflows(head, current, ci_cfg: dict, policy: dict, mode: st
                 hits.append(_row(wp, RULE_WORKFLOW, problem))
         else:
             hits.extend(_IP.check_operational(wp, text, policy, repository))
+    dv_path = f"{WORKFLOW_DIR}deep-verify.yml"
+    if "deep-verify.yml" in allowed and dv_path in current:
+        head._prefetch([dv_path])
+        hits.extend(_DV.check_deep_verify_workflow(dv_path, head.read(dv_path, encoding_errors="replace") or ""))
     money = {}
     for _, key, label, validator, checker in ALLOWLIST_SPECS:
         names = validator(ci_cfg, policy)[0]
