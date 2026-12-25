@@ -1,6 +1,7 @@
 """Reuse an authenticated native PR check for an identical merge-queue tree."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import signal
@@ -53,6 +54,7 @@ def receipt(payload, sha, tree, env):
             and aggregate.strip() and aggregate != job, 'invalid reuse contract')
     root = f'repos/{repo}'
     pull_path = f'{root}/pulls/{number}'
+    workflow_path = f"{root}/actions/workflows/{quote(workflow.rsplit('/', 1)[-1], safe='')}"
 
     def pull_identity():
         pr = proof.api(pull_path)
@@ -64,9 +66,11 @@ def receipt(payload, sha, tree, env):
                 'not an open same-repository PR against the queue target')
         return pr['id'], head['sha'], head['ref']
 
-    pr_id, head_sha, head_ref = pull_identity()
-    workflow_path = f"{root}/actions/workflows/{quote(workflow.rsplit('/', 1)[-1], safe='')}"
-    meta = proof.api(workflow_path)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_pull = pool.submit(pull_identity)
+        f_meta = pool.submit(proof.api, workflow_path)
+    pr_id, head_sha, head_ref = f_pull.result()
+    meta = f_meta.result()
     workflow_id = meta['id']
     require(proof.positive_id(workflow_id) and meta['path'] == workflow and meta['state'] == 'active',
             'consumer workflow registration unavailable')
@@ -97,11 +101,6 @@ def receipt(payload, sha, tree, env):
             and pr['head']['ref'] == head_ref and pr['base']['ref'] == branch
             and proof.valid_sha(pr['base']['sha']), 'run PR association differs from queue target')
     run_path = f"{root}/actions/runs/{run['id']}"
-    require(snapshot(proof.api(run_path)) == snapshot(run), 'PR attempt changed before proof')
-
-    require(pr['base']['sha'] == payload['merge_group']['base_sha'],
-            'default branch moved since the PR run')
-
     # A PR run's head_sha identifies the branch tip, NOT the synthetic merge
     # checkout. GitHub records the commit resolving a local reusable call.
     prefix = f'{repo}/.github/workflows/{called}@'
@@ -111,18 +110,34 @@ def receipt(payload, sha, tree, env):
     checkout = binding['sha']
     require(proof.valid_sha(checkout) and binding['path'] == prefix + checkout
             and binding['ref'] == f'refs/pull/{number}/merge', 'not a native PR merge checkout')
-    commit = proof.api(f'{root}/git/commits/{checkout}')
+
+    names = {aggregate, job}
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_run = pool.submit(proof.api, run_path)
+        f_commit = pool.submit(proof.api, f'{root}/git/commits/{checkout}')
+        f_jobs = pool.submit(successful_jobs, repo, run, names)
+    require(snapshot(f_run.result()) == snapshot(run), 'PR attempt changed before proof')
+
+    require(pr['base']['sha'] == payload['merge_group']['base_sha'],
+            'default branch moved since the PR run')
+
+    commit = f_commit.result()
     require(commit['sha'] == checkout and [parent['sha'] for parent in commit['parents']]
             == [pr['base']['sha'], head_sha] and commit['tree']['sha'] == tree,
             'PR checked tree differs from the queue tree or PR merge parents')
 
-    names = {aggregate, job}
-    jobs, selected = successful_jobs(repo, run, names)
-    require(snapshot(successful_jobs(repo, run, names)) == snapshot((jobs, selected))
-            and snapshot(proof.api(run_path)) == snapshot(run)
-            and snapshot(latest()) == snapshot(run)
-            and pull_identity() == (pr_id, head_sha, head_ref)
-            and snapshot(proof.api(workflow_path)) == snapshot(meta), 'PR evidence changed during proof')
+    jobs, selected = f_jobs.result()
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        f_jobs2 = pool.submit(successful_jobs, repo, run, names)
+        f_run2 = pool.submit(proof.api, run_path)
+        f_latest2 = pool.submit(latest)
+        f_pull2 = pool.submit(pull_identity)
+        f_meta2 = pool.submit(proof.api, workflow_path)
+    require(snapshot(f_jobs2.result()) == snapshot((jobs, selected))
+            and snapshot(f_run2.result()) == snapshot(run)
+            and snapshot(f_latest2.result()) == snapshot(run)
+            and f_pull2.result() == (pr_id, head_sha, head_ref)
+            and snapshot(f_meta2.result()) == snapshot(meta), 'PR evidence changed during proof')
     return dict(repository=repo, workflow=workflow, tree=tree, queue=sha, pull=number,
                 source=checkout, run=run['id'], attempt=run['run_attempt'], jobs=selected)
 
