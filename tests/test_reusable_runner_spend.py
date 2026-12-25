@@ -56,7 +56,10 @@ class ReusableRunnerSpend(unittest.TestCase):
             for name, label in labels.items():
                 if visibility == 'public':
                     label = 'ubuntu-latest'
-                elif event == 'merge_group' and label + '-merge' in orgs.get(owner, []):
+                elif event == 'merge_group' and (
+                    label + '-merge' in orgs.get(owner, [])
+                    or (label == 'sylphx-linux-control' and owner in ('SylphxAI', 'EpiowAI', 'OzyrixLtd', 'Cubeage'))
+                ):
                     label += '-merge'
                 self.assertEqual(expression(jobs[name]['runs-on'], context), {label}, (name, context))
 

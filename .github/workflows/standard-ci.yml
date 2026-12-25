@@ -81,7 +81,12 @@ jobs:
   # Gate 1: static-and-policy (<=60s target, 1 job, gates all heavy and formal builds).
   static-and-policy:
     name: static-and-policy
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' ||
+      format('sylphx-linux-control{0}',
+        github.event_name == 'merge_group' && (
+          github.repository_owner == 'SylphxAI' || github.repository_owner == 'EpiowAI' ||
+          github.repository_owner == 'OzyrixLtd' || github.repository_owner == 'Cubeage'
+        ) && '-merge' || '') }}
     timeout-minutes: 5
     outputs:
       short-circuit: ${{ steps.tree.outputs.short-circuit || 'false' }}
@@ -420,7 +425,12 @@ jobs:
     name: gates-ok
     if: always()
     needs: [static-and-policy, formal-proofs, real-contracts, scale-and-chaos, e2e-and-live-truth]
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' ||
+      format('sylphx-linux-control{0}',
+        github.event_name == 'merge_group' && (
+          github.repository_owner == 'SylphxAI' || github.repository_owner == 'EpiowAI' ||
+          github.repository_owner == 'OzyrixLtd' || github.repository_owner == 'Cubeage'
+        ) && '-merge' || '') }}
     timeout-minutes: 5
     steps:
       - uses: SylphxAI/.github/.github/actions/ci-ok@main
