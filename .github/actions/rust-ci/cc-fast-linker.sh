@@ -19,6 +19,7 @@ last_fuse_ld=""
 
 for arg in "$@"; do
   case "$arg" in
+    --ld-path=*) exec "$cc_bin" "$@" ;;
     -B*/gcc-ld) saw_rust_gcc_ld=1 ;;
     -fuse-ld=*)
       fuse_ld_count=$((fuse_ld_count + 1))
@@ -45,6 +46,15 @@ if [ -z "$wild_dir" ] || [ ! -x "$wild_dir/ld" ]; then
   fi
 fi
 
+max_jobs="${FORGE_MAX_LINKER_JOBS:-8}"
+if [ -z "${MOLD_JOBS:-}" ]; then
+  cpus="$(nproc 2>/dev/null || echo 8)"
+  case "$cpus" in ''|*[!0-9]*) cpus=8 ;; esac
+  if [ "$cpus" -gt "$max_jobs" ]; then cpus="$max_jobs"; fi
+  MOLD_JOBS="$cpus"
+  export MOLD_JOBS
+fi
+
 # Prefer wild on dynamic x86_64-linux-gnu when no caller-selected linker conflicts.
 if [ "$use_wild" -eq 1 ] && [ -n "$wild_dir" ] && [ "${CC_FAST_LINKER_DISABLE_WILD:-0}" != "1" ]; then
   if [ "$fuse_ld_count" -eq 0 ] || { [ "$saw_rust_gcc_ld" -eq 1 ] && [ "$fuse_ld_count" -eq 1 ] && [ "$last_fuse_ld" = "-fuse-ld=lld" ]; }; then
@@ -59,17 +69,8 @@ if [ "$use_wild" -eq 1 ] && [ -n "$wild_dir" ] && [ "${CC_FAST_LINKER_DISABLE_WI
         *) set -- "$@" "$arg" ;;
       esac
     done
-    exec "$cc_bin" "-B$wild_dir" "$@"
+    exec "$cc_bin" "-B$wild_dir" "$@" "-Wl,--thread-count=$MOLD_JOBS"
   fi
-fi
-
-max_jobs="${FORGE_MAX_LINKER_JOBS:-8}"
-if [ -z "${MOLD_JOBS:-}" ]; then
-  cpus="$(nproc 2>/dev/null || echo 8)"
-  case "$cpus" in ''|*[!0-9]*) cpus=8 ;; esac
-  if [ "$cpus" -gt "$max_jobs" ]; then cpus="$max_jobs"; fi
-  MOLD_JOBS="$cpus"
-  export MOLD_JOBS
 fi
 
 if [ "${FORGE_DISABLE_MOLD:-0}" != "1" ] && command -v mold >/dev/null 2>&1; then

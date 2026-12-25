@@ -39,6 +39,11 @@ runs:
         GITHUB_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
+        if [ "${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER:-/usr/local/bin/cc-fast-linker}" != /usr/local/bin/cc-fast-linker ]; then
+          echo "Keeping caller-selected linker"
+          echo "wild=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
         dir="$RUNNER_TEMP/pinned-tools/wild-$ARCHIVE_SHA256"
         wild_ld="$RUNNER_TEMP/fast-linker/wild-ld"
         mkdir -p "$dir" "$wild_ld"
@@ -72,6 +77,7 @@ runs:
         fi
 
         if [ "$wild_active" = true ]; then
+          "$dir/wild" --version
           ln -sf "$dir/wild" "$wild_ld/ld"
           echo "CC_FAST_LINKER_WILD_DIR=$wild_ld" >> "$GITHUB_ENV"
         fi
@@ -79,7 +85,7 @@ runs:
         # Reuse the exact canonical linker path used by rust-ci.yml / rust-check.yml:
         # sccache hashes `-C linker=<path>` into Rust cache keys, so a divergent
         # wrapper path drops Rust hit rate from ~99-100% to 0%!
-        if [ -x /usr/local/bin/cc-fast-linker ]; then
+        if [ -x /usr/local/bin/cc-fast-linker ] && [ -x /usr/local/lib/wild-ld/ld ]; then
           linker_path="/usr/local/bin/cc-fast-linker"
         else
           cargo_home="${CARGO_HOME:-$RUNNER_TEMP/cargo-home}"
