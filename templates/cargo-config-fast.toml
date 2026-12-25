@@ -23,4 +23,4 @@ retry = 3
 # Keep third-party dev dependencies unoptimized for fast clean & incremental builds.
 # (Override individual hot crypto/codec crates with opt-level = 2 only after measuring.)
 [profile.dev.package."*"]
-opt-level = 0
+opt-level = 1
