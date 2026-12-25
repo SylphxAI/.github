@@ -104,11 +104,6 @@ def check_deep_verify_workflow(path: str, text: str) -> list[dict]:
         hits.append(_row(path, f"{path} must explicitly declare top-level permissions: {{contents: read}} or {{}}."))
     else:
         hits.extend(_check_perms(doc["permissions"], path, path))
-    conc = doc.get("concurrency")
-    allowed_cancel = (True, "${{ github.event_name == 'pull_request' }}")
-    if not isinstance(conc, dict) or conc.get("cancel-in-progress") not in allowed_cancel:
-        hits.append(_row(path, f"{path} must declare top-level concurrency with cancel-in-progress: true or ${{{{ github.event_name == 'pull_request' }}}}."))
-
     on_map, trig_errs = _IP._extract_triggers(doc, path)
     hits.extend(trig_errs)
     if not on_map:
@@ -116,6 +111,15 @@ def check_deep_verify_workflow(path: str, text: str) -> list[dict]:
     for ev in sorted(on_map, key=str):
         if ev not in ALLOWED_TRIGGERS:
             hits.append(_row(path, f"{path} trigger '{ev}' is forbidden in deep-verify.yml (allowed: {', '.join(sorted(ALLOWED_TRIGGERS))})."))
+
+    conc = doc.get("concurrency")
+    pr_only_cancel = "${{ github.event_name == 'pull_request' }}"
+    allowed_cancel = (pr_only_cancel,) if "push" in on_map else (True, pr_only_cancel)
+    if not isinstance(conc, dict) or conc.get("cancel-in-progress") not in allowed_cancel:
+        if "push" in on_map:
+            hits.append(_row(path, f"{path} with 'push' trigger must set concurrency.cancel-in-progress: {pr_only_cancel} (never true on trunk push)."))
+        else:
+            hits.append(_row(path, f"{path} must declare top-level concurrency with cancel-in-progress: true or {pr_only_cancel}."))
 
     raw_jobs = doc.get("jobs")
     if not isinstance(raw_jobs, dict) or not raw_jobs:
