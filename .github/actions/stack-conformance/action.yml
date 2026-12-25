@@ -97,7 +97,7 @@ runs:
             portfolio=true ;;
         esac
         delivery=""
-        if [ -n "${GH_TOKEN:-}" ]; then
+        if ! "$portfolio" && [ -n "${GH_TOKEN:-}" ]; then
           delivery="$(gh api "repos/$GITHUB_REPOSITORY/properties/values" \
             --jq '.[] | select(.property_name == "sylphx_delivery") | .value' 2>/dev/null || true)"
         fi
