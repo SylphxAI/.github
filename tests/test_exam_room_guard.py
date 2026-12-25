@@ -195,6 +195,18 @@ class WorkflowAndActionPolicyTest(unittest.TestCase):
             set(wf["jobs"].keys()),
             {"mutation-adequacy", "ephemeral-jittests", "chaos-and-cold-probe"},
         )
+        # Opt-in private Cargo support preserves contents: read for all existing callers.
+        call_cfg = wf.get("on", wf.get(True))["workflow_call"]
+        self.assertIs(call_cfg["inputs"]["use-private-cargo"]["default"], False)
+        self.assertEqual(call_cfg["inputs"]["private-cargo-repository"]["default"], "SylphxAI/cargo-index")
+        self.assertIs(call_cfg["secrets"]["PRIVATE_CARGO_TOKEN"]["required"], False)
+        for job_name, job in wf["jobs"].items():
+            names = [s.get("name", "") for s in job["steps"]]
+            self.assertIn("Require private Cargo registry token", names, job_name)
+            self.assertIn("Prime sylphx-private Cargo registry", names, job_name)
+            self.assertIn("Remove private Cargo helper checkout", names, job_name)
+            prime = next(s for s in job["steps"] if s.get("name") == "Prime sylphx-private Cargo registry")
+            self.assertEqual(prime["uses"], "./.dv-tools/.github/actions/prime-private-cargo")
         for doc_name, steps in [("action.yml", action["runs"]["steps"])] + [
             (job_name, job["steps"]) for job_name, job in wf["jobs"].items()
         ]:
