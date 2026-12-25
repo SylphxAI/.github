@@ -1,7 +1,7 @@
 """Strict positive-allowlist validator for optional class `deep_verify` (`deep-verify.yml`).
 
 Ensures caller repositories declaring `[ci] classes = ["deep_verify"]` delegate
-non-blocking deep verification strictly to `SylphxAI/.github/.github/workflows/async-deep-verify.yml@main`
+non-blocking deep verification strictly to `SylphxAI/.github/.github/workflows/async-deep-verify.yml` (`@main` or a full 40-hex commit SHA)
 (and optionally `SylphxAI/.github/.github/actions/exam-room-guard@main`) with
 read-only permissions and zero arbitrary inline shell commands.
 """
@@ -28,7 +28,13 @@ _MC = _load("ci_std_mc_for_dv", "ci_standard_money_catalogue.py")
 _row = _IP._row
 
 ASYNC_DEEP_VERIFY_USES = "SylphxAI/.github/.github/workflows/async-deep-verify.yml@main"
+ASYNC_DEEP_VERIFY_REF_RE = re.compile(
+    r"^SylphxAI/\.github/\.github/workflows/async-deep-verify\.yml@(?:main|[0-9a-f]{40})$"
+)
 EXAM_ROOM_USES = "SylphxAI/.github/.github/actions/exam-room-guard@main"
+EXAM_ROOM_REF_RE = re.compile(
+    r"^SylphxAI/\.github/\.github/actions/exam-room-guard@(?:main|[0-9a-f]{40})$"
+)
 CHECKOUT_PIN_RE = re.compile(r"^actions/checkout@[0-9a-f]{40}$")
 ALLOWED_TOP_KEYS = frozenset({"name", "on", "permissions", "concurrency", "jobs"})
 ALLOWED_TRIGGERS = frozenset({"push", "schedule", "workflow_dispatch"})
@@ -76,7 +82,7 @@ def _check_guard_job(job_id: str, job: dict, path: str) -> list[dict]:
         uses = step.get("uses")
         if not isinstance(uses, str):
             hits.append(_row(path, f"Job '{job_id}' step #{idx} must use a pinned actions/checkout or {EXAM_ROOM_USES}."))
-        elif uses == EXAM_ROOM_USES:
+        elif EXAM_ROOM_REF_RE.fullmatch(uses):
             saw_guard = True
         elif CHECKOUT_PIN_RE.fullmatch(uses):
             with_map = step.get("with")
@@ -137,8 +143,8 @@ def check_deep_verify_workflow(path: str, text: str) -> list[dict]:
                 hits.extend(_check_perms(job["permissions"], f"Job '{job_id}'", path))
             if "secrets" in job:
                 hits.extend(_check_call_secrets(job["secrets"], str(job_id), path))
-            if job.get("uses") != ASYNC_DEEP_VERIFY_USES:
-                hits.append(_row(path, f"Job '{job_id}' must delegate strictly to {ASYNC_DEEP_VERIFY_USES}, got {job.get('uses')!r}."))
+            if not isinstance(job.get("uses"), str) or not ASYNC_DEEP_VERIFY_REF_RE.fullmatch(job["uses"]):
+                hits.append(_row(path, f"Job '{job_id}' must delegate strictly to {ASYNC_DEEP_VERIFY_USES} (or a full 40-hex commit SHA), got {job.get('uses')!r}."))
             else:
                 saw_async = True
         else:
