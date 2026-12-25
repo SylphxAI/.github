@@ -36,9 +36,16 @@ A repository whose gate has bespoke jobs (device lanes, release builds,
 generated code) keeps its own jobs and uses the same cache directly: the
 `rust-sccache` step with `key-prefix: rustc`, after the toolchain and before
 the first cargo command, on every Rust job, with a `push: branches: [main]`
-run of those jobs. Add `permissions: id-token: write` (with `contents: read`)
-to each job that uses the action, or to the workflow. If the job has no OIDC
-identity, it compiles without a cache.
+run of those jobs. Add
+[`rust-fast-linker`](../.github/actions/rust-fast-linker/action.yml) alongside
+it to wire the SHA-256-verified `wild -> mold -> ld.lld -> cc` wrapper
+(`CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER`, keeping `RUSTFLAGS` clean so
+`sccache` `.rlib` keys stay warm; static `x86_64-unknown-linux-musl` bypasses
+`wild`). Copy [`templates/cargo-config-fast.toml`](../templates/cargo-config-fast.toml)
+into `.cargo/config.toml` for sparse index, CLI git fetch, and
+`[profile.dev.package."*"] opt-level = 0`. Add `permissions: id-token: write`
+(with `contents: read`) to each job that uses `rust-sccache`, or to the
+workflow. If the job has no OIDC identity, it compiles without a cache.
 
 ## Free hosted runners for public repositories
 

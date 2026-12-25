@@ -1,0 +1,90 @@
+name: rust-fast-linker
+description: >
+  Install SHA-256-verified wild-linker 0.11.0 (Linux x86_64) and configure the
+  shared cc-fast-linker wrapper (wild -> mold -> ld.lld -> cc) via
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER without modifying global
+  RUSTFLAGS, so fleet sccache .rlib keys stay 100% warm. Static musl links
+  bypass wild automatically (wild 0.11.0 crashes on static musl). Fails open
+  to mold -> ld.lld -> cc if the release download is unavailable.
+
+outputs:
+  linker:
+    description: Selected linker wrapper path exported for x86_64-unknown-linux-gnu.
+    value: ${{ steps.setup.outputs.linker }}
+  wild:
+    description: Whether wild-linker is active ('true' or 'false').
+    value: ${{ steps.setup.outputs.wild }}
+
+runs:
+  using: composite
+  steps:
+    - name: Restore wild-linker release archive
+      id: restore-wild
+      if: runner.os == 'Linux' && runner.arch == 'X64'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/pinned-tools/wild-71abbcb7264a31571f3eeb1b7342b0dd6e0ddbcaf280bcfe7e427c0a2bead79f
+        key: pinned-release-wild-linux-x64-71abbcb7264a31571f3eeb1b7342b0dd6e0ddbcaf280bcfe7e427c0a2bead79f
+
+    - name: Configure cc-fast-linker (wild -> mold -> ld.lld -> cc)
+      id: setup
+      if: runner.os == 'Linux' && runner.arch == 'X64'
+      shell: bash
+      env:
+        VERSION: 0.11.0
+        ASSET_ID: "671220273"
+        ARCHIVE_SHA256: 71abbcb7264a31571f3eeb1b7342b0dd6e0ddbcaf280bcfe7e427c0a2bead79f
+        BINARY_SHA256: 1f24956f3ee750d6ac4ab28cf8d273ddff54c9de53aba5f9820adaa894489f28
+        EXPECTED_VERSION: "Wild 0.11.0 non-git-build (compatible with GNU linkers)"
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        dir="$RUNNER_TEMP/pinned-tools/wild-$ARCHIVE_SHA256"
+        wild_ld="$RUNNER_TEMP/fast-linker/wild-ld"
+        wrapper_dir="$RUNNER_TEMP/fast-linker/bin"
+        mkdir -p "$dir" "$wild_ld" "$wrapper_dir"
+        archive_name="wild-linker-$VERSION-x86_64-unknown-linux-musl"
+        wild_active=false
+
+        if python3 "$GITHUB_ACTION_PATH/../_shared/verified_binary.py" \
+          --candidate /usr/local/bin/wild --destination "$dir/wild" \
+          --sha256 "$BINARY_SHA256" --version "$EXPECTED_VERSION" --version-arg=--version; then
+          wild_active=true
+        else
+          if [ ! -f "$dir/wild.tgz" ]; then
+            if python3 "$GITHUB_ACTION_PATH/../_shared/release_download.py" \
+              --repository wild-linker/wild --tag "$VERSION" --filename "$archive_name.tar.gz" \
+              --asset-id "$ASSET_ID" --sha256 "$ARCHIVE_SHA256" --destination "$dir/wild.tgz.part"; then
+              echo "$ARCHIVE_SHA256  $dir/wild.tgz.part" | sha256sum -c --quiet
+              mv "$dir/wild.tgz.part" "$dir/wild.tgz"
+              echo "downloaded=true" >> "$GITHUB_OUTPUT"
+            else
+              rm -f "$dir/wild.tgz.part"
+              echo "::warning::wild-linker $VERSION download unavailable; falling back to mold/lld/cc"
+            fi
+          fi
+          if [ -f "$dir/wild.tgz" ]; then
+            echo "$ARCHIVE_SHA256  $dir/wild.tgz" | sha256sum -c --quiet
+            tar -xzf "$dir/wild.tgz" -C "$dir" --strip-components=1 "$archive_name/wild"
+            echo "$BINARY_SHA256  $dir/wild" | sha256sum -c --quiet
+            chmod 0755 "$dir/wild"
+            wild_active=true
+          fi
+        fi
+
+        if [ "$wild_active" = true ]; then
+          ln -sf "$dir/wild" "$wild_ld/ld"
+          echo "CC_FAST_LINKER_WILD_DIR=$wild_ld" >> "$GITHUB_ENV"
+        fi
+
+        install -m 0755 "$GITHUB_ACTION_PATH/../rust-ci/cc-fast-linker.sh" "$wrapper_dir/cc-fast-linker"
+        echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=$wrapper_dir/cc-fast-linker" >> "$GITHUB_ENV"
+        echo "linker=$wrapper_dir/cc-fast-linker" >> "$GITHUB_OUTPUT"
+        echo "wild=$wild_active" >> "$GITHUB_OUTPUT"
+
+    - name: Save wild-linker release archive
+      if: runner.os == 'Linux' && runner.arch == 'X64' && steps.setup.outputs.downloaded == 'true' && steps.restore-wild.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/pinned-tools/wild-71abbcb7264a31571f3eeb1b7342b0dd6e0ddbcaf280bcfe7e427c0a2bead79f
+        key: pinned-release-wild-linux-x64-71abbcb7264a31571f3eeb1b7342b0dd6e0ddbcaf280bcfe7e427c0a2bead79f

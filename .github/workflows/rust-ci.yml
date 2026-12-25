@@ -371,20 +371,36 @@ jobs:
             rustup component add clippy rustfmt
           fi
           echo "CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse" >> "$GITHUB_ENV"
-          # Wire sylphx-forge fast linker (mold -> lld -> cc, bounded MOLD_JOBS) without
+          # Wire fast linker (wild -> mold -> lld -> cc, bounded MOLD_JOBS) without
           # touching global RUSTFLAGS so fleet sccache .rlib keys stay 100% warm.
+          # Static musl bypasses wild (wild 0.11.0 crashes on static musl).
           if [ -z "${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER:-}" ]; then
             if [ -x /usr/local/bin/cc-fast-linker ]; then
               echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/local/bin/cc-fast-linker" >> "$GITHUB_ENV"
-            elif command -v mold >/dev/null 2>&1 || command -v ld.lld >/dev/null 2>&1; then
+            elif [ -x /usr/local/lib/wild-ld/ld ] || command -v mold >/dev/null 2>&1 || command -v ld.lld >/dev/null 2>&1; then
               cat > "$CARGO_HOME/bin/cc-fast-linker" <<'LINKER'
           #!/bin/sh
           set -eu
           cc_bin="${CC_FAST_LINKER_CC:-gcc}"; command -v "$cc_bin" >/dev/null 2>&1 || cc_bin="cc"
-          saw=0; cnt=0; last=""
+          use_wild=1; saw=0; cnt=0; last=""
           for a in "$@"; do
-            case "$a" in -B*/gcc-ld) saw=1 ;; -fuse-ld=*) cnt=$((cnt+1)); last="$a" ;; esac
+            case "$a" in
+              -B*/gcc-ld) saw=1 ;;
+              -fuse-ld=*) cnt=$((cnt+1)); last="$a" ;;
+              -static|-static-pie|-r|-Wl,-r|-T|-Wl,-T*|--target=*musl*) use_wild=0 ;;
+            esac
           done
+          case "$cc_bin" in *musl*) use_wild=0 ;; esac
+          if [ "$use_wild" -eq 1 ] && [ -x /usr/local/lib/wild-ld/ld ] && [ "${CC_FAST_LINKER_DISABLE_WILD:-0}" != "1" ]; then
+            if [ "$cnt" -eq 0 ] || { [ "$saw" -eq 1 ] && [ "$cnt" -eq 1 ] && [ "$last" = "-fuse-ld=lld" ]; }; then
+              argc=$#; i=0
+              while [ "$i" -lt "$argc" ]; do
+                a="$1"; shift; i=$((i+1))
+                case "$a" in -B*/gcc-ld|-fuse-ld=lld) continue ;; *) set -- "$@" "$a" ;; esac
+              done
+              exec "$cc_bin" -B/usr/local/lib/wild-ld "$@"
+            fi
+          fi
           if [ -z "${MOLD_JOBS:-}" ]; then
             c="$(nproc 2>/dev/null || echo 8)"; case "$c" in ""|*[!0-9]*) c=8 ;; esac
             [ "$c" -gt 8 ] && c=8; MOLD_JOBS="$c"; export MOLD_JOBS
