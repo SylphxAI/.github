@@ -29,6 +29,13 @@ rule. Invalid or empty `rules` values fail closed. For an offline scoped check:
 WORKFLOW_LINT_RULES=artifact-retention python3 path/to/workflow-lint/contract.py
 ```
 
+For SylphxAI, Cubeage, EpiowAI and OzyrixLtd, full lint also publishes the
+[nine skill triggers](../../../docs/standards/agent-native-standards.md)
+from the action's own registry in the job summary. Even in report-only mode,
+tracked `JiTTests/` scratch directories fail the 90/10 test-lifetime check.
+Use an untracked scratch directory for spec-derived catching tests. Delivered
+customer repositories remain exempt. No consumer policy file is needed.
+
 With full lint selected, the contract scans `.github/workflows/*.yml` and `*.yaml` in the checkout:
 
 - Workflow and job concurrency groups (including shorthand) must not use

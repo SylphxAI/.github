@@ -489,6 +489,7 @@
     "semantic": {
       "builder_ne_judge": true,
       "zero_context_frontier_llm_red_team": true,
+      "scope": "high_blast_radius_and_hard_to_reverse",
       "draft_until_pass": true,
       "why": "Deterministic scripts cannot detect hollow mocks, circular Lean proofs (e.g., Theorem 3D caught on anyagents#1825), or business-logic flaws."
     },

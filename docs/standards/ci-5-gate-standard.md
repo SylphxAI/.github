@@ -19,7 +19,7 @@ A static script cannot tell whether a test asserts meaningful behavior or whethe
    - Physical runtime latency and lock budgets (`no_heavy_cpu_in_open_pg_write_tx`, `no_multi_table_access_exclusive_lock`).
 2. **Plane 2 — Semantic Enforcement (`Builder != Judge`, Zero-Context Frontier LLM Red-Team Gate)**
    - Static scripts **cannot** detect hollow mocks, circular proofs, or business-logic flaws. (For example, Lean 4 compiled 29 theorems with `0 sorry` on `SylphxAI/anyagents#1825`, while an independent zero-context blind red-team review caught circular Theorem 3D.)
-   - PRs remain **`--draft`** until an independent zero-context adversarial LLM Red-Team review (`Builder != Judge`) returns **`PASS`**. Semantic review is recorded separately from mechanical `ci-ok`; a green script never substitutes for semantic soundness.
+   - For high-blast-radius **and** hard-to-reverse changes only, PRs remain **`--draft`** until an independent zero-context adversarial LLM Red-Team review (`Builder != Judge`) returns **`PASS`**. Semantic review is recorded separately from mechanical `ci-ok`; a green script never substitutes for semantic soundness.
 3. **Plane 3 — Post-Deploy Physical Truth**
    - Real built-artifact black-box E2E followed by a post-deploy **1-SQL Live Production Invariant Probe** (`violating_rows == 0`).
 
@@ -109,6 +109,7 @@ unsafe-code bans, file-size and strict metamorphic checks intact wherever requir
 ## Single Required Gate, Speed Budgets & Runner Routing
 
 - **Single required status check**: top-level `ci-ok` (`if: always()`, `needs: [gates]` in caller `ci.yml` via `SylphxAI/.github/.github/actions/ci-ok@main`), while `standard-ci.yml` publishes inner `gates-ok` over all 5 gate jobs. This guarantees branch rulesets and `tree-verified-check` always observe exact check name `ci-ok` (never nested `ci / ci-ok`).
+- **[Two-Speed CI](agent-native-standards.md#reusable-workflow-enforcement)**: `<3m` deterministic build-once CAS merge path; deep chaos, fuzz, mutation and shadow sweeps run asynchronously. Preserve all required checks.
 - **End-to-end speed budgets**: `<=8m` p95 on PRs (`480s`), `<=10m` p95 on Merge Queue (`600s`).
 - **Affected-only diffs**: `ci-range` scopes heavy lanes to changed packages/crates only.
 - **Runner routing**:

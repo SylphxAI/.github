@@ -8,8 +8,9 @@ name: Standard 5-Gate CI
 # `ci-ok` verdict job (`if: always()`, `needs: [gates]`) so branch rulesets
 # and tree-verified-check always observe check name `ci-ok` (never `gates / ci-ok`).
 #
-# Plane 1 (mechanical, zero-LLM) runs here. Plane 2 (semantic zero-context LLM
-# red-team review, Builder != Judge) keeps PRs `--draft` until PASS. Plane 3
+# Agent routing and Two-Speed CI: docs/standards/agent-native-standards.md
+# Plane 1 (mechanical, zero-LLM) runs here. Plane 2 (Builder != Judge)
+# keeps only high-impact, hard-to-reverse PRs draft until PASS. Plane 3
 # runs post-deploy 1-SQL live invariant probes (`violating_rows == 0`).
 
 on:

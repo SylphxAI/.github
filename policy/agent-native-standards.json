@@ -7,10 +7,22 @@
     "docs/build-once-ci-policy.md",
     "docs/live-surface-oracle.md"
   ],
+  "doctrine": "DOC-4394 (2026-12-25)",
+  "skill_source": "SylphxAI/taskflow:taskflow/skills_bundle.json",
+  "organizations": [
+    "SylphxAI",
+    "Cubeage",
+    "EpiowAI",
+    "OzyrixLtd"
+  ],
   "skills": [
     {
+      "id": "agent-native-workflow",
+      "trigger": "At task intake and before each handoff, execution, proof and independent verification."
+    },
+    {
       "id": "agent-native-velocity",
-      "trigger": "Before planning, decomposing, optimizing, migrating, designing, or executing multi-part or time-sensitive work.",
+      "trigger": "Before planning, decomposing, optimizing, migrating, designing or executing multi-part or time-sensitive work.",
       "companion_skills": [
         "frontier-transcendence",
         "first-principles-architecture",
@@ -28,8 +40,24 @@
       "trigger": "Before red-team audits, benchmark scorecard publication, CI or gate design, or post-incident rule evolution."
     },
     {
+      "id": "first-principles-architecture",
+      "trigger": "Before architectural rulings, ADR reviews or system audits."
+    },
+    {
       "id": "frontier-transcendence",
-      "trigger": "Before designing or building any new project, product, website, major feature, workflow, language, or core engine."
+      "trigger": "Before designing or building projects, products, UX, AI workflows, languages, engines, pricing or growth loops."
+    },
+    {
+      "id": "day-1-concept",
+      "trigger": "When repeated structural patches, dual tracks or glue accumulate."
+    },
+    {
+      "id": "blind-review",
+      "trigger": "Before landing high-blast-radius AND hard-to-reverse changes."
+    },
+    {
+      "id": "mental-models",
+      "trigger": "Before high-leverage trade-offs, pushback, rule design or accepting a forced choice."
     }
   ],
   "velocity_laws": [
@@ -90,6 +118,7 @@
       }
     ],
     "two_speed_ci": {
+      "fast_merge_path_operator": "<",
       "fast_merge_path_budget_minutes": 3,
       "fast_merge_path_properties": [
         "deterministic_mechanical_gates",
@@ -104,7 +133,8 @@
         "differential_and_metamorphic_fuzzing",
         "ephemeral_jittests_and_mutation_sweeps",
         "shadow_traffic_and_cold_browser_probes"
-      ]
+      ],
+      "on_async_failure": "minimal_seeded_reproducer_to_fix_task"
     },
     "exam_room_rules": [
       "decoupled_oracle_creation",
