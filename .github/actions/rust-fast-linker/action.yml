@@ -41,8 +41,7 @@ runs:
         set -euo pipefail
         dir="$RUNNER_TEMP/pinned-tools/wild-$ARCHIVE_SHA256"
         wild_ld="$RUNNER_TEMP/fast-linker/wild-ld"
-        wrapper_dir="$RUNNER_TEMP/fast-linker/bin"
-        mkdir -p "$dir" "$wild_ld" "$wrapper_dir"
+        mkdir -p "$dir" "$wild_ld"
         archive_name="wild-linker-$VERSION-x86_64-unknown-linux-musl"
         wild_active=false
 
@@ -77,9 +76,19 @@ runs:
           echo "CC_FAST_LINKER_WILD_DIR=$wild_ld" >> "$GITHUB_ENV"
         fi
 
-        install -m 0755 "$GITHUB_ACTION_PATH/../rust-ci/cc-fast-linker.sh" "$wrapper_dir/cc-fast-linker"
-        echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=$wrapper_dir/cc-fast-linker" >> "$GITHUB_ENV"
-        echo "linker=$wrapper_dir/cc-fast-linker" >> "$GITHUB_OUTPUT"
+        # Reuse the exact canonical linker path used by rust-ci.yml / rust-check.yml:
+        # sccache hashes `-C linker=<path>` into Rust cache keys, so a divergent
+        # wrapper path drops Rust hit rate from ~99-100% to 0%!
+        if [ -x /usr/local/bin/cc-fast-linker ]; then
+          linker_path="/usr/local/bin/cc-fast-linker"
+        else
+          cargo_home="${CARGO_HOME:-$RUNNER_TEMP/cargo-home}"
+          mkdir -p "$cargo_home/bin"
+          install -m 0755 "$GITHUB_ACTION_PATH/../rust-ci/cc-fast-linker.sh" "$cargo_home/bin/cc-fast-linker"
+          linker_path="$cargo_home/bin/cc-fast-linker"
+        fi
+        echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=$linker_path" >> "$GITHUB_ENV"
+        echo "linker=$linker_path" >> "$GITHUB_OUTPUT"
         echo "wild=$wild_active" >> "$GITHUB_OUTPUT"
 
     - name: Save wild-linker release archive

@@ -39,8 +39,10 @@ the first cargo command, on every Rust job, with a `push: branches: [main]`
 run of those jobs. Add
 [`rust-fast-linker`](../.github/actions/rust-fast-linker/action.yml) alongside
 it to wire the SHA-256-verified `wild -> mold -> ld.lld -> cc` wrapper
-(`CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER`, keeping `RUSTFLAGS` clean so
-`sccache` `.rlib` keys stay warm; static `x86_64-unknown-linux-musl` bypasses
+(`CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER`, keeping `RUSTFLAGS` clean and
+reusing `/usr/local/bin/cc-fast-linker` or `$CARGO_HOME/bin/cc-fast-linker` so
+`sccache` `.rlib` keys stay warm — changing `-C linker=<path>` drops Rust hit
+rate from `99-100%` to `0%`; static `x86_64-unknown-linux-musl` bypasses
 `wild`). Copy [`templates/cargo-config-fast.toml`](../templates/cargo-config-fast.toml)
 into `.cargo/config.toml` for sparse index, CLI git fetch, and
 `[profile.dev.package."*"] opt-level = 0`. Add `permissions: id-token: write`

@@ -150,7 +150,9 @@ class ActionAndTemplateTest(unittest.TestCase):
         self.assertRegex(setup["env"]["BINARY_SHA256"], r"^[0-9a-f]{64}$")
         self.assertRegex(setup["env"]["ASSET_ID"], r"^[0-9]+$")
         self.assertNotIn("RUSTFLAGS", setup["run"])
+        self.assertIn("/usr/local/bin/cc-fast-linker", setup["run"])
         self.assertIn("cc-fast-linker.sh", setup["run"])
+        self.assertNotIn("fast-linker/bin", setup["run"])
 
     def test_cargo_config_template_valid_and_safe(self) -> None:
         raw = TEMPLATE.read_text()

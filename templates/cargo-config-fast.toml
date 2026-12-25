@@ -4,8 +4,10 @@
 # Rules:
 # - Do NOT put `-fuse-ld=...` in global `rustflags`: linker flags belong in
 #   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER so fleet sccache .rlib keys stay 100% warm.
-# - Keep the linker wrapper path constant (e.g., `/usr/local/bin/cc-fast-linker`); changing
-#   the path invalidates Cargo's entire target/ dependency fingerprint.
+# - Keep the linker wrapper path identical across all runners and workflows
+#   (e.g., `/usr/local/bin/cc-fast-linker`). Cargo invalidates target/ and sccache
+#   hashes `-C linker=<path>` into every Rust key: a divergent path drops Rust
+#   sccache hit rate from ~99-100% to 0%!
 # - In GitHub Actions, run `SylphxAI/.github/.github/actions/rust-fast-linker@main` plus
 #   `SylphxAI/.github/.github/actions/rust-sccache@main` (with `id-token: write`).
 # - Do NOT point `x86_64-unknown-linux-musl` at wild 0.11.0 (crashes on static musl).
