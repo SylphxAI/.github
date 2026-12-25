@@ -20,29 +20,39 @@ JOBS = ('stack', 'tests', 'ci-range-consumer', 'project-control')
 # Keep native consumers with their setup. Spread the longest modules and
 # start them early; hints affect scheduling only, never discovery/selection.
 EARLY = {
-    'test_staged_retirement': 'stack',
+    'test_stack_conformance': 'stack',
+    'test_stack_conformance_action': 'project-control',
+    'test_run_store_retention': 'tests',
+    'test_tenant_reads': 'tests',
+    'test_reusable_runner_spend': 'project-control',
     'test_ci_range_reuse': 'ci-range-consumer',
-    'test_project_portability_gate': 'ci-range-consumer',
     'test_rust_sccache_backend': 'ci-range-consumer',
     'test_run_store_capacity': 'project-control',
     'test_web_smoke': 'project-control',
     'test_git_relay': 'stack',
     'test_red_main_window': 'stack',
-    'test_secret_scan': 'tests',
+    'test_secret_scan': 'ci-range-consumer',
     'test_red_main_unavailable': 'project-control',
     'test_architecture_conformance': 'ci-range-consumer',
     'test_platform_ratchets': 'project-control',
-    'test_rule_adoption': 'project-control',
     'test_release_download': 'tests',
     'test_ci_test_runners': 'tests',
     'test_layer_repin': 'tests',
-    'test_keel_repin': 'tests',
+    'test_keel_repin': 'ci-range-consumer',
     'test_publish_npm_cwd': 'tests',
 }
-INDEPENDENT = {'test_run_store', 'test_red_main_broker', 'test_ci_range'}
+INDEPENDENT = {
+    'test_run_store', 'test_red_main_broker', 'test_ci_range',
+    'test_staged_retirement', 'test_project_portability_gate', 'test_rule_adoption',
+    'test_rust_portability_adoption', 'test_released_checker_adoption',
+}
 # Long network deadline fixtures first. No stored results or timings.
 LONG = (
     'test_manifest_commit_failure_is_never_success',
+    'test_anchor_deletion_keeps_binding_and_visible_finding_until_all_inputs_are_gone',
+    'test_published_model_checkers_allow_only_new_cache_rule_adoption',
+    'test_raw_byte_and_c_token_envelopes_migrate_exact_old_quoted_body',
+    'test_anchor_deletion_with_change_or_addition_cannot_be_adopted_or_manually_unbound',
     'test_manifest_race_requires_the_existing_graph_to_be_readable',
     'test_unavailable_part_is_not_missing',
     'test_retained_retry_and_root_race_keep_original_bytes_and_deadline',
@@ -157,8 +167,11 @@ def run(index):
     return result.started, result.finished, ok, skips, log.getvalue()
 
 
-def execute(job):
-    discovery = unittest.defaultTestLoader.discover('tests')
+def collect():
+    loader = unittest.TestLoader()
+    discovery = loader.discover('tests')
+    if loader.errors:
+        raise RuntimeError('\n'.join(loader.errors))
     plan = partition(discovery)
     manifest = {name: [[t.id() for t in cases(s)] for s in suites]
                 for name, suites in plan.items()}
@@ -167,10 +180,15 @@ def execute(job):
             case for groups in manifest.values() for group in groups for case in group):
         raise RuntimeError('incomplete partition')
     digest = hashlib.sha256(json.dumps(manifest).encode()).hexdigest()
+    return plan, digest, len(all_ids)
+
+
+def execute(job):
+    plan, digest, total = collect()
     work[:] = sorted(plan[job], key=priority)
     failed = False
     count = 0
-    with ProcessPoolExecutor(max_workers=6, mp_context=multiprocessing.get_context('fork')) as pool:
+    with ProcessPoolExecutor(max_workers=8, mp_context=multiprocessing.get_context('fork')) as pool:
         for suite, (started, finished, ok, skips, log) in zip(work, pool.map(run, range(len(work))), strict=True):
             expected = [t.id() for t in cases(suite)]
             for case, reason in skips:
@@ -179,7 +197,7 @@ def execute(job):
                 print(f'Failed or incomplete: {expected}\n{log}', file=sys.stderr)
                 failed = True
             count += len(finished)
-    print(f'{job}: {count} of {len(all_ids)} tests; plan {digest}')
+    print(f'{job}: {count} of {total} tests; plan {digest}')
     if failed:
         raise SystemExit(1)
     return digest
@@ -191,18 +209,12 @@ def prefix(job):
 
 
 def verify(needs):
-    digests = set()
+    # Consensus alone does not bind four matching receipts to the actual suite.
+    _, expected, _ = collect()
     for job in JOBS:
         entry = needs.get(job, {})
-        receipt = entry.get('outputs', {}).get('unit', '')
-        identity = prefix(job)
-        digest = receipt.removeprefix(identity)
-        if (entry.get('result') != 'success' or not receipt.startswith(identity)
-                or len(digest) != 64 or any(c not in '0123456789abcdef' for c in digest)):
+        if entry.get('result') != 'success' or entry.get('outputs', {}).get('unit') != prefix(job) + expected:
             raise SystemExit(f'Invalid unit receipt for {job}')
-        digests.add(digest)
-    if len(digests) != 1:
-        raise SystemExit('Unit test discoveries disagree')
 
 
 if __name__ == '__main__':
