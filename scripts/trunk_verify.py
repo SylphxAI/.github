@@ -11,7 +11,7 @@ CUMULATIVE_VERIFY_DIGESTS = frozenset({
     # Current main (5a03ef2affcfc44ce217386f0511354ebb4e3c49) until cutover.
     '8b75865a729ebfb444146d0af62a018add0c9fa2e8db218d767da69370c1e1a2',
     # Only the verdict action changes to ci-ok (ab825aeb7b60b529b674ad4320c0fa07f8804ea7).
-    '71c696a4f520f9128efa15706e9d970d633cde05288598cafb2a3824b5e79fde',
+    '71c696a4f520f9138efa15706e9d970d633cde05288598cafb2a3824b5e79fde',
 })
 
 
