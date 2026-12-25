@@ -14,7 +14,7 @@ jobs:
   ci-ok:
     needs: [build, tests]
     if: ${{ always() }}
-    runs-on: sylphx-linux-control
+    runs-on: ${{ github.event_name == 'merge_group' && github.event.repository.visibility != 'public' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}
     timeout-minutes: 5
     permissions:
       contents: read

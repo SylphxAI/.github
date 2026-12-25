@@ -17,44 +17,7 @@ _spec.loader.exec_module(CS)
 sys.path.insert(0, str(ROOT / ".github/actions/workflow-lint"))
 import contract as wf_contract  # noqa: E402
 
-VALID_CI = """\
-name: CI
-on: [pull_request, merge_group, push]
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-jobs:
-  static-and-policy:
-    runs-on: sylphx-linux-control
-    timeout-minutes: 5
-    steps: [{run: "echo ok"}]
-  formal-proofs:
-    needs: [static-and-policy]
-    runs-on: sylphx-linux-standard
-    timeout-minutes: 5
-    steps: [{run: "echo ok"}]
-  real-contracts:
-    needs: [static-and-policy]
-    runs-on: sylphx-linux-large
-    timeout-minutes: 8
-    steps: [{run: "echo ok"}]
-  scale-and-chaos:
-    needs: [static-and-policy]
-    runs-on: sylphx-linux-large
-    timeout-minutes: 6
-    steps: [{run: "echo ok"}]
-  e2e-and-live-truth:
-    needs: [static-and-policy, real-contracts]
-    runs-on: sylphx-linux-standard
-    timeout-minutes: 8
-    steps: [{run: "echo ok"}]
-  ci-ok:
-    if: always()
-    needs: [static-and-policy, formal-proofs, real-contracts, scale-and-chaos, e2e-and-live-truth]
-    runs-on: sylphx-linux-control
-    timeout-minutes: 5
-    steps: [{run: "echo ok"}]
-"""
+from test_ci_standard import VALID_CI  # noqa: E402
 
 TEMPLATE_PATH = ROOT / "workflow-templates/deep-verify.yml"
 TEMPLATE_TEXT = TEMPLATE_PATH.read_text(encoding="utf-8")

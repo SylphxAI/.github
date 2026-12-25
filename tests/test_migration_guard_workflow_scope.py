@@ -18,17 +18,17 @@ on:
 permissions: {}
 jobs:
   plan:
-    runs-on: sylphx-linux-control
+    runs-on: sylphx-linux-small
     steps:
       - run: echo plan
   prep:
     needs: plan
-    runs-on: sylphx-linux-control
+    runs-on: sylphx-linux-small
     steps:
       - run: echo prep
   static-and-policy:
     needs: [prep]
-    runs-on: sylphx-linux-control
+    runs-on: sylphx-linux-small
     steps:
       - uses: actions/checkout@abc
       - if: github.event_name == 'pull_request'

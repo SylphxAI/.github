@@ -1,9 +1,10 @@
 """Required CI refuses hosted reusable routes without affirmative visibility."""
 import itertools
-import json
 from pathlib import Path
 import sys
 import unittest
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
@@ -33,34 +34,27 @@ jobs:
 
 
 class ReusableRunnerSpend(unittest.TestCase):
-    def test_standard_ci_merge_routing_preserves_size_visibility_and_main(self):
-        import yaml
+    def test_standard_ci_merge_routing_preserves_ordinary_sizes(self):
         jobs = yaml.load(WORKFLOWS['standard-ci.yml'], Loader=yaml.BaseLoader)['jobs']
-        orgs = json.loads((ROOT / 'policy/merge-runner-labels.json').read_text())['orgs']
-        pools = json.loads((ROOT / 'policy/ci-5-gate-standard.json').read_text())['runner_routing']
-        cases = itertools.product((*orgs, 'unknown'), ('private', 'internal', 'public', None),
-                                  (*EVENTS, 'push-topic'), ('', *pools['allowed_heavy_pools']),
-                                  pools['allowed_e2e_pools'])
-        for owner, visibility, event, heavy, e2e in cases:
+        cases = itertools.product(('private', 'internal', 'public', None), EVENTS,
+                                  ('', 'sylphx-linux-standard', 'sylphx-linux-large',
+                                   'sylphx-linux-large-main', 'sylphx-linux-merge'),
+                                  ('sylphx-linux-standard', 'sylphx-linux-large', 'sylphx-linux-merge'))
+        for visibility, event, heavy, e2e in cases:
             context = {
-                'github.repository_owner': {owner}, 'github.event.repository.visibility': {visibility},
-                'github.event_name': {'push' if event == 'push-topic' else event},
-                'github.ref': {'refs/heads/topic' if event == 'push-topic' else 'refs/heads/main'},
+                'github.event.repository.visibility': {visibility}, 'github.event_name': {event},
                 'inputs.heavy-pool': {heavy}, 'inputs.e2e-pool': {e2e},
             }
-            heavy_label = ('sylphx-linux-standard' if heavy == 'sylphx-linux-standard' else
-                           'sylphx-linux-large-main' if event == 'push' else 'sylphx-linux-large')
-            labels = {'static-and-policy': pools['control'], 'gates-ok': pools['control'],
-                      'formal-proofs': 'sylphx-linux-standard', 'e2e-and-live-truth': e2e,
+            heavy_label = heavy if heavy == 'sylphx-linux-standard' else 'sylphx-linux-large'
+            e2e_label = e2e if e2e == 'sylphx-linux-large' else 'sylphx-linux-standard'
+            labels = {'static-and-policy': 'sylphx-linux-small', 'gates-ok': 'sylphx-linux-small',
+                      'formal-proofs': 'sylphx-linux-standard', 'e2e-and-live-truth': e2e_label,
                       'real-contracts': heavy_label, 'scale-and-chaos': heavy_label}
             for name, label in labels.items():
                 if visibility == 'public':
                     label = 'ubuntu-latest'
-                elif event == 'merge_group' and (
-                    label + '-merge' in orgs.get(owner, [])
-                    or (label == 'sylphx-linux-control' and owner in ('SylphxAI', 'EpiowAI', 'OzyrixLtd', 'Cubeage'))
-                ):
-                    label += '-merge'
+                elif event == 'merge_group':
+                    label = 'sylphx-linux-merge'
                 self.assertEqual(expression(jobs[name]['runs-on'], context), {label}, (name, context))
 
     def test_entire_reusable_library_and_all_actions_match_spend_contract(self):
@@ -71,8 +65,9 @@ class ReusableRunnerSpend(unittest.TestCase):
         for event in EVENTS:
             for present in (False, True):
                 with self.subTest(event=event, repository_present=present):
+                    expected = 'sylphx-linux-merge' if event == 'merge_group' else 'sylphx-linux-standard'
                     self.assertEqual(rust_routes(event, private=True, override='ubuntu-latest',
-                                                 repository_present=present), {'sylphx-linux-standard'})
+                                                 repository_present=present), {expected})
 
     def test_public_caller_with_hosted_override_gets_ubuntu_latest(self):
         for event in EVENTS:
@@ -83,7 +78,7 @@ class ReusableRunnerSpend(unittest.TestCase):
         for event in EVENTS:
             with self.subTest(event=event):
                 result = rust_routes(event, private=False, override='ubuntu-latest', repository_present=False)
-                self.assertTrue(all(label.startswith('sylphx-linux-') for label in result))
+                self.assertEqual(result, {'sylphx-linux-merge' if event == 'merge_group' else 'sylphx-linux-standard'})
 
     def test_no_input_preserves_canonical_size_labels(self):
         for private in (True, False):
@@ -91,11 +86,13 @@ class ReusableRunnerSpend(unittest.TestCase):
                 for size in ('small', 'standard', 'large', 'large-main', 'xlarge', '2xlarge'):
                     for present in (True, False):
                         with self.subTest(private=private, event=event, size=size, present=present):
+                            expected = {'large-main': 'large', '2xlarge': 'xlarge'}.get(size, size)
+                            if event == 'merge_group' and (private or not present):
+                                expected = 'merge'
                             self.assertEqual(rust_routes(event, private=private, size=size,
-                                                         repository_present=present), {f'sylphx-linux-{size}'})
+                                                         repository_present=present), {f'sylphx-linux-{expected}'})
 
     def test_unknown_visibility_and_inputs_cannot_declare_public(self):
-        import yaml
         selector = yaml.load(WORKFLOWS['rust-ci.yml'], Loader=yaml.BaseLoader)['jobs']['rust']['runs-on']
         for visibility in (None, '', 'private', 'internal', 'unknown'):
             for override in ('ubuntu-latest', 'public', 'macos-latest', 'windows-latest', ''):
@@ -103,44 +100,37 @@ class ReusableRunnerSpend(unittest.TestCase):
                     result = expression(selector, {'github.event.repository.visibility': {visibility},
                                         'inputs.runs-on': {override}, 'inputs.runner-class': {'standard'},
                                         'github.event_name': {event}})
-                    self.assertTrue(all(label.startswith('sylphx-linux-') for label in result))
+                    self.assertEqual(result, {'sylphx-linux-merge' if event == 'merge_group' else 'sylphx-linux-standard'})
 
-    def test_existing_self_hosted_input_families_are_preserved_and_hosted_is_ignored(self):
-        import yaml
-        for name, key, fallback in (('image-lane.yml', 'runner-class', 'sylphx-linux-standard'),
-                                    ('changes.yml', 'runner', 'sylphx-linux-control')):
+    def test_inputs_choose_ordinary_size_but_never_visibility_or_merge_lane(self):
+        for name, key, fallback in (('image-lane.yml', 'runner-class', 'standard'),
+                                    ('image-attest-lane.yml', 'runner-class', 'standard'),
+                                    ('app-fast-ci.yml', 'runner', 'small'),
+                                    ('changes.yml', 'runner', 'small')):
             document = yaml.load(WORKFLOWS[name], Loader=yaml.BaseLoader)
+            choices = {'sylphx-linux-' + size: size for size in ('small', 'standard', 'large', 'xlarge')}
+            choices.update({'sylphx-linux-control': 'small', 'sylphx-linux-2xlarge': 'xlarge',
+                            'sylphx-linux-large-main': 'large'})
+            invalid = ('sylphx-linux-merge', 'sylphx-linux-large-merge', 'sylphx-linux-unknown',
+                       'sylphx-linux-xlarge-extra', 'ubuntu-latest', 'macos-latest', 'ubuntu-24.04-16core', '')
             for job_id, job in document['jobs'].items():
                 if 'runs-on' not in job:
                     continue
-                for value in ('sylphx-linux-standard', 'sylphx-linux-standard-merge',
-                              'sylphx-linux-large-merge', 'sylphx-linux-xlarge',
-                              'ubuntu-latest', 'macos-latest', 'ubuntu-24.04-16core', ''):
-                    result = expression(job['runs-on'], {
-                        'inputs.' + key: {value}, 'github.event.repository.visibility': {None},
-                    })
-                    expected = value if value.startswith('sylphx-linux-') else fallback
-                    if name == 'image-lane.yml' and job_id == 'preflight':
-                        expected = 'sylphx-linux-control'
-                    self.assertEqual(result, {expected})
+                for event, visibility, value in itertools.product(
+                        EVENTS, ('private', 'public', 'internal', 'unknown', None), (*choices, *invalid)):
+                    context = {'inputs.' + key: {value}, 'github.event.repository.visibility': {visibility},
+                               'github.event_name': {event}}
+                    size = choices.get(value, fallback)
+                    if job_id == 'preflight' or name == 'app-fast-ci.yml':
+                        size = 'small'
+                    expected = 'sylphx-linux-' + size
+                    if event == 'merge_group' and visibility != 'public':
+                        expected = 'sylphx-linux-merge'
+                    if key == 'runner' and visibility == 'public' and value == 'ubuntu-latest':
+                        expected = 'ubuntu-latest'
+                    self.assertEqual(expression(job['runs-on'], context), {expected}, (name, job_id, context))
 
-    def test_changes_hosted_opt_in_requires_affirmatively_public_caller(self):
-        import yaml
-        selector = yaml.load(WORKFLOWS['changes.yml'], Loader=yaml.BaseLoader)['jobs']['changes']['runs-on']
-        for visibility in ('public', 'private', 'internal', 'unknown', None):
-            for label in ('ubuntu-latest', 'ubuntu-24.04-16core', 'macos-latest', 'sylphx-linux-standard', ''):
-                with self.subTest(visibility=visibility, label=label):
-                    expected = 'sylphx-linux-control'
-                    if label == 'ubuntu-latest' and visibility == 'public':
-                        expected = label
-                    elif label == 'sylphx-linux-standard':
-                        expected = label
-                    self.assertEqual(expression(selector, {
-                        'github.event.repository.visibility': {visibility},
-                        'inputs.runner': {label},
-                    }), {expected})
-
-    def test_changes_default_uses_control_on_every_caller_event(self):
+    def test_changes_default_uses_small_except_on_private_merge(self):
         caller = f"""on: [{', '.join(EVENTS)}]
 jobs:
   router:
@@ -152,7 +142,8 @@ jobs:
             self.assertEqual({route.event for route in routes}, set(EVENTS))
             for route in routes:
                 self.assertEqual(route.errors, ())
-                self.assertEqual(route.values, {'sylphx-linux-control'})
+                expected = 'merge' if private and route.event == 'merge_group' else 'small'
+                self.assertEqual(route.values, {'sylphx-linux-' + expected})
 
     def test_shared_baseline_routes_each_caller_event_by_repository_visibility(self):
         caller = f"""on: [{', '.join(EVENTS)}]
@@ -163,18 +154,20 @@ jobs:
         workflows = {'caller.yml': caller, 'shared-baseline-check.yml': WORKFLOWS['shared-baseline-check.yml']}
         for private, repository_present, label in (
             (False, True, 'ubuntu-latest'),
-            (True, True, 'sylphx-linux-control'),
-            (False, False, 'sylphx-linux-control'),
+            (True, True, 'sylphx-linux-small'),
+            (False, False, 'sylphx-linux-small'),
         ):
             with self.subTest(private=private, repository_present=repository_present):
                 routes = runner_evaluations(workflows, private=private, repository_present=repository_present)
                 self.assertEqual({route.event for route in routes}, set(EVENTS))
                 for route in routes:
                     self.assertEqual(route.errors, ())
-                    self.assertEqual(route.values, {label})
+                    expected = label
+                    if route.event == 'merge_group' and (private or not repository_present):
+                        expected = 'sylphx-linux-merge'
+                    self.assertEqual(route.values, {expected})
 
     def test_all_reusable_visibility_routes_fail_closed_when_payload_is_absent(self):
-        import yaml
         for name in ('rust-ci.yml', 'publish-npm.yml'):
             document = yaml.load(WORKFLOWS[name], Loader=yaml.BaseLoader)
             for job in document['jobs'].values():
@@ -187,6 +180,9 @@ jobs:
 
     def test_guard_rejects_hosted_unknown_and_null_truthiness_selectors(self):
         bad = [
+            OLD_RUST, 'sylphx-linux-merge', 'sylphx-linux-standard', 'sylphx-linux-unknown',
+            ['self-hosted', 'sylphx-linux-merge'],
+            "${{ startsWith(inputs.runner, 'sylphx-linux-') && inputs.runner || 'sylphx-linux-standard' }}",
             'ubuntu-latest', 'windows-latest', 'macos-latest', 'ubuntu-24.04-16core',
             "${{ inputs.runner }}", "${{ matrix.runner }}", "${{ fromJSON(inputs.runner) }}",
             "${{ !github.event.repository.private && 'ubuntu-latest' || 'sylphx-linux-standard' }}",
@@ -207,16 +203,22 @@ jobs:
             with self.subTest(selector=selector):
                 self.assertFalse(safe_selector(selector))
 
-    def test_guard_accepts_only_constructively_safe_selector_forms(self):
-        good = [
-            'sylphx-linux-standard', ['self-hosted', 'macos', 'sylphx', 'standard'], OLD_RUST,
-            "${{ startsWith(inputs.runner, 'sylphx-linux-') && inputs.runner || 'sylphx-linux-standard' }}",
-            "${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-standard' }}",
-            "${{ github.event.repository.visibility == 'public' && inputs.runs-on == 'ubuntu-latest' && 'ubuntu-latest' || 'sylphx-linux-standard' }}",
-        ]
-        for selector in good:
-            with self.subTest(selector=selector):
-                self.assertTrue(safe_selector(selector))
+    def test_guard_requires_event_before_size_and_literal_outputs(self):
+        selector = yaml.load(WORKFLOWS['changes.yml'], Loader=yaml.BaseLoader)['jobs']['changes']['runs-on']
+        self.assertTrue(safe_selector(selector))
+        self.assertTrue(safe_selector(['self-hosted', 'macos', 'sylphx', 'standard']))
+        for original, injected in (
+                ('github.event_name', 'inputs.event'), ('github.event.repository.visibility', 'inputs.visibility'),
+                ("github.event.repository.visibility != 'public' && ", ""),
+                ("== 'merge_group'", "!= 'merge_group'"), ("'sylphx-linux-merge'", "'sylphx-linux-small'"),
+                ("&& 'sylphx-linux-large'", "&& 'sylphx-linux-merge'"),
+                ("&& 'sylphx-linux-large'", "&& inputs.runner"),
+                ("'sylphx-linux-small'", "format('sylphx-linux-{0}', inputs.runner)"),
+                ("'sylphx-linux-small'", "'sylphx-linux-unknown'"),
+                ("'sylphx-linux-small'", "'sylphx-linux-merge'")):
+            with self.subTest(original=original, injected=injected):
+                self.assertIn(original, selector)
+                self.assertFalse(safe_selector(selector.replace(original, injected)))
 
     def test_guard_covers_mapping_list_and_scalar_workflow_call_triggers(self):
         for trigger in ('\n  workflow_call:', '[workflow_call]', 'workflow_call'):
@@ -228,7 +230,8 @@ jobs:
         caller = 'on: workflow_call\njobs:\n  nested:\n    uses: other/repo/.github/workflows/ci.yml@main\n'
         self.assertEqual(len(findings({'caller.yml': caller}, {})), 1)
         local = caller.replace('other/repo/.github/workflows/ci.yml@main', './.github/workflows/ci.yml')
-        callee = 'on: workflow_call\njobs:\n  job:\n    runs-on: sylphx-linux-standard\n'
+        callee = ("on: workflow_call\njobs:\n  job:\n    runs-on: ${{ github.event_name == 'merge_group' && "
+                  "github.event.repository.visibility != 'public' && 'sylphx-linux-merge' || 'sylphx-linux-standard' }}\n")
         self.assertEqual(findings({'caller.yml': local, 'ci.yml': callee}, {}), [])
         self.assertEqual(len(findings({'caller.yml': local, 'ci.yml': callee.replace('sylphx-linux-standard', 'ubuntu-latest')}, {})), 1)
 

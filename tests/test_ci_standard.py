@@ -42,33 +42,33 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   static-and-policy:
-    runs-on: sylphx-linux-control
+    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}
     timeout-minutes: 5
     steps: [{run: "echo ok"}]
   formal-proofs:
     needs: [static-and-policy]
-    runs-on: sylphx-linux-standard
+    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-standard' }}
     timeout-minutes: 5
     steps: [{run: "echo ok"}]
   real-contracts:
     needs: [static-and-policy]
-    runs-on: sylphx-linux-large
+    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-large' }}
     timeout-minutes: 8
     steps: [{run: "echo ok"}]
   scale-and-chaos:
     needs: [static-and-policy]
-    runs-on: sylphx-linux-large
+    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-large' }}
     timeout-minutes: 6
     steps: [{run: "echo ok"}]
   e2e-and-live-truth:
     needs: [static-and-policy, real-contracts]
-    runs-on: sylphx-linux-standard
+    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-standard' }}
     timeout-minutes: 8
     steps: [{run: "echo ok"}]
   ci-ok:
     if: always()
     needs: [static-and-policy, formal-proofs, real-contracts, scale-and-chaos, e2e-and-live-truth]
-    runs-on: sylphx-linux-control
+    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}
     timeout-minutes: 5
     steps: [{run: "echo ok"}]
 """
@@ -125,8 +125,8 @@ class CiStandardPolicyTests(unittest.TestCase):
 
         bad_ci = (
             VALID_CI.replace("on: [pull_request, merge_group, push]", "on: [pull_request]")
-            .replace("runs-on: sylphx-linux-large", "runs-on: sylphx-linux-large-merge", 1)
-            .replace("needs: [static-and-policy]\n    runs-on: sylphx-linux-standard", "continue-on-error: ${{ true }}\n    runs-on: sylphx-linux-standard", 1)
+            .replace("sylphx-linux-merge", "sylphx-linux-large-merge", 1)
+            .replace("needs: [static-and-policy]", "continue-on-error: ${{ true }}", 1)
         )
         bad = {
             ".github/workflows/ci.yml": bad_ci,
@@ -155,29 +155,20 @@ class CiStandardPolicyTests(unittest.TestCase):
         lake_tc = dict(multi, **{"formal/.lake/lean-toolchain": "leanprover/lean4:v4.14.0\n"})
         self.assertEqual(CS.full_tree_findings(_MemTree(lake_tc), set(lake_tc), repository="SylphxAI/sylphx"), [])
 
-        # Event-gated sylphx-linux-control-merge (#806) is allowed; hardcoded or size '-merge' is rejected.
-        gated_ci = VALID_CI.replace(
-            "runs-on: sylphx-linux-control",
-            "runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-control-merge' || 'sylphx-linux-control' }}",
-        )
-        gated = {".github/workflows/ci.yml": gated_ci, "sylphx.toml": '[ci]\nstandard = "5-gate"\nformal = "none"\nformal_reason = "infra manifests only"\n'}
-        self.assertEqual(CS.full_tree_findings(_MemTree(gated), set(gated), repository="SylphxAI/infra"), [])
-        fmt_ci = VALID_CI.replace(
-            "runs-on: sylphx-linux-control",
-            "runs-on: ${{ format('sylphx-linux-control{0}', github.event_name == 'merge_group' && '-merge' || '') }}",
-        )
-        fmt_ok = {".github/workflows/ci.yml": fmt_ci, "sylphx.toml": '[ci]\nstandard = "5-gate"\nformal = "none"\nformal_reason = "infra manifests only"\n'}
-        self.assertEqual(CS.full_tree_findings(_MemTree(fmt_ok), set(fmt_ok), repository="SylphxAI/infra"), [])
-        hc_ci = VALID_CI.replace("runs-on: sylphx-linux-control", "runs-on: sylphx-linux-control-merge", 1)
-        hc_bad = {".github/workflows/ci.yml": hc_ci, "sylphx.toml": '[ci]\nstandard = "5-gate"\nformal = "none"\nformal_reason = "infra manifests only"\n'}
-        self.assertTrue(any("retired '-merge'" in r["reason"] for r in CS.full_tree_findings(_MemTree(hc_bad), set(hc_bad), repository="SylphxAI/infra")))
-        sz_ci = VALID_CI.replace(
-            "runs-on: sylphx-linux-large",
-            "runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-large-merge' || 'sylphx-linux-large' }}",
-            1,
-        )
-        sz_bad = {".github/workflows/ci.yml": sz_ci, "sylphx.toml": '[ci]\nstandard = "5-gate"\nformal = "none"\nformal_reason = "infra manifests only"\n'}
-        self.assertTrue(any("retired '-merge'" in r["reason"] for r in CS.full_tree_findings(_MemTree(sz_bad), set(sz_bad), repository="SylphxAI/infra")))
+    def test_only_dedicated_event_gated_merge_label_is_allowed(self) -> None:
+        route = "${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}"
+        files = {".github/workflows/ci.yml": VALID_CI, "sylphx.toml": '[ci]\nstandard = "5-gate"\nformal = "none"\nformal_reason = "infra manifests only"\n'}
+        self.assertEqual(CS.full_tree_findings(_MemTree(files), set(files), repository="SylphxAI/infra"), [])
+        for bad in (
+            "sylphx-linux-merge", "sylphx-linux-control-merge",
+            route.replace("linux-merge", "linux-control-merge"),
+            route.replace("linux-merge", "linux-large-merge"),
+            "${{ format('sylphx-linux-control{0}', github.event_name == 'merge_group' && '-merge' || '') }}",
+        ):
+            with self.subTest(selector=bad):
+                files[".github/workflows/ci.yml"] = VALID_CI.replace(route, bad, 1)
+                rows = CS.full_tree_findings(_MemTree(files), set(files), repository="SylphxAI/infra")
+                self.assertTrue(any("retired '-merge'" in r["reason"] for r in rows))
 
     def test_combined_rls_role_grant_graph_and_superuser_urls(self) -> None:
         bad_sh = (
@@ -402,7 +393,7 @@ class CiStandardPolicyTests(unittest.TestCase):
             "permissions: {}\n"
             "jobs:\n"
             "  source:\n"
-            "    runs-on: sylphx-linux-control\n"
+            "    runs-on: sylphx-linux-small\n"
             "    permissions:\n      contents: read\n      actions: read\n"
             "    steps:\n      - run: echo check\n"
             "  cargo:\n"

@@ -104,7 +104,7 @@ class IndexNowWorkflowTests(unittest.TestCase):
             ("bad_cr_types", GOOD_IX.replace("types: [completed]", "types: [created]"), "types: [completed]"),
             ("optional_sha", GOOD_IX.replace("required: true", "required: false"), "required string input 'sha'"),
             ("yaml11_required", GOOD_IX.replace("required: true", "required: yes"), "required string input 'sha'"),
-            ("extra_job", GOOD_IX + "  unit:\n    runs-on: sylphx-linux-control\n    steps:\n      - run: echo x\n", "strictly one job named 'submit'"),
+            ("extra_job", GOOD_IX + "  unit:\n    runs-on: sylphx-linux-small\n    steps:\n      - run: echo x\n", "strictly one job named 'submit'"),
             ("job_steps", GOOD_IX + "    steps:\n      - run: echo evil\n", "disallowed key(s): steps"),
             ("job_name_expr", GOOD_IX.replace("Submit production sitemap", "x ${{ toJSON(github) }}"), "Job 'submit' name must be a static literal"),
             ("job_perms_oidc", GOOD_IX.replace("      checks: read", "      checks: read\n      id-token: write"), "permissions must be strictly"),

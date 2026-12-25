@@ -40,7 +40,7 @@ on:
         type: string
         default: "./manifest.json"
       runner-class:
-        description: "Self-hosted sylphx-linux-* class (control, standard, or large)."
+        description: "Self-hosted sylphx-linux-* class (small, standard, large or xlarge)."
         required: false
         type: string
         default: "sylphx-linux-standard"
@@ -53,7 +53,15 @@ permissions: {}
 
 jobs:
   attest:
-    runs-on: ${{ (inputs.runner-class == 'sylphx-linux-control') && 'sylphx-linux-control' || ((inputs.runner-class == 'sylphx-linux-large') && 'sylphx-linux-large' || ('sylphx-linux-standard')) }}
+    runs-on: >-
+      ${{ github.event_name == 'merge_group' && github.event.repository.visibility != 'public' && 'sylphx-linux-merge' ||
+          inputs.runner-class == 'sylphx-linux-small' && 'sylphx-linux-small' ||
+          inputs.runner-class == 'sylphx-linux-control' && 'sylphx-linux-small' ||
+          inputs.runner-class == 'sylphx-linux-large' && 'sylphx-linux-large' ||
+          inputs.runner-class == 'sylphx-linux-large-main' && 'sylphx-linux-large' ||
+          inputs.runner-class == 'sylphx-linux-xlarge' && 'sylphx-linux-xlarge' ||
+          inputs.runner-class == 'sylphx-linux-2xlarge' && 'sylphx-linux-xlarge' ||
+          'sylphx-linux-standard' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -82,7 +90,7 @@ jobs:
             exit 1
           }
           case "$RUNNER_CLASS" in
-            sylphx-linux-control|sylphx-linux-standard|sylphx-linux-large) ;;
+            sylphx-linux-small|sylphx-linux-standard|sylphx-linux-large|sylphx-linux-xlarge|sylphx-linux-control|sylphx-linux-large-main|sylphx-linux-2xlarge) ;;
             *)
               echo "::error::Invalid runner-class input"
               exit 1

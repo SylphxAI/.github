@@ -58,6 +58,10 @@ def findings(catalogue=CATALOGUE, refusal=REFUSAL, config=CONFIG):
 
 
 class MoneyAccessTests(unittest.TestCase):
+    def test_private_refusal_uses_small_not_retired_control(self):
+        self.assertEqual(findings(refusal=REFUSAL.replace("ubuntu-latest", "sylphx-linux-small")), [])
+        self.assertTrue(findings(refusal=REFUSAL.replace("ubuntu-latest", "sylphx-linux-control")))
+
     def test_paired_and_independent_opt_in(self):
         self.assertEqual(findings(), [])
         catalogue_only = CONFIG.split("money_access_refusal")[0]

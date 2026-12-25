@@ -55,6 +55,13 @@ class Fleet(unittest.TestCase):
         self.assertEqual('unsafe', drift['source_guard'])
         self.assertEqual('drift', self.scan({'ci.yml': TEMPLATE}, 'invalid')['status'])
 
+    def test_source_guard_distinguishes_queue_from_retired_or_ordinary_labels(self):
+        for label in ('sylphx-linux-standard', 'sylphx-linux-small-merge', 'sylphx-linux-control'):
+            with self.subTest(label=label):
+                result = self.scan({'ci.yml': TEMPLATE.replace('sylphx-linux-merge', label)})
+                self.assertEqual('unsafe', result['source_guard'])
+                self.assertEqual('drift', result['status'])
+
     def test_no_text_matches(self):
         text = f'on: push\njobs:\n  build:\n    runs-on: self-hosted\n    steps:\n      - run: echo {audit.BASE}actions/run-store@main'
         self.assertEqual([], self.scan({'ci.yml': text})['adoption'])

@@ -519,7 +519,7 @@ class PlatformGitTest(unittest.TestCase):
             "README.md": "# Craton\nPrivate closed-source Layer-0 foundation owned by Sylphx Limited (`SylphxAI/craton`).\n",
             "docs/architecture.md": "Internal Sylphx Limited proprietary algorithm library.\n",
             ".github/workflows/ci.yml": (
-                "name: Verify\njobs:\n  ci:\n    runs-on: sylphx-linux-control\n    steps:\n"
+                "name: Verify\njobs:\n  ci:\n    runs-on: sylphx-linux-small\n    steps:\n"
                 "      - uses: SylphxAI/.github/.github/actions/stack-conformance@main\n"
                 "      # DM #20: never run cargo publish or touch crates.io\n"
                 "      - run: cargo test --locked --workspace\n"

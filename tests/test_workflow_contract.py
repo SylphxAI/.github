@@ -120,31 +120,6 @@ class ContractTest(unittest.TestCase):
     def scan(self, text):
         return contract.scan_workflow("ci.yml", text)
 
-    def test_canonical_sizes_pass_and_retired_aliases_warn_in_report_only_and_block_in_enforce(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            folder = root / '.github/workflows'
-            folder.mkdir(parents=True)
-            path = folder / 'ci.yml'
-            fixture = ('# optimistic-merge: advisory — Runner-policy fixture.\n'
-                       'on: {event}\njobs:\n  build:\n    timeout-minutes: 5\n'
-                       '    runs-on: {label}\n')
-            with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'OzyrixLtd/website'}, clear=True):
-                for event in ('merge_group', 'push', 'release', 'workflow_dispatch', 'pull_request'):
-                    for size in ('small', 'standard', 'large', 'xlarge', '2xlarge'):
-                        with self.subTest(event=event, size=size):
-                            label = f'sylphx-linux-{size}'
-                            path.write_text(fixture.format(event=event, label=label))
-                            self.assertEqual(contract.scan_dir(root), [])
-                            path.write_text(fixture.format(event=event, label=label + '-merge'))
-                            found = contract.scan_dir(root)
-                            self.assertEqual(len(found), 1)
-                            self.assertFalse(found[0].blocking)
-                            self.assertIn(f'{event} runs-on selects retired build runner aliases', found[0].problem)
-                            self.assertIn(f'{label}-merge → {label}', found[0].problem)
-                            self.assertEqual(contract.exit_code(found, 'report-only'), 0)
-                            self.assertEqual(contract.exit_code(found, 'enforce'), 1)
-
     def test_retired_alias_main_emits_warning_in_report_only_and_error_in_enforce(self):
         findings = self.scan(workflow().replace('runs-on: ubuntu-latest', 'runs-on: sylphx-linux-standard-merge', 1))
         self.assertEqual(len(findings), 1)
@@ -163,10 +138,10 @@ class ContractTest(unittest.TestCase):
         def fixture(selector):
             return f'on: merge_group\njobs:\n  build:\n    timeout-minutes: 5\n    runs-on: {selector}\n'
 
-        self.assertEqual(self.scan(fixture("${{ github.event_name == 'push' && 'sylphx-linux-large-merge' || 'sylphx-linux-large' }}")), [])
+        self.assertEqual(self.scan(fixture("${{ github.event_name == 'push' && 'sylphx-linux-large-merge' || 'sylphx-linux-merge' }}")), [])
         found = self.scan(fixture("${{ format('sylphx-linux-{0}-merge', 'large') }}"))
         self.assertTrue(any('retired build runner aliases' in item.problem for item in found))
-        for route in ('ubuntu-latest', 'sylphx-linux-control', 'sylphx-linux-poller-merge'):
+        for route in ('ubuntu-latest', 'sylphx-linux-merge'):
             with self.subTest(route=route):
                 self.assertEqual(self.scan(fixture(route)), [])
 
@@ -401,14 +376,14 @@ class AntiCiTheaterTest(unittest.TestCase):
         )
         found = self.scan(text)
         self.assertEqual(len(found), 2)
-        self.assertTrue(all("move to sylphx-linux-control" in f.problem for f in found))
+        self.assertTrue(all("move to sylphx-linux-small" in f.problem for f in found))
 
-    def test_control_job_on_control_runner_and_build_job_on_standard_pass(self):
+    def test_control_job_on_small_runner_and_build_job_on_standard_pass(self):
         text = (
             "on: pull_request\n"
             "jobs:\n"
             "  stack:\n"
-            "    runs-on: sylphx-linux-control\n"
+            "    runs-on: sylphx-linux-small\n"
             "    timeout-minutes: 5\n"
             "    steps:\n"
             "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n"
@@ -421,7 +396,7 @@ class AntiCiTheaterTest(unittest.TestCase):
             "      - run: bun test\n"
             "  ci-ok:\n"
             "    needs: [stack, unit]\n"
-            "    runs-on: sylphx-linux-control\n"
+            "    runs-on: sylphx-linux-small\n"
             "    timeout-minutes: 5\n"
             "    steps:\n"
             "      - uses: SylphxAI/.github/.github/actions/ci-ok@main\n"

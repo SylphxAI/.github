@@ -1,9 +1,10 @@
 # App Fast CI (`app-fast-ci.yml@main`)
 
 `SylphxAI/.github/.github/workflows/app-fast-ci.yml@main` collapses repeated
-application CI control-plane boilerplate into a single `sylphx-linux-control`
-job (`<15s` runner start, zero contention with `sylphx-linux-standard` build
-runners):
+application CI control-plane boilerplate into a single job. It defaults to
+`sylphx-linux-small`. Public callers can opt into `runner: ubuntu-latest`.
+On nonpublic `merge_group` events, every job, including the plan and verdict,
+runs on `sylphx-linux-merge`. The plan runs:
 
 1. `tree-verified-check@main` — short-circuits identical-tree `merge_group`
    entries without duplicating checkout or tests.
@@ -17,9 +18,9 @@ runners):
    `identifiers@main`, and `chat-senders@main` — all executed inside the same
    single checkout.
 
-Caller repositories keep full ownership of their affected build/test lanes on
+Outside that merge pool, callers normally run affected builds and tests on
 `sylphx-linux-standard` (never heavy default `large`/`xlarge` pools unless
-measured) and finish with `ci-ok@main` on `sylphx-linux-control`.
+measured) and finish with `ci-ok@main` on `sylphx-linux-small`.
 
 ## Minimal Caller Example
 
@@ -47,7 +48,7 @@ jobs:
   web:
     needs: plan
     if: needs.plan.outputs.short-circuit != 'true' && fromJSON(needs.plan.outputs.run).web
-    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}
+    runs-on: ${{ github.event_name == 'merge_group' && github.event.repository.visibility != 'public' && 'sylphx-linux-merge' || 'sylphx-linux-standard' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -56,7 +57,7 @@ jobs:
   ci-ok:
     if: always()
     needs: [plan, web]
-    runs-on: sylphx-linux-control
+    runs-on: ${{ github.event_name == 'merge_group' && github.event.repository.visibility != 'public' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}
     timeout-minutes: 5
     steps:
       - uses: SylphxAI/.github/.github/actions/ci-ok@main
@@ -78,8 +79,8 @@ jobs:
   control/policy/verdict actions (`checkout`, `tree-verified-check`, `ci-range`,
   `stack-conformance`, `workflow-lint`, `identifiers`, `chat-senders`, `ci-ok`,
   `needs-pass`, `secret-scan`, `ci-policy`, etc.) with no shell `run:` build
-  steps must run on `sylphx-linux-control` instead of `sylphx-linux-standard` /
-  `large` / `xlarge`.
+  steps use `sylphx-linux-small` rather than ordinary build pools. The
+  nonpublic merge-group override still applies.
 - **No ungated `docker build` in pre-merge workflows:** `docker build` /
   `docker buildx build` / `docker/build-push-action` in `pull_request` or
   `merge_group` workflows must be path-gated (workflow `paths:`, job `if:`, or

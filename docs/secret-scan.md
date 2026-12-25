@@ -5,7 +5,8 @@ before returning a green verdict. A repository calling both gates scans twice
 by design, without shared receipts or deduplication state. Acquisition time
 depends on the added history's object sizes and transport. Updating the existing
 action pin enables the check; callers need no new workflow step or checkout. The job needs
-`contents: read` and a self-hosted Linux runner (`sylphx-linux-control` is enough).
+`contents: read` and a self-hosted Linux runner (`sylphx-linux-small` is enough).
+On nonpublic `merge_group` events, use the [merge pool](merge-lane.md) instead.
 No license or paid service is used.
 
 The scanner fetches immutable Git objects into a temporary bare repository.

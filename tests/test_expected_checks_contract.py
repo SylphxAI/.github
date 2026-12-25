@@ -18,7 +18,7 @@ def simple(name='test', trigger='on: [pull_request, merge_group]', extra=''):
 
 
 def verifier():
-    return 'on: [pull_request, merge_group]\njobs:\n  verify:\n    name: expected-checks / verify\n    runs-on: sylphx-linux-control\n    timeout-minutes: 5\n    steps:\n      - uses: SylphxAI/.github/.github/actions/expected-checks@' + 'a' * 40 + '\n'
+    return 'on: [pull_request, merge_group]\njobs:\n  verify:\n    name: expected-checks / verify\n    runs-on: sylphx-linux-small\n    timeout-minutes: 5\n    steps:\n      - uses: SylphxAI/.github/.github/actions/expected-checks@' + 'a' * 40 + '\n'
 
 
 def aggregate():
@@ -36,12 +36,14 @@ class ExpectedChecksContractTest(unittest.TestCase):
                                       Loader=compiler.WorkflowLoader)
         selector = workflow['jobs']['verify']['runs-on']
         # Missing repository fields resolve to null in the GitHub event context.
-        for visibility in ('public', 'private', 'internal', '', None):
-            with self.subTest(visibility=visibility):
-                context = {'github.event.repository.visibility': {visibility},
-                           'github.event.repository.private': {None}}
-                self.assertEqual(compiler.expression(selector, context),
-                                 {'ubuntu-latest' if visibility == 'public' else 'sylphx-linux-control'})
+        for event, fallback in (('pull_request', 'sylphx-linux-small'), ('merge_group', 'sylphx-linux-merge')):
+            for visibility in ('public', 'private', 'internal', '', None):
+                with self.subTest(event=event, visibility=visibility):
+                    context = {'github.event_name': {event},
+                               'github.event.repository.visibility': {visibility},
+                               'github.event.repository.private': {None}}
+                    self.assertEqual(compiler.expression(selector, context),
+                                     {'ubuntu-latest' if visibility == 'public' else fallback})
 
     def test_org_source_checkout_contains_compiler_dependency_closure(self):
         workflow = compiler.yaml.load((ROOT / '.github/workflows/expected-checks.yml').read_text(),

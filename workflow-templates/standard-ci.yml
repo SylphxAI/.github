@@ -44,7 +44,7 @@ jobs:
     name: ci-ok
     if: always()
     needs: [gates]
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}
     timeout-minutes: 5
     steps:
       - uses: SylphxAI/.github/.github/actions/ci-ok@main

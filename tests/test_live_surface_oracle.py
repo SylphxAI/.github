@@ -861,7 +861,7 @@ class LiveSurfaceOracleTest(unittest.TestCase):
     def test_reusable_workflow_step_executes_cleanly_end_to_end(self):
         workflow_text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn(
-            "runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}",
+            "runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}",
             workflow_text,
         )
         self.assertIn("timeout-minutes: 5", workflow_text)

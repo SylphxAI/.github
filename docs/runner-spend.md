@@ -4,15 +4,22 @@ GitHub spend stays US$0. Standard `ubuntu-latest` is allowed only when the
 executing repository is affirmatively public. Reusable workflows execute and
 bill in their **caller's** context, not this public library's context.
 
-Use this selector for a fixed hosted job:
+For a job that uses hosted capacity for all public callers:
 
 ```yaml
-runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-standard' }}
+runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-standard' }}
 ```
 
-Rust's optional `runs-on` input adds `inputs.runs-on == 'ubuntu-latest'` after
-the visibility check. Inputs can choose an allowed label, never establish
-visibility. Missing, private, internal or unknown visibility stays self-hosted.
+For opt-in hosting (as in `rust-ci.yml`), additionally require
+`inputs.runs-on == 'ubuntu-latest'` in the public branch. If any public caller
+can stay self-hosted, guard the merge branch explicitly:
+
+```yaml
+runs-on: ${{ github.event_name == 'merge_group' && github.event.repository.visibility != 'public' && 'sylphx-linux-merge' || 'sylphx-linux-standard' }}
+```
+
+Missing, private, internal or unknown visibility stays self-hosted. Only those
+callers use the dedicated xlarge merge pool, and only on `merge_group`.
 Do not use `!repository.private` or `repository.private == false`: a missing
 property is null, and Actions' truthiness/loose equality can admit it.
 
@@ -21,27 +28,29 @@ property is null, and Actions' truthiness/loose equality can admit it.
 `tests/test_reusable_runner_spend.py` runs in the required Project control
 unit-test job. It checks **every** `workflow_call` workflow, including workflows
 with no local caller, and every action metadata file. Its scanner,
-`scripts/reusable_runner_spend.py`, accepts only these constructive proofs:
+`scripts/reusable_runner_spend.py`, requires Linux selectors in this order:
 
-- A literal `sylphx-linux-*` label, or a literal list containing `self-hosted`.
-- A `format(...)` whose first argument is a literal starting with
-  `sylphx-linux-`, before any interpolation.
-- A runner input constrained by `startsWith(input, 'sylphx-linux-')`, returning
-  that same input or a literal self-hosted fallback.
-- The affirmative visibility expression above, optionally followed by an
-  explicit `ubuntu-latest` input comparison, with a self-hosted fallback.
+1. Optional `ubuntu-latest` branch guarded by public visibility as above.
+2. The nonpublic `merge_group` branch returning `sylphx-linux-merge`.
+3. An ordinary literal `sylphx-linux-small`, `sylphx-linux-standard`,
+   `sylphx-linux-large` or `sylphx-linux-xlarge` fallback. Exact input
+   comparisons may select among those fixed sizes. Neither a prefix check
+   nor `format()` may construct a runner label.
+
+Literal capability lists containing `self-hosted` without Linux pool labels
+are also accepted for devices.
 
 Unrecognized expressions fail closed, rather than being declared safe after
 sampling a few inputs. Nested workflows must resolve to this inspected library;
 an uninspected remote workflow is refused. Actions inherit the job's runner and
-may not declare `runs-on`. No shared action was changed for this contract.
+may not declare `runs-on`.
 
 The named Rust tests cover private, public and missing-repository payloads on
 `pull_request`, `push`, `merge_group`, `workflow_dispatch` and `schedule`, with
-and without the hosted override. Omitted input preserves both existing sizes
-and their same-size merge labels.
+and without the hosted override. Omitting the override retains self-hosted
+routing, including the dedicated nonpublic merge pool.
 
-## Caller compatibility census
+## Caller compatibility census (historical)
 
 Read 2026-11-06 UTC using org-wide GitHub code search across SylphxAI and
 Cubeage, then fetching each matched default-branch workflow through the API:
@@ -52,8 +61,8 @@ Cubeage, then fetching each matched default-branch workflow through the API:
 | `changes.yml` | 7 | `sylphx-linux-standard`, `sylphx-linux-standard-merge` |
 | `rust-ci.yml` | 2 | This public repository opts into `ubuntu-latest`; the private caller omits the new input |
 
-Thus the image/changes self-hosted-family constraint preserves every observed
-caller value. No private caller in this indexed census passes Rust's hosted
+These are historical inputs, not current labels. Select ordinary sizes and
+let the workflow route merge groups. No private caller in this census used Rust's hosted
 override. Code search covers indexed default branches, not unpublished branches
 or external organizations; the fail-closed selector protects those callers too.
 
@@ -91,9 +100,10 @@ Public repos are outside the rule; the workflow also skips public events.
 
 `scripts/private_runner_spend.py ROOT` inspects every workflow including
 manual releases and local reusable workflows. Unknown selectors fail closed.
-Use a literal self-hosted label, a label array requiring `self-hosted`, the
-shared runner planner without a visibility override, or an expression whose
-possible private and missing-visibility outcomes are all self-hosted. A job
+Use the [shared planner](../.github/actions/runner-select/README.md) or an
+explicit event selector as above. Ordinary Linux labels are valid only outside
+nonpublic merge groups; a device capability list requiring `self-hosted`
+does not exempt a Linux pool label from this rule. A job
 `if` alone is not proof. For JSON runner matrices, use static include rows.
 
 Shared library calls at `@main` inherit the library checks above. Other calls

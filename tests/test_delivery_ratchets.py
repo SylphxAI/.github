@@ -44,7 +44,7 @@ class DeliveryRatchetsTest(unittest.TestCase):
             repository='Cubeage/game', visibility=visibility)}
 
     def test_private_workflow_set_includes_unchanged_reusable_and_detects_deletion(self):
-        self.write(SHARED, 'on: workflow_call\njobs:\n  test:\n    runs-on: sylphx-linux-standard\n')
+        self.write(SHARED, "on: workflow_call\njobs:\n  test:\n    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-standard' }}\n")
         self.base = self.commit()
         self.write(WORKFLOW, 'on: push\njobs:\n  test:\n    uses: ./.github/workflows/jobs.yml\n')
         self.assertEqual(self.findings(visibility='private'), set())
@@ -101,12 +101,12 @@ jobs:
 
     def test_inherited_runner_and_concurrency_untouched_or_downgraded(self):
         release_wf = '.github/workflows/release.yaml'
-        workflow = 'on: [push, pull_request]\nconcurrency: {group: trunk, cancel-in-progress: true}\njobs:\n  gate:\n    runs-on: sylphx-linux-2xlarge\n'
+        workflow = 'on: [push, pull_request]\nconcurrency: {group: trunk, cancel-in-progress: true}\njobs:\n  gate:\n    runs-on: sylphx-linux-xlarge\n'
         self.write(release_wf, workflow)
         self.base = self.commit()
         self.write(release_wf, workflow + '    steps: []\n')
         self.assertEqual(self.findings(), set())
-        self.write(release_wf, workflow.replace('2xlarge', 'large').replace('true', 'false'))
+        self.write(release_wf, workflow.replace('xlarge', 'large').replace('true', 'false'))
         self.assertEqual(self.findings(), set())
         (self.repo / release_wf).unlink()
         self.assertEqual(self.findings(), set())
@@ -235,7 +235,9 @@ jobs:
         self.base = self.commit()
         # Untouched pre-existing hardcoded -merge (without PR labels) remains forward-ratcheted
         self.write(WORKFLOW, legacy_merge_only + '    steps: []\n')
-        self.assertEqual(self.findings(), set())
+        # No new hardcoded-runner debt, but a retired alias no longer proves private spend.
+        self.assertEqual(self.findings(), {('private-runner-spend', '.github/workflows')})
+        self.assertEqual(self.findings(visibility='public'), set())
         # Rule #45 (no-pr-label-runner-routing) is zero-exemption hard-fail: even pre-existing
         # untouched PR-label routing on base fails unconditionally on any PR or trunk audit.
         legacy_pr_label = (
@@ -260,7 +262,7 @@ jobs:
             'on: [pull_request, merge_group]\n'
             'jobs:\n'
             '  plan:\n'
-            '    runs-on: sylphx-linux-control\n'
+            "    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}\n"
             '    outputs:\n'
             '      runner-standard: ${{ steps.runners.outputs.standard }}\n'
             '    steps:\n'
@@ -273,45 +275,46 @@ jobs:
             "      EMPTY_OK: ${{ contains(github.event.pull_request.labels.*.name, 'empty-ok') }}\n"
         )
         self.write(WORKFLOW, centralized)
-        self.base = self.commit()
         self.assertEqual(self.findings(), set())
+        self.base = self.commit()
         # Adding a brand-new hardcoded -merge + PR-label job trips both ratchets at 0s
         self.write(WORKFLOW, centralized + (
             '  sneaky:\n'
             "    runs-on: ${{ contains(github.event.pull_request.labels.*.name, 'priority:p0') && 'sylphx-linux-standard-merge' || 'sylphx-linux-standard' }}\n"
         ))
         self.assertEqual(self.findings(), {
+            ('private-runner-spend', '.github/workflows'),
             (R.HARDCODED_MERGE_RUNNER, WORKFLOW),
             (R.PR_LABEL_RUNNER_ROUTING, WORKFLOW),
         })
-        # Even without -merge, PR-label runner routing alone is blocked (DM #1153)
+        # Even with the correct merge lane, PR-label runner routing alone is blocked (DM #1153)
         self.write(WORKFLOW, centralized + (
             '  label_router:\n'
-            "    runs-on: ${{ contains(github.event.pull_request.labels.*.name, 'ci:priority') && 'sylphx-linux-large' || 'sylphx-linux-standard' }}\n"
+            "    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || contains(github.event.pull_request.labels.*.name, 'ci:priority') && 'sylphx-linux-large' || 'sylphx-linux-standard' }}\n"
         ))
         self.assertEqual(self.findings(), {(R.PR_LABEL_RUNNER_ROUTING, WORKFLOW)})
         # Indirect plan-job priority-label runner routing is also blocked
         self.write(WORKFLOW, centralized + (
             '  sneaky_plan:\n'
-            '    runs-on: sylphx-linux-control\n'
+            "    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}\n"
             '    steps:\n'
             "      - run: echo \"${{ contains(github.event.pull_request.labels.*.name, 'priority:p0') && 'sylphx-linux-large' || 'sylphx-linux-standard' }}\"\n"
         ))
         self.assertEqual(self.findings(), {(R.PR_LABEL_RUNNER_ROUTING, WORKFLOW)})
-        # Selecting 2xlarge via runner-select on pull_request is still caught by no-pr-xlarge-gate
+        # Selecting xlarge via runner-select on pull_request is still caught by no-pr-xlarge-gate
         self.write(WORKFLOW, (
             'on: [pull_request, merge_group]\n'
             'jobs:\n'
             '  plan:\n'
-            '    runs-on: sylphx-linux-control\n'
+            "    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}\n"
             '    outputs:\n'
-            '      runner-2xlarge: ${{ steps.runners.outputs.runner-2xlarge }}\n'
+            '      runner-xlarge: ${{ steps.runners.outputs.xlarge }}\n'
             '    steps:\n'
             '      - id: runners\n'
             '        uses: SylphxAI/.github/.github/actions/runner-select@main\n'
             '  heavy:\n'
             '    needs: plan\n'
-            '    runs-on: ${{ needs.plan.outputs.runner-2xlarge }}\n'
+            '    runs-on: ${{ needs.plan.outputs.runner-xlarge }}\n'
         ))
         self.assertEqual(self.findings(), {(R.PR_RUNNER, WORKFLOW)})
 
@@ -321,10 +324,10 @@ jobs:
             'jobs:\n'
             '  dual:\n'
             "    if: (github.event.repository.visibility == 'public' || (github.event.repository.visibility == 'private' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)))\n"
-            '    runs-on: sylphx-linux-control\n'
+            '    runs-on: sylphx-linux-small\n'
             '  priv_only:\n'
             "    if: github.event.repository.visibility == 'private'\n"
-            '    runs-on: sylphx-linux-control\n'
+            '    runs-on: sylphx-linux-small\n'
         )
         self.write(WORKFLOW, safe)
         self.assertEqual(self.findings(visibility='private'), set())
@@ -333,7 +336,7 @@ jobs:
         trapped = safe + (
             '  ios_release:\n'
             "    if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'\n"
-            '    runs-on: sylphx-linux-control\n'
+            '    runs-on: sylphx-linux-small\n'
         )
         self.write(WORKFLOW, trapped)
         self.assertEqual(self.findings(visibility='private'), {(R.PUBLIC_ONLY_JOB_GATE, WORKFLOW)})
@@ -343,7 +346,7 @@ jobs:
         negated = safe + (
             '  not_private:\n'
             "    if: ${{ github.event.repository.visibility != 'private' }}\n"
-            '    runs-on: sylphx-linux-control\n'
+            '    runs-on: sylphx-linux-small\n'
         )
         self.write(WORKFLOW, negated)
         self.assertEqual(self.findings(visibility='private'), {(R.PUBLIC_ONLY_JOB_GATE, WORKFLOW)})
@@ -360,7 +363,7 @@ jobs:
             'on: [pull_request, merge_group]\n'
             'jobs:\n'
             '  test:\n'
-            '    runs-on: sylphx-linux-control\n'
+            "    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}\n"
             '    steps:\n'
             '      - run: echo ok\n'
         )
@@ -368,7 +371,7 @@ jobs:
             'on: [pull_request, merge_group]\n'
             'jobs:\n'
             '  migrations:\n'
-            '    runs-on: sylphx-linux-control\n'
+            "    runs-on: ${{ github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}\n"
             '    steps:\n'
             '      - uses: SylphxAI/.github/.github/actions/sylphx-migrate-lint@main\n'
         )
@@ -376,7 +379,7 @@ jobs:
             'on: [pull_request]\n'
             'jobs:\n'
             '  migrations:\n'
-            '    runs-on: sylphx-linux-control\n'
+            '    runs-on: sylphx-linux-small\n'
             '    steps:\n'
             '      - run: sylphx migrate lint --dir db/sql\n'
         )
@@ -414,7 +417,7 @@ jobs:
         self.assertEqual(self.findings(), {(R.SYLPHX_MIGRATE_LINT_PARITY, 'sylphx.toml')})
 
         # Local reusable workflow called from pull_request passes cleanly
-        self.write(SHARED, 'on: workflow_call\njobs:\n  lint:\n    runs-on: sylphx-linux-control\n    steps:\n      - uses: SylphxAI/.github/.github/actions/sylphx-migrate-lint@main\n')
+        self.write(SHARED, ci_with_action.replace('[pull_request, merge_group]', 'workflow_call'))
         self.write(WORKFLOW, 'on: [pull_request]\njobs:\n  call:\n    uses: ./.github/workflows/jobs.yml\n')
         self.assertEqual(self.findings(), set())
 

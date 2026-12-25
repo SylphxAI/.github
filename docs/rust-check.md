@@ -6,8 +6,8 @@ org's own sccache, runs `cargo check --locked` for the given packages
 (optionally `--tests`), and prints cargo's output between `@@sylphx-check-begin` and
 `@@sylphx-check-end`, then `@@sylphx-check-exit=<code>`.
 
-It runs on `sylphx-linux-standard`, the class of a ready pull request; it does
-not use the merge-gate class.
+Dispatches run on `sylphx-linux-standard`. A reusable call on a nonpublic
+`merge_group` runs on `sylphx-linux-merge` instead.
 
 ## Adopt it in a repository
 

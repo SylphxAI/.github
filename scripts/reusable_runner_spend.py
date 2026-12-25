@@ -2,8 +2,8 @@
 """Fail-closed runner-selector contract for this repository's reusable library.
 
 Only a fixed ubuntu-latest branch behind an affirmative caller visibility check
-may select hosted capacity. Other selectors must prove a self-hosted label by
-construction. This intentionally accepts a small grammar, not sampled inputs.
+may select hosted capacity. The caller event alone selects the private merge
+pool. Ordinary sizes are literal outputs, never interpolated caller inputs.
 Composite actions inherit their caller's runner and cannot declare runs-on.
 """
 from pathlib import Path
@@ -12,9 +12,8 @@ import sys
 
 import yaml
 
-from merge_lane import Expression, WorkflowLoader, events
+from merge_lane import Expression, MERGE_LABEL, SIZE_LABELS, WorkflowLoader, events
 
-SELF_HOSTED = re.compile(r'sylphx-linux-[a-z0-9-]+', re.I)
 INPUT = re.compile(r'inputs\.[\w-]+')
 
 
@@ -23,74 +22,60 @@ def tokens(text):
     if not (text.startswith('${{') and text.endswith('}}')):
         return None
     try:
-        parser = Expression(text[3:-2], {})
-        parser.parse()
-        return tuple(parser.tokens) if parser.peek() is None else None
-    except (ValueError, TypeError, IndexError):
+        # Tokenize only; never execute a caller's functions or format strings.
+        return tuple(Expression(text[3:-2], {}).tokens)
+    except ValueError:
         return None
 
 
-def literal_self_hosted(value):
-    return isinstance(value, str) and bool(SELF_HOSTED.fullmatch(value))
-
-
-def self_hosted_expression(parts):
-    # A fixed prefix before every interpolation cannot produce a hosted label.
-    if (len(parts) >= 4 and parts[:2] == ('format', '(')
-            and parts[2].startswith("'sylphx-linux-") and parts[3] in (',', ')')):
-        depth = 0
-        for index, token in enumerate(parts[1:], 1):
-            depth += (token == '(') - (token == ')')
-            if depth == 0:
-                return index == len(parts) - 1
-        return False
-    if len(parts) == 1:
-        return parts[0].startswith("'") and literal_self_hosted(parts[0][1:-1])
-    # A parenthesized condition may select a literal self-hosted label;
-    # only the fallback needs independent proof. The condition cannot be
-    # the result of this expression, regardless of its truth value.
-    if parts and parts[0] == '(':
-        depth = 0
-        for index, token in enumerate(parts):
-            depth += (token == '(') - (token == ')')
-            if depth == 0:
-                tail = parts[index + 1:]
-                return (len(tail) >= 6 and tail[0] == '&&' and tail[1].startswith("'")
-                        and literal_self_hosted(tail[1][1:-1]) and tail[2:4] == ('||', '(')
-                        and tail[-1] == ')' and self_hosted_expression(tail[4:-1]))
-        return False
-    # Free-form inputs are constrained before they can become a runner label.
-    return (len(parts) == 10 and parts[:2] == ('startsWith', '(')
-            and bool(INPUT.fullmatch(parts[2]))
-            and parts[3:7] == (',', "'sylphx-linux-'", ')', '&&')
-            and parts[7] == parts[2] and parts[8] == '||'
-            and literal_self_hosted(parts[9][1:-1]) and parts[9].startswith("'"))
+PUBLIC = ('github.event.repository.visibility', '==', "'public'", '&&')
+MERGE = ('github.event_name', '==', "'merge_group'", '&&')
+NON_PUBLIC = ('github.event.repository.visibility', '!=', "'public'", '&&')
+SIZES = {f"'{label}'" for label in SIZE_LABELS}
 
 
 def safe_selector(selector):
-    if literal_self_hosted(selector):
-        return True
     if isinstance(selector, list):
-        # GitHub-hosted capacity cannot satisfy the literal self-hosted label.
-        return 'self-hosted' in selector and all(isinstance(v, str) and '${{' not in v for v in selector)
+        # Explicit self-hosted device capabilities are not Linux pool selectors.
+        return 'self-hosted' in selector and all(
+            isinstance(v, str) and '${{' not in v and not v.lower().startswith('sylphx-linux-')
+            for v in selector)
     if not isinstance(selector, str):
         return False
     parts = tokens(selector)
     if not parts:
         return False
-    if self_hosted_expression(parts):
-        return True
-    prefix = ('github.event.repository.visibility', '==', "'public'", '&&')
-    if parts[:4] != prefix:
+    all_public_hosted = False
+    if parts[:4] == PUBLIC:
+        parts = parts[4:]
+        # The optional input chooses hosted only after visibility permits it.
+        if parts and INPUT.fullmatch(parts[0]):
+            if parts[1:4] != ('==', "'ubuntu-latest'", '&&'):
+                return False
+            parts = parts[4:]
+        else:
+            all_public_hosted = True
+        if parts[:2] != ("'ubuntu-latest'", '||'):
+            return False
+        parts = parts[2:]
+    if parts[:4] != MERGE:
         return False
     parts = parts[4:]
-    # The optional input chooses a label only after visibility permits hosted.
-    if len(parts) >= 4 and INPUT.fullmatch(parts[0]):
-        if parts[1:4] != ('==', "'ubuntu-latest'", '&&'):
-            return False
+    if parts[:4] == NON_PUBLIC:
         parts = parts[4:]
-    return (parts[:2] == ("'ubuntu-latest'", '||')
-            and self_hosted_expression(parts[2:]))
+    elif not all_public_hosted:
+        return False
+    if parts[:2] != (f"'{MERGE_LABEL}'", '||'):
+        return False
+    parts = parts[2:]
+    # Only `inputs.key == 'value' && 'fixed-size' ||` arms and a fixed default.
+    # In particular neither format() nor a prefix check can prove a size.
+    while len(parts) >= 6:
+        if not (INPUT.fullmatch(parts[0]) and parts[1] == '==' and parts[2].startswith("'")
+                and parts[3] == '&&' and parts[4] in SIZES and parts[5] == '||'):
+            return False
+        parts = parts[6:]
+    return len(parts) == 1 and parts[0] in SIZES
 
 
 def findings(workflows, actions):

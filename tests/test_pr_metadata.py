@@ -87,9 +87,13 @@ class MetadataEvents(unittest.TestCase):
                 self.assertTrue(accepts(workflow, 'workflow_dispatch'))
                 self.assertEqual(set(workflow['jobs']), {'pr-metadata'})
                 job = workflow['jobs']['pr-metadata']
-                self.assertEqual(job['runs-on'],
-                                 "${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}"
-                                 if path == ROOT / '.github/workflows/pr-metadata.yml' else 'sylphx-linux-control')
+                if path == ROOT / '.github/workflows/pr-metadata.yml':
+                    selector = ("${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || "
+                                "github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}")
+                else:
+                    selector = ("${{ github.event_name == 'merge_group' && github.event.repository.visibility != 'public' "
+                                "&& 'sylphx-linux-merge' || 'sylphx-linux-small' }}")
+                self.assertEqual(job['runs-on'], selector)
                 self.assertNotIn('if', job)
                 self.assertNotIn('continue-on-error', job)
                 for step in job['steps']:

@@ -10,14 +10,13 @@ import sys
 
 import yaml
 
-from merge_lane import JSONValue, RUNNER_SELECT_OUTPUT, expression
-from reusable_runner_spend import literal_self_hosted
+from merge_lane import (DEVICE_LABELS, JSONValue, MERGE_LABEL, SIZE_LABELS, UNKNOWN, events, expression,
+                        linux_label_problem, runner_select_outputs)
 
 
 # Exact remote workflow@SHA references audited outside the shared library.
 # Publish neither private repository names nor their paths here.
 REVIEWED = set((Path(__file__).resolve().parents[1] / 'policy/runner-spend-pins.txt').read_text().split())
-PLANNER = re.compile(r'SylphxAI/\.github/\.github/actions/runner-select@(?:main|1f467d009164ee4052106ddced749c745abb24da)')
 WORKFLOW = re.compile(r'\.github/workflows/[\w.-]+\.ya?ml')
 
 
@@ -30,33 +29,40 @@ class Loader(yaml.BaseLoader):
         return result
 
 
-def context(jobs):
-    values = {'github.event.repository.visibility': {'private', None}}
-    for name, job in jobs.items():
-        planners = {step.get('id') for step in job.get('steps', [])
-                    if PLANNER.fullmatch(step.get('uses', ''))
-                    and set(step.get('with', {})) <= {'event-name'}}
-        for key, value in job.get('outputs', {}).items():
-            match = RUNNER_SELECT_OUTPUT.fullmatch(value.strip())
-            if match and match[1] in planners:
-                size = match[2].removeprefix('runner-')
-                values[f'needs.{name}.outputs.{key}'] = {f'sylphx-linux-{size}'}
+def context(jobs, event):
+    values = {'github.event.repository.visibility': {'private', 'internal', None},
+              'github.event_name': {event}}
+    values.update(runner_select_outputs(jobs, values))
     return values
 
 
-def sovereign(value):
+def sovereign(value, event):
     if isinstance(value, JSONValue):
         value = json.loads(value.source)
-    if isinstance(value, list):
-        return 'self-hosted' in value or any(literal_self_hosted(v) for v in value)
-    return literal_self_hosted(value) or value == 'sylphx-flint-private-proof'
+    labels = value if isinstance(value, list) else [value]
+    if not all(isinstance(v, str) for v in labels):
+        return False
+    if linux_label_problem(labels, event, private=True):
+        return False
+    return ('self-hosted' in labels or 'sylphx-flint-private-proof' in labels or
+            MERGE_LABEL in labels or bool((SIZE_LABELS | DEVICE_LABELS).intersection(labels)))
 
 
 def safe(selector, values, matrix=None):
+    event, = values['github.event_name']
     if isinstance(selector, dict):
         selector = selector.get('labels')
+    if isinstance(selector, list):
+        # A required device capability still proves self-hosting, but an
+        # additional, computed Linux label must not select a retired pool.
+        for item in selector:
+            if not isinstance(item, str) or re.search(r'\bformat\s*\(', item, re.I) or len(item) > 2048:
+                return False
+            if linux_label_problem(expression(item, values), event, private=True):
+                return False
+        return sovereign(selector, event)
     if not isinstance(selector, str):
-        return sovereign(selector)
+        return False
     selector = selector.strip()
     if selector == '${{ fromJSON(matrix.runner) }}':
         if not isinstance(matrix, dict) or set(matrix) != {'include'} or not matrix['include']:
@@ -67,18 +73,18 @@ def safe(selector, values, matrix=None):
             if output:
                 if output[1] not in values:
                     return False
-            elif not sovereign(json.loads(runner)):
+            elif not sovereign(json.loads(runner), event):
                 return False
         return True
     # This exact fallback can only raise a JSON parse error, never supply a runner.
     if selector == ("${{ (inputs.runs-on == '' || inputs.runs-on == 'sylphx-linux-standard') && "
                     "'sylphx-linux-standard' || fromJSON(format('unsupported runs-on {0}', inputs.runs-on)) }}"):
-        return True
+        return event != 'merge_group'
     # Do not evaluate user-controlled format strings.
     if re.search(r'\bformat\s*\(', selector, re.I) or len(selector) > 2048:
         return False
     outcomes = expression(selector, values)
-    return bool(outcomes) and all(sovereign(v) for v in outcomes)
+    return bool(outcomes) and all(sovereign(v, event) for v in outcomes)
 
 
 def trusted_call(use, files):
@@ -93,22 +99,31 @@ def trusted_call(use, files):
     return hashlib.sha256(use.encode()).hexdigest() in REVIEWED
 
 
+def safe_job(job, values, files):
+    if 'uses' not in job:
+        return safe(job.get('runs-on'), values, job.get('strategy', {}).get('matrix'))
+    use = job['uses']
+    if not trusted_call(use, files) or 'runs-on' in job:
+        return False
+    # The shared library constrains its own inputs in the caller's visibility.
+    # Other reviewed pins may forward labels unchanged.
+    return use.startswith('SylphxAI/.github/') or all(
+        safe(value, values) for key, value in job.get('with', {}).items()
+        if key.lower() in ('runner', 'runs-on', 'runner-label', 'runner_label'))
+
+
 def findings(files):
     for path, text in files.items():
-        jobs = yaml.load(text, Loader=Loader)['jobs']
-        values = context(jobs)
+        document = yaml.load(text, Loader=Loader)
+        jobs = document['jobs']
+        triggers = events(document) or {None}
+        if 'workflow_call' in triggers:
+            # A caller can supply any event. Check both lane choices and also
+            # require a spend proof with the inherited event left unconstrained.
+            triggers.update(('merge_group', UNKNOWN))
+        contexts = [context(jobs, event) for event in triggers]
         for name, job in jobs.items():
-            if 'uses' in job:
-                ok = trusted_call(job['uses'], files) and 'runs-on' not in job
-                # The shared library constrains its own inputs in the caller's
-                # visibility. Other reviewed pins may forward labels unchanged.
-                if not job['uses'].startswith('SylphxAI/.github/'):
-                    for key, value in job.get('with', {}).items():
-                        if key.lower() in ('runner', 'runs-on', 'runner-label', 'runner_label'):
-                            ok = ok and safe(value, values)
-            else:
-                ok = safe(job.get('runs-on'), values, job.get('strategy', {}).get('matrix'))
-            if not ok:
+            if not all(safe_job(job, values, files) for values in contexts):
                 yield f'{ascii(path)}: jobs.{ascii(name)}: cannot prove self-hosted runner selection'
 
 

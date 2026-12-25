@@ -33,7 +33,7 @@ permissions: {}
 
 jobs:
   poll:
-    runs-on: sylphx-linux-control
+    runs-on: sylphx-linux-small
     timeout-minutes: 10
     permissions:
       contents: read
@@ -77,7 +77,7 @@ jobs:
           ci-workflows: pr-metadata.yml ci.yml
 
   settle:
-    runs-on: sylphx-linux-control
+    runs-on: sylphx-linux-small
     timeout-minutes: 10
     permissions:
       contents: write

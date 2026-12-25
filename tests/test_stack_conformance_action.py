@@ -110,7 +110,7 @@ class StackConformanceActionTest(unittest.TestCase):
     def test_runner_spend_uses_committed_workflows_in_sparse_checkout(self):
         workflow = self.repo / ".github/workflows/ci.yml"
         workflow.parent.mkdir(parents=True)
-        workflow.write_text("on: workflow_dispatch\njobs:\n  build:\n    runs-on: sylphx-linux-control\n")
+        workflow.write_text("on: workflow_dispatch\njobs:\n  build:\n    runs-on: sylphx-linux-small\n")
         base = self.commit()
         for selector in ("ubuntu-latest", "${{ vars.RUNNER }}"):
             workflow.write_text("on: workflow_dispatch\njobs:\n  build:\n    runs-on: " + selector + "\n")
@@ -129,7 +129,7 @@ class StackConformanceActionTest(unittest.TestCase):
     def test_workflow_check_does_not_import_from_consumer(self):
         workflow = self.repo / ".github/workflows/ci.yml"
         workflow.parent.mkdir(parents=True)
-        workflow.write_text("on: push\njobs:\n  build:\n    runs-on: sylphx-linux-control\n")
+        workflow.write_text("on: push\njobs:\n  build:\n    runs-on: sylphx-linux-small\n")
         for module in ("yaml", "private_runner_spend"):
             (self.repo / f"{module}.py").write_text("from pathlib import Path\nPath('imported').touch()\n")
         self.head = self.commit()

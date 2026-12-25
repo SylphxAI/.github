@@ -24,8 +24,9 @@ jobs:
 ```
 
 Add `shared-baseline` to the existing `ci-ok` dependency list. The baseline
-uses the standard GitHub-hosted `ubuntu-latest` runner for public repositories
-and `sylphx-linux-control` otherwise. Private and internal repositories do
+uses `ubuntu-latest` for public repositories. Otherwise it uses
+`sylphx-linux-merge` on `merge_group` and `sylphx-linux-small` on other
+events. Private and internal repositories do
 not run the public-source check. If the selector proves there are no changed
 migration SQL files, the migration check does not run. In a nonpublic
 repository this skips the job before runner allocation. If you do not use the

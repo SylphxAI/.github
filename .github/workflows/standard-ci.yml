@@ -52,7 +52,7 @@ on:
         type: string
         default: ''
       heavy-pool:
-        description: Optional heavy pool allowlist override (standard, large, or large-main).
+        description: Optional heavy pool override (standard or large; legacy large-main maps to large).
         required: false
         type: string
         default: ''
@@ -82,12 +82,7 @@ jobs:
   # Gate 1: static-and-policy (<=60s target, 1 job, gates all heavy and formal builds).
   static-and-policy:
     name: static-and-policy
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' ||
-      format('sylphx-linux-control{0}',
-        github.event_name == 'merge_group' && (
-          github.repository_owner == 'SylphxAI' || github.repository_owner == 'EpiowAI' ||
-          github.repository_owner == 'OzyrixLtd' || github.repository_owner == 'Cubeage'
-        ) && '-merge' || '') }}
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}
     timeout-minutes: 5
     outputs:
       short-circuit: ${{ steps.tree.outputs.short-circuit || 'false' }}
@@ -193,15 +188,9 @@ jobs:
   formal-proofs:
     name: formal-proofs
     needs: [static-and-policy]
-    # As in rust-ci, mirror the per-size merge policy in the selector; never
-    # interpolate an unchecked caller input or job output into a runner label.
     runs-on: >-
       ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' ||
-          format('sylphx-linux-standard{0}',
-            github.event_name == 'merge_group' && (
-              github.repository_owner == 'SylphxAI' || github.repository_owner == 'EpiowAI' ||
-              github.repository_owner == 'Cubeage'
-            ) && '-merge' || '') }}
+          github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-standard' }}
     timeout-minutes: 5
     steps:
       - name: Checkout repository
@@ -318,15 +307,8 @@ jobs:
     needs: [static-and-policy]
     runs-on: &heavy-runner >-
       ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' ||
-          format('sylphx-linux-{0}{1}',
-            inputs.heavy-pool == 'sylphx-linux-standard' && 'standard' || 'large',
-            github.event_name == 'merge_group' && (
-              github.repository_owner == 'SylphxAI' || github.repository_owner == 'EpiowAI' ||
-              github.repository_owner == 'Cubeage' && inputs.heavy-pool == 'sylphx-linux-standard' ||
-              github.repository_owner == 'OzyrixLtd' && inputs.heavy-pool != 'sylphx-linux-standard'
-            ) && '-merge' ||
-            github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-            inputs.heavy-pool != 'sylphx-linux-standard' && '-main' || '') }}
+          github.event_name == 'merge_group' && 'sylphx-linux-merge' ||
+          inputs.heavy-pool == 'sylphx-linux-standard' && 'sylphx-linux-standard' || 'sylphx-linux-large' }}
     timeout-minutes: 8
     steps:
       - name: Checkout repository
@@ -391,13 +373,8 @@ jobs:
     needs: [static-and-policy, real-contracts]
     runs-on: >-
       ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' ||
-          format('sylphx-linux-{0}{1}',
-            inputs.e2e-pool == 'sylphx-linux-large' && 'large' || 'standard',
-            github.event_name == 'merge_group' && (
-              github.repository_owner == 'SylphxAI' || github.repository_owner == 'EpiowAI' ||
-              github.repository_owner == 'Cubeage' && inputs.e2e-pool != 'sylphx-linux-large' ||
-              github.repository_owner == 'OzyrixLtd' && inputs.e2e-pool == 'sylphx-linux-large'
-            ) && '-merge' || '') }}
+          github.event_name == 'merge_group' && 'sylphx-linux-merge' ||
+          inputs.e2e-pool == 'sylphx-linux-large' && 'sylphx-linux-large' || 'sylphx-linux-standard' }}
     timeout-minutes: 8
     steps:
       - name: Checkout repository
@@ -426,12 +403,7 @@ jobs:
     name: gates-ok
     if: always()
     needs: [static-and-policy, formal-proofs, real-contracts, scale-and-chaos, e2e-and-live-truth]
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' ||
-      format('sylphx-linux-control{0}',
-        github.event_name == 'merge_group' && (
-          github.repository_owner == 'SylphxAI' || github.repository_owner == 'EpiowAI' ||
-          github.repository_owner == 'OzyrixLtd' || github.repository_owner == 'Cubeage'
-        ) && '-merge' || '') }}
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || github.event_name == 'merge_group' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}
     timeout-minutes: 5
     steps:
       - uses: SylphxAI/.github/.github/actions/ci-ok@main

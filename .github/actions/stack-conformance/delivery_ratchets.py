@@ -49,7 +49,7 @@ PRIORITY_LABEL_LITERAL = re.compile(
     re.I,
 )
 RUNNER_LABEL_TOKEN = re.compile(
-    r"\bsylphx-linux-(?:small|standard|large|xlarge|2xlarge|control|review|poller|io)(?:-merge)?\b|runner-select",
+    r"\bsylphx-linux-(?:small|standard|large|xlarge|2xlarge|control|review|poller|io|merge)(?:-merge)?\b|runner-select",
     re.I,
 )
 HARD_FAIL_WORKFLOW_RULES = frozenset({PR_LABEL_RUNNER_ROUTING})
@@ -188,7 +188,7 @@ def workflow_debt(workflows, *, repository="", visibility=""):
                         path,
                         HARDCODED_MERGE_RUNNER,
                         f"Job {job_id!r} hardcodes {label!r} in runs-on (DM #712). Call "
-                        f"SylphxAI/.github/.github/actions/runner-select@main in a sylphx-linux-control "
+                        f"SylphxAI/.github/.github/actions/runner-select@main in a sylphx-linux-small "
                         f"plan job and reference ${{{{ needs.plan.outputs.runner-<size> }}}} instead.",
                         job_lines.get(path, {}).get(job_id, 1),
                     )

@@ -1,13 +1,16 @@
 # Merge-lane routing (R8)
 
-Workflow-lint accepts canonical build labels (`sylphx-linux-small`,
-`-standard`, `-large`, `-xlarge`, `-2xlarge`) regardless of trigger. It rejects
-reachable legacy build aliases with a `-merge` suffix. Keep the same size
-when migrating. Hosted, control and internal poller routes are unchanged.
+Private Linux jobs use `sylphx-linux-small`, `-standard`, `-large` or
+`-xlarge` except on `merge_group`, where all four resolve to the one
+`sylphx-linux-merge` queue lane. Replace control with small, large-main
+with large and 2xlarge with xlarge. Keep hardware requirements, including
+KVM and macOS, distinct. Do not select priority with labels or action inputs.
+Public jobs must preserve their hosted/fork policy.
 
-The fleet audit applies the same label rule to merge-group routes. Neither
-check provisions capacity, proves that a label is serving, or authorizes
-removing a runner scale set.
+Neither lint nor fleet audit proves listener readiness. Before releasing,
+require registered serving capacity, migrate all pinned and floating callers
+(including required workflow refs and removed selector outputs), and drain
+queued, running and rerunnable old revisions before removing old capacity.
 
 ## Shared evaluation
 

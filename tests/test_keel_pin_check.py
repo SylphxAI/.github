@@ -384,7 +384,7 @@ class ManifestTest(unittest.TestCase):
 
     def test_starter_has_no_hosted_runner(self):
         text = (ROOT / "workflow-templates" / "keel-pin-check.yml").read_text()
-        self.assertIn("runs-on: sylphx-linux-standard", text)
+        self.assertIn("runs-on: ${{ github.event_name == 'merge_group' && github.event.repository.visibility != 'public' && 'sylphx-linux-merge' || 'sylphx-linux-standard' }}", text)
         self.assertNotIn("ubuntu-latest", text)
 
     def test_starter_base_is_empty_on_a_manual_run_and_auto_otherwise(self):

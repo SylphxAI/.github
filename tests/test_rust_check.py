@@ -26,7 +26,9 @@ class RustCheckWorkflow(unittest.TestCase):
             self.assertNotIn("${{", block)
 
     def test_runs_on_the_ready_pr_class(self) -> None:
-        self.assertEqual(re.findall(r"^\s*runs-on: (\S+)$", self.text, re.M), ["sylphx-linux-standard"])
+        route = yaml.safe_load(self.text)["jobs"]["check"]["runs-on"]
+        self.assertEqual(route, "${{ github.event_name == 'merge_group' && github.event.repository.visibility != 'public' "
+                                "&& 'sylphx-linux-merge' || 'sylphx-linux-standard' }}")
 
     def test_emits_the_markers_the_cli_reads(self) -> None:
         for marker in ("@@sylphx-check-begin", "@@sylphx-check-end", "@@sylphx-check-exit="):

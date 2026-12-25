@@ -14,7 +14,7 @@ alone does not establish that compilation or tests ran.
 ```yaml
 jobs:
   ci-policy:
-    runs-on: sylphx-linux-control
+    runs-on: ${{ github.event_name == 'merge_group' && github.event.repository.visibility != 'public' && 'sylphx-linux-merge' || 'sylphx-linux-small' }}
     timeout-minutes: 10
     permissions:
       contents: read

@@ -1379,7 +1379,7 @@ class ActionContractTest(unittest.TestCase):
     def test_template_runs_on_our_runners_only(self):
         text = (ROOT / "workflow-templates" / "keel-repin.yml").read_text()
         labels = re.findall(r"(?m)^\s*runs-on:\s*(.+)$", text)
-        self.assertEqual(labels, ["sylphx-linux-control", "sylphx-linux-standard", "sylphx-linux-control"])
+        self.assertEqual(labels, ["sylphx-linux-small", "sylphx-linux-standard", "sylphx-linux-small"])
         self.assertNotRegex(text, r"(ubuntu|windows|macos)-(latest|slim|\d)")
 
     def test_the_only_merge_is_pinned_to_the_judged_head(self):

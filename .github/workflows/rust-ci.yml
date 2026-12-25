@@ -19,8 +19,8 @@ name: Rust CI
 # identity (`id-token: write`, granted to the job below and by the caller's
 # `rust` job in the starter); without a gateway token the job compiles cold.
 #
-# Spend: self-hosted by default. `runner-class` picks a canonical Sylphx label
-# (`small`, `standard`, `large`, `large-main`, `xlarge`, `2xlarge`). Only an
+# Spend: self-hosted by default. `runner-class` selects an ordinary size;
+# private merge groups always use the merge pool. Only an
 # explicit `runs-on: ubuntu-latest` on a public repository opts into free
 # standard hosted capacity.
 #
@@ -67,7 +67,7 @@ on:
         type: string
         default: ''
       runner-class:
-        description: small, standard, large, large-main, xlarge, or 2xlarge (default standard).
+        description: small, standard (default), large or xlarge. Legacy control, large-main and 2xlarge map to small, large and xlarge.
         required: false
         type: string
         default: standard
@@ -193,32 +193,16 @@ jobs:
     permissions: &permissions
       contents: read
       id-token: write
-    # Mirror policy/merge-runner-labels.json (merge_group) and sylphx-hands main_listener::expand
-    # + /opt/main-job-started.sh (protected push/workflow_dispatch on refs/heads/main) here because runs-on precedes steps.
     runs-on: &runner >-
       ${{ github.event.repository.visibility == 'public' && inputs.runs-on == 'ubuntu-latest' && 'ubuntu-latest' ||
-          format('sylphx-linux-{0}{1}',
-            inputs.runner-class == '2xlarge' && '2xlarge' ||
-            inputs.runner-class == 'xlarge' && 'xlarge' ||
-            inputs.runner-class == 'large-main' && 'large-main' ||
-            inputs.runner-class == 'large' && 'large' ||
-            inputs.runner-class == 'small' && 'small' || 'standard',
-            github.event.repository.visibility != 'public' && (
-              github.event_name == 'merge_group' && (
-                github.repository_owner == 'SylphxAI' && inputs.runner-class != 'large-main' ||
-                github.repository_owner == 'EpiowAI' && (inputs.runner-class == 'standard' || inputs.runner-class == 'large' || inputs.runner-class == 'xlarge') ||
-                github.repository_owner == 'OzyrixLtd' && inputs.runner-class == 'large' ||
-                github.repository_owner == 'Cubeage' && inputs.runner-class == 'standard'
-              ) && '-merge' ||
-              (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-              github.ref == 'refs/heads/main' && github.ref_protected == true &&
-              inputs.runner-class == 'large' && (
-                github.repository_owner == 'SylphxAI' ||
-                github.repository_owner == 'EpiowAI' ||
-                github.repository_owner == 'OzyrixLtd' ||
-                github.repository_owner == 'Cubeage'
-              ) && '-main'
-            ) || '') }}
+          github.event_name == 'merge_group' && github.event.repository.visibility != 'public' && 'sylphx-linux-merge' ||
+          inputs.runner-class == 'small' && 'sylphx-linux-small' ||
+          inputs.runner-class == 'control' && 'sylphx-linux-small' ||
+          inputs.runner-class == 'large' && 'sylphx-linux-large' ||
+          inputs.runner-class == 'large-main' && 'sylphx-linux-large' ||
+          inputs.runner-class == 'xlarge' && 'sylphx-linux-xlarge' ||
+          inputs.runner-class == '2xlarge' && 'sylphx-linux-xlarge' ||
+          'sylphx-linux-standard' }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
@@ -254,7 +238,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$IN_WORKSPACE" =~ ^[A-Za-z0-9_./-]{1,200}$ && "$IN_WORKSPACE" != /* && "$IN_WORKSPACE" != *..* ]] || { echo "bad workspace"; exit 2; }
-          [[ "$IN_CLASS" == small || "$IN_CLASS" == standard || "$IN_CLASS" == large || "$IN_CLASS" == large-main || "$IN_CLASS" == xlarge || "$IN_CLASS" == 2xlarge ]] || { echo "bad runner-class"; exit 2; }
+          [[ "$IN_CLASS" == control || "$IN_CLASS" == small || "$IN_CLASS" == standard || "$IN_CLASS" == large || "$IN_CLASS" == large-main || "$IN_CLASS" == xlarge || "$IN_CLASS" == 2xlarge ]] || { echo "bad runner-class"; exit 2; }
           [[ "$IN_TOOLCHAIN" =~ ^[A-Za-z0-9._-]{0,64}$ ]] || { echo "bad toolchain"; exit 2; }
           [[ "$IN_FEATURES" =~ ^[A-Za-z0-9_,/-]{0,200}$ ]] || { echo "bad features"; exit 2; }
           [[ "$IN_PREFIX" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || { echo "bad key-prefix"; exit 2; }
