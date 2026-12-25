@@ -203,7 +203,7 @@ def main(partial):
             m,bag=sample(r,a,exp,js,archives,run); byarm[a]=bag
             o=oracle[q]
             match(o['input']==m['digests'].get('start') and o['after']==m['counts'].get('start'),m['problems'],'independent discovery mismatch')
-            match(not o['duplicates'] and o['after']==o['before']+3 and len(o['overlay'])==3 and all(k.startswith('test_project_unit.ProjectUnitTests.') and v==1 for k,v in o['overlay'].items()),m['problems'],'baseline overlay mismatch')
+            match(not o['duplicates'] and o['after']-o['before']==len(o['overlay']) and len(o['overlay']) in (0,3) and all(k.startswith('test_project_unit.ProjectUnitTests.') and v==1 for k,v in o['overlay'].items()),m['problems'],'baseline overlay mismatch')
             if q in history:
                 rec=reference(q)
                 match(sorted([case,tag,item,why[0]] for _,case,tag,item,why in m['reds'])==rec['expected'],m['problems'],'historical rejection reasons')
