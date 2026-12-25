@@ -12,6 +12,8 @@ CUMULATIVE_VERIFY_DIGESTS = frozenset({
     '8b75865a729ebfb444146d0af62a018add0c9fa2e8db218d767da69370c1e1a2',
     # Only the verdict action changes to ci-ok (ab825aeb7b60b529b674ad4320c0fa07f8804ea7).
     '71c696a4f520f9128efa15706e9d970d633cde05288598cafb2a3824b5e79fde',
+    # Node 22 console build, ci-ok on control (bfc1d210c659eec76326f2b2bb4e3c770d9d472f).
+    '3fc426467d1ef0850745c2a7b5041fd706d4de14028ff2b2ba4c3cb9ed23d16e',
 })
 
 
