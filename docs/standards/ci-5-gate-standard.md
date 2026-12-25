@@ -81,7 +81,10 @@ Use the layer that can expose the fault. These are forms of evidence **inside**
 the five gates, not five extra jobs or substitutes for required proofs:
 
 1. **Specification** — Lean 4 or Quint: state the safety or progress invariant.
-2. **Implementation** — Kani or Verus: check the implementation and state its bounds.
+2. **Implementation** — for supported pure cores, try `silexc build <source> --prove
+   --tv` first on the actual source or a reproducible extraction. Count proof
+   obligations and fully validated functions: a structural check alone is not
+   translation validation. Keep required Kani / Verus checks and state their bounds.
 3. **Simulation** — VOPR-style deterministic fault schedules: replay the failing seed.
 4. **Differential / metamorphic** — compare against an independent oracle or check
    a relation across transformed inputs. Report the seed or smallest counterexample.
