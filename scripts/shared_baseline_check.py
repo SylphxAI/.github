@@ -63,12 +63,80 @@ def is_migration(path):
     return path.suffix.lower() == ".sql" and any(part.startswith("migrations") for part in path.parts[:-1])
 
 
+_BLOB_PROCS = {}
+_BLOB_CACHE = {}
+_OID_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def _close_blob_proc(key):
+    proc = _BLOB_PROCS.pop(key, None)
+    if proc is None:
+        return
+    for stream in (proc.stdin, proc.stdout):
+        if stream is not None:
+            try:
+                stream.close()
+            except OSError:  # Best-effort pipe close during teardown or broken-pipe recovery.
+                pass
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+def _close_all_blob_procs():
+    for key in list(_BLOB_PROCS):
+        _close_blob_proc(key)
+
+
+import atexit
+atexit.register(_close_all_blob_procs)
+
+
 def blob(root, mode, oid):
     if mode == "000000":
         return b""
     if mode not in {"100644", "100755", "120000"}:
         raise ValueError("cannot inspect a changed Git submodule or non-blob entry")
-    return git(root, "cat-file", "blob", oid)
+    if not _OID_RE.fullmatch(oid):
+        return git(root, "cat-file", "blob", oid)
+    key = str(Path(root).resolve())
+    ckey = (key, oid)
+    cached = _BLOB_CACHE.get(ckey)
+    if cached is not None:
+        return cached
+    proc = _BLOB_PROCS.get(key)
+    if proc is None or proc.poll() is not None:
+        _close_blob_proc(key)
+        while len(_BLOB_PROCS) >= 4:
+            _close_blob_proc(next(iter(_BLOB_PROCS)))
+        proc = subprocess.Popen(
+            ["git", "-C", key, "cat-file", "--batch"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        )
+        _BLOB_PROCS[key] = proc
+    try:
+        proc.stdin.write((oid + "\n").encode("ascii"))
+        proc.stdin.flush()
+        parts = proc.stdout.readline().decode("ascii", errors="strict").split()
+        if len(parts) < 3 or parts[1] != "blob":
+            raise subprocess.CalledProcessError(1, ["git", "cat-file", "blob", oid])
+        size = int(parts[2])
+        data = proc.stdout.read(size)
+        if len(data) != size or proc.stdout.read(1) != b"\n":
+            raise RuntimeError(f"truncated cat-file --batch reply for {oid}")
+    except subprocess.CalledProcessError:
+        raise
+    except Exception:
+        _close_blob_proc(key)
+        raise
+    if len(_BLOB_CACHE) >= 8192:
+        _BLOB_CACHE.clear()
+    _BLOB_CACHE[ckey] = data
+    return data
 
 
 def hygiene_findings(before, after, rules):
