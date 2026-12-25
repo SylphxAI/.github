@@ -183,6 +183,17 @@ def _apply_spans(text, spans):
     return "".join(parts)
 
 
+def _iter_stmts(root):
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        for attr in ("finalbody", "orelse", "handlers", "cases", "body"):
+            sub = getattr(node, attr, None)
+            if isinstance(sub, list):
+                stack.extend(reversed(sub))
+        yield node
+
+
 def source_views(text, suffix, *, test_bodies=False, legacy_rust=False):
     """Return comment-free text and code with literal contents masked; same offsets."""
     comments = []
@@ -191,12 +202,14 @@ def source_views(text, suffix, *, test_bodies=False, legacy_rust=False):
         offsets = [0]
         for line in lines:
             offsets.append(offsets[-1] + len(line))
-        clean_spans, code_spans = [], []
+        clean_spans, code_spans, has_string = [], [], False
         try:
             tokens = tokenize.generate_tokens(io.StringIO(text).readline)
             for token in tokens:
                 if token.type not in (tokenize.COMMENT, tokenize.STRING):
                     continue
+                if token.type == tokenize.STRING:
+                    has_string = True
                 start = offsets[token.start[0] - 1] + token.start[1]
                 end = offsets[token.end[0] - 1] + token.end[1]
                 code_spans.append((start, end))
@@ -204,11 +217,13 @@ def source_views(text, suffix, *, test_bodies=False, legacy_rust=False):
                     clean_spans.append((start, end))
                     comments.append((start, end))
             # A module/function docstring is documentation, not executable text.
-            for node in ast.walk(ast.parse(text)):
-                if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
-                    start = offsets[node.lineno - 1] + len(lines[node.lineno - 1].encode()[:node.col_offset].decode())
-                    end = offsets[node.end_lineno - 1] + len(lines[node.end_lineno - 1].encode()[:node.end_col_offset].decode())
-                    clean_spans.append((start, end))
+            tree = ast.parse(text)
+            if has_string:
+                for node in _iter_stmts(tree):
+                    if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                        start = offsets[node.lineno - 1] + len(lines[node.lineno - 1].encode()[:node.col_offset].decode())
+                        end = offsets[node.end_lineno - 1] + len(lines[node.end_lineno - 1].encode()[:node.end_col_offset].decode())
+                        clean_spans.append((start, end))
         except (tokenize.TokenError, IndentationError, SyntaxError):
             raise ValueError("Python could not be parsed; this file is not reviewed clean") from None
         return _apply_spans(text, clean_spans), _apply_spans(text, code_spans), comments
@@ -291,18 +306,20 @@ def matching_end(code, start, opening, closing):
 def loops(clean, code, suffix):
     """Known unbounded loop bodies, excluding collection iteration and traits."""
     if suffix == ".py":
+        if "while" not in clean:
+            return
         lines = clean.splitlines(keepends=True)
         offsets = [0]
         for line in lines:
             offsets.append(offsets[-1] + len(line))
         tree = ast.parse(clean)
-        for node in ast.walk(tree):
+        for node in _iter_stmts(tree):
             retry = isinstance(node, ast.While) and bool(_PY_ATTEMPT_WHILE.search(lines[node.lineno - 1]))
             if not (isinstance(node, ast.While) and (retry or isinstance(node.test, ast.Constant)
                     and node.test.value in (True, 1))):
                 continue
             body = clean[offsets[node.lineno - 1]:offsets[node.end_lineno]]
-            bounded = (any(isinstance(child, (ast.Break, ast.Return, ast.Raise)) for child in ast.walk(node))
+            bounded = (any(isinstance(child, (ast.Break, ast.Return, ast.Raise)) for child in _iter_stmts(node))
                        or retry and bool(_PY_ATTEMPT_INC.search(body)))
             yield offsets[node.lineno - 1], offsets[node.end_lineno], bounded
         return
