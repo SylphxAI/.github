@@ -43,10 +43,16 @@ class ProjectUnitTests(unittest.TestCase):
             self.assertFalse(ok)
 
     @patch.dict(unit.os.environ, GITHUB_RUN_ID='102', GITHUB_RUN_ATTEMPT='2')
-    def test_failed_missing_swapped_stale_and_divergent_receipts_are_red(self):
+    @patch.object(unit, 'collect', return_value=({}, 'c' * 64, 1))
+    def test_failed_missing_swapped_stale_and_divergent_receipts_are_red(self, _collect):
         needs = {job: {'result': 'success', 'outputs': {'unit': unit.prefix(job) + 'c' * 64}}
                  for job in unit.JOBS}
         unit.verify(needs)
+        unanimous = copy.deepcopy(needs)
+        for job in unit.JOBS:
+            unanimous[job]['outputs']['unit'] = unit.prefix(job) + 'a' * 64
+        with self.assertRaises(SystemExit):
+            unit.verify(unanimous)
         for job in unit.JOBS:
             with self.subTest(job=job):
                 partial = copy.deepcopy(needs)
