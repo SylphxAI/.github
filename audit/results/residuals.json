@@ -1,0 +1,1016 @@
+{
+ "q00-C": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q00-F": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q00-M": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q01-C": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q01-F": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q01-M": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q02-C": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q02-F": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q02-M": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q03-C": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q03-F": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q03-M": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q04-C": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q04-F": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q04-M": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q05-C": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q05-F": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q05-M": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q06-C": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q06-F": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q06-M": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q07-C": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q07-F": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q07-M": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q08-C": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q08-F": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q08-M": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q09-C": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q09-F": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q09-M": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q10-C": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q10-F": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q10-M": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q11-C": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q11-F": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q11-M": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q12-C": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q12-F": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q12-M": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q13-C": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q13-F": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q13-M": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q14-C": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q14-F": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q14-M": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q15-C": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q15-F": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q15-M": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q16-C": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q16-F": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q16-M": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q17-C": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q17-F": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q17-M": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q18-C": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q18-F": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q18-M": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q19-C": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q19-F": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q19-M": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q20-C": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q20-F": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q20-M": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q21-C": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q21-F": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q21-M": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q22-C": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q22-F": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q22-M": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q23-C": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q23-F": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q23-M": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q24-C": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q24-F": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q24-M": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q25-C": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q25-F": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ },
+ "q25-M": {
+  "by_module": {
+   "test_auth_surface_guard": 44,
+   "test_circuit_breaker_audit": 9,
+   "test_fail_fast_proof": 3,
+   "test_image_lane_tools": 4,
+   "test_keel_repin_source_root": 4,
+   "test_project_portability_gate": 4,
+   "test_publish_npm_cwd": 2,
+   "test_stack_conformance": 1
+  },
+  "changed_labels": 71
+ }
+}
