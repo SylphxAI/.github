@@ -115,3 +115,5 @@ revision on `push` to `main`. PR metadata runs separately.
 Project control also runs [cache retention](docs/actions-cache-retention.md)
 nightly or on manual dispatch with `prune` selected.
 Check active branch rules for enforced gates.
+
+[Third-party dependency ratchet and private fleet audit](docs/third-party.md)

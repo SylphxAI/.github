@@ -1,0 +1,164 @@
+name: setup-silex
+description: Provide a checksum-verified Silex compiler (silexc) and optional zero-Rust stage2.elf from the runner, a pinned release asset, or pinned SylphxAI/silex source.
+inputs:
+  mode:
+    description: Resolution mode (auto, runner, asset, or source). auto infers from explicit pin inputs and defaults to runner with zero secrets.
+    required: false
+    default: auto
+  sha256:
+    description: Optional 64-hex SHA-256 of silexc (runner mode) or the downloaded release asset (required in asset mode).
+    required: false
+    default: ''
+  version:
+    description: Optional exact first line expected from `silexc version` (required with sha256 in runner mode when using verified_binary copy).
+    required: false
+    default: ''
+  repository:
+    description: OWNER/REPO hosting the pinned release asset (defaults to github.repository in asset mode).
+    required: false
+    default: ''
+  tag:
+    description: Release tag hosting the pinned asset (asset mode).
+    required: false
+    default: ''
+  filename:
+    description: Release asset filename (raw silexc binary or deterministic silexc-*.tar.gz).
+    required: false
+    default: silexc
+  asset-id:
+    description: Positive numeric GitHub release asset ID (asset mode).
+    required: false
+    default: ''
+  commit:
+    description: Full 40-hex SylphxAI/silex commit SHA (source mode).
+    required: false
+    default: ''
+  tar-sha256:
+    description: 64-hex SHA-256 of uncompressed `git archive <commit> -- crates Cargo.lock Cargo.toml` (source mode).
+    required: false
+    default: ''
+  pin-file:
+    description: Optional repo-relative file containing `<40-hex-commit> <64-hex-tar-sha256>` (source mode).
+    required: false
+    default: ''
+  app-id:
+    description: Optional GitHub App ID (e.g. SYLPHX_BUILDER_APP_ID) for minting a single-repo SylphxAI/silex contents:read token in source mode.
+    required: false
+    default: ''
+  private-key:
+    description: Optional GitHub App private key paired with app-id. Pass strictly as a secret.
+    required: false
+    default: ''
+  token:
+    description: Optional contents:read token (asset mode defaults to github.token; source mode uses it only when app-id/private-key are omitted). Pass strictly as a secret.
+    required: false
+    default: ''
+  require-stage2:
+    description: Fail if a zero-Rust stage2.elf compiler is not found on the runner or inside the downloaded archive.
+    required: false
+    default: 'false'
+outputs:
+  silexc:
+    description: Absolute path to the verified silexc executable.
+    value: ${{ steps.build.outputs.silexc || steps.install.outputs.silexc }}
+  stage2:
+    description: Absolute path to stage2.elf when available, otherwise empty.
+    value: ${{ steps.install.outputs.stage2 }}
+  source:
+    description: Resolved source (runner, asset, or source).
+    value: ${{ steps.cfg.outputs.mode }}
+runs:
+  using: composite
+  steps:
+    - id: cfg
+      shell: bash
+      env:
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_SHA256: ${{ inputs.sha256 }}
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_REPOSITORY: ${{ inputs.repository }}
+        INPUT_TAG: ${{ inputs.tag }}
+        INPUT_FILENAME: ${{ inputs.filename }}
+        INPUT_ASSET_ID: ${{ inputs.asset-id }}
+        INPUT_COMMIT: ${{ inputs.commit }}
+        INPUT_TAR_SHA256: ${{ inputs.tar-sha256 }}
+        INPUT_PIN_FILE: ${{ inputs.pin-file }}
+        INPUT_APP_ID: ${{ inputs.app-id }}
+        HAS_PRIVATE_KEY: ${{ inputs.private-key != '' }}
+        HAS_TOKEN: ${{ inputs.token != '' }}
+        INPUT_REQUIRE_STAGE2: ${{ inputs.require-stage2 }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
+        PRIVATE_REPO: ${{ github.event.repository.private }}
+        PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+      run: |
+        set -euo pipefail
+        python3 -I "$GITHUB_ACTION_PATH/setup_silex.py" validate --output "$GITHUB_OUTPUT"
+
+    - id: mint
+      if: steps.cfg.outputs.mint-app == 'true'
+      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      with:
+        app-id: ${{ inputs.app-id }}
+        private-key: ${{ inputs.private-key }}
+        owner: SylphxAI
+        repositories: silex
+        permission-contents: read
+
+    - id: install
+      shell: bash
+      env:
+        SETUP_MODE: ${{ steps.cfg.outputs.mode }}
+        SETUP_WORK: ${{ steps.cfg.outputs.work }}
+        INPUT_SHA256: ${{ inputs.sha256 }}
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_REPOSITORY: ${{ steps.cfg.outputs.repository }}
+        INPUT_TAG: ${{ inputs.tag }}
+        INPUT_FILENAME: ${{ inputs.filename }}
+        INPUT_ASSET_ID: ${{ inputs.asset-id }}
+        INPUT_COMMIT: ${{ steps.cfg.outputs.commit }}
+        INPUT_TAR_SHA256: ${{ steps.cfg.outputs.tar-sha256 }}
+        INPUT_REQUIRE_STAGE2: ${{ inputs.require-stage2 }}
+        MINTED_TOKEN: ${{ steps.cfg.outputs.mint-app }}
+        GITHUB_TOKEN: ${{ inputs.token || github.token }}
+        SILEX_FETCH_TOKEN: ${{ steps.mint.outputs.token || inputs.token }}
+      run: |
+        set -euo pipefail
+        python3 -I "$GITHUB_ACTION_PATH/setup_silex.py" install \
+          --output "$GITHUB_OUTPUT" \
+          --github-env "$GITHUB_ENV" \
+          --github-path "$GITHUB_PATH"
+
+    - id: build
+      if: steps.cfg.outputs.mode == 'source'
+      shell: bash
+      env:
+        SETUP_WORK: ${{ steps.cfg.outputs.work }}
+        SILEX_INPUT_TAR: ${{ steps.install.outputs.input-tar }}
+      run: |
+        set -euo pipefail
+        umask 077
+        [[ -f "$SILEX_INPUT_TAR" ]]
+        bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+        export PATH="$bin:$PATH"
+        echo "$bin" >> "$GITHUB_PATH"
+        export RUSTUP_HOME="$SETUP_WORK/rustup"
+        echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
+        if [[ ! -w "${CARGO_HOME:-$HOME/.cargo}" ]]; then
+          export CARGO_HOME="$SETUP_WORK/cargo"
+          echo "CARGO_HOME=$CARGO_HOME" >> "$GITHUB_ENV"
+        fi
+        rustup toolchain install --no-self-update
+        src="$SETUP_WORK/src"
+        mkdir -p "$src" "$SETUP_WORK/bin"
+        trap 'rm -rf -- "$src"' EXIT
+        tar -xzf "$SILEX_INPUT_TAR" -C "$src"
+        export CARGO_TARGET_DIR="$src/target"
+        cargo build --locked --offline --release -p sx-cli --manifest-path "$src/Cargo.toml"
+        install -m 0700 "$CARGO_TARGET_DIR/release/silexc" "$SETUP_WORK/bin/silexc"
+        ver="$("$SETUP_WORK/bin/silexc" version)"
+        [[ "$ver" == silexc\ * ]] || { echo "unexpected silexc version: $ver" >&2; exit 1; }
+        echo "$ver"
+        sha256sum "$SETUP_WORK/bin/silexc"
+        echo "$SETUP_WORK/bin" >> "$GITHUB_PATH"
+        echo "SILEXC=$SETUP_WORK/bin/silexc" >> "$GITHUB_ENV"
+        echo "silexc=$SETUP_WORK/bin/silexc" >> "$GITHUB_OUTPUT"

@@ -235,6 +235,7 @@ _architecture_spec.loader.exec_module(architecture)
 ssr_flash = architecture.source_scope.load_sibling("ssr_flash")
 web_ratchets = architecture.source_scope.load_sibling("web_ratchets")
 storage_keys = architecture.source_scope.load_sibling("storage_keys")
+third_party = architecture.source_scope.load_sibling("third_party")
 hosted_recipes = architecture.source_scope.load_sibling("hosted_recipes")
 platform_ratchets = architecture.source_scope.load_sibling("platform_ratchets")
 
@@ -342,7 +343,7 @@ def blob_candidate(path):
     p = pathlib.PurePosixPath(path)
     # This scan inspects contents before excluding non-automation libraries;
     # its read domain includes test/docs sources other scans may exclude.
-    if no_force_push.candidate(path):
+    if no_force_push.candidate(path) or third_party.manifest(path):
         return True
     if (path == BASELINE
             or (path.startswith(baseline_shard_dir(BASELINE) + "/") and p.suffix == ".txt")
@@ -1510,6 +1511,7 @@ def cmd_check(args) -> int:
             if diff_paths:
                 head._prefetch(diff_paths, link_oids=head._link_oids(diff_paths))
             base_tree = Tree(args.repo, args.base, progress=reads, blob_cache=blob_cache, extra_paths=diff_paths)
+            errors.extend(third_party.check(base_tree, head, args.repository, paths, notices.append))
             errors.extend(storage_keys.storage_errors(base_tree, head, args.repository))
             base_text = read_baseline(base_tree, args.baseline)
             base_lines = (base_text or "").splitlines()

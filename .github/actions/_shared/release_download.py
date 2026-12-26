@@ -26,7 +26,7 @@ class ReleaseError(Exception):
         super().__init__(f'release download reason={reason} HTTP {self.status} curl_exit={exit_code}')
 
 
-def download(destination, *, repository, tag, filename, asset_id, sha256, token, budget=120):
+def download(destination, *, repository, tag, filename, asset_id, sha256, token, budget=120, private=False):
     if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository) or \
             not re.fullmatch(r'[A-Za-z0-9_./+-]+', tag) or '..' in tag or tag.startswith('/') or tag.endswith('/') or \
             not re.fullmatch(r'[A-Za-z0-9_.+-]+', filename) or \
@@ -54,20 +54,22 @@ def download(destination, *, repository, tag, filename, asset_id, sha256, token,
                                          attempt_time=10 if primary else 30, base_delay=1))
 
     try:
-        result = request(f'https://github.com/{repository}/releases/download/{tag}/{filename}',
-                         'release-primary', primary=True)
-        if result.returncode or not result.code.startswith('2'):
-            if result.retryable:
-                if not token:
-                    raise ReleaseError('fallback-token-missing', result.code, result.returncode)
+        if not private:
+            result = request(f'https://github.com/{repository}/releases/download/{tag}/{filename}',
+                             'release-primary', primary=True)
+        if private or (result.retryable and (result.returncode or not result.code.startswith('2'))):
+            if not token:
+                raise ReleaseError('fallback-token-missing', '000' if private else result.code,
+                                   0 if private else result.returncode)
+            if not private:
                 print('Release archive: authenticated API asset fallback.', flush=True)
-                # Asset IDs are pinned with the release/hash, not discovered from mutable metadata.
-                result = request(f'https://api.github.com/repos/{repository}/releases/assets/{asset_id}',
-                                 'release-api-asset')
-            if result.returncode or not result.code.startswith('2'):
-                reason = ('download-timeout' if result.returncode == 28 else
-                          'download-network-error' if result.returncode else 'download-http-error')
-                raise ReleaseError(reason, result.code, result.returncode)
+            # Asset IDs are pinned with the release/hash, not discovered from mutable metadata.
+            result = request(f'https://api.github.com/repos/{repository}/releases/assets/{asset_id}',
+                             'release-api-asset')
+        if result.returncode or not result.code.startswith('2'):
+            reason = ('download-timeout' if result.returncode == 28 else
+                      'download-network-error' if result.returncode else 'download-http-error')
+            raise ReleaseError(reason, result.code, result.returncode)
         if hashlib.sha256(part.read_bytes()).hexdigest() != sha256:
             raise ReleaseError('release-checksum-mismatch', result.code)
         part.replace(destination)

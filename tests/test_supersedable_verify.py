@@ -75,6 +75,8 @@ class SupersedableVerifyTest(unittest.TestCase):
         self.assertEqual(trunk_verify.CUMULATIVE_VERIFY_DIGESTS, {
             '8b75865a729ebfb444146d0af62a018add0c9fa2e8db218d767da69370c1e1a2',
             '71c696a4f520f9128efa15706e9d970d633cde05288598cafb2a3824b5e79fde',
+            '3fc426467d1ef0850745c2a7b5041fd706d4de14028ff2b2ba4c3cb9ed23d16e',
+            '412282caa9fd2b7e258469fae4f1d2a327a2519f57db1f32c7462be813938d23',
         })
 
     def test_reviewed_push_only_and_drift(self):

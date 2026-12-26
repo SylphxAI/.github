@@ -109,7 +109,7 @@ def source_profile(tree):
     tenant_path, force_path, deal_path, portable_path = (
         PREFIX + name for name in ("tenant_reads.py", "no_force_push.py", "deal_randomness.py", "project_portability.py"))
     domain_path = PREFIX + "cache-economy-profiles.json"
-    for path in (tenant_path, force_path, domain_path, deal_path, portable_path, PREFIX + "craton_dag.py"):
+    for path in (tenant_path, force_path, domain_path, deal_path, portable_path, PREFIX + "craton_dag.py", PREFIX + "third_party.py"):
         if path in paths:
             bind(path, json.loads if path == domain_path else ast.parse)
 

@@ -274,6 +274,22 @@ class ValidateInputs(unittest.TestCase):
             self.assertEqual(out.returncode, 2, (field, bad))
 
 
+class SystemPackages(unittest.TestCase):
+    def test_only_complete_installations_skip_apt(self) -> None:
+        script = 'sudo() { echo "$*"; }\n' + step("System packages")["run"]
+        for packages in ("bash coreutils", "bash rust-ci-missing-package"):
+            with self.subTest(packages=packages):
+                result = subprocess.run(
+                    ["bash", "-c", script], env={"PATH": os.environ["PATH"], "IN_APT": packages},
+                    check=True, capture_output=True, text=True,
+                )
+                expected = [] if packages == "bash coreutils" else [
+                    "apt-get update -qq",
+                    f"apt-get install -y -qq --no-install-recommends -- {packages}",
+                ]
+                self.assertEqual(result.stdout.splitlines(), expected)
+
+
 class NodeDependencies(unittest.TestCase):
     def test_opt_in_requires_declared_node_version(self) -> None:
         self.assertEqual(validate(IN_NPM_CI="true").returncode, 2)
