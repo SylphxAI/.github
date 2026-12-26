@@ -37,9 +37,27 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Verify preinstalled sccache
+      id: preinstalled
+      if: runner.os == 'Linux' && runner.arch == 'X64'
+      shell: bash
+      env:
+        VERSION: v0.19.0
+        BINARY_SHA256: 0b44834be857e21b026f7db49a7762023fedb5eb5ed60725a66f698d8d79a34b
+      run: |
+        set -euo pipefail
+        dir="$RUNNER_TEMP/pinned-tools/sccache-aa73c7270c997894038c0d8f0d297865f57569e1687883322bc431713d4bb9dd"
+        mkdir -p "$dir"
+        echo "directory=$dir" >> "$GITHUB_OUTPUT"
+        echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+        if python3 "$GITHUB_ACTION_PATH/../_shared/verified_binary.py" \
+              --candidate /usr/local/bin/sccache --destination "$dir/sccache" \
+              --sha256 "${BINARY_SHA256:-}" --version "sccache ${VERSION#v}" --version-arg=--version; then
+          echo "verified=true" >> "$GITHUB_OUTPUT"
+        fi
     - name: Restore sccache release archive
       id: restore-binary
-      if: runner.os == 'Linux' && runner.arch == 'X64'
+      if: runner.os == 'Linux' && runner.arch == 'X64' && steps.preinstalled.outputs.verified != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/pinned-tools/sccache-aa73c7270c997894038c0d8f0d297865f57569e1687883322bc431713d4bb9dd
@@ -49,24 +67,19 @@ runs:
       if: runner.os == 'Linux' && runner.arch == 'X64'
       shell: bash
       env:
-        VERSION: v0.19.0
+        VERSION: ${{ steps.preinstalled.outputs.version }}
+        TOOL_DIR: ${{ steps.preinstalled.outputs.directory }}
+        PREINSTALLED: ${{ steps.preinstalled.outputs.verified }}
         GITHUB_TOKEN: ${{ github.token }}
         SHA256: aa73c7270c997894038c0d8f0d297865f57569e1687883322bc431713d4bb9dd
-        BINARY_SHA256: 0b44834be857e21b026f7db49a7762023fedb5eb5ed60725a66f698d8d79a34b
         KEY_PREFIX: ${{ inputs.key-prefix }}
         INPUT_BUILD_CACHE_URL: ${{ inputs.build-cache-url }}
         INPUT_BUILD_CACHE_NETWORK: ${{ inputs.build-cache-network }}
       run: |
         set -euo pipefail
-        dir="$RUNNER_TEMP/pinned-tools/sccache-aa73c7270c997894038c0d8f0d297865f57569e1687883322bc431713d4bb9dd"
-        mkdir -p "$dir"
-        name="sccache-$VERSION-x86_64-unknown-linux-musl"
-        if [ ! -f "$dir/sccache.tgz" ] && [ -n "${GITHUB_ACTION_PATH:-}" ] && \
-            python3 "$GITHUB_ACTION_PATH/../_shared/verified_binary.py" \
-              --candidate /usr/local/bin/sccache --destination "$dir/sccache" \
-              --sha256 "${BINARY_SHA256:-}" --version "sccache ${VERSION#v}" --version-arg=--version; then
-          : # The private binary has the exact release identity; no download.
-        else
+        dir="$TOOL_DIR"
+        if [ "$PREINSTALLED" != true ]; then
+          name="sccache-$VERSION-x86_64-unknown-linux-musl"
           if [ ! -f "$dir/sccache.tgz" ]; then
             python3 "$GITHUB_ACTION_PATH/../_shared/release_download.py" \
               --repository mozilla/sccache --tag "$VERSION" --filename "$name.tar.gz" \
@@ -80,6 +93,7 @@ runs:
           echo "$SHA256  $dir/sccache.tgz" | sha256sum -c --quiet
           tar -xzf "$dir/sccache.tgz" -C "$dir" --strip-components=1 "$name/sccache"
         fi
+        test -x "$dir/sccache"
         echo "$dir" >> "$GITHUB_PATH"
         export PATH="$dir:$PATH"
         # Incremental artifacts are not cacheable, and sccache refuses them.

@@ -387,8 +387,13 @@ jobs:
         run: |
           set -euo pipefail
           read -ra pkgs <<<"$IN_APT"
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends "${pkgs[@]}"
+          for pkg in "${pkgs[@]}"; do
+            if ! dpkg-query -s -- "$pkg" 2>/dev/null | grep -Fx 'Status: install ok installed' >/dev/null; then
+              sudo apt-get update -qq
+              sudo apt-get install -y -qq --no-install-recommends -- "${pkgs[@]}"
+              break
+            fi
+          done
       - &node
         name: Node for tests
         if: inputs.node-version != ''
