@@ -2,6 +2,10 @@ name: Silex verification
 
 on:
   workflow_call:
+    secrets:
+      builder-private-key:
+        description: Private callers only, to read pinned binaries on a cold runner
+        required: false
     inputs:
       module:
         description: Repository-relative .sx library with exported contracts
@@ -27,10 +31,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: source
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           path: tools
@@ -38,6 +38,32 @@ jobs:
             .github/actions/silex-verify
             .github/actions/rust-sccache
             .github/actions/_shared
+          persist-credentials: false
+      - name: Check preinstalled toolchain
+        id: prebuilt
+        run: python3 -I tools/.github/actions/silex-verify/prebuilt.py --check
+      - name: Read-only release access for private jobs
+        id: release
+        if: >-
+          steps.prebuilt.outputs.ready == 'false' && github.event.repository.private == true &&
+          contains(fromJSON('["SylphxAI","Cubeage","EpiowAI","OzyrixLtd"]'), github.repository_owner) &&
+          (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group"]'), github.event_name) ||
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ vars.SYLPHX_BUILDER_APP_ID }}
+          private-key: ${{ secrets.builder-private-key }}
+          owner: SylphxAI
+          repositories: cargo-index
+          permission-contents: read
+      - name: Load verified prebuilt pair
+        if: steps.prebuilt.outputs.ready != 'true'
+        env:
+          GITHUB_TOKEN: ${{ steps.release.outputs.token }}
+        run: python3 -I tools/.github/actions/silex-verify/prebuilt.py
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: source
           persist-credentials: false
       - name: Prove and link
         uses: ./tools/.github/actions/silex-verify
