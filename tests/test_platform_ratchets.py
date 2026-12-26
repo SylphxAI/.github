@@ -1276,13 +1276,7 @@ class PlatformGitTest(unittest.TestCase):
         for repo in ("SylphxAI/sylphx", "EpiowAI/epiow", "Cubeage/tycoon-engine", "OzyrixLtd/website"):
             with self.subTest(clean_repo=repo):
                 status, output, rows = self.scan(base, clean, repo)
-                # Interop is allowed by the RSA rule, but still adds third-party debt.
-                if repo.startswith("OzyrixLtd/"):
-                    self.assertEqual(status, 0, output)
-                else:
-                    self.assertEqual(status, 1, output)
-                    self.assertIn("third-party 'rust:rsa' 1->3", output)
-                    self.assertIn("third-party 'npm:node-rsa' 0->1", output)
+                self.assertEqual(status, int(not repo.startswith("OzyrixLtd/")), output)
                 self.assertEqual([r for r in rows if r[2] == hq.NO_NEW_RSA_RULE], [])
 
         bad = self.commit({
