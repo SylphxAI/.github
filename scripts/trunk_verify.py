@@ -14,6 +14,8 @@ CUMULATIVE_VERIFY_DIGESTS = frozenset({
     '71c696a4f520f9128efa15706e9d970d633cde05288598cafb2a3824b5e79fde',
     # Node 22 console build, ci-ok on control (bfc1d210c659eec76326f2b2bb4e3c770d9d472f).
     '3fc426467d1ef0850745c2a7b5041fd706d4de14028ff2b2ba4c3cb9ed23d16e',
+    # Standard Console build and Playwright shards (8008fe86ad08b3b84227ea2afde9d070bc692256).
+    '412282caa9fd2b7e258469fae4f1d2a327a2519f57db1f32c7462be813938d23',
 })
 
 
