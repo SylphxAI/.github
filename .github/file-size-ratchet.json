@@ -29,7 +29,6 @@
     "tests/test_artifact_retention.py": 537,
     "tests/test_audit_optimistic_merge.py": 1273,
     "tests/test_auth_surface_guard.py": 524,
-    "tests/test_ci_ok_polling.py": 802,
     "tests/test_ci_range.py": 733,
     "tests/test_contribution_policy.py": 877,
     "tests/test_hq_ratchets.py": 505,

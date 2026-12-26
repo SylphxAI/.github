@@ -1,3 +1,4 @@
+import subprocess
 import sys
 from pathlib import Path
 
@@ -23,7 +24,8 @@ def test_private_rejects_even_conditional_hosted_capacity(selector):
 
 
 def test_shared_visibility_and_missing_payload():
-    job = yaml.load((ROOT / '.github/workflows/private-runner-spend.yml').read_text(), Loader=policy.Loader)['jobs']['verify']
+    job = yaml.load(subprocess.check_output(
+        ['git', 'show', '4584202dbe272fee3ff4e590164b72fd46461c78:.github/workflows/private-runner-spend.yml'], cwd=ROOT, text=True), Loader=policy.Loader)['jobs']['verify']
     assert not errors(job)
     assert policy.expression(job['runs-on'], {'github.event.repository.visibility': {'public'}}) == {'ubuntu-latest'}
     assert not errors({'runs-on': ['self-hosted', 'macos', 'standard']})
@@ -47,16 +49,19 @@ def test_calls_cannot_hide_hosted_jobs():
     assert errors({'uses': 'third-party/library/.github/workflows/build.yml@' + 'a' * 40})
     assert errors({'uses': './.github/workflows/missing.yml'})
     assert errors({'uses': './.github/workflows/ci.yml', 'with': {'runs-on': 'macos-latest'}})
-    assert not errors({'uses': 'SylphxAI/.github/.github/workflows/changes.yml@main', 'with': {'runner': 'ubuntu-latest'}})
+    assert not errors({'uses': 'SylphxAI/.github/.github/workflows/rust-ci.yml@main', 'with': {'runs-on': 'ubuntu-latest'}})
 
 
-@pytest.mark.parametrize('workflow', ['rust-check', 'changes', 'shared-baseline-check'])
-def test_reviewed_workflow_pin_is_exact(workflow):
+def test_retired_workflow_spend_reviews_are_exact():
     sha = '3bbd7afab21f454b3646cc7f1d8b8e637e146273'
-    path = f'SylphxAI/.github/.github/workflows/{workflow}.yml@'
-    assert not errors({'uses': path + sha})
-    assert errors({'uses': path + 'a' * 40})
-    assert errors({'uses': path.replace(workflow, 'other') + sha})
+    for path in policy.RETIRED_PATHS:
+        if path.startswith('.github/workflows/'):
+            prefix = f'SylphxAI/.github/{path}@'
+            # The only npm caller is public; no new private spend allowance.
+            assert bool(errors({'uses': prefix + sha, 'with': {'runner': 'ubuntu-latest'}})) == path.endswith('/publish-npm.yml')
+            assert errors({'uses': prefix + 'main'})
+            assert errors({'uses': prefix + 'a' * 40})
+    assert errors({'uses': 'SylphxAI/.github/.github/workflows/other.yml@' + sha})
 
 
 def test_shadowed_jobs_and_symlinks_are_not_ignored(tmp_path):

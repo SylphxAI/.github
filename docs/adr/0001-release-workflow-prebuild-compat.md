@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Historical. The wrapper is retired; use the [publish-npm contract](../specs/release-workflow.md).
 
 ## Context
 

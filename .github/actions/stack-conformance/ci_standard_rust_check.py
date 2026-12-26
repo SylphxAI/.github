@@ -2,7 +2,7 @@
 
 Validates `.github/workflows/sylphx-check.yml` (documented in docs/rust-check.md
 and dispatched by `sylphx build check`) strictly delegating to
-SylphxAI/.github/.github/workflows/rust-check.yml@main (or pinned 40-hex SHA).
+SylphxAI/.github/.github/workflows/rust-check.yml at a pinned 40-hex SHA.
 """
 from __future__ import annotations
 
@@ -164,7 +164,7 @@ def check_rust_check_workflow(path: str, text: str, policy: dict) -> list[dict]:
         hits.append(_row(path, f"Job 'check' permissions must contain contents: read and stay within {allowed_job_perms} (got {jperms!r})."))
     uses = job.get("uses")
     if not isinstance(uses, str) or not uses_re.fullmatch(uses):
-        hits.append(_row(path, f"Job 'check' must delegate strictly to SylphxAI/.github/.github/workflows/rust-check.yml@main (or 40-hex SHA), got {uses!r}."))
+        hits.append(_row(path, f"Job 'check' must delegate strictly to SylphxAI/.github/.github/workflows/rust-check.yml at a pinned 40-hex SHA, got {uses!r}."))
     if "with" in job:
         w = job["with"]
         if not isinstance(w, dict):

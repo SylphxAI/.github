@@ -18,9 +18,9 @@ import yaml
 from tests.red_main_programs import program
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = ROOT / ".github/workflows/red-main.yml"
+WORKFLOW = ROOT / ".github/actions/red-main/action.yml"
 DOCUMENT = yaml.safe_load(WORKFLOW.read_text())
-HANDLER = DOCUMENT["jobs"]["red-main"]
+HANDLER = DOCUMENT["runs"]
 STEPS = {step["name"]: step for step in HANDLER["steps"] if "name" in step}
 SHA = "a" * 40
 RUN = dict(id=1, event="push", path=".github/workflows/verify.yml", workflow_id=2,
@@ -234,7 +234,7 @@ class UnavailableHandlerTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.work / "state/quiet").exists())
         self.assertIn("escalating", self.summary())
-        self.assertEqual(STEPS["Alert that the red-main handler itself failed"]["if"], "failure()")
+        self.assertEqual(STEPS["Alert that the red-main handler itself failed"]["if"], "inputs.mode == 'repair' && failure()")
 
     def test_green_guard_exception_and_unknown_are_not_success(self):
         for proof in ("exception", "unknown", "failure", "ineligible"):

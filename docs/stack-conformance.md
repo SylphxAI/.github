@@ -621,7 +621,7 @@ still audits the entire head and uses the base to validate inherited departures.
 1. Add the `stack` job with
    [`stack-conformance`](../.github/actions/stack-conformance/action.yml)
    to the repository's gate, pinned by commit, and add `stack` to `ci-ok`'s
-   `needs`. Require `stack` to succeed through `needs-pass`; the lane runs
+   `needs`. Require `stack` to succeed through `ci-ok`; the lane runs
    for every change, including documentation-only changes.
 2. Use [the adoption helper](#adopting-new-rules-with-a-pin-bump) to seed any
    inherited baseline from the default branch. A clean repository needs no
@@ -678,7 +678,7 @@ architecture policy, see `org:governance/agents-full` in Org OS Knowledge.
 | C4 | Literal environment reads lack declarations; unconditional Python defaults conflict | One declared setting and override precedence |
 | C5 | Unbounded read/sleep loops, state-polling intervals, request-driven idle floors or unnamed progress cron | Events, finite transport retries, UI animation/debounce, frame loops, named calendar obligations |
 | C6 | Unexplained lint suppressions or executable routes declared retired by a completed migration | A specific suppression reason; a route whose migration remains incomplete |
-| C7 | Failure-only CI verdicts or merge-only completion branches | Canceled dependencies fail the existing `needs-pass` verdict; completion carries environment evidence |
+| C7 | Failure-only CI verdicts or merge-only completion branches | Canceled dependencies fail the existing `ci-ok` verdict; completion carries environment evidence |
 
 Run the same public entry point locally:
 
@@ -1002,7 +1002,7 @@ migration contract, not a route-deletion instruction inferred from a match.
 
 The optimistic gate template runs `stack` for every change, including
 configuration-only and documentation-only changes, and requires its successful
-result through the existing `needs-pass` action. This repository uses that same
+result through the existing `ci-ok` action. This repository uses that same
 required chain. Adoption in another repository means moving its shared pin and
 required workflow together. A merged action or template is not portfolio
 rollout: each included repository still needs a seeded red run and a clean

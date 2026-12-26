@@ -393,5 +393,63 @@ class Template(unittest.TestCase):
         self.assertEqual(jobs["ci-ok"]["runs-on"], "sylphx-linux-control")
 
 
+class ToolchainSelectionTest(unittest.TestCase):
+    """The toolchain step honours a rust-toolchain file and falls back to stable
+    (a tenant repository without one failed: "no default is configured")."""
+
+    def run_step(self, with_file: bool) -> list[str]:
+        script = step("Rust toolchain")["run"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp, "repo"); (root / "ws").mkdir(parents=True)
+            if with_file:
+                (root / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "1.90.0"\n')
+            fake = pathlib.Path(tmp, "bin"); fake.mkdir()
+            log = pathlib.Path(tmp, "log")
+            (fake / "curl").write_text("#!/bin/sh\nexit 99\n")
+            (fake / "rustup").write_text(f'#!/bin/sh\necho "$*" >> {log}\n[ "$1 $2" = "show active-toolchain" ] && echo "1.90.0-x86_64 (overridden)"\nexit 0\n')
+            (fake / "cargo").write_text("#!/bin/sh\necho cargo\n")
+            for f in fake.iterdir(): f.chmod(0o755)
+            env = dict(os.environ, PATH=f"{fake}:{os.environ['PATH']}", RUNNER_TEMP=tmp,
+                       GITHUB_ENV=str(pathlib.Path(tmp, "env")), GITHUB_PATH=str(pathlib.Path(tmp, "path")),
+                       GITHUB_WORKSPACE=str(root), IN_WORKSPACE="ws", IN_TOOLCHAIN="")
+            subprocess.run(["bash", "-c", script], cwd=root, env=env, check=True, capture_output=True)
+            return log.read_text().splitlines()
+
+    def test_pinned_file_is_installed(self) -> None:
+        calls = self.run_step(with_file=True)
+        self.assertIn("toolchain install", calls)
+        self.assertIn("default 1.90.0-x86_64", calls)
+        self.assertNotIn("default stable", calls)
+        self.assertIn("component add clippy rustfmt", calls)
+
+    def test_no_file_falls_back_to_stable(self) -> None:
+        calls = self.run_step(with_file=False)
+        self.assertIn("default stable", calls)
+        self.assertNotIn("toolchain install", calls)
+        self.assertIn("component add clippy rustfmt", calls)
+
+
+class GitDepsTest(unittest.TestCase):
+    """Private git dependencies: refused without the caller's App, and a line
+    that is not OWNER/REPO never reaches git or the API."""
+
+    def run_step(self, deps: str, app: bool) -> subprocess.CompletedProcess:
+        script = step("Private git dependencies")["run"]
+        env = dict(os.environ, PRIVATE="false", GIT_DEPS=deps, APP_ID="1" if app else "", APP_KEY="k" if app else "",
+                   GITHUB_API_URL="http://127.0.0.1:9", GITHUB_ENV="/dev/null", HOME="/nonexistent")
+        return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+
+    def test_needs_the_callers_app(self) -> None:
+        out = self.run_step("SylphxAI/keel", app=False)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("GIT_DEPS_APP_ID", out.stdout)
+
+    def test_rejects_a_line_that_is_not_owner_repo(self) -> None:
+        for bad in ("SylphxAI/keel;rm -rf /", "https://github.com/x/y", "a/b/c"):
+            out = self.run_step(bad, app=True)
+            self.assertEqual(out.returncode, 2, bad)
+            self.assertIn("bad git-deps line", out.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

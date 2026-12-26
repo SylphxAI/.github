@@ -109,10 +109,10 @@ class CiPolicyTest(unittest.TestCase):
 
     def test_code_consumer_keeps_metadata_on_its_edit_triggered_producer(self):
         code = yaml.safe_load((ROOT / '.github/workflows/project-control.yml').read_text())
-        consumer = next(s for s in code['jobs']['tests']['steps']
+        consumer = next(s for s in code['jobs']['template-plan']['steps']
                         if s.get('uses') == './.github/actions/ci-policy')
-        self.assertEqual(consumer['with']['contribution-scope'], 'commits')
-        metadata = yaml.safe_load((ROOT / '.github/workflows/pr-metadata.yml').read_text())
+        self.assertEqual(consumer.get('with', {}).get('contribution-scope', 'all'), 'all')
+        metadata = code
         self.assertIn('edited', metadata.get('on', metadata.get(True))['pull_request']['types'])
         self.assertTrue(any(s.get('uses') == './.github/actions/contribution-policy'
                             for s in metadata['jobs']['pr-metadata']['steps']))

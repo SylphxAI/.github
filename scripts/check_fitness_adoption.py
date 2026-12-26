@@ -24,7 +24,7 @@ POLICY_RATCHET_RE = re.compile(
     r"^\s*-?\s*uses:\s*['\"]?SylphxAI/\.github/\.github/actions/policy-ratchet@[^\s'\"#]+"
 )
 SHARED_BASELINE_RE = re.compile(
-    r"^\s*-?\s*uses:\s*['\"]?SylphxAI/\.github/\.github/workflows/shared-baseline-check\.yml@[^\s'\"#]+"
+    r"^\s*-?\s*uses:\s*['\"]?SylphxAI/\.github/\.github/workflows/shared-baseline-check\.yml@[0-9a-fA-F]{40}(?=[\s'\"#]|$)"
 )
 
 

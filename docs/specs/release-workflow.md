@@ -1,8 +1,8 @@
 # Release Reusable Workflow Contract
 
-## Surface
+## Retired workflow (existing caller only)
 
-`SylphxAI/.github/.github/workflows/release.yml@main`
+`SylphxAI/.github/.github/workflows/publish-npm.yml@3bbd7afab21f454b3646cc7f1d8b8e637e146273`
 
 This reusable workflow publishes npm package releases through the organization
 release path. Consumer repositories call it from a thin repo-local workflow.
@@ -24,24 +24,15 @@ back to `changesets/action`: a single publishable root-package repository uses
 
 - `working-directory`: repository subdirectory for install, build, and publish
   commands. Defaults to `.`.
-- `build`: canonical build command. Defaults to `bun run build`. Skipped when
-  `artifact` is set.
-- `prebuild`: legacy alias for `build`. Do not use in new callers. If both
-  `build` and `prebuild` are set, `prebuild` wins to preserve existing caller
-  behavior.
-- `artifact`: optional artifact pattern. When set, the workflow downloads
-  matching artifacts and skips the build command.
-- `prepublish`: optional command to run after build or artifact download and
-  before publishing.
-- `postpublish`: optional command to run after a successful publish.
-  Postpublish commands receive `GH_TOKEN` / `GITHUB_TOKEN` scoped to the
-  workflow token so repo-owned follow-up workflows can be triggered through
-  `gh workflow run` without adding another secret. The reusable workflow
-  requests `actions: write` for this postpublish boundary.
-
-`publish-npm.yml` also accepts advanced inputs for direct callers:
-
-- `version-command`: defaults to the caller-provided Changesets version command.
+- `build-command`: defaults to `bun run build`. When migrating from the retired
+  `release.yml` wrapper, use its nonempty `prebuild` value, otherwise `build`.
+- `skip-build` and `download-artifacts`: set **both** to `true` when replacing
+  a nonempty `artifact`. Verify the downloaded artifacts and `artifacts-path`;
+  the wrapper did not forward `artifact` as a filter.
+- `pre-publish-command` and `post-publish-command`: replace `prepublish` and
+  `postpublish` respectively. The post-publish step uses the workflow token.
+- `version-command`: defaults to `bun run version-packages`. Set it to
+  `bunx @changesets/cli version` to preserve the wrapper's behavior.
 - `publish-command`: defaults to `auto`, which runs
   `sylphx-changesets-publish`. Override only for a repo-owned publisher that
   performs equivalent package-manager-aware packing, tarball audit, and tarball
@@ -74,7 +65,7 @@ jobs:
       contents: write
       pull-requests: write
       id-token: write
-    uses: SylphxAI/.github/.github/workflows/release.yml@main
+    uses: SylphxAI/.github/.github/workflows/publish-npm.yml@3bbd7afab21f454b3646cc7f1d8b8e637e146273
 ```
 
 GitHub does not let a reusable workflow raise permissions above the caller's
@@ -122,7 +113,7 @@ Expected behavior by package manager:
 ## Contract Rules
 
 - Unknown inputs must not be introduced in repo-local callers.
-- New callers must use `build`, not `prebuild`.
+- Use `build-command`, not the retired `build` or `prebuild` aliases.
 - Backwards-compatible aliases may be added centrally when they prevent startup
   failures across existing consumers.
 - Callers must grant `actions: write`, `contents: write`, `pull-requests: write`,

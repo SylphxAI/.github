@@ -54,7 +54,7 @@ class CallerGate(unittest.TestCase):
                 self.assertEqual(calls, [])
 
     def test_enterprise_main_and_third_party_sha_boundary(self):
-        for ref in ('SylphxAI/.github/.github/actions/needs-pass@main',
+        for ref in ('SylphxAI/.github/.github/actions/ci-ok@main',
                     'Cubeage/.github/.github/workflows/check.yml@main',
                     'EpiowAI/.github/.github/actions/check@main',
                     'OzyrixLtd/.github/.github/actions/check@main',
@@ -62,7 +62,7 @@ class CallerGate(unittest.TestCase):
             result, report, _ = self.check(ref)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(report['shared_pin_errors'], [])
-        for ref in ('actions/checkout@v4', 'SylphxAI/other@main', 'unrelated/.github/.github/actions/needs-pass@main'):
+        for ref in ('SylphxAI/.github/.github/actions/needs-pass@main', 'actions/checkout@v4', 'SylphxAI/other@main', 'unrelated/.github/.github/actions/needs-pass@main'):
             result, report, _ = self.check(ref)
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             self.assertIn('must use a full commit SHA', report['shared_pin_errors'][0])
@@ -77,7 +77,7 @@ class CallerGate(unittest.TestCase):
                 self.assertEqual(calls, [])
 
     def test_action_property_lookup_failure_does_not_block_self_reference(self):
-        result, report, calls = self.check('SylphxAI/.github/.github/workflows/release.yml@main',
+        result, report, calls = self.check('SylphxAI/.github/.github/workflows/rust-ci.yml@main',
                                            repository='SylphxAI/.github', token='fixture',
                                            workflow_name='project-control.yml')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

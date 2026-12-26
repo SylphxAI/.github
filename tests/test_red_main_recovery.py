@@ -14,7 +14,8 @@ import yaml
 from tests.red_main_programs import ROOT, program
 
 JOBS = yaml.safe_load((ROOT / '.github/workflows/red-main.yml').read_text())['jobs']
-STEPS = {step.get('name'): step for step in JOBS['red-main']['steps']}
+ACTION = yaml.safe_load((ROOT / '.github/actions/red-main/action.yml').read_text())
+STEPS = {step.get('name'): step for step in ACTION['runs']['steps']}
 CLOSE = STEPS['Close red-main handler alerts on recovery']
 ALERT = STEPS['Alert that the red-main handler itself failed']
 VERDICT = STEPS['Decide the verdict of the failed run']
@@ -59,10 +60,10 @@ if method == 'GET' and '/issues?state=open' in path:
 class RecoveryContractTest(unittest.TestCase):
     def test_workflow_conditions_keep_failure_and_recovery_disjoint(self):
         self.assertEqual(JOBS['red-main']['if'], "inputs.mode == 'repair'")
-        self.assertNotIn(CLOSE, JOBS['lifecycle']['steps'])
-        self.assertEqual(ALERT['if'], 'failure()')
+        self.assertEqual(JOBS['lifecycle']['if'], "inputs.mode == 'lifecycle'")
+        self.assertEqual(ALERT['if'], "inputs.mode == 'repair' && failure()")
         self.assertEqual(CLOSE['if'], (
-            "success() && steps.gate.outputs.proceed == 'true'"
+            "inputs.mode == 'repair' && success() && steps.gate.outputs.proceed == 'true'"
             " && steps.probe.outcome == 'success'"
             " && (steps.verdict.outputs.verdict == 'real' || steps.verdict.outputs.verdict == 'infra')"
             " && (steps.key.outputs.write == 'yes' || steps.gate.outputs.mode == 'notify')"

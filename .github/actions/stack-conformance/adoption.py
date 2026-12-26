@@ -139,7 +139,9 @@ def source_profile(tree):
         line_sources["delivery_ratchets"] = bind(PREFIX + "delivery_ratchets.py", ast.parse, required="delivery ratchet source missing")
         if '_load_sibling("runner_spend")' in line_sources["delivery_ratchets"]:
             for path in (PREFIX + "runner_spend.py", "scripts/private_runner_spend.py", "scripts/reusable_runner_spend.py"):
-                bind(path, ast.parse, required="runner spend checker missing")
+                source = bind(path, ast.parse, required="runner spend checker missing")
+                if "from workflow_ref_policy import" in source:
+                    bind("scripts/workflow_ref_policy.py", ast.parse, required="runner spend reference policy missing")
             bind("policy/runner-spend-pins.txt", required="runner spend pins missing")
         if PREFIX + "orphan_workspace.py" in paths: bind(PREFIX + "orphan_workspace.py", ast.parse)
         if '_load_script("trunk_verify"' in line_sources["delivery_ratchets"]:
@@ -605,14 +607,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
     adopt = commands.add_parser("adopt")
-    adopt.add_argument("--repo", required=True)
-    adopt.add_argument("--base", required=True)
+    for option in ("--repo", "--base", "--repository", "--output", "--evidence"):
+        adopt.add_argument(option, required=True)
     adopt.add_argument("--head", required=True, help="immutable commit or tree OID, e.g. git write-tree")
     adopt.add_argument("--shared-repo", required=True, help="local shared repository with old checker git objects")
-    adopt.add_argument("--repository", required=True)
     adopt.add_argument("--baseline", default=".github/stack-departures.txt")
-    adopt.add_argument("--output", required=True)
-    adopt.add_argument("--evidence", required=True)
     adopt.add_argument("--today", default="")
     register = commands.add_parser("register", help="emit a source profile for review into the bundled registry")
     register.add_argument("--shared-repo", required=True)

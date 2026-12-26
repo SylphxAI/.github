@@ -173,43 +173,26 @@ def run_script(data, extra, *, action_path=ACTION, sleeps=None, elapsed=None, re
         return result.returncode, result.stdout + result.stderr, output, wire
 
 
-def shared_main_callers():
-    """Find @main callers of this bundle; SHA-pinned callers use another revision."""
-    prefix = 'SylphxAI/.github/.github/actions/broker-write-token@'
-    callers = []
-
-    def visit(value):
-        if isinstance(value, dict):
-            use = value.get('uses', '')
-            if use == prefix + 'main':
-                callers.append(value)
-            for child in value.values():
-                visit(child)
-        elif isinstance(value, list):
-            for child in value:
-                visit(child)
-
-    tracked = subprocess.check_output(['git', 'ls-files', '-z', '--', '*.yml', '*.yaml'], cwd=ROOT)
-    for path in tracked.split(b'\0'):
-        if path:
-            visit(yaml.safe_load((ROOT / os.fsdecode(path)).read_text()))
-    if not callers:
-        raise AssertionError('no Broker action self-references found')
+def broker_callers():
+    """The pinned bundle executes the same exchange CLI in both authority modes."""
+    callers = [step for step in action(RED_MAIN)['runs']['steps']
+               if 'broker-write-token/exchange.py' in step.get('run', '')]
+    assert {s['id'] for s in callers} == {'broker-token', 'broker-token-act', 'lifecycle-broker'}
     return callers
 
 
 class ExchangeTests(unittest.TestCase):
-    def test_shared_main_callers_execute_bounded_typed_401_contract(self):
+    def test_broker_callers_execute_bounded_typed_401_contract(self):
         lagging = {'_http': 401, 'code': 'NOT_YET_PROPAGATED', 'detail': 'private-propagation-detail'}
         refused = {'_http': 401, 'code': 'UNAUTHENTICATED', 'detail': 'authentication refused'}
-        callers = shared_main_callers()
-        declared = action()['inputs']
+        callers = broker_callers()
+        expected_env = action()['runs']['steps'][0]['env']
         for caller in callers:
-            inputs = caller.get('with', {})
-            self.assertLessEqual(set(inputs), set(declared))
-            self.assertTrue(all(not value.get('required') or key in inputs or 'default' in value
-                                for key, value in declared.items()))
-        for soft_fail in {caller.get('with', {}).get('soft-fail', 'false') for caller in callers}:
+            self.assertEqual(set(caller['env']), set(expected_env))
+            expected = ('false' if caller['id'] == 'lifecycle-broker' else
+                        "${{ inputs.authority == 'workflow' && 'true' || 'false' }}")
+            self.assertEqual(caller['env']['SOFT_FAIL'], expected)
+        for soft_fail in ('true', 'false'):
             for endpoint in ('/v1/whoami', ':exchangeToken'):
                 success = replies()[endpoint]
                 for name, sequence, accepted, waits, requests in (
@@ -247,8 +230,8 @@ class ExchangeTests(unittest.TestCase):
 
     def test_joint_propagation_stages_complete_or_report_failure_inside_caller_budget(self):
         lagging = {'_http': 401, 'code': 'NOT_YET_PROPAGATED'}
-        callers = shared_main_callers()
-        for soft_fail in {caller.get('with', {}).get('soft-fail', 'false') for caller in callers}:
+        callers = broker_callers()
+        for soft_fail in ('true', 'false'):
             for name, accepted, seconds in (('both-stages-recover', True, 540.8),
                                             ('second-stage-exhausts', False, 541.9)):
                 with self.subTest(case=name, soft_fail=soft_fail):
@@ -278,7 +261,7 @@ class ExchangeTests(unittest.TestCase):
                     for item in wire[4:]:
                         self.assertIn('Bearer syl_ci_key', item['config'])
                     for caller in callers:
-                        budget = caller['timeout-minutes'] * 60
+                        budget = int(caller['shell'].split()[1].removesuffix('m')) * 60
                         self.assertLess(elapsed[0], budget)
                         self.assertGreaterEqual(budget, 60 + 2 * 180 + 2 * 65 + 6)
 
@@ -464,7 +447,7 @@ class ExchangeTests(unittest.TestCase):
         for path in (ACTION, RED_MAIN):
             doc = action(path)
             self.assertEqual(doc['inputs']['access-org'], {**doc['inputs']['access-org'], 'required': False, 'default': ''})
-            steps = [step for step in doc['runs']['steps'] if 'BROKER_POLICY' in step.get('env', {})]
+            steps = [step for step in doc['runs']['steps'] if 'exchange.py' in step.get('run', '')]
             self.assertEqual(len(steps), 1 if path == ACTION else 3, path)
             for step in steps:
                 with self.subTest(action=path.parent.name, step=step.get('id')):

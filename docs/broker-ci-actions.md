@@ -7,12 +7,12 @@ was executed to validate this change.
 
 ## Signed caller identity
 
-The `red-main` **action** runs inside the caller's top-level
+When invoked directly, the `red-main` **action** runs inside the caller's top-level
 job. It does not introduce a reusable workflow identity. Declare the actual
 signed workflow and job demand; do not copy a previous reusable workflow grant
 or replace `job_workflow_ref` with `workflow_ref` as though they meant the same
-thing. The existing reusable workflows and `git-app-credentials` remain
-unchanged for external tenants.
+thing. The `red-main.yml` reusable workflow keeps its own signed identity,
+public inputs, environment, concurrency and caller-token permissions.
 
 GitHub primary sources read on 2026-11-03 at 18:00:09 UTC:
 [OIDC with reusable workflows](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-with-reusable-workflows)
@@ -86,11 +86,22 @@ token is issued after the potentially hour-long trace; failure prevents all
 post-trace writes, without falling back to the old token. The bot identity is
 derived from that freshly verified issuer/slug, not global App variables.
 
-## Maintaining and testing the adapters
+## Reusable workflow compatibility
 
-`scripts/generate-ci-composites.py` renders `.github/actions/red-main/action.yml` from the existing
-workflow programs; `--check` detects drift. Change the shared workflow behavior
-once, then regenerate the adapter. Composite tests compare unaffected run
-bodies, parse every shell program, compile lifecycle Python and run a flattened
-top-level projection through actionlint. Fake-wire tests exercise the real
-Broker adapter. These are source tests, not deployed acceptance.
+The reusable workflow checks out only `SylphxAI/.github` at `job.workflow_sha`
+and runs the action and its helpers from that checkout. A missing commit fails
+closed. `@main` resolves once per run; a SHA pin stays on its own revision.
+Older pinned workflows need no caller changes. Never use a caller checkout,
+`github.sha`, `github.workflow_sha` or a floating nested action for this job.
+
+The wrapper fixes `authority: workflow` (not a `workflow_call` input). Lifecycle
+requires the App key and requests issues write only. Repair prefers a passed
+or environment App key, otherwise uses a configured Broker policy (optional
+CI name, inherited permissions), otherwise notifies with the workflow token.
+Direct action callers default to `authority: broker` and must supply all three
+Broker identity fields; missing credentials do not select a fallback.
+
+Maintain the handler in `.github/actions/red-main/action.yml`. The wrapper
+only owns jobs and input forwarding. Composite tests check pinning, credential
+selection, post-trace refresh and shell syntax; fake-wire tests exercise the
+Broker exchange. These are source tests, not deployed acceptance.

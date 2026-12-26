@@ -1,39 +1,17 @@
 # GitHub Actions cache retention
 
-`actions-cache-prune.yml` runs on `sylphx-linux-standard` and acts only on the
-current `SylphxAI` repository. The nightly schedule in `.github` prunes `.github`
-only. Other repositories can opt in to their own nightly runs using the reusable
-workflow below. Manual dispatch is a dry run unless `apply` is checked. Both
-paths require the caller's default branch; PR and tag events cannot prune.
+[Project control](../.github/workflows/project-control.yml) prunes caches in
+`SylphxAI/.github` daily at 03:37 UTC. To preview changes, dispatch **Project
+control** on the default branch with `prune` checked. Check `apply` as well to
+delete eligible caches. Both inputs default to false; `apply` alone does not
+select the job. The schedule applies the policy automatically. PRs, tags and
+non-default branches cannot run the job.
 
-```yaml
-name: Repository cache retention
-on:
-  schedule:
-    - cron: '43 3 * * *'
-  workflow_dispatch:
-    inputs:
-      apply:
-        description: Delete eligible caches (off by default)
-        type: boolean
-        default: false
-permissions:
-  contents: read
-  pull-requests: read
-  actions: write
-jobs:
-  retention:
-    uses: SylphxAI/.github/.github/workflows/actions-cache-prune.yml@<FULL_MERGED_SHA> # main
-    with:
-      apply: ${{ github.event_name == 'schedule' || inputs.apply == true }}
-```
-
-Replace `<FULL_MERGED_SHA>` with the `main` commit containing the workflow.
-Grant the repository access to `sylphx-linux-standard`. The caller's ephemeral
-`GITHUB_TOKEN` has `actions: write` for cache deletion, `pull-requests: read` for
-PR state and `contents: read` for checkout and refs. It cannot write caches in
-other repositories. A reusable workflow cannot elevate the caller's grants;
-no personal token, App key, or `secrets: inherit` is needed.
+Only the `prune` job receives `actions: write` for cache deletion alongside
+`pull-requests: read` for PR state and `contents: read` for checkout and refs.
+It runs on `sylphx-linux-standard` with the repository's ephemeral `GITHUB_TOKEN`.
+No App key, personal token or environment is required. The job is not callable
+from other workflows. The reusable circuit breaker stays read-only.
 
 ## What gets removed
 
@@ -58,16 +36,3 @@ lost, check that ID's presence via the cache list before considering a fresh run
 To preview from a trusted checkout with Python 3.10+ and an already authorized
 `GH_TOKEN`, run `python3 -I scripts/prune_actions_caches.py SylphxAI/<repo>`.
 `--apply` is explicit and `--limit` can reduce or increase the cap (maximum 250).
-
-## Optional future fleet schedule
-
-No org-wide schedule or credential is installed. Prefer repo-scoped callers.
-If central scheduling is needed, use a dedicated GitHub App installation
-restricted to explicitly enrolled `SylphxAI` repositories. Give it repository
-Actions write, Contents read, Pull requests read, and the implicit Metadata
-read, with no organization permission. Store its key in a dedicated `.github`
-environment limited to the protected default branch. Mint the token in that job
-with pinned `actions/create-github-app-token`, explicit repository names and
-permission inputs. Run the same script once per allowlisted repo, dry-run first.
-Do not reuse `SYLPHX_BUILDER_PRIVATE_KEY`: it is not shared with `.github`, and the
-Builder App lacks Actions write. `Cubeage/.github` is separate and not enrolled.

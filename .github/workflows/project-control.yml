@@ -3,11 +3,10 @@ name: Project control
 
 on:
   merge_group:
-  push:
-    branches:
-      - main
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  schedule:
+    - cron: '37 3 * * *'
   workflow_dispatch:
     inputs:
       code-merge:
@@ -23,12 +22,22 @@ on:
         type: string
       code-base-ref:
         type: string
+      prune:
+        description: Run cache retention instead of project checks
+        type: boolean
+        default: false
+      apply:
+        description: Delete eligible caches (default is a read-only dry run)
+        type: boolean
+        default: false
 
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event.pull_request.number || github.event.inputs.code-pr) && format('pr-{0}', github.event.pull_request.number || github.event.inputs.code-pr) || format('{0}-{1}', github.event_name, github.ref) }}
-  # Keep one active main push but retain up to 100 pending. With the default
-  # single pending slot, a third push cancels the second before any job runs.
-  queue: ${{ github.event_name == 'push' && 'max' || 'single' }}
+  group: >-
+    ${{ github.workflow }}-${{ inputs.prune && 'cache' ||
+    github.event.changes.base && format('base-{0}', github.event.pull_request.number) ||
+    (github.event.action == 'edited' || github.event.action == 'ready_for_review') && format('metadata-{0}', github.event.pull_request.number) ||
+    (github.event.pull_request.number || github.event.inputs.code-pr) && format('pr-{0}', github.event.pull_request.number || github.event.inputs.code-pr) ||
+    format('{0}-{1}', github.event_name, github.ref) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -36,46 +45,47 @@ permissions:
   pull-requests: read
 
 jobs:
-  # Share unittest discovery across the four existing full-history Linux jobs.
-  # The native reporters still run in tests; ci-ok checks all four receipts.
-  stack:
-    # The shared check participates in this repository's real required verdict.
+  pr-metadata:
+    if: github.event_name == 'pull_request' && (github.event.action == 'edited' || github.event.action == 'ready_for_review')
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write
     runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
     timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/pr-base-ci
+        with:
+          workflow: project-control.yml
+      - uses: ./.github/actions/contribution-policy
+
+  template-plan:
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
+    if: github.event_name != 'schedule' && !inputs.prune && github.event.action != 'edited' && github.event.action != 'ready_for_review'
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
+    timeout-minutes: 10
     outputs:
-      unit: ${{ steps.unit.outputs.unit }}
+      run: ${{ steps.range.outputs.run }}
+      pr-reused: ${{ steps.pr-reuse.outcome == 'success' && steps.pr-reuse.outputs.pr-reused == 'true' && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.inputs.code-merge || github.sha }}
-          fetch-depth: 0
           persist-credentials: false
+          fetch-depth: 0
       - uses: ./.github/actions/stack-conformance
         with:
           auth-surface: full
           base: ${{ github.event.inputs.code-base || github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || (github.event_name == 'workflow_dispatch' && format('{0}^1', github.sha)) }}
-      - name: Set up Python for unit tests
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.15.2"
-      - name: Install test dependencies
-        run: python -m pip install --quiet --disable-pip-version-check pyyaml pytest
-      - name: Unit tests
-        id: unit
-        env:
-          CI_TEST_REQUIRE_RUNNERS: '1'
-        run: python -m scripts.project_unit "${GITHUB_JOB}"
-
-  project-control:
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
-    outputs:
-      unit: ${{ steps.unit.outputs.unit }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.inputs.code-merge || github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
+      - name: Check contribution metadata and scan added commits for secrets
+        uses: ./.github/actions/ci-policy
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -93,19 +103,61 @@ jobs:
         run: python3 scripts/policy_ratchet.py --root . --full --no-clean-cut
       - name: Check Changesets publisher syntax
         run: node --check .github/actions/setup-changesets-publisher/changesets-publish.mjs
-      - name: Set up Python for unit tests
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - id: range
+        uses: ./.github/actions/ci-range
         with:
-          python-version: "3.15.2"
-      - name: Install test dependencies
-        run: python -m pip install --quiet --disable-pip-version-check pyyaml pytest
-      - name: Unit tests
-        id: unit
+          lanes: |
+            always:
+            actions: .github/actions/*
+      - name: The range selected lanes
         env:
-          CI_TEST_REQUIRE_RUNNERS: '1'
-        run: python -m scripts.project_unit "${GITHUB_JOB}"
+          RUN: ${{ steps.range.outputs.run }}
+        run: jq -e '.always == true' <<<"$RUN"
+      - name: The starters lint as workflows
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/starter"
+          mkdir -p "$work/.github/workflows"
+          cp workflow-templates/ci-fast-path.yml "$work/.github/workflows/ci.yml"
+          cp workflow-templates/red-main.yml "$work/.github/workflows/red-main.yml"
+          cp workflow-templates/rust-ci.yml "$work/.github/workflows/rust-ci.yml"
+          cp workflow-templates/pr-metadata.yml "$work/.github/workflows/pr-metadata.yml"
+          cp workflow-templates/keel-repin.yml "$work/.github/workflows/keel-repin.yml"
+          cp workflow-templates/keel-pin-check.yml "$work/.github/workflows/keel-pin-check.yml"
+          cp workflow-templates/pages-publish.yml "$work/.github/workflows/pages-publish.yml"
+          cp .github/actionlint.yaml "$work/.github/actionlint.yaml"
+          git -C "$work" init -q
+      - name: actionlint on the starters
+        uses: ./.github/actions/workflow-lint
+        with:
+          # One argument per line, and a pattern with spaces and quotes, as a
+          # consumer writes them.
+          ignore: |
+            property "never-matches-anything" is not defined
+          args: |
+            -config-file
+            .github/actionlint.yaml
+            ${{ runner.temp }}/starter/.github/workflows/ci.yml
+            ${{ runner.temp }}/starter/.github/workflows/red-main.yml
+            ${{ runner.temp }}/starter/.github/workflows/rust-ci.yml
+            ${{ runner.temp }}/starter/.github/workflows/pr-metadata.yml
+            ${{ runner.temp }}/starter/.github/workflows/keel-repin.yml
+            ${{ runner.temp }}/starter/.github/workflows/keel-pin-check.yml
+            ${{ runner.temp }}/starter/.github/workflows/pages-publish.yml
+
+      - name: Check for prior Rust verification of the same tree
+        id: pr-reuse
+        if: github.event_name == 'merge_group'
+        continue-on-error: true
+        uses: ./.github/actions/ci-range
+        with:
+          mode: merge-group
+          pr-reuse-local-workflow: rust-ci.yml
+          pr-reuse-job: rust-node-consumer / Rust (fmt, clippy, test)
+          pr-reuse-aggregate: ci-ok
 
   tests:
+    needs: template-plan
     runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-standard' }}
     timeout-minutes: 15
     outputs:
@@ -121,10 +173,6 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15.2"
-      - name: Check CI policy as a consumer
-        uses: ./.github/actions/ci-policy
-        with:
-          contribution-scope: commits
       - name: Install test dependencies
         run: python -m pip install --quiet --disable-pip-version-check pyyaml pytest
       - name: Set up Rust for native consumer fixtures
@@ -227,16 +275,15 @@ jobs:
             property "workflow_(sha|repository)" is not defined
             unexpected key "queue" for "concurrency" section
           args: |
-            .github/workflows/project-control.yml
-            .github/workflows/image-lane.yml
-            .github/workflows/rust-check.yml
-            .github/workflows/silex-verify.yml
-            .github/workflows/rust-ci.yml
-            .github/workflows/shared-baseline-check.yml
-            .github/workflows/repository-baseline.yml
-            .github/workflows/changes.yml
+            .github/workflows/app-fast-ci.yml
+            .github/workflows/async-deep-verify.yml
             .github/workflows/circuit-breaker-audit.yml
-            .github/workflows/live-surface-oracle.yml
+            .github/workflows/image-lane.yml
+            .github/workflows/indexnow.yml
+            .github/workflows/project-control.yml
+            .github/workflows/red-main.yml
+            .github/workflows/rust-ci.yml
+            .github/workflows/standard-ci.yml
       - name: Prepare shared brand consumer fixture
         env:
           BRAND_FIXTURE: ${{ runner.temp }}/brand-consumer
@@ -263,108 +310,9 @@ jobs:
         with:
           brand-directory: ${{ runner.temp }}/brand-consumer/brand data
 
-  # Shared actions and starter workflows, exercised as a consumer runs them:
-  # a manifest the runner cannot load fails here before any repository pins it (#111).
-  # The starters are linted as workflows, placed where a repository keeps them.
-  template-plan:
-    permissions:
-      actions: read
-      checks: read
-      contents: read
-      pull-requests: read
-    # A push would walk the trunk's history for a `verified` check this
-    # repository never publishes; pull requests and merge groups diff their
-    # own base.
-    if: github.event_name != 'push'
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
-    timeout-minutes: 10
-    outputs:
-      run: ${{ steps.range.outputs.run }}
-      pr-reused: ${{ steps.pr-reuse.outcome == 'success' && steps.pr-reuse.outputs.pr-reused == 'true' && 'true' || 'false' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.inputs.code-merge || github.sha }}
-          persist-credentials: false
-          filter: blob:none
-      - id: range
-        uses: ./.github/actions/ci-range
-        with:
-          lanes: |
-            always:
-            actions: .github/actions/*
-      - name: The range selected lanes
-        env:
-          RUN: ${{ steps.range.outputs.run }}
-        run: jq -e '.always == true' <<<"$RUN"
-      - name: The starters lint as workflows
-        run: |
-          set -euo pipefail
-          work="$RUNNER_TEMP/starter"
-          mkdir -p "$work/.github/workflows"
-          cp workflow-templates/ci-fast-path.yml "$work/.github/workflows/ci.yml"
-          cp workflow-templates/red-main.yml "$work/.github/workflows/red-main.yml"
-          cp workflow-templates/rust-check.yml "$work/.github/workflows/sylphx-check.yml"
-          cp workflow-templates/rust-ci.yml "$work/.github/workflows/rust-ci.yml"
-          cp workflow-templates/pr-metadata.yml "$work/.github/workflows/pr-metadata.yml"
-          cp workflow-templates/keel-repin.yml "$work/.github/workflows/keel-repin.yml"
-          cp workflow-templates/keel-pin-check.yml "$work/.github/workflows/keel-pin-check.yml"
-          cp workflow-templates/pages-publish.yml "$work/.github/workflows/pages-publish.yml"
-          cp .github/actionlint.yaml "$work/.github/actionlint.yaml"
-          git -C "$work" init -q
-      - name: actionlint on the starters
-        uses: ./.github/actions/workflow-lint
-        with:
-          # One argument per line, and a pattern with spaces and quotes, as a
-          # consumer writes them.
-          ignore: |
-            property "never-matches-anything" is not defined
-          args: |
-            -config-file
-            .github/actionlint.yaml
-            ${{ runner.temp }}/starter/.github/workflows/ci.yml
-            ${{ runner.temp }}/starter/.github/workflows/red-main.yml
-            ${{ runner.temp }}/starter/.github/workflows/sylphx-check.yml
-            ${{ runner.temp }}/starter/.github/workflows/rust-ci.yml
-            ${{ runner.temp }}/starter/.github/workflows/pr-metadata.yml
-            ${{ runner.temp }}/starter/.github/workflows/keel-repin.yml
-            ${{ runner.temp }}/starter/.github/workflows/keel-pin-check.yml
-            ${{ runner.temp }}/starter/.github/workflows/pages-publish.yml
-
-      - name: Check for prior Rust verification of the same tree
-        id: pr-reuse
-        if: github.event_name == 'merge_group'
-        continue-on-error: true
-        uses: ./.github/actions/ci-range
-        with:
-          mode: merge-group
-          pr-reuse-local-workflow: rust-ci.yml
-          pr-reuse-job: rust-node-consumer / Rust (fmt, clippy, test)
-          pr-reuse-aggregate: ci-ok
-
-  template-verdict:
-    permissions:
-      actions: read
-      contents: read
-      pull-requests: read
-      checks: read
-    needs: template-plan
-    if: always() && !cancelled() && github.event_name != 'push'
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.inputs.code-merge || github.sha }}
-          persist-credentials: false
-      - uses: ./.github/actions/needs-pass
-        with:
-          needs: ${{ toJSON(needs) }}
-          required: template-plan
-
   rust-node-consumer:
     needs: template-plan
-    if: ${{ !cancelled() && !(github.event_name == 'merge_group' && needs.template-plan.result == 'success' && needs.template-plan.outputs.pr-reused == 'true') }}
+    if: ${{ !cancelled() && needs.template-plan.result == 'success' && !(github.event_name == 'merge_group' && needs.template-plan.result == 'success' && needs.template-plan.outputs.pr-reused == 'true') }}
     permissions:
       contents: read
       id-token: write
@@ -378,6 +326,7 @@ jobs:
       npm-ci: true
 
   ci-range-consumer:
+    needs: template-plan
     runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-standard' }}
     # Both independent selections may exhaust the bounded proof ancestor walk.
     # Budget for both walks plus the required final contract assertions.
@@ -459,8 +408,10 @@ jobs:
       contents: read
       pull-requests: read
       checks: read
-    needs: [stack, project-control, tests, template-plan, template-verdict, rust-node-consumer, ci-range-consumer]
-    if: always()
+    # Non-code events must never publish a skipped success named ci-ok.
+    name: ${{ github.event_name != 'schedule' && !inputs.prune && github.event.action != 'edited' && github.event.action != 'ready_for_review' && 'ci-ok' || 'no-code-verdict' }}
+    needs: [tests, template-plan, rust-node-consumer, ci-range-consumer]
+    if: always() && github.event_name != 'schedule' && !inputs.prune && github.event.action != 'edited' && github.event.action != 'ready_for_review'
     runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}
     timeout-minutes: 5
     steps:
@@ -478,4 +429,47 @@ jobs:
         if: always()
         with:
           needs: ${{ toJSON(needs) }}
-          required: stack,project-control,tests,ci-range-consumer,${{ !(github.event_name == 'merge_group' && needs.template-plan.result == 'success' && needs.template-plan.outputs.pr-reused == 'true') && 'rust-node-consumer' || '' }},${{ github.event_name != 'push' && 'template-plan,template-verdict' || '' }}
+          required: template-plan,tests,ci-range-consumer,${{ !(github.event_name == 'merge_group' && needs.template-plan.result == 'success' && needs.template-plan.outputs.pr-reused == 'true') && 'rust-node-consumer' || '' }}
+
+  prune:
+    if: >-
+      github.repository == 'SylphxAI/.github' &&
+      github.ref_type == 'branch' &&
+      github.ref_name == github.event.repository.default_branch &&
+      ((github.event_name == 'schedule' && github.event.schedule == '37 3 * * *') ||
+       (github.event_name == 'workflow_dispatch' && inputs.prune == true))
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    concurrency:
+      group: actions-cache-retention-${{ github.repository_id }}
+      cancel-in-progress: false
+    runs-on: sylphx-linux-standard
+    timeout-minutes: 17
+    steps:
+      - name: Require the policy revision
+        shell: bash
+        env:
+          POLICY_SHA: ${{ github.workflow_sha }}
+        run: |
+          if [[ ! "$POLICY_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::Cannot resolve the immutable revision of this workflow.'
+            exit 1
+          fi
+      - name: Check out the policy at the workflow revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: SylphxAI/.github
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Prune repository cache entries
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_REPOSITORY: ${{ github.repository }}
+          APPLY_POLICY: ${{ github.event_name == 'schedule' || inputs.apply == true }}
+        run: |
+          args=()
+          if [[ "$APPLY_POLICY" == true ]]; then args+=(--apply); fi
+          python3 -I scripts/prune_actions_caches.py "$TARGET_REPOSITORY" "${args[@]}"

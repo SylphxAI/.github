@@ -19,7 +19,7 @@ metadata that npm consumers cannot install.
 
 ## Central Fix
 
-`SylphxAI/.github/.github/workflows/release.yml@main` now delegates publication
+The then-current `release.yml` wrapper (now [retired](../specs/release-workflow.md)) delegated publication
 to the manager-aware `sylphx-changesets-publish` command installed by
 `setup-changesets-publisher`.
 

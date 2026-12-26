@@ -31,6 +31,11 @@ class ImageAttestLaneWorkflowTests(unittest.TestCase):
         }
         self.assertEqual(CS.full_tree_findings(_MemTree(good_attest_lane), set(good_attest_lane), repository="SylphxAI/infra"), [])
 
+        path = ".github/workflows/vcs-bench-tools.yml"
+        floating = dict(good_attest_lane)
+        floating[path] = floating[path].replace("c901a140ff4927894d80b18c53efa841aec94d67", "main")
+        self.assertTrue(CS.full_tree_findings(_MemTree(floating), set(floating), repository="SylphxAI/infra"))
+
         bad_attest_lane = {
             ".github/workflows/ci.yml": VALID_CI,
             ".github/workflows/vcs-bench-tools.yml": (
@@ -43,7 +48,7 @@ class ImageAttestLaneWorkflowTests(unittest.TestCase):
                 "    if: ${{ false }}\n"
                 "    env:\n      BAD: 1\n"
                 "    secrets: inherit\n"
-                "    uses: SylphxAI/.github/.github/workflows/image-attest-lane.yml@main\n"
+                "    uses: SylphxAI/.github/.github/workflows/image-attest-lane.yml@3bbd7afab21f454b3646cc7f1d8b8e637e146273\n"
                 "    permissions:\n      attestations: write\n      contents: write\n"
                 "    steps:\n      - run: echo sneaky\n"
             ),

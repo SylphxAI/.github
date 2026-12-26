@@ -10,15 +10,17 @@ output for `Sylphx Observe` and closed-loop rollback actuators.
 
 ## Calling the reusable workflow
 
-Enterprise repositories call `.github/workflows/live-surface-oracle.yml@main`
-after deployment completes:
+Enterprise repositories call `.github/workflows/circuit-breaker-audit.yml@main`
+after deployment completes. For both dispatches and reusable calls, select
+`operation: oracle` and supply `url`; the oracle fails if it is missing:
 
 ```yaml
 jobs:
   live-surface-oracle:
     needs: deploy
-    uses: SylphxAI/.github/.github/workflows/live-surface-oracle.yml@main
+    uses: SylphxAI/.github/.github/workflows/circuit-breaker-audit.yml@main
     with:
+      operation: oracle
       url: https://example.com/
       extra_paths: /pricing,/docs
       entity_kind: sylphx

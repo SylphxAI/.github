@@ -18,8 +18,8 @@ CANDIDATES = {f'{n:040x}': 100 + n for n in range(1, 26)}
 BASE = 'a' * 40
 HEAD = 'b' * 40
 MARKER = '<!-- red-main-window:v1 -->'
-WORKFLOW = yaml.safe_load((ROOT / '.github/workflows/red-main.yml').read_text())
-STEPS = {s['name']: s['run'] for s in WORKFLOW['jobs']['red-main']['steps'] if 'run' in s}
+WORKFLOW = yaml.safe_load((ROOT / '.github/actions/red-main/action.yml').read_text())
+STEPS = {s['name']: s['run'] for s in WORKFLOW['runs']['steps'] if 'run' in s}
 ACT = STEPS['Revert the culprit or report it']
 RECORD = STEPS['Record what the handler did']
 
@@ -127,7 +127,7 @@ if [[ " $* " == *" diff "* ]]; then printf '%s\0' "$CHANGED_PATH"; fi
         (self.root / 'fixture.json').write_text(json.dumps(dict(
             candidates=candidates, culprit=culprit, protected=protected,
             existing_hold=existing_hold, ops_is_pr=ops_is_pr)))
-        env = dict(PATH=f'{self.root}:{os.environ["PATH"]}', RUNNER_TEMP=str(self.root), REPO=REPO,
+        env = dict(PATH=f'{self.root}:{os.environ["PATH"]}', RUNNER_TEMP=str(self.root), REPO=REPO, GH_TOKEN="fixture",
                    REAL_GIT=shutil.which('git'), COMMIT_MESSAGE=message, REVERT_SHA=revert_sha,
                    TRUNK='main', VERIFY_WORKFLOW='verify.yml', VERIFY_CHECK_NAME='verified',
                    HEAD_SHA=HEAD, SHORT_SHA=HEAD[:9], GITHUB_RUN_ID='52', GITHUB_RUN_ATTEMPT='1',

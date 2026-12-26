@@ -115,7 +115,7 @@ def compile_declaration(workflows, resolve_remote=fetch_reusable, require_verifi
                 job.get('continue-on-error', False) is not False):
             return False
         for step in job.get('steps', []):
-            if not re.fullmatch(r'SylphxAI/\.github/\.github/actions/(?:needs-pass|ci-ok)@(?:main|[a-fA-F0-9]{40})', step.get('uses', '')):
+            if not re.fullmatch(r'SylphxAI/\.github/\.github/actions/(?:ci-ok@main|(?:needs-pass|ci-ok)@[a-fA-F0-9]{40})', step.get('uses', '')):
                 continue
             inputs = step.get('with', {})
             if ('if' not in step and step.get('continue-on-error', False) is False and

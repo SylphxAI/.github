@@ -85,7 +85,7 @@
       "^docker-publish\\.yml$"
     ],
     "lane_ref_pattern": "SylphxAI/\\.github/\\.github/workflows/image-lane\\.yml@(?:main|[0-9a-f]{40})",
-    "attest_lane_ref_pattern": "SylphxAI/\\.github/\\.github/workflows/image-attest-lane\\.yml@(?:main|[0-9a-f]{40})",
+    "attest_lane_ref_pattern": "SylphxAI/\\.github/\\.github/workflows/image-attest-lane\\.yml@[0-9a-f]{40}",
     "allowed_triggers": [
       "push",
       "workflow_dispatch",
@@ -194,7 +194,7 @@
     "allowed_name_patterns": [
       "^sylphx-check\\.yml$"
     ],
-    "uses_pattern": "^SylphxAI/\\.github/\\.github/workflows/rust-check\\.yml@(?:main|[0-9a-f]{40})$",
+    "uses_pattern": "^SylphxAI/\\.github/\\.github/workflows/rust-check\\.yml@[0-9a-f]{40}$",
     "allowed_triggers": [
       "workflow_dispatch"
     ],
@@ -269,28 +269,14 @@
     }
   },
   "org_control_workflows": [
-    "actions-cache-prune.yml",
     "app-fast-ci.yml",
     "async-deep-verify.yml",
-    "changes.yml",
     "circuit-breaker-audit.yml",
-    "expected-checks.yml",
-    "image-attest-lane.yml",
     "image-lane.yml",
     "indexnow.yml",
-    "live-surface-oracle.yml",
-    "pr-metadata.yml",
-    "private-runner-spend.yml",
     "project-control.yml",
-    "public-repo-consumers.yml",
-    "publish-npm.yml",
     "red-main.yml",
-    "release.yml",
-    "repository-baseline.yml",
-    "rust-check.yml",
     "rust-ci.yml",
-    "shared-baseline-check.yml",
-    "silex-verify.yml",
     "standard-ci.yml"
   ],
   "required_gate_jobs": [

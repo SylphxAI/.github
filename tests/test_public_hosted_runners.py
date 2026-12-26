@@ -17,17 +17,16 @@ class PublicHostedRunners(unittest.TestCase):
         self.assertEqual(route.errors, ())
         expected = 'ubuntu-latest'
         # Maintenance jobs with an explicit self-hosted-only requirement.
-        if (route.file, route.job) == ('actions-cache-prune.yml', 'prune'):
+        if (route.file, route.job) == ('project-control.yml', 'prune'):
             expected = 'sylphx-linux-standard'
-        if (route.file, route.job) in {('repository-baseline.yml', 'reconcile'),
-                                      ('circuit-breaker-audit.yml', 'audit')}:
+        if route.file == 'circuit-breaker-audit.yml' and route.job in {'reconcile', 'audit'}:
             expected = 'sylphx-linux-control'
         self.assertEqual(route.values, {expected})
 
     def test_all_reachable_own_jobs_are_hosted_only_when_public(self):
         public = runner_evaluations(WORKFLOWS, private=False)
         self.assertTrue(public)
-        self.assertTrue({'pull_request', 'merge_group', 'push', 'workflow_dispatch'} <=
+        self.assertTrue({'pull_request', 'merge_group', 'workflow_dispatch'} <=
                         {e.event for e in public})
         for route in public:
             with self.subTest(file=route.file, job=route.job, event=route.event):
@@ -44,7 +43,7 @@ class PublicHostedRunners(unittest.TestCase):
 
     def test_private_lightweight_guards_use_control_even_without_visibility_payload(self):
         guards = {('project-control.yml', job) for job in
-                  ('stack', 'project-control', 'template-plan')}
+                  ('template-plan',)}
         for payload in (True, False):
             routes = [route for route in runner_evaluations(WORKFLOWS, private=True,
                                                            repository_present=payload)
@@ -75,7 +74,7 @@ class PublicHostedRunners(unittest.TestCase):
                                                            repository_present=payload)
                       if route.file == 'project-control.yml' and route.job == 'ci-range-consumer']
             self.assertEqual({route.event for route in routes},
-                             {'pull_request', 'merge_group', 'push', 'workflow_dispatch'})
+                             {'pull_request', 'merge_group', 'workflow_dispatch', 'schedule'})
             for route in routes:
                 with self.subTest(private=private, payload=payload, event=route.event):
                     self.assertEqual(route.errors, ())
@@ -83,7 +82,7 @@ class PublicHostedRunners(unittest.TestCase):
                     self.assertEqual(route.values, {expected})
 
     def test_cache_retention_always_uses_self_hosted_lane(self):
-        workflow = 'actions-cache-prune.yml'
+        workflow = 'project-control.yml'
         for private in (False, True):
             routes = [route for route in runner_evaluations(WORKFLOWS, private=private, org='SylphxAI')
                       if route.file == workflow and route.job == 'prune']

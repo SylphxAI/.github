@@ -14,7 +14,8 @@ PUBLISHER = ROOT / ".github/actions/setup-changesets-publisher/changesets-publis
 
 class PublishCwdTest(unittest.TestCase):
     def test_changesets_receives_the_shell_working_directory(self):
-        workflow = yaml.safe_load((ROOT / ".github/workflows/publish-npm.yml").read_text())
+        workflow = yaml.safe_load(subprocess.check_output(
+            ['git', 'show', '3bbd7afab21f454b3646cc7f1d8b8e637e146273:.github/workflows/publish-npm.yml'], cwd=ROOT, text=True))
         steps = workflow["jobs"]["publish"]["steps"]
         action = next(s for s in steps if s.get("uses", "").startswith("changesets/action@"))
         self.assertEqual(action["with"]["cwd"], "${{ inputs.working-directory }}")

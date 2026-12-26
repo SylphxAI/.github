@@ -4,18 +4,30 @@
 The caller lists its required jobs in both `needs:` and `required`, and runs
 its verdict job with `if: always()`. GitHub schedules the verdict only after
 those dependencies finish; a check-run inventory cannot establish that fact.
-The shared needs-pass verdict permits optional path-filtered lanes to skip,
+The verdict permits optional path-filtered lanes to skip,
 but every explicitly required job must be present and have succeeded.
 """
 from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "needs-pass"))
-from needs_pass import names, verdict
+
+def names(value: str) -> set[str]:
+    return {x.strip() for x in value.split(",") if x.strip()}
+
+
+def cancel_class(job: str, event: str) -> str:
+    """Name why a lane was cancelled, from what the action already has.
+
+    The org's workflows cancel in progress only on `pull_request`
+    (`cancel-in-progress: ${{ github.event_name == 'pull_request' }}`), so a
+    cancelled lane there is a superseded push; on any other event nothing
+    cancels the run by concurrency, so the run was stopped.
+    """
+    return f"{job}: CANCELLED (superseded push)" if event == "pull_request" \
+        else f"{job}: CANCELLED (stopped run)"
 
 
 def evaluate(needs: object, required: set[str]) -> list[str]:
@@ -28,7 +40,20 @@ def evaluate(needs: object, required: set[str]) -> list[str]:
         if (not isinstance(job, str) or not job or not isinstance(value, dict)
                 or ("result" in value and not isinstance(value["result"], (str, type(None))))):
             return ["needs must map job IDs to their result objects"]
-    return verdict(needs, required, set(), os.environ.get("EVENT_NAME", ""))
+    event = os.environ.get("EVENT_NAME", "")
+    bad = []
+    for job in sorted(required - set(needs)):
+        bad.append(f"{job}: required but not in needs")
+    for job, value in sorted(needs.items()):
+        result = value.get("result")
+        if result == "cancelled":
+            bad.append(cancel_class(job, event))
+            continue
+        if job in required and result != "success":
+            bad.append(f"{job}: {result or 'no result'} (must succeed)")
+        elif result not in {"success", "skipped"}:
+            bad.append(f"{job}: {result or 'no result'}")
+    return bad
 
 
 def main() -> int:

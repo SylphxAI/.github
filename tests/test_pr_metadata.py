@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 STARTERS = ROOT / 'workflow-templates'
 CODE = [ROOT / '.github/workflows/project-control.yml'] + [
     STARTERS / (name + '.yml') for name in ('ci-fast-path', 'rust-ci')]
-METADATA = [ROOT / '.github/workflows/pr-metadata.yml', STARTERS / 'pr-metadata.yml']
+METADATA = [STARTERS / 'pr-metadata.yml']
 
 
 def document(path):
@@ -33,7 +33,7 @@ spec.loader.exec_module(base_ci)
 
 class MetadataEvents(unittest.TestCase):
     def test_edit_and_ready_cannot_start_or_cancel_code_workflows(self):
-        for code_path in CODE:
+        for code_path in CODE[1:]:
             code = document(code_path)
             for action in ('edited', 'ready_for_review'):
                 with self.subTest(workflow=code_path.name, action=action):
@@ -48,9 +48,8 @@ class MetadataEvents(unittest.TestCase):
                         self.assertNotIn('pr-metadata-', code['concurrency']['group'])
 
     def test_new_head_still_enters_the_same_cancellable_code_group(self):
-        # Only main pushes must retain multiple pending runs.
-        self.assertEqual(document(CODE[0])["concurrency"]["queue"],
-                         "${{ github.event_name == 'push' && 'max' || 'single' }}")
+        # Queue-protected main must not enqueue a second full verification.
+        self.assertNotIn("push", document(CODE[0])[True])
         for path in CODE:
             workflow = document(path)
             with self.subTest(workflow=path.name):
@@ -73,7 +72,7 @@ class MetadataEvents(unittest.TestCase):
             self.assertIn("format('pr-{0}'", group)
             self.assertIn("format('{0}-{1}', github.event_name, github.ref)", group)
             self.assertNotIn('github.head_ref', group)
-        for path in METADATA:
+        for path in METADATA + CODE[:1]:
             concurrency = document(path)['concurrency']
             # A base edit has a separate PR key: subsequent text edits cannot
             # replace it while pending or cancel it after dispatch starts.
@@ -106,7 +105,7 @@ class MetadataEvents(unittest.TestCase):
     def test_draft_and_ready_heads_have_the_same_required_code_evidence(self):
         fast = document(STARTERS / 'ci-fast-path.yml')
         self.assertIn('console', fast['jobs']['ci-ok']['needs'])
-        for path in CODE:
+        for path in CODE[1:]:
             self.assertNotIn('github.event.action', document(path)['jobs']['ci-ok'].get('if', ''))
         for job in fast['jobs'].values():
             for step in job.get('steps', []):
@@ -120,12 +119,30 @@ class MetadataEvents(unittest.TestCase):
         settle = bot['jobs']['settle']['steps'][-1]['with']
         self.assertIn('pr-metadata', settle['required-checks'].split())
 
+    def test_merged_workflow_isolates_non_code_events(self):
+        workflow = document(CODE[0])
+        self.assertNotIn('push', workflow[True])
+        self.assertIn("format('metadata-{0}'", workflow['concurrency']['group'])
+        jobs = workflow['jobs']
+        code = jobs['template-plan']['if']
+        for action in ('edited', 'ready_for_review'):
+            self.assertTrue(accepts(workflow, 'pull_request', action))
+            self.assertIn(f"github.event.action != '{action}'", code)
+            self.assertIn(f"github.event.action == '{action}'", jobs['pr-metadata']['if'])
+        self.assertIn("github.event_name != 'schedule' && !inputs.prune", code)
+        self.assertEqual(jobs['ci-ok']['if'], 'always() && ' + code)
+        self.assertIn(code + " && 'ci-ok' || 'no-code-verdict'", jobs['ci-ok']['name'])
+        for name in ('tests', 'ci-range-consumer', 'rust-node-consumer'):
+            self.assertEqual(jobs[name]['needs'], 'template-plan')
+        self.assertEqual(jobs['pr-metadata']['permissions']['actions'], 'write')
+        self.assertEqual(jobs['template-plan']['permissions']['actions'], 'read')
+
     def test_source_retarget_preserves_stack_and_ci_ok_gate(self):
         jobs = document(CODE[0])['jobs']
-        self.assertIn('github.event.inputs.code-base', jobs['stack']['steps'][1]['with']['base'])
+        self.assertIn('github.event.inputs.code-base', jobs['template-plan']['steps'][1]['with']['base'])
         gate = jobs['ci-ok']['steps'][-1]
         self.assertEqual(gate['uses'], './.github/actions/ci-ok')
-        self.assertIn('stack', gate['with']['required'].split(','))
+        self.assertIn('template-plan', gate['with']['required'].split(','))
         self.assertNotIn('junit-producer', gate['with']['required'])
         self.assertNotIn('junit-consumer', gate['with']['required'])
 

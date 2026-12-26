@@ -19,7 +19,7 @@ GATE_PATH = PROGRAMS / "gate.py"
 DIRECT_REVERT_PATH = PROGRAMS / "direct_revert.py"
 CONFIRM_PATH = PROGRAMS / "confirm.py"
 AUTO_REVERT_PATH = PROGRAMS / "auto_revert.py"
-WORKFLOW_PATH = ROOT / ".github/workflows/red-main.yml"
+WORKFLOW_PATH = ROOT / ".github/actions/red-main/action.yml"
 
 SPEC = importlib.util.spec_from_file_location("direct_revert", DIRECT_REVERT_PATH)
 DR = importlib.util.module_from_spec(SPEC)

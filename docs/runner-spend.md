@@ -41,7 +41,7 @@ The named Rust tests cover private, public and missing-repository payloads on
 and without the hosted override. Omitted input preserves both existing sizes
 and their same-size merge labels.
 
-## Caller compatibility census
+## Historical caller compatibility census
 
 Read 2026-11-06 UTC using org-wide GitHub code search across SylphxAI and
 Cubeage, then fetching each matched default-branch workflow through the API:
@@ -82,8 +82,10 @@ including local reusable targets absent from a sparse checkout. Unrelated
 changes (including registry entries) and standalone audits with no base do
 not run this spend check. The delivered-customer skip is unchanged.
 
-`private-runner-spend.yml` is a ruleset workflow for private repositories,
-not a workflow to copy into each caller. Pin the source revision in the rule.
+[Private runner spend](https://github.com/SylphxAI/.github/blob/4584202dbe272fee3ff4e590164b72fd46461c78/.github/workflows/private-runner-spend.yml)
+is an immutable ruleset workflow, not a workflow to copy into each caller.
+Keep that protected source pin: the path is no longer published on `main`.
+Do not retire the rule without independent proof of native enforcement.
 It reads workflow blobs at the exact PR merge or queue commit with one
 read-only GraphQL query. Unrelated Git links cannot break checkout. It
 never runs a consumer script or uses the consumer's checkout as the verifier.
@@ -96,12 +98,15 @@ shared runner planner without a visibility override, or an expression whose
 possible private and missing-visibility outcomes are all self-hosted. A job
 `if` alone is not proof. For JSON runner matrices, use static include rows.
 
-Shared library calls at `@main` inherit the library checks above. Other calls
+Active shared library calls at `@main` inherit the library checks above.
+The five [retired workflows](action-pin-drift-check.md#retired-apis) have exact
+reviewed entries for the last provider commit only in addition to prior reviews.
+Their `@main` calls are refused. Other calls
 are limited to named shared workflows and reviewed immutable references. For
 a new pin, review the target revision, nested calls and forwarded runner inputs
 first. Add the SHA-256 of the entire `owner/repo/.github/workflows/file.yml@SHA`
 string (no trailing newline) to `policy/runner-spend-pins.txt` so private
-paths need not be published. Advance the rule's source pin after verification.
+paths need not be published. The deployed ruleset does not read this working copy's pin list.
 The rule protects integration; it does not stop jobs already dispatched on a
 feature branch. Billing stops are a separate control.
 

@@ -14,6 +14,8 @@ import unittest
 
 import yaml
 
+from scripts.merge_lane import expression
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/circuit_breaker_audit.py"
@@ -54,6 +56,79 @@ def receiver(*statuses, location=None):
         finally:
             server.shutdown()
             thread.join()
+
+
+class WorkflowRouting(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
+        cls.jobs = cls.workflow["jobs"]
+
+    def route(self, event, operation=None, *, cron="", repo=".github", branch="main",
+              ref_type="branch", owner="SylphxAI"):
+        if operation is None:
+            trigger = "workflow_call" if repo != ".github" else event
+            if trigger != "schedule":
+                operation = self.workflow["on"][trigger]["inputs"]["operation"]["default"]
+        context = {
+            "github.workflow_ref": {f"{owner}/{repo}/.github/workflows/{WORKFLOW.name}@refs/heads/{branch}"},
+            "github.event_name": {event}, "github.event.schedule": {cron},
+            "github.repository_owner": {owner}, "github.event.repository.default_branch": {"main"},
+            "github.ref_name": {branch}, "github.ref_type": {ref_type},
+            "inputs.operation": {operation},
+        }
+
+        def evaluate(condition):
+            errors = []
+            values = expression(condition, context, condition=True, errors=errors)
+            self.assertEqual(errors, [])
+            self.assertIn(values, ({True}, {False}))
+            return values == {True}
+
+        selected = [name for name, job in self.jobs.items() if evaluate(job["if"])]
+        self.assertLessEqual(len(selected), 1)
+        return selected[0] if selected else None
+
+    def test_schedules_and_dispatches_are_exclusive(self):
+        scheduled = {"41 6 * * 1": "audit",
+                     "23 4 * * 1": "reconcile", "17 3 * * 1": "check"}
+        self.assertCountEqual([row["cron"] for row in self.workflow["on"]["schedule"]], scheduled)
+        for cron, job in scheduled.items():
+            self.assertEqual(self.route("schedule", cron=cron), job)
+            self.assertEqual(self.route("schedule", repo="infra", cron=cron), "audit")
+        manual = {"audit": "audit", "baseline": "reconcile",
+                  "consumers": "check", "oracle": "oracle"}
+        inputs = self.workflow["on"]["workflow_dispatch"]["inputs"]
+        self.assertCountEqual(inputs["operation"]["options"], manual)
+        self.assertEqual(self.route("workflow_dispatch"), "audit")
+        for operation, job in manual.items():
+            self.assertEqual(self.route("workflow_dispatch", operation), job)
+            if operation in ("audit", "baseline"):
+                self.assertIsNone(self.route("workflow_dispatch", operation, branch="topic"))
+                self.assertIsNone(self.route("workflow_dispatch", operation, ref_type="tag"))
+
+    def test_inherited_events_never_select_maintenance_by_accident(self):
+        for repo, minute in (("infra", 11), ("sylphx", 23), ("anyagents", 35)):
+            self.assertEqual(self.route("schedule", repo=repo, cron=f"{minute} 6 * * *"), "audit")
+            self.assertEqual(self.route("workflow_dispatch", repo=repo, branch="topic"), "audit")
+        for op in ("baseline", "consumers"):
+            self.assertIsNone(self.route("workflow_dispatch", op, repo="infra"))
+        self.assertEqual(self.route("push", repo="infra", branch="topic"), "audit")
+        self.assertEqual(self.route("push", "oracle", repo="infra"), "oracle")
+        self.assertEqual(self.route("schedule", repo="infra", cron="37 3 * * *"), "audit")
+        self.assertIsNone(self.route("workflow_dispatch", "prune", repo="infra"))
+
+    def test_read_only_callers_and_job_scoped_concurrency(self):
+        self.assertEqual(self.workflow["permissions"], {"contents": "read"})
+        self.assertNotIn("concurrency", self.workflow)
+        for job in self.jobs.values():
+            self.assertNotIn("permissions", job)  # GitHub checks even skipped jobs
+        groups = {"reconcile": "repository-baseline", "check": "Public repository consumers"}
+        for name, group in groups.items():
+            self.assertEqual(self.jobs[name]["concurrency"], {"group": group, "cancel-in-progress": "false"})
+        self.assertNotIn("prune", self.jobs)
+        for trigger in ("workflow_dispatch", "workflow_call"):
+            self.assertNotIn("apply", self.workflow["on"][trigger]["inputs"])
 
 
 class CircuitBreaker(unittest.TestCase):

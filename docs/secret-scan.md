@@ -1,6 +1,6 @@
 # Secret scanning in the shared verdict
 
-`needs-pass` and `ci-ok` scan the commits added by every `pull_request` and `merge_group`
+`ci-ok` scans the commits added by every `pull_request` and `merge_group`
 before returning a green verdict. A repository calling both gates scans twice
 by design, without shared receipts or deduplication state. Acquisition time
 depends on the added history's object sizes and transport. Updating the existing

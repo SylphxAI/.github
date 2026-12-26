@@ -77,7 +77,7 @@ jobs:
 - **No control-only jobs on build runners:** jobs that only run lightweight
   control/policy/verdict actions (`checkout`, `tree-verified-check`, `ci-range`,
   `stack-conformance`, `workflow-lint`, `identifiers`, `chat-senders`, `ci-ok`,
-  `needs-pass`, `secret-scan`, `ci-policy`, etc.) with no shell `run:` build
+  `secret-scan`, `ci-policy`, etc.) with no shell `run:` build
   steps must run on `sylphx-linux-control` instead of `sylphx-linux-standard` /
   `large` / `xlarge`.
 - **No ungated `docker build` in pre-merge workflows:** `docker build` /

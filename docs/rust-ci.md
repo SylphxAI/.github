@@ -19,7 +19,7 @@ the shard identifier is `rust:<workspace>` and the command begins with
 
 1. Copy [`workflow-templates/rust-ci.yml`](../workflow-templates/rust-ci.yml)
    to `.github/workflows/ci.yml`, or merge its `rust` job into the gate you
-   have. Replace `@main` with the commit of this repository you adopt.
+   have. Keep the shared references on `@main`.
 2. Keep all three triggers. The `push` to main is what warms the cache that
    pull requests and the merge queue read.
 3. Nothing else is needed for the compile cache: the starter's `rust` job
@@ -27,7 +27,7 @@ the shard identifier is `rust:<workspace>` and the command begins with
    for a short-lived BuildCache token (see below).
 4. Make `ci-ok` the required check.
 
-A caller that moves its pin of `rust-ci.yml` (or `rust-check.yml`) to a commit
+A caller that moves its pin of `rust-ci.yml` to a commit
 that requests `id-token: write` must grant it on the calling job as well: a
 reusable workflow cannot hold more permission than its caller gives it, and
 GitHub refuses to start the run otherwise.
@@ -97,7 +97,7 @@ fail. Deliberate read-only operation is reported without that warning.
 
 Set the caller repository’s Actions variable `SYLPHX_RUST_SCCACHE_MODE` to
 `READ_ONLY` for new jobs. An organization variable can cover selected repositories.
-The shared `rust-ci.yml` and `rust-check.yml` already forward it. Direct callers
+`rust-ci.yml` already forwards it. Direct callers
 pass it on the `rust-sccache` and `rust-sccache-report` steps, for example
 
 ```yaml
@@ -150,7 +150,7 @@ with `git-deps`. BuildCache requires no workflow secrets.
 Fixed by the workflow, because they are part of the cache key: the checkout
 path, `CARGO_HOME` under the runner temp directory, `CARGO_INCREMENTAL=0`,
 and `debug = "line-tables-only"` for the dev profile (`debug = 0` for tests).
-The shared `rust-check.yml` uses the same dev setting. Repositories need no
+Repositories need no
 local `[profile.dev]` debug override or debug-measurement script. Line tables
 retain file/line backtraces without full variable/type debug information
 ([Cargo profiles](https://doc.rust-lang.org/cargo/reference/profiles.html#debug),

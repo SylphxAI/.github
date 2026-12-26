@@ -6,14 +6,14 @@ permissions:
   id-token: write
 jobs:
   contracts:
-    uses: SylphxAI/.github/.github/workflows/silex-verify.yml@main
+    uses: SylphxAI/.github/.github/workflows/silex-verify.yml@41e5b6c26186084cdb68a6c5a74d2dd89b4a81de
     secrets:
       builder-private-key: ${{ secrets.SYLPHX_BUILDER_PRIVATE_KEY }}
     with:
       module: src/charge.sx
 ```
 
-The workflow verifies the Linux x86-64 runner's `silexc` and `rust2silex`
+The immutable workflow above verifies the Linux x86-64 runner's `silexc` and `rust2silex`
 checksums first. A private internal caller without the exact pair can supply
 the builder key above and `vars.SYLPHX_BUILDER_APP_ID` to read only pinned
 private release assets (no source build). Never pass this key on fork events.

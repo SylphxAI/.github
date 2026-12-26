@@ -39,7 +39,7 @@ class FitnessAdoptionTests(unittest.TestCase):
             "      # - uses: SylphxAI/.github/.github/actions/policy-ratchet@main\n"
             "      - uses: SylphxAI/.github/.github/actions/policy-ratchet@deadbeef\n"
             "  baseline:\n"
-            "    uses: SylphxAI/.github/.github/workflows/shared-baseline-check.yml@main\n"
+            "    uses: SylphxAI/.github/.github/workflows/shared-baseline-check.yml@3bbd7afab21f454b3646cc7f1d8b8e637e146273\n"
         )
         self.assertEqual(cfa.detect_gates_in_workflow(wf), ["policy-ratchet", "shared-baseline-check"])
         self.assertEqual(
@@ -58,7 +58,7 @@ class FitnessAdoptionTests(unittest.TestCase):
             },
             "anyagents": {
                 "dot_github": ["workflows"],
-                "workflows": {"ci.yml": "    uses: SylphxAI/.github/.github/workflows/shared-baseline-check.yml@main\n"},
+                "workflows": {"ci.yml": "    uses: SylphxAI/.github/.github/workflows/shared-baseline-check.yml@3bbd7afab21f454b3646cc7f1d8b8e637e146273\n"},
             },
             "growth": {
                 "dot_github": ["file-size-ratchet.json", "dual-path-banlist.json", "workflows"],

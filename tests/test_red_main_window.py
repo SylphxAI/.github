@@ -27,8 +27,8 @@ import unittest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = ROOT / ".github/workflows/red-main.yml"
-HANDLER = yaml.safe_load(WORKFLOW.read_text())["jobs"]["red-main"]
+WORKFLOW = ROOT / ".github/actions/red-main/action.yml"
+HANDLER = yaml.safe_load(WORKFLOW.read_text())["runs"]
 # The handler's programs are checked in under .github/red_main/, not embedded
 # in the workflow's env: read the reviewed files directly.
 PROGRAMS = ROOT / ".github/red_main"

@@ -1,7 +1,6 @@
 # Rust CI on the organization's shared compile cache (docs/rust-ci.md in
 # SylphxAI/.github). Copy to .github/workflows/ci.yml (or merge the `rust`
-# job into an existing gate) and replace `@main` with the commit of
-# SylphxAI/.github main you adopt: callers pin by commit. Install
+# job into an existing gate). Keep active shared workflows on @main. Install
 # pr-metadata.yml alongside this workflow for title, body and ready events.
 #
 # The push to main is what keeps the cache warm: every pull request and merge
@@ -71,6 +70,7 @@ jobs:
     runs-on: sylphx-linux-control
     timeout-minutes: 5
     steps:
-      - uses: SylphxAI/.github/.github/actions/needs-pass@main
+      - uses: SylphxAI/.github/.github/actions/ci-ok@main
         with:
           needs: ${{ toJSON(needs) }}
+          required: rust

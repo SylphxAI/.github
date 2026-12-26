@@ -9,9 +9,8 @@ Enforces three mechanical fitness gates cleanly across SylphxAI repositories:
      `clean-cut:` or `refactor(clean-cut):` must have `deletions > additions`.
 
 Designed to run identically in:
-  1. SylphxAI/.github/.github/workflows/shared-baseline-check.yml
-  2. SylphxAI/.github/.github/actions/policy-ratchet
-  3. sylphx-vcs native org pre-receive policy hooks
+  1. SylphxAI/.github/.github/actions/policy-ratchet
+  2. sylphx-vcs native org pre-receive policy hooks
 
 Zero breaking changes: optional config files and commit prefixes skip cleanly
 when absent.

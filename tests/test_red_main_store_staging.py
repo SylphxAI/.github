@@ -1,9 +1,8 @@
-"""Exercise red-main's copied and sparse-checkout run-store distributions."""
+"""Exercise red-main's action and sparse-checkout run-store distributions."""
 from __future__ import annotations
 
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 import unittest
@@ -21,22 +20,10 @@ class RedMainStoreStagingTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.workspace = Path(self.tmp.name)
 
-    def snapshot(self):
-        action = yaml.safe_load((ROOT / '.github/actions/red-main/action.yml').read_text())
-        step = next(step for step in action['runs']['steps'] if step.get('id') == 'programs')
-        result = subprocess.run(
-            ['bash', '--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', step['run']],
-            cwd=self.workspace,
-            env={'PATH': os.environ['PATH'], 'GITHUB_ACTION_PATH': str(ROOT / '.github/actions/red-main')},
-            capture_output=True, text=True, timeout=15,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return self.workspace / '.red-main-store'
-
     def checkout(self, omit_shared=False):
         workflow = yaml.safe_load((ROOT / '.github/workflows/red-main.yml').read_text())
         step = next(step for step in workflow['jobs']['red-main']['steps']
-                    if step.get('name') == 'Read canonical run-store consumer')
+                    if step.get('name') == 'Check out the trusted red-main bundle')
         patterns = step['with']['sparse-checkout'].splitlines()
         if omit_shared:
             patterns = [pattern for pattern in patterns if pattern != '.github/actions/_shared']
@@ -95,19 +82,13 @@ class RedMainStoreStagingTest(unittest.TestCase):
         self.assertIn('OIDC token request: curl exit 2', result.stdout)
         self.assertEqual(fake.requests, [])
 
-    def test_composite_snapshot_stages_shared_helper_and_replaces_stale_copy(self):
-        stage = self.snapshot()
-        shared = stage / '.github/actions/_shared'
-        self.assertTrue((shared / 'curl_retry.py').is_file(), 'snapshot omitted the shared retry helper')
-        (shared / 'stale.py').write_text('stale helper')
-        self.snapshot()
-        self.assertFalse((shared / 'stale.py').exists())
-        self.assert_upload_succeeds(stage)
-
-    def test_composite_without_shared_helper_cannot_run_store(self):
-        stage = self.snapshot()
-        shutil.rmtree(stage / '.github/actions/_shared', ignore_errors=True)
-        self.assert_missing_helper_fails(stage)
+    def test_composite_uses_its_own_bundle_not_stale_workspace_copies(self):
+        action = yaml.safe_load((ROOT / '.github/actions/red-main/action.yml').read_text())
+        steps = action['runs']['steps']
+        for step in steps:
+            self.assertNotIn('github.workspace', str(step))
+            self.assertNotIn('.red-main-store', str(step))
+        self.assert_upload_succeeds(ROOT)
 
     def test_workflow_sparse_checkout_stages_shared_helper(self):
         self.assert_upload_succeeds(self.checkout())

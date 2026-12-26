@@ -10,16 +10,16 @@ runners on light jobs. This page is the recipe; the starter is
 
 | Piece | Use |
 | --- | --- |
-| [`workflows/changes.yml`](../.github/workflows/changes.yml) | Reusable path filter. Outputs `code`, `docs`, `workflows`, and `migrations`. Gate heavy jobs on `needs.changes.outputs.code == 'true'`. A merge group is diffed (base to head commit) like its pull request; pushes, and any diff that cannot be computed, report everything changed. Override the `code` input (a JSON array of globs) when the repository's code is narrower. |
-| [`workflows/shared-baseline-check.yml`](shared-baseline-check.md) | Public-source hygiene and phased migration drops. Pass the `migrations` output to skip the job in private repositories with no changed migration SQL. |
+| [`actions/ci-range`](../.github/actions/ci-range/action.yml) | `plan` selects lanes; gate on `fromJSON(needs.plan.outputs.run).code`. |
+| [`actions/migration-guard`](migration-guard.md) | Check SQL changes and enforce the repository's migration policy. |
 | [`actions/cache-toolchain`](../.github/actions/cache-toolchain/action.yml) | Cache preset keyed per toolchain, OS, arch and lockfile: `cargo` (registry), `bun`, `npm`, `pnpm`, `gradle`, `unity` (Library). |
 | [`actions/rust-sccache`](../.github/actions/rust-sccache/action.yml) | Compiled Rust output cache. Use it with `cache-toolchain` `cargo`. |
-| [`actions/needs-pass`](../.github/actions/needs-pass/action.yml) | The `ci-ok` verdict: skipped passes, failed or cancelled fails. |
+| [`actions/ci-ok`](../.github/actions/ci-ok/action.yml) | The `ci-ok` verdict: only optional lanes may skip; failures and cancellations block. |
 | `docker/build-push-action` with `cache-from/to: type=gha` | Image builds. |
 
-Public repositories without a Sylphx runner can pass `runner: ubuntu-latest` to `changes.yml`.
-The hosted runner is used only when the caller’s repository visibility is `public`.
-Private, internal and unknown visibility stay self-hosted; the default remains `sylphx-linux-control`.
+Use `sylphx-linux-control` for the plan. Only explicitly public callers may use
+standard hosted runners. Preserve any [baseline checks](shared-baseline-check.md)
+when migrating from the retired reusable filters.
 
 ## Concurrency
 
@@ -58,21 +58,21 @@ shares only its intended PR's code group. Bot PRs dispatch both metadata and
 code workflows. The code verdict does not validate PR text.
 Draft pushes run the same affected tests as ready PRs. A bare `push`
 on every branch plus `pull_request` runs each commit twice. For docs, rely on
-the `changes` job rather than trigger-level `paths-ignore`: a skipped required
+the `plan` job rather than trigger-level `paths-ignore`: a skipped required
 workflow never reports, which blocks the merge; a skipped job does report.
 
 ## Gating
 
-1. `changes` first (seconds, standard runner).
-2. Cheap gate - format, lint, typecheck, unit tests - `needs: changes`.
-3. Heavy jobs - release build, e2e, iOS, Android, matrices - `needs: [changes, gate]`, so a lint failure never pays for a build.
+1. `plan` first (control runner).
+2. Cheap gate - format, lint, typecheck, unit tests - `needs: plan`.
+3. Heavy jobs - release build, e2e, iOS, Android, matrices - `needs: [plan, gate]`, so a lint failure never pays for a build.
 4. `ci-ok`: `if: always() && !cancelled()`, `needs:` every job above, then
-   `needs-pass`. Require `ci-ok` on both PRs and merge groups.
+   `actions/ci-ok` with `needs: ${{ toJSON(needs) }}`. Require `ci-ok` on both PRs and merge groups.
    Dependency failures still
    produce a red verdict; cancellation of the workflow suppresses its stale
    verdict so the replacement run alone decides the current head. Skipped jobs
    (a docs-only change) count as success; failed/cancelled dependencies fail
-   whenever the verdict runs. List `changes` as `required` so a broken filter
+   whenever the verdict runs. List `plan` as `required` so a broken filter
    never reads as green.
 
 Every PR- or merge-group-triggered job belongs to the `ci-ok` transitive
@@ -129,7 +129,7 @@ ownership, adoption and the `workflow-lint` guard.
 
 ## Runners
 
-- Light jobs (`changes`, lint, docs, scripts): `sylphx-linux-standard`.
+- Light jobs (lint, docs, scripts): `sylphx-linux-standard`.
   Never `-xlarge` or `-2xlarge`.
 - Every verdict job (`ci-ok`, `verified`, any `source-ci/pass` alias) uses
   `if: always() && !cancelled()` and runs on `sylphx-linux-control`, the reserved
@@ -137,7 +137,7 @@ ownership, adoption and the `workflow-lint` guard.
   superseded workflow from posting a stale red aggregate beside its replacement
   or holding the workflow's concurrency group while waiting for a verdict seat.
   Merge-group and trunk runs are never superseded by PR concurrency. Do not
-  change needs-pass to treat cancelled dependencies as success.
+  change ci-ok to treat cancelled dependencies as success.
 - Merge-group runs use the `-merge` lane (`sylphx-linux-standard-merge`,
   `sylphx-linux-xlarge-merge`) so they never queue behind the pull-request
   backlog: `runs-on: ${{ github.event_name == 'merge_group' && '...-merge' || '...' }}`.
@@ -174,11 +174,10 @@ existing rule ratchets may only shrink. There is no separate pin updater.
 
 ## Resolved check completeness
 
-Repositories adopting the resolved v2 declaration commit the generated JSON and
-are enrolled in an organization ruleset requiring the
-[trusted verifier workflow](../.github/workflows/expected-checks.yml) from
-`SylphxAI/.github` at a full SHA. Do not copy the verifier into a consumer repo:
-its PR could otherwise replace that check with a same-name no-op.
+Historical contract for the [retired verifier](https://github.com/SylphxAI/.github/blob/3bbd7afab21f454b3646cc7f1d8b8e637e146273/.github/workflows/expected-checks.yml).
+Existing immutable rules must keep their pinned source until replaced. Do not
+copy the verifier into the consumer: a PR could replace it with a same-name
+no-op. New workflows use explicit dependencies and `ci-ok`.
 
 Generate canonical data with `expected_checks.py --write`. The trusted verifier
 compares it with source from the exact evaluated Git tree, independently on PRs

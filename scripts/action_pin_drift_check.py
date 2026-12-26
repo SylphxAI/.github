@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Validate enterprise .github refs against captured main commits and exact targets.
 
-Enterprise shared sources may use @main. A caller that chooses a full SHA
-must reference a merged commit; the drift audit also checks its age. GitHub
-reads use gh; --shared-source selects an offline SylphxAI/.github snapshot.
+Use --shared-source for an offline SylphxAI/.github snapshot.
 """
 from __future__ import annotations
 
@@ -24,9 +22,8 @@ import audit_optimistic_merge as om  # noqa: E402 - reason: the shared reader li
 
 ROOT = Path(__file__).resolve().parents[1]
 SHARED_REPO = "SylphxAI/.github"
-# Days a shared-action pin may lag .github main before the check fails. See the module docstring.
 DRIFT_DAYS = 7
-from workflow_ref_policy import ENTERPRISE_SOURCES, FULL_SHA, USES, format_errors, github_refs
+from workflow_ref_policy import ENTERPRISE_SOURCES, FULL_SHA, LAST_PROVIDER_SHA, USES, format_errors, github_refs, retired
 
 
 class SourceSet:
@@ -73,7 +70,10 @@ def main_marker_errors(files: dict[str, str], require_main_marker: bool = True, 
     errors = []
     for name in sorted(files):
         for pin in find_pins(files[name] or "", repository):
-            if not pin["full_sha"] and pin["sha"] != "main":
+            if retired(repository, pin["path"]):
+                if not pin["full_sha"] or pin["tracks_main"]:
+                    errors.append(_offender(name, pin, f"retired API; maintain an immutable pin at {LAST_PROVIDER_SHA} without # main"))
+            elif not pin["full_sha"] and pin["sha"] != "main":
                 errors.append(_offender(name, pin, "shared-action ref must be @main or a full 40-hex commit SHA"))
             elif pin["full_sha"] and require_main_marker and not pin["tracks_main"]:
                 errors.append(_offender(name, pin, "missing # main version comment; append # main after the SHA "
@@ -165,7 +165,6 @@ class Commits:
                 self.proofs[key] = {"error": str(error)[:200]}
         return self.proofs[key]
 
-
     def read_text(self, sha, path):
         blob = self.blobs[sha][path]
         if blob not in self.texts:
@@ -226,7 +225,6 @@ class GitCommits:
                 self.proofs[key] = {"error": str(error)[:200]}
         return self.proofs[key]
 
-
     def read_text(self, sha, path):
         if (sha, path) not in self.texts:
             self.texts[sha, path] = self.git("show", f"{sha}:{path}")
@@ -234,10 +232,8 @@ class GitCommits:
 
 
 def local_targets(text):
-    """Self-repository actions and local reusable workflows resolve at the running commit.
-
-    Ordinary ./ action paths use the caller's workspace, so they are not source dependencies.
-    See GitHub's workflow syntax, jobs.<job_id>.uses and jobs.<job_id>.steps[*].uses.
+    """Only $/ actions and local reusable workflows resolve at the running commit.
+    Ordinary ./ actions use the caller's workspace, not the source repository.
     """
     for number, line in enumerate(text.splitlines(), 1):
         match = USES.match(line)
@@ -314,7 +310,10 @@ def judge(files: dict[str, str], commits, head_sha: str, head_date: datetime.dat
                 if sha not in facts or not facts[sha].get("ancestor"):
                     continue
                 behind = (head_date - commits.date(repository, sha)).days
-                if behind > days:
+                if retired(repository, pin["path"]):
+                    if behind > days and sha != LAST_PROVIDER_SHA:
+                        offenders.append(_offender(name, pin, f"retired API; migrate or update to {LAST_PROVIDER_SHA}", behind))
+                elif behind > days:
                     offenders.append(_offender(name, pin, f"pins {repository}@{pin['sha'][:9]}, {behind} days behind main "
                                                f"(head {head_sha[:9]}); move it to or past {head_sha[:9]}", behind))
     return offenders
@@ -669,7 +668,7 @@ def main(argv: list[str] | None = None, gh=None) -> int:
             for o in offenders:
                 print(f"::error file={o['file']},line={o['line']}::{o['why']}")
             return 1
-        print(f"shared-action refs valid; immutable pins at most {args.days} days behind main")
+        print(f"shared-action refs valid; active API pins at most {args.days} days behind main")
         return 0
     policy = json.loads((ROOT / "policy" / "optimistic-merge.json").read_text())
     hands_off = [r for e in policy.get("exemptions", []) if e["class"] == "hands-off" for r in e["repos"]]

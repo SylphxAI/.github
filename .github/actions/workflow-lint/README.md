@@ -56,7 +56,7 @@ With full lint selected, the contract scans `.github/workflows/*.yml` and `*.yam
   job cannot have this field under GitHub's schema; check the called workflow's
   executable jobs instead.
 - Jobs on the transitive `needs` graph of `ci-ok`, a job named `ci-ok`, or a
-  job using the shared `needs-pass`/`ci-ok` action cannot set `continue-on-error`
+  job using the shared `ci-ok` action (or legacy pinned `needs-pass`) cannot set `continue-on-error`
   except to literal `false`, at job or step level, or run `|| true`. The only
   step exception is a 3-day artifact upload that runs exclusively on `failure()`:
   ignoring an error in that upload cannot mask the failure that triggered it.
@@ -69,6 +69,9 @@ With full lint selected, the contract scans `.github/workflows/*.yml` and `*.yam
   reference already occurs in the same file and job at the event base; without
   a readable base, no SHA pins are grandfathered. This does not change checkout
   provenance or the requirement to SHA-pin third-party actions.
+  [Retired APIs](../../../docs/action-pin-drift-check.md#retired-apis) cannot
+  track `@main`; existing immutable occurrences may advance only to the last
+  supported revision in the same file and job.
 
 - `SylphxAI/.github/.github/actions/money-catalogue-apply` and its sibling
   `money-access-verify` require a lowercase 40-hex SHA, including in composites.
@@ -122,12 +125,10 @@ concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-w
 
 ## Resolved expected-check declaration
 
-Repositories with independently triggered required checks enroll by committing
-`.github/required-workflow-checks.json` and requiring the SHA-pinned
-[organization verifier workflow](../../workflows/expected-checks.yml) in an
-organization ruleset. **A verifier installed inside the evaluated repository
-cannot establish trust:** the PR could replace it with a same-name no-op.
-Do not install a consumer-local verifier workflow.
+Historical contract for the [retired verifier](https://github.com/SylphxAI/.github/blob/3bbd7afab21f454b3646cc7f1d8b8e637e146273/.github/workflows/expected-checks.yml).
+Existing immutable rules must keep their pinned source until replaced. Do not
+copy the verifier into the consumer: a PR could replace it with a same-name
+no-op. New workflows use explicit dependencies and `ci-ok`.
 
 The [v2 schema](expected-checks.schema.json) is runtime data, not a second YAML
 interpreter. Generate it from a checkout with:
@@ -149,7 +150,7 @@ ignore-only triggers normalize to `paths: ["**"]` plus the original
 cover GitHub's documented grammar, including ordered exclusion/reinclusion;
 Python `fnmatch` is not equivalent. Unsupported syntax is refused. Conditional
 or matrix children need a direct, always-running aggregate that executes the
-pinned shared `needs-pass`/`ci-ok` action over `toJSON(needs)`, without advisory
+shared `ci-ok` action (or legacy pinned `needs-pass`) over `toJSON(needs)`, without advisory
 exemptions. The job guard must remain true after failure and cancellation;
 `always() && success()`, `always() && !cancelled()`, or an `always()` string
 literal cannot prove a boundary. Reusable `ci-ok` closures are pruned only across
@@ -205,12 +206,9 @@ The verifier does not decide whether the requested test policy is appropriate.
 
 The same execution test proved `github.workflow_sha` equals the organization
 rule's pinned source SHA, while `github.sha` identifies the target PR merge.
-Pin the org rule to source repository `SylphxAI/.github` (ID `1091169653`), path
+The former org rule referenced source repository `SylphxAI/.github` (ID `1091169653`), path
 `.github/workflows/expected-checks.yml`, and the published full source SHA.
-Stage declarations before activating the rule. At coordinated cutoff enable
-the source rule, runtime declaration consumption and the temporary poller's
-verifier requirement together. Existing PR heads without the declaration need
-a normal branch update; missing data never means an empty inventory.
+Missing data never means an empty inventory.
 
 
 ## IO pool prerequisites
@@ -282,7 +280,7 @@ skip the artifact rule.
 
 ### Consumer rollout
 
-Callers using `@main` receive shared updates as they land. Except for those two Money actions, replace existing
+Callers using `@main` receive shared updates as they land. Except for those two Money actions and retired APIs, replace existing
 enterprise SHA pins with `@main` instead of rotating them to another SHA.
 
 1. Inventory workflows and local composite actions offline with

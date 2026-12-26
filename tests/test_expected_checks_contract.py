@@ -32,7 +32,8 @@ class ExpectedChecksContractTest(unittest.TestCase):
         return compiler.compile_declaration(workflows, require_verifier=False, **kwargs)
 
     def test_source_runner_is_hosted_only_for_explicit_public_visibility(self):
-        workflow = compiler.yaml.load((ROOT / '.github/workflows/expected-checks.yml').read_text(),
+        workflow = compiler.yaml.load(subprocess.check_output(
+            ['git', 'show', '3bbd7afab21f454b3646cc7f1d8b8e637e146273:.github/workflows/expected-checks.yml'], cwd=ROOT, text=True),
                                       Loader=compiler.WorkflowLoader)
         selector = workflow['jobs']['verify']['runs-on']
         # Missing repository fields resolve to null in the GitHub event context.
@@ -44,7 +45,8 @@ class ExpectedChecksContractTest(unittest.TestCase):
                                  {'ubuntu-latest' if visibility == 'public' else 'sylphx-linux-control'})
 
     def test_org_source_checkout_contains_compiler_dependency_closure(self):
-        workflow = compiler.yaml.load((ROOT / '.github/workflows/expected-checks.yml').read_text(),
+        workflow = compiler.yaml.load(subprocess.check_output(
+            ['git', 'show', '3bbd7afab21f454b3646cc7f1d8b8e637e146273:.github/workflows/expected-checks.yml'], cwd=ROOT, text=True),
                                       Loader=compiler.WorkflowLoader)
         checkout, = [step for step in workflow['jobs']['verify']['steps']
                      if step.get('with', {}).get('path') == 'verifier']

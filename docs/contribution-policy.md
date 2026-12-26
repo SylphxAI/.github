@@ -3,7 +3,7 @@
 Run `.github/actions/contribution-policy` in the separate `pr-metadata`
 workflow. Repositories with an explicit code-side commit policy can use
 [`ci-policy`](ci-policy.md) with `contribution-scope: commits`. The shared
-`ci-ok` and `needs-pass` verdicts do not run contribution metadata checks.
+`ci-ok` verdicts do not run contribution metadata checks.
 
 The single configuration is [policy/contribution-policy.json](../policy/contribution-policy.json).
 Author and committer names and email addresses must match one configured pair

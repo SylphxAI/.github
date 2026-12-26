@@ -16,7 +16,8 @@ class CommitIdentityTest(unittest.TestCase):
     def test_handler_wiring(self):
         workflow = yaml.safe_load((ROOT / '.github/workflows/red-main.yml').read_text())
         inputs = workflow[True]['workflow_call']['inputs']
-        env = workflow['jobs']['red-main']['env']
+        action = yaml.safe_load((ROOT / '.github/actions/red-main/action.yml').read_text())
+        env = next(step['env'] for step in action['runs']['steps'] if step.get('id') == 'revert')
         for field in ('name', 'email'):
             key = 'commit-author-' + field
             self.assertFalse(inputs[key]['required'])

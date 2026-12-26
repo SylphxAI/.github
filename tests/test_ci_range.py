@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the ci-range action (range and lane selection) and the needs-pass verdict."""
+"""Tests for the ci-range action (range and lane selection) and the ci-ok verdict."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ def load(name: str, path: pathlib.Path):
 
 
 ci_range = load("ci_range", ROOT / ".github" / "actions" / "ci-range" / "ci_range.py")
-needs_pass = load("needs_pass", ROOT / ".github" / "actions" / "needs-pass" / "needs_pass.py")
+ci_ok = load("ci_ok", ROOT / ".github" / "actions" / "ci-ok" / "ci_ok.py")
 
 LANES = ci_range.parse_lanes("""
 lint:
@@ -394,107 +394,44 @@ class MainTest(RangeFixture, unittest.TestCase):
         self.assertIn("::warning::authenticated post-main base unavailable", self.log)
 
 
-class NeedsPassTest(unittest.TestCase):
-    def test_pr_time_job_skipped_fails_outside_merge_group(self) -> None:
-        needs = {"plan": {"result": "success"}, "suite": {"result": "skipped"}}
-        for event in ("pull_request", "workflow_dispatch", "push", ""):
-            self.assertEqual(needs_pass.verdict(needs, {"plan"}, set(), event, {"suite"}),
-                             ["suite: skipped (must succeed)"], event)
-
-    def test_pr_time_job_skipped_passes_in_merge_group(self) -> None:
-        needs = {"plan": {"result": "success"}, "suite": {"result": "skipped"}}
-        self.assertEqual(needs_pass.verdict(needs, {"plan"}, set(), "merge_group", {"suite"}), [])
-
-    def test_pr_time_job_success_and_failure(self) -> None:
-        ok = {"plan": {"result": "success"}, "suite": {"result": "success"}}
-        self.assertEqual(needs_pass.verdict(ok, {"plan"}, set(), "workflow_dispatch", {"suite"}), [])
-        bad = {"plan": {"result": "success"}, "suite": {"result": "failure"}}
-        self.assertTrue(needs_pass.verdict(bad, {"plan"}, set(), "merge_group", {"suite"}))
-
-    def test_success_and_skipped_pass(self) -> None:
-        needs = {"plan": {"result": "success"}, "a": {"result": "skipped"}, "b": {"result": "success"}}
-        self.assertEqual(needs_pass.verdict(needs, {"plan"}, set()), [])
-
-    def test_failure_and_no_result_fail(self) -> None:
-        for bad in ("failure", "timed_out", "action_required", "startup_failure", ""):
-            self.assertTrue(needs_pass.verdict({"a": {"result": bad}}, set(), set()), bad)
-
-    def test_cancelled_lane_fails(self) -> None:
-        # A cancelled lane never tested the head, so it fails the verdict; the
-        # label tells it apart from a real failure.
-        needs = {"plan": {"result": "success"}, "work": {"result": "cancelled"},
-                 "rest": {"result": "cancelled"}}
-        self.assertEqual(needs_pass.verdict(needs, {"plan"}, set(), "pull_request"),
-                         ["rest: CANCELLED (superseded push)", "work: CANCELLED (superseded push)"])
-        needs["rest"] = {"result": "failure"}
-        self.assertEqual(needs_pass.verdict(needs, {"plan"}, set(), "pull_request"),
-                         ["rest: failure", "work: CANCELLED (superseded push)"])
-
-    def test_every_lane_cancelled_fails(self) -> None:
-        # The false green this closes: a run superseded one second after it
-        # started posted ci-ok success for a head it never tested.
-        needs = {"plan": {"result": "cancelled"}, "suite": {"result": "cancelled"}}
-        self.assertEqual(needs_pass.verdict(needs, set(), set(), "pull_request"),
-                         ["plan: CANCELLED (superseded push)", "suite: CANCELLED (superseded push)"])
-
-    def test_cancelled_lane_fails_even_when_advisory(self) -> None:
-        self.assertEqual(needs_pass.verdict({"evals": {"result": "cancelled"}}, set(), {"evals"}, "push"),
-                         ["evals: CANCELLED (stopped run)"])
-
-    def test_cancelled_required_lane_fails(self) -> None:
-        needs = {"plan": {"result": "success"}, "suite": {"result": "cancelled"}}
-        self.assertEqual(needs_pass.verdict(needs, {"plan"}, set(), "pull_request", {"suite"}),
-                         ["suite: CANCELLED (superseded push)"])
-        self.assertEqual(needs_pass.verdict(needs, {"plan", "suite"}, set(), "merge_group"),
-                         ["suite: CANCELLED (stopped run)"])
-
+class CiOkVerdictTest(unittest.TestCase):
     def test_cancelled_lane_names_its_reason_class(self) -> None:
-        # The reason class must be readable without the log: a pull_request run
-        # cancelled by concurrency is a superseded push; anywhere else it was stopped.
-        self.assertEqual(needs_pass.cancel_class("work", "pull_request"),
+        self.assertEqual(ci_ok.cancel_class("work", "pull_request"),
                          "work: CANCELLED (superseded push)")
         for event in ("push", "merge_group", "workflow_dispatch", ""):
-            self.assertEqual(needs_pass.cancel_class("work", event),
+            self.assertEqual(ci_ok.cancel_class("work", event),
                              "work: CANCELLED (stopped run)", event)
 
     def test_cancelled_lanes_reported_and_the_run_exits_one(self) -> None:
         env = dict(os.environ, NEEDS=json.dumps(
             {"plan": {"result": "success"}, "work": {"result": "cancelled"},
              "rest": {"result": "cancelled"}}), REQUIRED="plan", EVENT_NAME="pull_request")
-        proc = subprocess.run([sys.executable, str(needs_pass.__file__)],
+        proc = subprocess.run([sys.executable, str(ci_ok.__file__)],
                               env=env, capture_output=True, text=True)
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
         self.assertIn("::error::rest: CANCELLED (superseded push)", proc.stdout)
         # a genuinely failed lane still exits 1
         env["NEEDS"] = json.dumps({"plan": {"result": "success"}, "work": {"result": "failure"}})
-        proc = subprocess.run([sys.executable, str(needs_pass.__file__)],
+        proc = subprocess.run([sys.executable, str(ci_ok.__file__)],
                               env=env, capture_output=True, text=True)
         self.assertEqual(proc.returncode, 1)
         self.assertIn("::error::work: failure", proc.stdout)
 
-    def test_required_must_succeed(self) -> None:
-        self.assertEqual(needs_pass.verdict({"plan": {"result": "skipped"}}, {"plan"}, set()),
-                         ["plan: skipped (must succeed)"])
-        self.assertEqual(needs_pass.verdict({}, {"plan"}, set()), ["plan: required but not in needs"])
-
-    def test_advisory_never_fails(self) -> None:
-        self.assertEqual(needs_pass.verdict({"quarantine": {"result": "failure"}}, set(), {"quarantine"}), [])
-
     def test_verdict_templates_skip_cancelled_workflows_not_failed_dependencies(self) -> None:
         import yaml
-        for name, job in (("ci-fast-path.yml", "ci-ok"),
-                          ("rust-ci.yml", "ci-ok")):
+        for name, required in (("ci-fast-path.yml", "plan"), ("rust-ci.yml", "rust")):
             with self.subTest(template=name):
                 workflow = yaml.safe_load((ROOT / "workflow-templates" / name).read_text())
-                gate = workflow["jobs"][job]
+                gate = workflow["jobs"]["ci-ok"]
                 self.assertEqual(gate["if"], "always() && !cancelled()")
-                self.assertTrue(gate["needs"])
-                self.assertIn("needs-pass@", gate["steps"][0]["uses"])
-        # The lifecycle guard never weakens the aggregate's failure semantics.
-        self.assertTrue(needs_pass.verdict({"test": {"result": "failure"}}, {"test"}, set()))
-        # A cancelled dependency fails too: it never tested the head.
-        self.assertEqual(needs_pass.verdict({"test": {"result": "cancelled"}}, {"test"}, set()),
-                         ["test: CANCELLED (stopped run)"])
+                self.assertEqual(set(gate["needs"]), set(workflow["jobs"]) - {"ci-ok"})
+                step, = gate["steps"]
+                self.assertEqual(step["uses"], "SylphxAI/.github/.github/actions/ci-ok@main")
+                self.assertEqual(step["with"], {"needs": "${{ toJSON(needs) }}", "required": required})
+                needs = {job: {"result": "success"} for job in gate["needs"]}
+                for result in ("cancelled", "skipped", "failure"):
+                    needs[required]["result"] = result
+                    self.assertTrue(ci_ok.evaluate(needs, {required}))
 
 
 class ActionManifestExpressionTest(unittest.TestCase):
@@ -646,7 +583,7 @@ class RedMainOnlyOnFailureTest(unittest.TestCase):
         self.assertEqual(caller[True]["workflow_run"]["workflows"], ["Verify"])  # yaml reads `on` as True
 
     def test_handler_quiets_only_authenticated_success_or_ineligible_producer(self) -> None:
-        handler = (ROOT / ".github" / "workflows" / "red-main.yml").read_text()
+        handler = (ROOT / ".github" / "actions" / "red-main" / "action.yml").read_text()
         self.assertIn('case "$proof" in', handler)
         self.assertIn('failure|timed_out|action_required|startup_failure)', handler)
         self.assertIn('success|ineligible) quiet "the authenticated post-main proof', handler)

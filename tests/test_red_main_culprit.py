@@ -16,6 +16,7 @@ from pathlib import Path
 from tests.red_main_programs import program
 
 ROOT = Path(__file__).resolve().parents[1]
+ACTION = ROOT / ".github/actions/red-main/action.yml"
 WORKFLOW = ROOT / ".github/workflows/red-main.yml"
 
 SCRIPT = program("culprit.py")
@@ -62,7 +63,7 @@ class CulpritRuleTest(unittest.TestCase):
 
 def step(name: str) -> str:
     """The text of the workflow step called `name` (up to the next step)."""
-    text = WORKFLOW.read_text()
+    text = ACTION.read_text()
     start = text.index(f"      - name: {name}\n")
     end = text.find("\n      - name: ", start + 1)
     return text[start : end if end != -1 else len(text)]
@@ -119,7 +120,7 @@ class RevertWindowTest(unittest.TestCase):
     """revert-window false: only a traced culprit is reverted, never a window."""
 
     def test_inputs_default_to_the_old_behaviour(self) -> None:
-        text = WORKFLOW.read_text()
+        text = WORKFLOW.read_text() + ACTION.read_text()
         self.assertRegex(text, r"(?m)^      revert-window:\n        description: >-\n(?:          .*\n)+        type: boolean\n        default: true\n")
         self.assertRegex(text, r"(?m)^      candidate-timeout-minutes:\n        description: >-\n(?:          .*\n)+        type: number\n        default: 20\n")
         self.assertIn("      CANDIDATE_TIMEOUT_MINUTES: ${{ inputs.candidate-timeout-minutes }}\n", text)
@@ -150,7 +151,7 @@ class RevertWindowTest(unittest.TestCase):
         trace = step("Trace the culprit among the unverified commits")
         self.assertIn('-gt 60 ]', trace)
         self.assertLess(trace.index("-gt 60 ]"), trace.index("/dispatches"))
-        step_timeout = int(re.search(r"(?m)^        timeout-minutes: (\d+)$", trace).group(1))
+        step_timeout = int(re.search(r"(?m)^        shell: timeout (\d+)m ", trace).group(1))
         self.assertGreaterEqual(step_timeout, 60 + 10)
         job = WORKFLOW.read_text().split("\n  red-main:\n", 1)[1]
         job_timeout = int(re.search(r"(?m)^    timeout-minutes: (\d+)$", job).group(1))
@@ -175,7 +176,7 @@ class TokenModeTest(unittest.TestCase):
 
     def test_key_flag_reads_the_secret_outside_an_if(self) -> None:
         detect = step("Detect the builder write-token path")
-        self.assertIn("secrets.app-private-key || secrets.SYLPHX_BUILDER_PRIVATE_KEY", detect)
+        self.assertIn("inputs.app-private-key", detect)
         for line in WORKFLOW.read_text().splitlines():
             if line.strip().startswith("if:"):
                 self.assertNotIn("secrets.", line)
@@ -203,11 +204,11 @@ class TokenModeTest(unittest.TestCase):
         self.assertNotIn("secrets.", mint)
 
     def test_token_falls_back_to_github_token(self) -> None:
-        text = WORKFLOW.read_text()
+        text = ACTION.read_text()
         self.assertNotIn("app-token-min", text)
         self.assertNotIn("steps.app-token.outputs.token }}", text)
         self.assertIn(
-            "steps.app-token.outputs.token || steps.broker-token.outputs.token || github.token }}",
+            "steps.app-token.outputs.token || steps.broker-token.outputs.token || (inputs.authority == 'workflow' && github.token) || '' }}",
             text,
         )
 
@@ -215,13 +216,13 @@ class TokenModeTest(unittest.TestCase):
         # The builder App installation holds no `actions` permission; asking
         # for it fails the whole mint (red-main runs 36615065175 and later).
         mint = step("Mint the App token for the caller's repository")
-        self.assertNotIn("permission-actions", WORKFLOW.read_text())
+        self.assertNotIn("permission-actions", ACTION.read_text())
         for perm in ("contents", "issues", "pull-requests"):
             self.assertIn(f"permission-{perm}: write", mint)
 
     def test_actions_calls_use_the_workflow_token(self) -> None:
         # Repair and lifecycle jobs each enforce their own token split.
-        text = '  red-main:' + WORKFLOW.read_text().split('  red-main:', 1)[1]
+        text = "      - name: Gate on" + ACTION.read_text().split("      - name: Gate on", 1)[1]
         # Actions calls and authenticated proofs use the workflow token.
         self.assertNotRegex(text, r"(?m)^      ACTIONS_TOKEN:")
         import re
@@ -252,7 +253,7 @@ class TokenModeTest(unittest.TestCase):
     def test_probe_reads_actions_through_the_workflow_token(self) -> None:
         probe = step("Probe the grants on the caller's repository")
         self.assertIn("gha api", probe)
-        self.assertIn("SIMULATE: ${{ github.event_name == 'workflow_dispatch' && inputs.simulate-mint-failure && 'yes' || 'no' }}", probe)
+        self.assertIn("SIMULATE: ${{ github.event_name == 'workflow_dispatch' && inputs.simulate-mint-failure == 'true' && 'yes' || 'no' }}", probe)
 
     def test_no_key_forces_notify(self) -> None:
         detect = step("Detect the builder write-token path")

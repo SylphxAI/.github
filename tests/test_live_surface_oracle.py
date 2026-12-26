@@ -16,9 +16,11 @@ import tempfile
 from threading import Thread
 import unittest
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "live_surface_oracle.py"
-WORKFLOW = ROOT / ".github" / "workflows" / "live-surface-oracle.yml"
+WORKFLOW = ROOT / ".github" / "workflows" / "circuit-breaker-audit.yml"
 
 SPEC = importlib.util.spec_from_file_location("live_surface_oracle", SCRIPT)
 assert SPEC is not None and SPEC.loader is not None
@@ -859,28 +861,24 @@ class LiveSurfaceOracleTest(unittest.TestCase):
             self.assertTrue(any(i["code"] == "zk_body" for i in extra_ev["issues"]))
 
     def test_reusable_workflow_step_executes_cleanly_end_to_end(self):
-        workflow_text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn(
-            "runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}",
-            workflow_text,
+        workflow = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        job = workflow["jobs"]["oracle"]
+        self.assertEqual(
+            job["runs-on"],
+            "${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || 'sylphx-linux-control' }}",
         )
-        self.assertIn("timeout-minutes: 5", workflow_text)
-        self.assertIn("persist-credentials: false", workflow_text)
-        self.assertIn("check_metrics:", workflow_text)
-        self.assertIn("ndjson:", workflow_text)
-
-        # Extract the run block from the workflow step (works with or without PyYAML).
-        marker = "        run: |\n"
-        self.assertIn(marker, workflow_text)
-        run_lines = []
-        for line in workflow_text.split(marker, 1)[1].splitlines():
-            if line.startswith("          "):
-                run_lines.append(line[10:])
-            elif not line.strip():
-                run_lines.append("")
-            else:
-                break
-        script_body = "\n".join(run_lines)
+        self.assertEqual(job["timeout-minutes"], "5")
+        self.assertEqual(job["steps"][0]["with"]["persist-credentials"], "false")
+        for event in ("workflow_call", "workflow_dispatch"):
+            inputs = workflow["on"][event]["inputs"]
+            self.assertIn("check_metrics", inputs)
+            self.assertIn("ndjson", inputs)
+            self.assertEqual(inputs["url"]["required"], "false")
+        script_body = job["steps"][-1]["run"]
+        missing = subprocess.run(["bash", "-ec", script_body], env={"TARGET_URL": ""},
+                                 capture_output=True, text=True)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("requires url", missing.stdout)
         self.assertIn("live-surface-oracle/scripts/live_surface_oracle.py", script_body)
 
         def app(path, headers, origin):
