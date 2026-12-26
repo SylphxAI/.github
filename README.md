@@ -108,3 +108,5 @@ here goes through a PR and the squash merge queue. Project control reports
 `ci-ok` on both `pull_request` and `merge_group`, then verifies the landed
 revision on `push` to `main`. PR metadata runs separately.
 Check active branch rules for enforced gates.
+
+[Third-party dependency ratchet and private fleet audit](docs/third-party.md)

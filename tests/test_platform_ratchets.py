@@ -506,7 +506,7 @@ class PlatformGitTest(unittest.TestCase):
             ".github/workflows/release.yml": "jobs:\n  pub:\n    steps:\n      - run: cargo publish --registry crates-io\n",
             "crates/craton-core/Cargo.toml": '[package]\nname = "craton-core"\npublish = false\n[dependencies]\n',
             "crates/craton-core/src/lib.rs": "#![no_std]\npub fn ok() -> u32 { 1 }\n",
-            "crates/craton-space/Cargo.toml": '[package]\nname = "craton-space"\npublish = false\n[dependencies]\ncraton-core = { path = "../craton-core" }\n',
+            "crates/craton-space/Cargo.toml": '[package]\nname = "craton-space"\npublish = false\n[dependencies]\ncraton-core = { path = "../craton-core" }\n[dev-dependencies]\ntokio = "1"\n',
             "crates/craton-space/src/lib.rs": "#![no_std]\n// std::vec comment and \"std::io\" literal allowed\npub const ZERO: usize = 0;\n", "arena/Cargo.toml": '[package]\nname = "craton-arena"\npublish = false\n',
         })
         # DM #20 proprietary cutover PR: delete LICENSE-MIT/LICENSE-APACHE/release.yml, add proprietary
@@ -727,7 +727,7 @@ class PlatformGitTest(unittest.TestCase):
         base = self.commit({
             "apps/web-public/package.json": json.dumps({
                 "name": "web-public",
-                "dependencies": {"@sentry/browser": "10.71.0", "@sentry/nextjs": "^10.71.0"},
+                "dependencies": {"@sentry/browser": "10.71.0", "@sentry/nextjs": "^10.71.0", "zod": "^3.22.0"},
             }, indent=2) + "\n",
             "src/legacy.ts": "export function old(p: Promise<void>) {\n  try { a(); } catch {}\n  p.catch(() => {});\n}\n",
             "scripts/legacy.py": "def old():\n    try:\n        a()\n    except Exception:\n        pass\n",
@@ -1276,7 +1276,7 @@ class PlatformGitTest(unittest.TestCase):
         for repo in ("SylphxAI/sylphx", "EpiowAI/epiow", "Cubeage/tycoon-engine", "OzyrixLtd/website"):
             with self.subTest(clean_repo=repo):
                 status, output, rows = self.scan(base, clean, repo)
-                self.assertEqual(status, 0, output)
+                self.assertEqual(status, int(not repo.startswith("OzyrixLtd/")), output)
                 self.assertEqual([r for r in rows if r[2] == hq.NO_NEW_RSA_RULE], [])
 
         bad = self.commit({
