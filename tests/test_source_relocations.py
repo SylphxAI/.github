@@ -178,7 +178,11 @@ class RelocationTests(unittest.TestCase):
 
     def test_public_cli_preserves_visible_findings_and_refuses_new_root_debt(self):
         result, report = self.public_check(self.base)
-        self.assertEqual(0, result, report.get('legacy_errors'))
+        # Source history remains inherited; the destination still adds an external edge.
+        self.assertEqual(1, result)
+        self.assertEqual(report['legacy_errors'], [
+            "third-party 'npm:hono' 0->1: use a first-party implementation instead"
+        ])
         self.assertTrue(report['source_relocations'])
         self.assertTrue(all(row['disposition'] == 'inherited' for row in report['findings']))
         self.write('src/new.py', 'DEFAULT_CANONICAL = 1\nDEFAULT_CANONICAL = 2\n')
