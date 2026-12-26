@@ -9,11 +9,20 @@ if [[ "$1" == stop ]]; then
   rm -rf "$state"
   exit 0
 fi
-bin=$(pg_config --bindir || true)
-if [[ ! -x "$bin/initdb" ]]; then
-  sudo apt-get update -qq
-  sudo apt-get install -y -qq --no-install-recommends postgresql postgresql-contrib
-  bin=$(pg_config --bindir)
+# Gate 3 requires 18 even when pg_config and the apt metapackages track a newer major.
+if [[ "${RLS_STRICT_ROLES:-0}" == 1 ]]; then
+  bin=/usr/lib/postgresql/18/bin
+  if [[ ! -x "$bin/initdb" || ! -x "$bin/psql" ]]; then
+    sudo apt-get update -qq
+    sudo apt-get install -y -qq --no-install-recommends postgresql-18 postgresql-client-18
+  fi
+else
+  bin=$(pg_config --bindir || true)
+  if [[ ! -x "$bin/initdb" ]]; then
+    sudo apt-get update -qq
+    sudo apt-get install -y -qq --no-install-recommends postgresql postgresql-contrib
+    bin=$(pg_config --bindir)
+  fi
 fi
 mkdir -m 700 "$state"
 printf '%s\n' "$bin" > "$state/bin"
@@ -23,6 +32,15 @@ echo "::add-mask::$password"
 "$bin/initdb" -D "$state/data" -U fixture --auth=scram-sha-256 --pwfile=<(echo "$password") --no-locale -E UTF8
 "$bin/pg_ctl" -D "$state/data" -l "$state/log" -w start \
   -o "-h 127.0.0.1 -p $port -c unix_socket_directories= -c max_connections=1000 -c max_locks_per_transaction=256 -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=none -c pg_stat_statements.max=100000 -c jit=off"
+
+if [[ "${RLS_STRICT_ROLES:-0}" == 1 ]]; then
+  version=$(PGPASSWORD="$password" "$bin/psql" -XwAt -h 127.0.0.1 -p "$port" -U fixture -d postgres -c 'SHOW server_version_num')
+  echo "PostgreSQL fixture server_version_num=$version"
+  if [[ ! $version =~ ^18[0-9]{4}$ ]]; then
+    echo 'Expected PostgreSQL 18' >&2
+    exit 1
+  fi
+fi
 
 # Strictly separate NOSUPERUSER NOBYPASSRLS roles (zero cross-membership) so
 # RLS/tenant contracts cannot cheat via combined app+xt or superuser logins.
