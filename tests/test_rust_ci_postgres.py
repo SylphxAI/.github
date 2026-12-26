@@ -94,6 +94,7 @@ class RustCiPostgres(unittest.TestCase):
                                  PGPORT=str(url.port), PGUSER=url.username, PGPASSWORD=url.password),
                     ).strip()
 
+                self.assertEqual(int(query('TEST_APP_DATABASE_URL', 'SHOW server_version_num')) // 10000, 18)
                 # Real DDL + FORCE RLS executed strictly as NOSUPERUSER NOBYPASSRLS fixture_migrator.
                 query('TEST_MIGRATOR_DATABASE_URL', '''
                     CREATE TABLE items (tenant text NOT NULL, val int NOT NULL);
