@@ -38,9 +38,6 @@ concurrency:
     (github.event.action == 'edited' || github.event.action == 'ready_for_review') && format('metadata-{0}', github.event.pull_request.number) ||
     (github.event.pull_request.number || github.event.inputs.code-pr) && format('pr-{0}', github.event.pull_request.number || github.event.inputs.code-pr) ||
     format('{0}-{1}', github.event_name, github.ref) }}
-  # Keep one active main push but retain up to 100 pending. With the default
-  # single pending slot, a third push cancels the second before any job runs.
-  queue: ${{ github.event_name == 'push' && 'max' || 'single' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

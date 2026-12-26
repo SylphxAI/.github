@@ -48,9 +48,8 @@ class MetadataEvents(unittest.TestCase):
                         self.assertNotIn('pr-metadata-', code['concurrency']['group'])
 
     def test_new_head_still_enters_the_same_cancellable_code_group(self):
-        # Only main pushes must retain multiple pending runs.
-        self.assertEqual(document(CODE[0])["concurrency"]["queue"],
-                         "${{ github.event_name == 'push' && 'max' || 'single' }}")
+        # Queue-protected main must not enqueue a second full verification.
+        self.assertNotIn("push", document(CODE[0])[True])
         for path in CODE:
             workflow = document(path)
             with self.subTest(workflow=path.name):
