@@ -96,8 +96,8 @@ class WorkflowLintReleaseTest(unittest.TestCase):
         self.calls.clear()
         name = 'actionlint' if tool == 'workflow-lint' else 'sccache'
         action_path = ACTION.parent / tool
-        step = next(step for step in yaml.safe_load((action_path / 'action.yml').read_text())['runs']['steps']
-                    if 'VERSION' in step.get('env', {}))
+        steps = yaml.safe_load((action_path / 'action.yml').read_text())['runs']['steps']
+        step = next(step for step in steps if 'VERSION' in step.get('env', {}))
         version = '1.7.12' if name == 'actionlint' else 'sccache 0.19.0'
         version_arg = '-version' if name == 'actionlint' else '--version'
         def executable(output):
@@ -123,6 +123,22 @@ class WorkflowLintReleaseTest(unittest.TestCase):
                    GITHUB_ENV=str(self.root / 'env'), SCCACHE_PROBE=str(self.root / 'sccache-probe'))
         self.assertIn('/usr/local/bin/' + name, step['run'])
         shell = step['run'].replace('/usr/local/bin/' + name, str(candidate))
+        if name == 'sccache':
+            restore = next(s for s in steps if s.get('id') == 'restore-binary')
+            self.assertLess(steps.index(step), steps.index(restore))
+            self.assertIn("steps.preinstalled.outputs.verified != 'true'", restore['if'])
+            output = self.root / 'output'
+            output.write_text('')
+            env['GITHUB_OUTPUT'] = str(output)
+            probe = subprocess.run(['bash', '-c', shell], env=env, text=True, capture_output=True, timeout=15)
+            self.assertEqual(probe.returncode, 0, probe.stdout + probe.stderr)
+            outputs = dict(line.split('=', 1) for line in output.read_text().splitlines())
+            self.assertEqual(outputs.get('verified') == 'true', mismatch is None)
+            install = next(s for s in steps if s.get('id') == 'sccache')
+            for key, value in install['env'].items():
+                if value.startswith('${{ steps.preinstalled.outputs.'):
+                    env[key] = outputs.get(value.split('.')[-1].split()[0], '')
+            shell = install['run']
         # Keep the complete installer; backend startup has its own fixture suite.
         shell = shell.replace('. "$GITHUB_ACTION_PATH/start.sh"',
                               '"$dir/sccache" --version > "$SCCACHE_PROBE"')
@@ -134,7 +150,7 @@ class WorkflowLintReleaseTest(unittest.TestCase):
         self.assertEqual(installed[0].read_bytes(), good)
         if mismatch is None:
             self.assertEqual(self.calls, [])
-            self.assertIn('version-verified pre-baked binary', result.stdout)
+            self.assertIn('version-verified pre-baked binary', probe.stdout if name == 'sccache' else result.stdout)
         else:
             self.assertTrue(any('/releases/assets/' in path for path, _ in self.calls))
             # A fetched archive is independently pinned, not accepted just because
